@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    background-color: #121215;
+    color: #F4F4F6;
+    font-family: var(--font-sans);
+  }
+}
+
+.studio-checkerboard {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(-45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e5e7eb 75%),
+    linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.studio-checkerboard-sm {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #d4d4d8 25%, transparent 25%),
+    linear-gradient(-45deg, #d4d4d8 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #d4d4d8 75%),
+    linear-gradient(-45deg, transparent 75%, #d4d4d8 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+.studio-desk-dots {
+  background-color: #121215;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Custom slim studio range slider */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 9999px;
+  background: #F4F4F6;
+  border: 2px solid #121215;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+input[type="range"].studio-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #F4F4F6;
+  border: 2px solid #121215;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Procreate Accessibility: Dynamic Type (Larger Accessibility Text) */
+html[data-a11y-text="large"] {
+  font-size: 112.5%;
+}
+
+html[data-a11y-text="xlarge"] {
+  font-size: 125%;
+}
+
+/* Universal keyboard & switch-access focus visibility */
+button:focus-visible,
+input:focus-visible,
+[role="slider"]:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible {
+  outline: 2px solid #E85D3F;
+  outline-offset: 2px;
+}
+
+/* High Contrast Interface (UI chrome only; canvas artwork unaffected) */
+html[data-a11y-contrast="high"] header,
+html[data-a11y-contrast="high"] aside,
+html[data-a11y-contrast="high"] [role="dialog"],
+html[data-a11y-contrast="high"] .backdrop-blur-xl,
+html[data-a11y-contrast="high"] .backdrop-blur-md {
+  background-color: #101014;
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+html[data-a11y-contrast="high"] .text-\[\#9898A6\],
+html[data-a11y-contrast="high"] .text-\[\#A8A8B6\] {
+  color: #E2E2EE;
+}
+
+html[data-a11y-contrast="high"] .border-white\/8,
+html[data-a11y-contrast="high"] .border-white\/10,
+html[data-a11y-contrast="high"] .border-white\/12 {
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+html[data-a11y-contrast="high"] button:focus-visible,
+html[data-a11y-contrast="high"] input:focus-visible,
+html[data-a11y-contrast="high"] [role="slider"]:focus-visible,
+html[data-a11y-contrast="high"] [role="button"]:focus-visible,
+html[data-a11y-contrast="high"] [role="tab"]:focus-visible {
+  outline: 2px solid #FF8A65;
+  outline-offset: 2px;
+}
+
+/* Smooth proximity dimming when painting near floating toolbars */
+[data-studio-toolbar] {
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity;
+}
+
+/* Procreate Accessibility: Reduce Motion */
+html[data-a11y-motion="reduce"] *,
+html[data-a11y-motion="reduce"] *::before,
+html[data-a11y-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+

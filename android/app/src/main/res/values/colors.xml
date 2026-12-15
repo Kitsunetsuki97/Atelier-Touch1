@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#1C1C21</color>
+    <color name="colorPrimaryDark">#121215</color>
+    <color name="colorAccent">#E85D3F</color>
+    <color name="studioBackground">#121215</color>
+</resources>

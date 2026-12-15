@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Touch",
+  "description": "Mobile-first touchscreen drawing and painting studio with pressure-sensitive brushes, layers, custom swatches, local autosave, and PNG export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,10662 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Check, Contrast, Eye, FlipHorizontal2, Lasso, RotateCcw, Wind } from 'lucide-react';
+import { ActionsPopover, ActionsTab } from './components/ActionsPopover';
+import { AdjustmentLayerEditor } from './components/AdjustmentLayerEditor';
+import { BrushLibraryPopover } from './components/BrushLibraryPopover';
+import { BrushStudioModal } from './components/BrushStudioModal';
+import { CanvasActionsPopover } from './components/CanvasActionsPopover';
+import { ColorPickerPopover } from './components/ColorPickerPopover';
+import { DesktopStudioRail } from './components/DesktopStudioRail';
+import { EffectsPopover } from './components/EffectsPopover';
+import { ExportModal } from './components/ExportModal';
+import { EyedropperLoupe } from './components/EyedropperLoupe';
+import { FingerOffsetPopover } from './components/FingerOffsetPopover';
+import { getPanelMotionProps } from './components/PanelMotion';
+import { FloatingLayoutEditor } from './components/FloatingLayoutEditor';
+import { FloatingToolbar } from './components/FloatingToolbar';
+import { GalleryModal } from './components/GalleryModal';
+import { LayersPanel } from './components/LayersPanel';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PageAssistBar } from './components/PageAssistBar';
+import {
+  ActivePointerCursor,
+  PointerCursorOverlay,
+  PointerCursorOverlayHandle,
+} from './components/PointerCursorOverlay';
+import { ProportionRulerOverlay } from './components/ProportionRulerOverlay';
+import { CopyPasteMenuOverlay, QuickMenuOverlay } from './components/QuickMenuOverlay';
+import { ReferenceCompareWindow } from './components/ReferenceCompareWindow';
+import { ReferencePopover } from './components/ReferencePopover';
+import { SelectionOverlay } from './components/SelectionOverlay';
+import { SingleTouchCompanion } from './components/SingleTouchCompanion';
+import { RopeStabilizerIcon, StabilizerPopover } from './components/StabilizerPopover';
+import { StudioRailSliders } from './components/StudioRailSliders';
+import { ToolDynamicsPopover } from './components/ToolDynamicsPopover';
+import { TopFloatingMenu } from './components/TopFloatingMenu';
+import { TransformOverlay, TransformSubMode } from './components/TransformOverlay';
+import {
+  VideoDockLayout,
+  VideoInspirationHandle,
+  VideoInspirationWindow,
+  VideoRemoteStatus,
+} from './components/VideoInspirationWindow';
+import {
+  ADJUSTMENT_TYPE_LABELS,
+  AdjustmentConfig,
+  AdjustmentType,
+  BlendMode,
+  BrushLibraryCollection,
+  BrushSetCollection,
+  BrushToolType,
+  CanvasBgMode,
+  CanvasPreset,
+  CustomBrushPreset,
+  DirtyRect,
+  ERASER_STYLE_PRESETS,
+  FingerPointerConfig,
+  FloatingLayoutConfig,
+  FloatingWidgetId,
+  FloatingWidgetLayout,
+  GalleryArtworkSummary,
+  HistoryEntry,
+  InterfacePrefs,
+  LayerGroupMeta,
+  LayerMeta,
+  PaperTextureMode,
+  PerspectiveGuideState,
+  ReferenceImageState,
+  ReferenceMode,
+  RulerConfig,
+  SPenButtonAction,
+  SelectionRegion,
+  SelectionToolMode,
+  SymmetryMode,
+  TOOL_DESCRIPTIONS,
+  ToolSettings,
+  ToolType,
+  VectorInkStroke,
+  ViewportTransform,
+  WorkspaceLayoutMode,
+  createDefaultAdjustment,
+} from './types/studio';
+import {
+  ActiveStrokeSession,
+  BlendSession,
+  PredictedCanvasPoint,
+  VectorToolType,
+  applyBlendSegment,
+  applyWatercolorDiffusion,
+  createBlendSession,
+  createStrokeSession,
+  finishStrokeTaper,
+  floodFillLayer,
+  getBlendDirtyRect,
+  getStrokeDirtyRect,
+  preloadCustomBrushTip,
+  renderCircleShape,
+  renderLineShape,
+  renderOvalShape,
+  renderPolygonShape,
+  renderPredictedStrokeTip,
+  renderStrokeSegment,
+  renderVectorStrokeOp,
+  stampInitialPoint,
+} from './utils/brushEngine';
+import {
+  buildAdaptiveFloatingLayout,
+  resolveAdaptiveWorkspaceProfile,
+} from './utils/adaptiveLayout';
+import {
+  applySparseTilePatch,
+  captureSparseTilePatch,
+  captureSparseTilePatchFromSnapshots,
+  estimateSparseTilePatchBytes,
+} from './utils/tiledHistory';
+import { WebGLTiledRenderer, canUseWebGLFastCompositor } from './utils/webglTiledRenderer';
+import {
+  CanvasPixelEffect,
+  applyPixelEffectToCanvas,
+  renderPixelEffectPreview,
+} from './utils/canvasEffects';
+import { clamp, rgbToHex } from './utils/color';
+import { ColorDescription, describeColor } from './utils/colorNames';
+import {
+  StudioAudioCue,
+  getLastExplicitSpeakTimestamp,
+  playStudioCue,
+  speakAccessibilityText,
+  stopAccessibilitySpeech,
+} from './utils/feedbackAudio';
+import {
+  exportNativePng,
+  initNativeAndroidChrome,
+  isCapacitorNative,
+  registerAndroidBackButton,
+} from './utils/nativeAndroid';
+import { drawPaperTextureOverlay } from './utils/paperTexture';
+import { compositePhase2LayerStack, hasPhase2StackFeatures } from './utils/layerCompositor';
+import {
+  LayerTransformRecord,
+  renderMatrixTransformedSource,
+} from './utils/nonDestructiveTransform';
+import {
+  LayerBounds,
+  TransformQuad,
+  findLayerContentBounds,
+  lockPerspectiveStrokeAxis,
+} from './utils/perspectiveTransform';
+import { applySelectionClip } from './utils/selectionMask';
+import {
+  evaluateSPenPressureCurve,
+  isSPenBarrelButtonDown,
+  normalizeSPenHardwarePressure,
+  triggerSPenHaptic,
+} from './utils/sPenUtils';
+import { Point2D, recognizeDrawnShape } from './utils/shapeRecognizer';
+import {
+  DEFAULT_TOOL_SETTINGS,
+  IncrementalSaveCache,
+  blobToDataUrl,
+  createDefaultToolSettings,
+  deleteProjectFromIndexedDB,
+  drawBlobToCanvas,
+  duplicateProjectInIndexedDB,
+  emptyTrashInIndexedDB,
+  getActiveArtworkId,
+  listGalleryArtworks,
+  loadActiveBrushLibraryId,
+  loadBrushLibraries,
+  loadDockToolSlots,
+  loadFingerPointer,
+  loadFloatingLayout,
+  loadInterfacePrefs,
+  loadProjectFromIndexedDB,
+  loadRecentColors,
+  loadSavedSwatches,
+  loadToolSettings,
+  renameProjectInIndexedDB,
+  restoreProjectFromTrashInIndexedDB,
+  saveActiveBrushLibraryId,
+  saveBrushLibraries,
+  saveCustomSwatches,
+  saveDockToolSlots,
+  saveFingerPointer,
+  saveFloatingLayout,
+  saveInterfacePrefs,
+  saveProjectToIndexedDB,
+  saveRecentColors,
+  saveToolSettings,
+  setActiveArtworkId,
+  trashProjectInIndexedDB,
+} from './utils/storage';
+import {
+  canvasToClientPoint,
+  clientToCanvasPoint,
+  normalizeAngleRad,
+  screenDeltaToCanvasDelta,
+  transformViewportAroundFocal,
+  viewportToCssTransform,
+} from './utils/viewport';
+import {
+  eraseIntersectingVectorStrokes,
+  expandSymmetryVectorStrokes,
+  exportVectorLayersToSvg,
+  recolorVectorStrokes,
+  renderVectorInkStroke,
+  renderVectorLayerToCanvas,
+  rescaleVectorStrokeCoordinates,
+  scaleVectorStrokeWidths,
+  simplifyVectorPoints,
+} from './utils/vectorInkEngine';
+import {
+  PsdExportLayerInput,
+  decodePsdDocument,
+  encodePsdDocument,
+} from './utils/psdCodec';
+import {
+  FolderSyncStatus,
+  ProjectPackageExportInput,
+  exportOpenProjectPackageZip,
+  importOpenProjectPackageZip,
+  isFolderSyncSupported,
+  loadSavedSyncDirectoryHandle,
+  pickLocalSyncDirectory,
+  saveSyncDirectoryHandle,
+  syncOpenProjectToDirectory,
+} from './utils/projectPackage';
+
+const MAX_HISTORY = 40;
+const MIN_HISTORY_STEPS = 4;
+const MAX_HISTORY_BYTES = 160 * 1024 * 1024; // 160 MB RAM ceiling across undo/redo stacks
+const AUTOSAVE_DEBOUNCE_MS = 2200;
+const MAX_QUICKSHAPE_POINTS = 450;
+const MIN_SCALE = 0.08;
+const MAX_SCALE = 16;
+
+// Hold-to-shape timers: 1.2s -> Line, 2.2s -> Circle
+const HOLD_RING_DELAY_MS = 260;
+const HOLD_LINE_MS = 1200;
+const HOLD_CIRCLE_MS = 2200;
+const HOLD_MOVE_TOLERANCE_PX = 14;
+const QUICKSHAPE_PAUSE_MS = 520;
+const QUICKSHAPE_STORAGE_KEY = 'atelier-touch-quickshape';
+
+const DEFAULT_PERSPECTIVE: PerspectiveGuideState = {
+  mode: 'off',
+  snapAssist: false,
+  editingPoints: false,
+  horizonY: 0.48,
+  vp1: { x: 0.5, y: 0.48 },
+  vp2: { x: 0.88, y: 0.48 },
+  vp3: { x: 0.5, y: 0.96 },
+};
+
+interface HoldHudState {
+  screenX: number;
+  screenY: number;
+  phase: 'charging-line' | 'line-ready' | 'circle-ready' | 'drawing-line' | 'drawing-circle';
+  progress: number;
+  elapsedSec: number;
+  metricLabel?: string;
+}
+
+interface EyedropperLoupeState {
+  screenX: number;
+  screenY: number;
+  sampledHex: string;
+}
+
+interface PointerTrack {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  pointerType: string;
+  downTime: number;
+}
+
+interface TransformState {
+  layerId: string;
+  bounds: LayerBounds;
+  initialQuad: TransformQuad;
+  quad: TransformQuad;
+  mode: TransformSubMode;
+}
+
+function createId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function createOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  return c;
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function downloadBlobFile(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function estimateHistoryEntryBytes(entry: HistoryEntry): number {
+  switch (entry.type) {
+    case 'tile-patch':
+      return estimateSparseTilePatchBytes(entry.patch);
+    case 'group-mask-patch':
+      return estimateSparseTilePatchBytes(entry.patch);
+    case 'patch':
+      return entry.before.data.byteLength + entry.after.data.byteLength;
+    case 'multi-patch':
+      return entry.patches.reduce(
+        (sum, p) => sum + p.before.data.byteLength + p.after.data.byteLength,
+        0
+      );
+    case 'layer-add':
+      return entry.imageData ? entry.imageData.data.byteLength : 1024;
+    case 'layer-delete':
+      return entry.imageData.data.byteLength;
+    case 'layer-merge':
+      return (
+        entry.upperData.data.byteLength +
+        entry.lowerBefore.data.byteLength +
+        entry.lowerAfter.data.byteLength
+      );
+    case 'layers-merge':
+      return (
+        entry.targetBefore.data.byteLength +
+        entry.targetAfter.data.byteLength +
+        entry.removedLayers.reduce((sum, r) => sum + r.data.data.byteLength, 0)
+      );
+    case 'vector-strokes': {
+      const beforePts = entry.before.reduce((acc, s) => acc + s.points.length, 0);
+      const afterPts = entry.after.reduce((acc, s) => acc + s.points.length, 0);
+      return (entry.before.length + entry.after.length) * 256 + (beforePts + afterPts) * 48;
+    }
+    default:
+      return 256;
+  }
+}
+
+function getHistoryAffectedLayerIds(entry: HistoryEntry): string[] {
+  switch (entry.type) {
+    case 'tile-patch':
+      return [entry.patch.layerId];
+    case 'patch':
+      return [entry.layerId];
+    case 'multi-patch':
+      return entry.patches.map((p) => p.layerId);
+    case 'layer-add':
+      return [entry.layer.id];
+    case 'layer-delete':
+      return [entry.layer.id];
+    case 'layer-merge':
+      return [entry.lowerLayerId, entry.upperLayer.id];
+    case 'layers-merge':
+      return [entry.targetLayerId, ...entry.removedLayers.map((r) => r.layer.id)];
+    case 'layer-adjustment':
+      return [entry.layerId];
+    case 'vector-strokes':
+      return [entry.layerId];
+    default:
+      return [];
+  }
+}
+
+function getHistoryDirtyRect(entry: HistoryEntry): DirtyRect | undefined {
+  if (entry.type === 'tile-patch') return entry.patch.bounds;
+  if (entry.type === 'patch') return entry.rect;
+  return undefined;
+}
+
+function isBrushTool(tool: ToolType): tool is BrushToolType {
+  return tool !== 'blend' && tool !== 'eraser' && tool !== 'fill';
+}
+
+export default function App() {
+  // High-resolution pixel canvas (2400×3200 portrait HD or 3200×2400 landscape HD)
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth > window.innerHeight * 1.15) {
+      return { width: 3200, height: 2400 };
+    }
+    return { width: 2400, height: 3200 };
+  });
+  const [background, setBackground] = useState<CanvasBgMode>('#FFFFFF');
+  const [paperTexture, setPaperTexture] = useState<PaperTextureMode>('smooth');
+  const [mirrorView, setMirrorView] = useState<boolean>(false);
+
+  // Layers metadata (bottom-to-top)
+  const [layers, setLayers] = useState<LayerMeta[]>(() => [
+    {
+      id: 'layer-base',
+      name: 'Layer 1',
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      alphaLock: false,
+    },
+  ]);
+  const [activeLayerId, setActiveLayerId] = useState<string>('layer-base');
+  const [soloLayerState, setSoloLayerState] = useState<{
+    layerId: string;
+    prevVisibility: Record<string, boolean>;
+  } | null>(null);
+  const soloLayerStateRef = useRef<{
+    layerId: string;
+    prevVisibility: Record<string, boolean>;
+  } | null>(null);
+  soloLayerStateRef.current = soloLayerState;
+  const [thumbnailVersion, setThumbnailVersion] = useState<number>(0);
+
+  // Tools, 5-slot bottom dock memory, colors, swatches, guides & Finger Offset Pointer
+  const [dockSlots, setDockSlots] = useState<ToolType[]>(() => loadDockToolSlots());
+  const dockSlotsRef = useRef<ToolType[]>(dockSlots);
+  dockSlotsRef.current = dockSlots;
+  const [activeSlotIndex, setActiveSlotIndex] = useState<number>(0);
+  const activeSlotIndexRef = useRef<number>(activeSlotIndex);
+  activeSlotIndexRef.current = activeSlotIndex;
+
+  const [activeTool, setActiveTool] = useState<ToolType>(() => loadDockToolSlots()[0] ?? 'brush');
+  const [activeBrush, setActiveBrush] = useState<BrushToolType>(() => {
+    const initial = loadDockToolSlots().find((t) => t !== 'blend' && t !== 'eraser' && t !== 'fill');
+    return (initial as BrushToolType | undefined) ?? 'brush';
+  });
+  const [toolSettings, setToolSettings] = useState<Record<ToolType, ToolSettings>>(() =>
+    loadToolSettings()
+  );
+  const [brushLibraries, setBrushLibraries] = useState<BrushLibraryCollection[]>(() =>
+    loadBrushLibraries()
+  );
+  const [activeLibraryId, setActiveLibraryId] = useState<string>(() =>
+    loadActiveBrushLibraryId(loadBrushLibraries())
+  );
+  const [activeCustomBrushId, setActiveCustomBrushId] = useState<string | null>(null);
+  const activeCustomBrushIdRef = useRef<string | null>(activeCustomBrushId);
+  activeCustomBrushIdRef.current = activeCustomBrushId;
+
+  const activeBrushLibrary =
+    brushLibraries.find((l) => l.id === activeLibraryId) ?? brushLibraries[0];
+  const activeCustomBrush: CustomBrushPreset | null =
+    activeCustomBrushId &&
+    activeBrushLibrary?.customBrushes[activeCustomBrushId]?.baseTool === activeTool
+      ? activeBrushLibrary.customBrushes[activeCustomBrushId]
+      : null;
+  const effectiveToolSettings: Record<ToolType, ToolSettings> = activeCustomBrush
+    ? { ...toolSettings, [activeCustomBrush.baseTool]: activeCustomBrush.settings }
+    : toolSettings;
+  const [color, setColor] = useState<string>('#141418');
+  const [previousColor, setPreviousColor] = useState<string>('#E85D3F');
+  const previousColorRef = useRef<string>(previousColor);
+  previousColorRef.current = previousColor;
+  const [recentColors, setRecentColors] = useState<string[]>(() => loadRecentColors());
+  const [swatches, setSwatches] = useState<string[]>(() => loadSavedSwatches());
+  const [symmetry, setSymmetry] = useState<SymmetryMode>('off');
+  const [perspective, setPerspective] = useState<PerspectiveGuideState>(DEFAULT_PERSPECTIVE);
+  const [showGrid, setShowGrid] = useState<boolean>(false);
+  const [fingerPointer, setFingerPointer] = useState<FingerPointerConfig>(() =>
+    loadFingerPointer()
+  );
+  const [quickShapeEnabled, setQuickShapeEnabled] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(QUICKSHAPE_STORAGE_KEY);
+      return stored === null ? true : stored === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  // Reference Picture & Proportion Ruler state
+  const [reference, setReference] = useState<ReferenceImageState | null>(null);
+  const referenceRef = useRef<ReferenceImageState | null>(null);
+  referenceRef.current = reference;
+  const referenceImgElRef = useRef<HTMLImageElement | null>(null);
+
+  const [ruler, setRuler] = useState<RulerConfig>(() => ({
+    showEdgeRulers: false,
+    showProportionBar: false,
+    unit: 'heads',
+    divisions: 4,
+    showGoldenRatio: true,
+    snapToRuler: false,
+    headsPerCanvas: 8,
+    x1: 480,
+    y1: 1600,
+    x2: 1920,
+    y2: 1600,
+  }));
+  const rulerRef = useRef<RulerConfig>(ruler);
+  rulerRef.current = ruler;
+  const rulerStrokeAxisRef = useRef<{ ox: number; oy: number; ux: number; uy: number } | null>(null);
+
+  // Reference Trace Canvas drag/pinch ref
+  const refEditPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const refEditStartRef = useRef<{
+    x: number;
+    y: number;
+    scale: number;
+    rotation: number;
+    midX: number;
+    midY: number;
+    dist: number;
+    angle: number;
+  } | null>(null);
+
+  // Active Scale / Perspective Transform state
+  const [transformState, setTransformState] = useState<TransformState | null>(null);
+  const transformStateRef = useRef<TransformState | null>(null);
+  transformStateRef.current = transformState;
+
+  // Procreate Interface: Gallery, Actions, Selection, QuickMenu, Copy/Paste & Prefs
+  const [artworkId, setArtworkId] = useState<string>(() => getActiveArtworkId());
+  const artworkIdRef = useRef<string>(artworkId);
+  artworkIdRef.current = artworkId;
+  const [artworkTitle, setArtworkTitle] = useState<string>('Untitled Artwork');
+  const artworkTitleRef = useRef<string>(artworkTitle);
+  artworkTitleRef.current = artworkTitle;
+  const [galleryOpen, setGalleryOpen] = useState<boolean>(false);
+  const [galleryArtworks, setGalleryArtworks] = useState<GalleryArtworkSummary[]>([]);
+
+  const [interfacePrefs, setInterfacePrefs] = useState<InterfacePrefs>(() => loadInterfacePrefs());
+  const interfacePrefsRef = useRef<InterfacePrefs>(interfacePrefs);
+  interfacePrefsRef.current = interfacePrefs;
+
+  const [actionsOpen, setActionsOpen] = useState<boolean>(false);
+  const [actionsInitialTab, setActionsInitialTab] = useState<ActionsTab>('canvas');
+  const [topMenuOpen, setTopMenuOpen] = useState<boolean>(false);
+  const [quickMenu, setQuickMenu] = useState<{ open: boolean; anchor: { x: number; y: number } | null }>({
+    open: false,
+    anchor: null,
+  });
+  const [copyPasteOpen, setCopyPasteOpen] = useState<boolean>(false);
+
+  // Procreate Pocket Page Assist (multi-page sketchbook / comic / storyboard mode)
+  const [pageAssistEnabled, setPageAssistEnabled] = useState<boolean>(false);
+  const pageAssistEnabledRef = useRef<boolean>(false);
+  pageAssistEnabledRef.current = pageAssistEnabled;
+  const [pageAssistBgPinned, setPageAssistBgPinned] = useState<boolean>(false);
+  const pageAssistBgPinnedRef = useRef<boolean>(false);
+  pageAssistBgPinnedRef.current = pageAssistBgPinned;
+  const [pageAssistFgPinned, setPageAssistFgPinned] = useState<boolean>(false);
+  const pageAssistFgPinnedRef = useRef<boolean>(false);
+  pageAssistFgPinnedRef.current = pageAssistFgPinned;
+  const [pageAssistOnionSkin, setPageAssistOnionSkin] = useState<boolean>(false);
+  const pageAssistOnionSkinRef = useRef<boolean>(false);
+  pageAssistOnionSkinRef.current = pageAssistOnionSkin;
+  const pageAssistSavedVisRef = useRef<Map<string, boolean>>(new Map());
+
+  const [selectionToolActive, setSelectionToolActive] = useState<boolean>(false);
+  const [selectionMode, setSelectionMode] = useState<SelectionToolMode>('freehand');
+  const [selectionRegion, setSelectionRegion] = useState<SelectionRegion | null>(null);
+  const selectionRegionRef = useRef<SelectionRegion | null>(selectionRegion);
+  selectionRegionRef.current = selectionRegion;
+
+  const clipboardCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hasClipboard, setHasClipboard] = useState<boolean>(false);
+
+  // Eyedropper & Live Finger Offset Cursor HUD (isolated ref avoids 120Hz App re-renders)
+  const [eyedropperMode, setEyedropperMode] = useState<boolean>(false);
+  const [eyedropperLoupe, setEyedropperLoupe] = useState<EyedropperLoupeState | null>(null);
+  const eyedropperCleanupRef = useRef<(() => void) | null>(null);
+  const cursorOverlayRef = useRef<PointerCursorOverlayHandle | null>(null);
+  const [rulerLiveTip, setRulerLiveTip] = useState<{ x: number; y: number } | null>(null);
+  const rulerTipPendingRef = useRef<{ x: number; y: number } | null | undefined>(undefined);
+  const rulerTipRafRef = useRef<number | null>(null);
+
+  // UI chrome state
+  const [panelsHidden, setPanelsHidden] = useState<boolean>(false);
+  const [floatingControlsHidden, setFloatingControlsHidden] = useState<boolean>(false);
+  const [floatingLayout, setFloatingLayout] = useState<FloatingLayoutConfig>(() =>
+    loadFloatingLayout()
+  );
+  const [layoutEditMode, setLayoutEditMode] = useState<boolean>(false);
+  const [selectedLayoutWidget, setSelectedLayoutWidget] = useState<FloatingWidgetId>('layers');
+  const [snapDockEnabled, setSnapDockEnabled] = useState<boolean>(true);
+  const [brushLibraryOpen, setBrushLibraryOpen] = useState<boolean>(false);
+  const [brushStudioOpen, setBrushStudioOpen] = useState<boolean>(false);
+  const [layersOpen, setLayersOpen] = useState<boolean>(false);
+  const [colorOpen, setColorOpen] = useState<boolean>(false);
+  const [dynamicsOpen, setDynamicsOpen] = useState<boolean>(false);
+  const [stabilizerOpen, setStabilizerOpen] = useState<boolean>(false);
+  const [effectsOpen, setEffectsOpen] = useState<boolean>(false);
+  const [referenceOpen, setReferenceOpen] = useState<boolean>(false);
+  const [offsetOpen, setOffsetOpen] = useState<boolean>(false);
+  const [assistOpen, setAssistOpen] = useState<boolean>(false);
+  const [exportOpen, setExportOpen] = useState<boolean>(false);
+  const [videosOpen, setVideosOpen] = useState<boolean>(false);
+  const videosOpenRef = useRef<boolean>(false);
+  videosOpenRef.current = videosOpen;
+  const videoPlayerRef = useRef<VideoInspirationHandle | null>(null);
+  const [videoStatus, setVideoStatus] = useState<VideoRemoteStatus>({
+    isPlaying: false,
+    currentTimeSec: 0,
+    title: '',
+    bookmarkCount: 0,
+  });
+  const [videoDockLayout, setVideoDockLayout] = useState<VideoDockLayout>({
+    mode: 'float',
+    width: 292,
+    active: false,
+  });
+  const lastStageSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [viewportDims, setViewportDims] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+  const adaptiveProfile = resolveAdaptiveWorkspaceProfile(
+    viewportDims.w,
+    viewportDims.h,
+    interfacePrefs.workspaceLayoutMode ?? 'auto',
+    interfacePrefs.desktopStudioRail ?? true
+  );
+  const adaptiveProfileRef = useRef(adaptiveProfile);
+  adaptiveProfileRef.current = adaptiveProfile;
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewportDims({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    for (const lib of brushLibraries) {
+      for (const preset of Object.values(lib.customBrushes)) {
+        const url = preset.settings.shaderParams?.tipImageDataUrl;
+        if (url) preloadCustomBrushTip(url);
+      }
+    }
+  }, [brushLibraries]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [ariaAnnouncement, setAriaAnnouncement] = useState<string>('');
+  const [colorNotification, setColorNotification] = useState<{
+    hex: string;
+    desc: ColorDescription;
+  } | null>(null);
+  const [holdHud, setHoldHud] = useState<HoldHudState | null>(null);
+  const [isLoaded, setIsLoaded] = useState<boolean>(false);
+
+  // Single Touch Companion Pan Mode
+  const [singleTouchPanMode, setSingleTouchPanMode] = useState<boolean>(false);
+  const singleTouchPanModeRef = useRef<boolean>(false);
+  singleTouchPanModeRef.current = singleTouchPanMode;
+
+  // Viewport transform (pan, scale, and Pinch-Twist rotation)
+  const [viewport, setViewport] = useState<ViewportTransform>({
+    x: 0,
+    y: 0,
+    scale: 0.25,
+    rotation: 0,
+  });
+  const viewportRef = useRef<ViewportTransform>(viewport);
+  viewportRef.current = viewport;
+  const preQuickPinchViewportRef = useRef<ViewportTransform | null>(null);
+
+  const [historyMeta, setHistoryMeta] = useState<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
+
+  // High-resolution Pixel Canvas Buffers + WebGL2 Tiled GPU Compositor
+  const stageRef = useRef<HTMLElement | null>(null);
+  const webglDisplayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const webglRendererRef = useRef<WebGLTiledRenderer | null>(null);
+  const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const predictedPointsRef = useRef<PredictedCanvasPoint[]>([]);
+  const layerCanvasesRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const liveStrokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const layerScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const clipScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const backupCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wetPaintCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wetPaintPixelsRef = useRef<Uint8ClampedArray | null>(null);
+  const wetPaintScaleRef = useRef<number>(0.25);
+  const wetPaintDimsRef = useRef<{ w: number; h: number; srcW: number; srcH: number }>({
+    w: 0,
+    h: 0,
+    srcW: 0,
+    srcH: 0,
+  });
+  const wetPaintLayerIdRef = useRef<string | null>(null);
+  const [hasWetPaint, setHasWetPaint] = useState<boolean>(false);
+  const hasWetPaintRef = useRef<boolean>(false);
+  hasWetPaintRef.current = hasWetPaint;
+  const transformSourceRef = useRef<HTMLCanvasElement | null>(null);
+  const transformPreviewRef = useRef<HTMLCanvasElement | null>(null);
+  const nonDestructiveTransformsRef = useRef<Map<string, LayerTransformRecord>>(new Map());
+  const effectsPreviewMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const effectsPreviewRafRef = useRef<number | null>(null);
+  const stageMetricsRef = useRef<{ cssW: number; cssH: number; dpr: number }>({
+    cssW: 0,
+    cssH: 0,
+    dpr: 1,
+  });
+
+  // Phase 2: GPU Adjustment Layers & True Group Masking State
+  const [layerGroups, setLayerGroups] = useState<LayerGroupMeta[]>([]);
+  const layerGroupsRef = useRef<LayerGroupMeta[]>(layerGroups);
+  layerGroupsRef.current = layerGroups;
+  const groupMaskCanvasesRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const [editingGroupMaskId, setEditingGroupMaskId] = useState<string | null>(null);
+  const editingGroupMaskIdRef = useRef<string | null>(editingGroupMaskId);
+  editingGroupMaskIdRef.current = editingGroupMaskId;
+  const [groupMaskPaintMode, setGroupMaskPaintMode] = useState<'hide' | 'reveal'>('hide');
+  const groupMaskPaintModeRef = useRef<'hide' | 'reveal'>(groupMaskPaintMode);
+  groupMaskPaintModeRef.current = groupMaskPaintMode;
+  const [editingAdjustmentLayerId, setEditingAdjustmentLayerId] = useState<string | null>(null);
+  const adjustmentHistorySnapshotRef = useRef<{
+    layerId: string;
+    before: AdjustmentConfig;
+  } | null>(null);
+
+  // Phase 3: Pressure-Sensitive Vector Ink Session & Local/Cloud Folder Auto-Sync State
+  const activeVectorStrokeRef = useRef<{
+    layerId: string;
+    stroke: VectorInkStroke;
+    isErasing: boolean;
+    beforeStrokes: VectorInkStroke[];
+    eraserPts: { x: number; y: number }[];
+    eraserRadius: number;
+    erasedAny: boolean;
+  } | null>(null);
+  const syncDirHandleRef = useRef<Awaited<ReturnType<typeof loadSavedSyncDirectoryHandle>>>(null);
+  const [folderSync, setFolderSync] = useState<FolderSyncStatus>(() => ({
+    supported: isFolderSyncSupported(),
+    connected: false,
+    folderName: null,
+    lastSyncedAt: null,
+  }));
+
+  useEffect(() => {
+    let cancelled = false;
+    loadSavedSyncDirectoryHandle().then((handle) => {
+      if (cancelled || !handle) return;
+      syncDirHandleRef.current = handle;
+      setFolderSync((prev) => ({
+        ...prev,
+        connected: true,
+        folderName: handle.name,
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Synced refs for fast pointer callbacks
+  const layersRef = useRef<LayerMeta[]>(layers);
+  layersRef.current = layers;
+  const activeLayerIdRef = useRef<string>(activeLayerId);
+  activeLayerIdRef.current = activeLayerId;
+  const canvasSizeRef = useRef(canvasSize);
+  canvasSizeRef.current = canvasSize;
+  const backgroundRef = useRef<CanvasBgMode>(background);
+  backgroundRef.current = background;
+  const paperTextureRef = useRef<PaperTextureMode>(paperTexture);
+  paperTextureRef.current = paperTexture;
+  const mirrorViewRef = useRef<boolean>(mirrorView);
+  mirrorViewRef.current = mirrorView;
+  const activeToolRef = useRef<ToolType>(activeTool);
+  activeToolRef.current = activeTool;
+  const activeBrushRef = useRef<BrushToolType>(activeBrush);
+  activeBrushRef.current = activeBrush;
+  const toolSettingsRef = useRef(effectiveToolSettings);
+  toolSettingsRef.current = effectiveToolSettings;
+  const colorRef = useRef<string>(color);
+  colorRef.current = color;
+  const symmetryRef = useRef<SymmetryMode>(symmetry);
+  symmetryRef.current = symmetry;
+  const perspectiveRef = useRef<PerspectiveGuideState>(perspective);
+  perspectiveRef.current = perspective;
+  const fingerPointerRef = useRef<FingerPointerConfig>(fingerPointer);
+  fingerPointerRef.current = fingerPointer;
+  const eyedropperModeRef = useRef<boolean>(eyedropperMode);
+  eyedropperModeRef.current = eyedropperMode;
+  const quickShapeEnabledRef = useRef<boolean>(quickShapeEnabled);
+  quickShapeEnabledRef.current = quickShapeEnabled;
+
+  // Undo / Redo stacks (byte-budgeted to prevent OOM & GC thrashing on HD canvases)
+  const undoStackRef = useRef<HistoryEntry[]>([]);
+  const redoStackRef = useRef<HistoryEntry[]>([]);
+  const undoBytesRef = useRef<number>(0);
+  const redoBytesRef = useRef<number>(0);
+
+  // Incremental autosave cache & non-overlapping save lock
+  const saveCacheRef = useRef<IncrementalSaveCache>({
+    layerBlobs: new Map(),
+    dirtyLayerIds: new Set(),
+  });
+  const autosaveInFlightRef = useRef<boolean>(false);
+  const autosavePendingRef = useRef<boolean>(false);
+  const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const thumbClipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Static below/above layer stack cache for fast multi-layer live stroke compositing
+  const belowStackCacheRef = useRef<HTMLCanvasElement | null>(null);
+  const aboveStackCacheRef = useRef<HTMLCanvasElement | null>(null);
+  const stackCacheKeyRef = useRef<string>('');
+  const stackCacheVersionRef = useRef<number>(0);
+
+  // Active stroke, blend & gesture refs
+  const strokeSessionRef = useRef<ActiveStrokeSession | null>(null);
+  const blendSessionRef = useRef<BlendSession | null>(null);
+  const perspectiveAxisRef = useRef<{ startX: number; startY: number; ux: number; uy: number } | null>(
+    null
+  );
+  const drawingPointerIdRef = useRef<number | null>(null);
+  const strokeStartTimeRef = useRef<number>(0);
+  const activePointersRef = useRef<Map<number, PointerTrack>>(new Map());
+  const pinchStateRef = useRef<{
+    active: boolean;
+    prevMidX: number;
+    prevMidY: number;
+    prevDist: number;
+    startDist: number;
+    prevAngle: number;
+    startAngle: number;
+    rotationUnlocked: boolean;
+    startTime: number;
+    snappedFit: boolean;
+  }>({
+    active: false,
+    prevMidX: 0,
+    prevMidY: 0,
+    prevDist: 0,
+    startDist: 0,
+    prevAngle: 0,
+    startAngle: 0,
+    rotationUnlocked: false,
+    startTime: 0,
+    snappedFit: false,
+  });
+  const gestureMetaRef = useRef<{
+    maxPointers: number;
+    startTime: number;
+    maxMove: number;
+    wasPinchOrMulti: boolean;
+    threeStartMidX: number;
+    threeStartMidY: number;
+    threeLastX: number;
+    threeDir: number;
+    threeReversals: number;
+    threeTravelX: number;
+    threeTriggered: boolean;
+    rapidTriggered: boolean;
+  }>({
+    maxPointers: 0,
+    startTime: 0,
+    maxMove: 0,
+    wasPinchOrMulti: false,
+    threeStartMidX: 0,
+    threeStartMidY: 0,
+    threeLastX: 0,
+    threeDir: 0,
+    threeReversals: 0,
+    threeTravelX: 0,
+    threeTriggered: false,
+    rapidTriggered: false,
+  });
+  const rapidHistoryRef = useRef<{
+    timerId: number | null;
+    intervalId: number | null;
+    count: number;
+  }>({
+    timerId: null,
+    intervalId: null,
+    count: 0,
+  });
+  const touchHoldEyedropperRef = useRef<{
+    timerId: number | null;
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+  }>({
+    timerId: null,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+  });
+  const spacePanRef = useRef<{ held: boolean; dragging: boolean; lastX: number; lastY: number }>({
+    held: false,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+  });
+  const checkerPatternRef = useRef<CanvasPattern | null>(null);
+
+  // Vanishing Point dragging ref
+  const vpDragRef = useRef<'vp1' | 'vp2' | 'vp3' | 'horizon' | null>(null);
+
+  // Hold-to-shape tracker
+  const shapeHoldRef = useRef<{
+    monitoring: boolean;
+    pointerId: number | null;
+    startClientX: number;
+    startClientY: number;
+    anchorCanvasX: number;
+    anchorCanvasY: number;
+    startTime: number;
+    mode: 'none' | 'line' | 'circle';
+    draggingShape: boolean;
+    rafId: number | null;
+  }>({
+    monitoring: false,
+    pointerId: null,
+    startClientX: 0,
+    startClientY: 0,
+    anchorCanvasX: 0,
+    anchorCanvasY: 0,
+    startTime: 0,
+    mode: 'none',
+    draggingShape: false,
+    rafId: null,
+  });
+
+  const quickShapeRef = useRef<{
+    points: Point2D[];
+    timerId: number | null;
+    snapped: boolean;
+  }>({
+    points: [],
+    timerId: null,
+    snapped: false,
+  });
+
+  const opacityBaselineRef = useRef<{ layerId: string; startOpacity: number } | null>(null);
+  const rafPendingRef = useRef<boolean>(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const colorNotifTimerRef = useRef<number | null>(null);
+  const colorSpeechTimerRef = useRef<number | null>(null);
+  const prevToolSpokenRef = useRef<ToolType>(activeTool);
+  const prevLayerSpokenRef = useRef<string>(activeLayerId);
+  const toolbarProximityRef = useRef<
+    { el: HTMLElement; rect: DOMRect; lastOpacity: number }[]
+  >([]);
+  const sPenBarrelHeldRef = useRef<boolean>(false);
+  const sPenLastBarrelTapRef = useRef<number>(0);
+
+  // Sync Procreate Visual Accessibility attributes (Dynamic Type, High Contrast, Reduce Motion)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (interfacePrefs.textScale && interfacePrefs.textScale !== 'default') {
+      root.dataset.a11yText = interfacePrefs.textScale;
+    } else {
+      delete root.dataset.a11yText;
+    }
+    if (interfacePrefs.highContrastUI) {
+      root.dataset.a11yContrast = 'high';
+    } else {
+      delete root.dataset.a11yContrast;
+    }
+    if (interfacePrefs.reduceMotion) {
+      root.dataset.a11yMotion = 'reduce';
+    } else {
+      delete root.dataset.a11yMotion;
+    }
+  }, [interfacePrefs.textScale, interfacePrefs.highContrastUI, interfacePrefs.reduceMotion]);
+
+  // Announce active tool / brush switches when Spoken Voice Feedback is enabled
+  useEffect(() => {
+    if (prevToolSpokenRef.current === activeTool) return;
+    prevToolSpokenRef.current = activeTool;
+    if (!interfacePrefsRef.current.spokenFeedback) return;
+    const label = TOOL_DESCRIPTIONS[activeTool]?.label ?? activeTool;
+    setAriaAnnouncement(`${label} tool`);
+    speakAccessibilityText(`${label} tool`);
+  }, [activeTool]);
+
+  // Announce active layer changes when Spoken Voice Feedback is enabled
+  useEffect(() => {
+    if (prevLayerSpokenRef.current === activeLayerId) return;
+    prevLayerSpokenRef.current = activeLayerId;
+    if (!interfacePrefsRef.current.spokenFeedback) return;
+    const found = layersRef.current.find((l) => l.id === activeLayerId);
+    if (found) {
+      setAriaAnnouncement(found.name);
+      speakAccessibilityText(found.name);
+    }
+  }, [activeLayerId]);
+
+  // Global VoiceOver-style narrator for buttons, toggles, tabs, and sliders when Spoken Voice Feedback is active
+  useEffect(() => {
+    if (!interfacePrefs.spokenFeedback) {
+      stopAccessibilitySpeech();
+      return;
+    }
+
+    let pendingTimer: number | null = null;
+
+    const extractControlLabel = (el: HTMLElement): string => {
+      const aria = el.getAttribute('aria-label')?.trim();
+      if (aria) {
+        const pressed = el.getAttribute('aria-pressed');
+        if (pressed === 'true') return `${aria}, on`;
+        if (pressed === 'false') return `${aria}, off`;
+        return aria;
+      }
+      const rawLines = (el.innerText || el.textContent || '')
+        .split(/\r?\n/)
+        .map((s) => s.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+      if (rawLines.length > 0) {
+        const first = rawLines[0];
+        const last = rawLines[rawLines.length - 1];
+        if (rawLines.length > 1 && /^(on|off|active|enabled|disabled|\d+%?)$/i.test(last)) {
+          return `${first}, ${last}`;
+        }
+        if (rawLines.length === 2 && first.length + last.length < 44) {
+          return `${first}, ${last}`;
+        }
+        return first.length > 64 ? first.slice(0, 64) : first;
+      }
+      const title = el.getAttribute('title')?.trim();
+      if (title) return title;
+      return '';
+    };
+
+    const onDocumentClickCapture = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      const control = target?.closest('button, [role="button"]') as HTMLElement | null;
+      if (!control || (control as HTMLButtonElement).disabled) return;
+
+      const clickAt = performance.now();
+      const initialLabel = extractControlLabel(control);
+
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+
+      // Yield briefly so React updates toggled state and any domain-specific announcement runs first
+      pendingTimer = window.setTimeout(() => {
+        pendingTimer = null;
+        if (!interfacePrefsRef.current.spokenFeedback) return;
+        // Skip if a richer explicit announcement (Undo, Redo, Color, Tool, Toast) already fired for this click
+        if (getLastExplicitSpeakTimestamp() >= clickAt - 5) return;
+        const freshLabel = control.isConnected ? extractControlLabel(control) : initialLabel;
+        const spoken = freshLabel || initialLabel;
+        if (spoken) {
+          setAriaAnnouncement(spoken);
+          speakAccessibilityText(spoken);
+        }
+      }, 65);
+    };
+
+    const onDocumentRangeChange = (ev: Event) => {
+      const input = ev.target as HTMLInputElement | null;
+      if (!input || input.tagName !== 'INPUT' || input.type !== 'range') return;
+      const label = input.getAttribute('aria-label') || 'Slider';
+      const msg = `${label}, ${input.value}`;
+      setAriaAnnouncement(msg);
+      speakAccessibilityText(msg);
+    };
+
+    document.addEventListener('click', onDocumentClickCapture, true);
+    document.addEventListener('change', onDocumentRangeChange, true);
+    return () => {
+      if (pendingTimer !== null) window.clearTimeout(pendingTimer);
+      document.removeEventListener('click', onDocumentClickCapture, true);
+      document.removeEventListener('change', onDocumentRangeChange, true);
+    };
+  }, [interfacePrefs.spokenFeedback]);
+
+  const triggerFeedbackCue = useCallback((cue: StudioAudioCue) => {
+    if (interfacePrefsRef.current.feedbackSounds) {
+      playStudioCue(cue);
+    }
+  }, []);
+
+  const showToast = useCallback((msg: string, explicitCue?: StudioAudioCue) => {
+    setToastMessage(msg);
+    setAriaAnnouncement(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 1500);
+
+    if (interfacePrefsRef.current.feedbackSounds) {
+      if (explicitCue) {
+        playStudioCue(explicitCue);
+      } else if (/quickshape|snapped|line|circle|oval|triangle|square/i.test(msg)) {
+        playStudioCue('snap');
+      } else if (/picked/i.test(msg)) {
+        playStudioCue('eyedropper');
+      } else if (/layer|merged|cleared|alpha lock/i.test(msg)) {
+        playStudioCue('layer');
+      } else if (/undo/i.test(msg)) {
+        playStudioCue('undo');
+      } else if (/redo/i.test(msg)) {
+        playStudioCue('redo');
+      } else {
+        playStudioCue('action');
+      }
+    }
+
+    if (interfacePrefsRef.current.spokenFeedback && !/^rapid (undo|redo)/i.test(msg)) {
+      speakAccessibilityText(msg);
+    }
+  }, []);
+
+  const updatePointerCursor = useCallback((next: ActivePointerCursor | null) => {
+    cursorOverlayRef.current?.update(next);
+    if (!rulerRef.current.showEdgeRulers) {
+      if (rulerTipRafRef.current !== null) {
+        cancelAnimationFrame(rulerTipRafRef.current);
+        rulerTipRafRef.current = null;
+      }
+      rulerTipPendingRef.current = undefined;
+      setRulerLiveTip((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const nextTip = next && next.visible ? { x: next.tipX, y: next.tipY } : null;
+    if (nextTip === null) {
+      if (rulerTipRafRef.current !== null) {
+        cancelAnimationFrame(rulerTipRafRef.current);
+        rulerTipRafRef.current = null;
+      }
+      rulerTipPendingRef.current = undefined;
+      setRulerLiveTip((prev) => (prev === null ? prev : null));
+      return;
+    }
+    rulerTipPendingRef.current = nextTip;
+    if (rulerTipRafRef.current === null) {
+      rulerTipRafRef.current = requestAnimationFrame(() => {
+        rulerTipRafRef.current = null;
+        if (rulerTipPendingRef.current !== undefined) {
+          const latest = rulerTipPendingRef.current;
+          rulerTipPendingRef.current = undefined;
+          setRulerLiveTip(latest);
+        }
+      });
+    }
+  }, []);
+
+  const invalidateLayerStackCache = useCallback(() => {
+    stackCacheVersionRef.current += 1;
+    stackCacheKeyRef.current = '';
+  }, []);
+
+  const markLayersDirty = useCallback(
+    (layerIds: Iterable<string>, dirtyRect?: DirtyRect) => {
+      const glRenderer = webglRendererRef.current;
+      for (const id of layerIds) {
+        saveCacheRef.current.dirtyLayerIds.add(id);
+        // Any direct pixel mutation bakes/invalidates any cached non-destructive transform matrix
+        if (nonDestructiveTransformsRef.current.has(id)) {
+          const rec = nonDestructiveTransformsRef.current.get(id);
+          if (rec && rec.pristineCanvas !== transformSourceRef.current) {
+            releaseCanvas(rec.pristineCanvas);
+          }
+          nonDestructiveTransformsRef.current.delete(id);
+        }
+        if (glRenderer) {
+          if (dirtyRect) {
+            glRenderer.markLayerDirtyRect(id, dirtyRect);
+          } else {
+            glRenderer.markLayerAllDirty(id);
+          }
+        }
+      }
+      invalidateLayerStackCache();
+    },
+    [invalidateLayerStackCache]
+  );
+
+  const resetSaveCache = useCallback(() => {
+    saveCacheRef.current.layerBlobs.clear();
+    saveCacheRef.current.dirtyLayerIds.clear();
+    saveCacheRef.current.refDataUrl = undefined;
+    saveCacheRef.current.refBlob = undefined;
+    webglRendererRef.current?.markAllDirty();
+    invalidateLayerStackCache();
+  }, [invalidateLayerStackCache]);
+
+  const clearHistoryStacks = useCallback(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    undoBytesRef.current = 0;
+    redoBytesRef.current = 0;
+  }, []);
+
+  const syncHistoryMeta = useCallback(() => {
+    setHistoryMeta({
+      canUndo: undoStackRef.current.length > 0,
+      canRedo: redoStackRef.current.length > 0,
+    });
+  }, []);
+
+  const pushHistory = useCallback(
+    (entry: HistoryEntry) => {
+      const entryBytes = estimateHistoryEntryBytes(entry);
+      undoStackRef.current.push(entry);
+      undoBytesRef.current += entryBytes;
+      redoStackRef.current = [];
+      redoBytesRef.current = 0;
+
+      // Enforce both step count and strict byte budget so uncompressed ImageData
+      // patches can never balloon past ~160 MB and cause GC pauses / mobile lag.
+      while (
+        undoStackRef.current.length > MAX_HISTORY ||
+        (undoStackRef.current.length > MIN_HISTORY_STEPS &&
+          undoBytesRef.current > MAX_HISTORY_BYTES)
+      ) {
+        const dropped = undoStackRef.current.shift();
+        if (!dropped) break;
+        undoBytesRef.current = Math.max(0, undoBytesRef.current - estimateHistoryEntryBytes(dropped));
+      }
+
+      const affected = getHistoryAffectedLayerIds(entry);
+      if (affected.length > 0) {
+        markLayersDirty(affected, getHistoryDirtyRect(entry));
+      } else {
+        invalidateLayerStackCache();
+      }
+      syncHistoryMeta();
+    },
+    [invalidateLayerStackCache, markLayersDirty, syncHistoryMeta]
+  );
+
+  // Ensure document-sized pixel buffers match canvasSize
+  const ensureDocumentBuffers = useCallback((width: number, height: number) => {
+    const ensure = (ref: React.MutableRefObject<HTMLCanvasElement | null>) => {
+      if (!ref.current) {
+        ref.current = createOffscreenCanvas(width, height);
+      } else if (ref.current.width !== width || ref.current.height !== height) {
+        ref.current.width = width;
+        ref.current.height = height;
+      }
+    };
+    ensure(liveStrokeCanvasRef);
+    ensure(layerScratchRef);
+    ensure(clipScratchRef);
+    ensure(backupCanvasRef);
+    ensure(transformPreviewRef);
+    if (
+      wetPaintCanvasRef.current &&
+      (wetPaintDimsRef.current.srcW !== width || wetPaintDimsRef.current.srcH !== height)
+    ) {
+      const s = Math.min(0.25, 640 / Math.max(1, width, height));
+      const ww = Math.max(1, Math.round(width * s));
+      const wh = Math.max(1, Math.round(height * s));
+      wetPaintScaleRef.current = s;
+      wetPaintDimsRef.current = { w: ww, h: wh, srcW: width, srcH: height };
+      wetPaintCanvasRef.current.width = ww;
+      wetPaintCanvasRef.current.height = wh;
+      wetPaintPixelsRef.current = new Uint8ClampedArray(ww * wh * 4);
+      wetPaintLayerIdRef.current = null;
+      hasWetPaintRef.current = false;
+      setHasWetPaint(false);
+    }
+  }, []);
+
+  const clearWetPaintCanvas = useCallback(() => {
+    const wet = wetPaintCanvasRef.current;
+    if (wet) {
+      const wctx = wet.getContext('2d', { willReadFrequently: true });
+      wctx?.clearRect(0, 0, wet.width, wet.height);
+    }
+    if (wetPaintPixelsRef.current) {
+      wetPaintPixelsRef.current.fill(0);
+    }
+    wetPaintLayerIdRef.current = null;
+    if (hasWetPaintRef.current) {
+      hasWetPaintRef.current = false;
+      setHasWetPaint(false);
+    }
+  }, []);
+
+  const ensureWetPaintCanvas = useCallback((width: number, height: number, layerId: string) => {
+    const s = Math.min(0.25, 640 / Math.max(1, width, height));
+    const ww = Math.max(1, Math.round(width * s));
+    const wh = Math.max(1, Math.round(height * s));
+    let wet = wetPaintCanvasRef.current;
+    if (!wet) {
+      wet = createOffscreenCanvas(ww, wh);
+      wetPaintCanvasRef.current = wet;
+      wetPaintScaleRef.current = s;
+      wetPaintDimsRef.current = { w: ww, h: wh, srcW: width, srcH: height };
+      wetPaintPixelsRef.current = new Uint8ClampedArray(ww * wh * 4);
+    } else if (
+      wet.width !== ww ||
+      wet.height !== wh ||
+      wetPaintDimsRef.current.srcW !== width ||
+      wetPaintDimsRef.current.srcH !== height
+    ) {
+      wet.width = ww;
+      wet.height = wh;
+      wetPaintScaleRef.current = s;
+      wetPaintDimsRef.current = { w: ww, h: wh, srcW: width, srcH: height };
+      wetPaintPixelsRef.current = new Uint8ClampedArray(ww * wh * 4);
+      wetPaintLayerIdRef.current = null;
+    }
+    if (wetPaintLayerIdRef.current && wetPaintLayerIdRef.current !== layerId) {
+      const wctx = wet.getContext('2d', { willReadFrequently: true });
+      wctx?.clearRect(0, 0, wet.width, wet.height);
+      wetPaintPixelsRef.current?.fill(0);
+    }
+    wetPaintLayerIdRef.current = layerId;
+    return wet;
+  }, []);
+
+  const syncWetPixelsPatch = useCallback(
+    (wctx: CanvasRenderingContext2D, sx: number, sy: number, sw: number, sh: number) => {
+      const buf = wetPaintPixelsRef.current;
+      const { w: ww, h: wh } = wetPaintDimsRef.current;
+      if (!buf || ww <= 0 || wh <= 0) return;
+      const rx = clamp(Math.floor(sx), 0, ww - 1);
+      const ry = clamp(Math.floor(sy), 0, wh - 1);
+      const rx2 = clamp(Math.ceil(sx + sw), rx + 1, ww);
+      const ry2 = clamp(Math.ceil(sy + sh), ry + 1, wh);
+      const rw = rx2 - rx;
+      const rh = ry2 - ry;
+      if (rw <= 0 || rh <= 0) return;
+      const patch = wctx.getImageData(rx, ry, rw, rh).data;
+      const rowBytes = rw * 4;
+      for (let row = 0; row < rh; row++) {
+        const srcOff = row * rowBytes;
+        const dstOff = ((ry + row) * ww + rx) * 4;
+        buf.set(patch.subarray(srcOff, srcOff + rowBytes), dstOff);
+      }
+    },
+    []
+  );
+
+  // Zero-getImageData O(1) wet paint lookup directly from cached downscaled Uint8ClampedArray
+  const sampleWetPaintAtCanvas = useCallback(
+    (cx: number, cy: number): { hex: string | null; wetness: number } => {
+      if (!hasWetPaintRef.current) return { hex: null, wetness: 0 };
+      if (wetPaintLayerIdRef.current !== activeLayerIdRef.current) {
+        return { hex: null, wetness: 0 };
+      }
+      const buf = wetPaintPixelsRef.current;
+      const { w: ww, h: wh } = wetPaintDimsRef.current;
+      if (!buf || ww <= 0 || wh <= 0) return { hex: null, wetness: 0 };
+      const s = wetPaintScaleRef.current;
+      const px = Math.floor(cx * s);
+      const py = Math.floor(cy * s);
+      if (px < 0 || py < 0 || px >= ww || py >= wh) {
+        return { hex: null, wetness: 0 };
+      }
+      const idx = (py * ww + px) * 4;
+      const a = buf[idx + 3];
+      if (a < 12) return { hex: null, wetness: 0 };
+      return {
+        hex: rgbToHex({ r: buf[idx], g: buf[idx + 1], b: buf[idx + 2] }),
+        wetness: a / 255,
+      };
+    },
+    []
+  );
+
+  const handleDryPaint = useCallback(() => {
+    const wasWet = hasWetPaintRef.current;
+    clearWetPaintCanvas();
+    triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 12);
+    showToast(wasWet ? 'Paint dried — strokes locked' : 'Canvas paint is dry');
+  }, [clearWetPaintCanvas, showToast]);
+
+  const ensureDisplayBuffer = useCallback(() => {
+    const stage = stageRef.current;
+    const display = displayCanvasRef.current;
+    if (!stage || !display) return;
+    const cssW = Math.max(1, stage.clientWidth);
+    const cssH = Math.max(1, stage.clientHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const pxW = Math.round(cssW * dpr);
+    const pxH = Math.round(cssH * dpr);
+    if (
+      display.width !== pxW ||
+      display.height !== pxH ||
+      stageMetricsRef.current.dpr !== dpr
+    ) {
+      stageMetricsRef.current = { cssW, cssH, dpr };
+      display.width = pxW;
+      display.height = pxH;
+    }
+  }, []);
+
+  // Mount WebGL2 sparse 256×256 tiled compositor (gracefully falls back to Canvas2D if unsupported)
+  useEffect(() => {
+    const glCanvas = webglDisplayCanvasRef.current;
+    if (!glCanvas) return;
+    const renderer = new WebGLTiledRenderer(glCanvas);
+    webglRendererRef.current = renderer.isAvailable() ? renderer : null;
+    return () => {
+      renderer.dispose();
+      if (webglRendererRef.current === renderer) {
+        webglRendererRef.current = null;
+      }
+    };
+  }, []);
+
+  // Fast GPU-Accelerated High-Res Pixel Compositor onto Native-DPR Viewport
+  // Uses WebGL2 256×256 sparse tiled shaders when eligible, with zero-seam Canvas2D fallback.
+  const compositeNow = useCallback(() => {
+    rafPendingRef.current = false;
+    ensureDisplayBuffer();
+    const display = displayCanvasRef.current;
+    if (!display) return;
+    // Keep display context GPU hardware-accelerated (never pass willReadFrequently: true here)
+    const dctx = display.getContext('2d');
+    if (!dctx) return;
+
+    const { cssW, cssH, dpr } = stageMetricsRef.current;
+    const vp = viewportRef.current;
+    const { width, height } = canvasSizeRef.current;
+    ensureDocumentBuffers(width, height);
+
+    const docW = width * vp.scale;
+    const docH = height * vp.scale;
+    const rot = vp.rotation || 0;
+
+    dctx.setTransform(1, 0, 0, 1, 0, 0);
+    dctx.clearRect(0, 0, display.width, display.height);
+
+    const currentLayers = layersRef.current;
+    const activeId = activeLayerIdRef.current;
+    const activeLayerMeta = currentLayers.find((l) => l.id === activeId) ?? null;
+    const sessionNow = strokeSessionRef.current;
+    const liveVectorNow = activeVectorStrokeRef.current;
+    const hasLiveVectorStroke = Boolean(liveVectorNow && !liveVectorNow.isErasing);
+    const liveCanvasNow = liveStrokeCanvasRef.current;
+    const glCanvas = webglDisplayCanvasRef.current;
+    const glRenderer = webglRendererRef.current;
+
+    const currentGroups = layerGroupsRef.current;
+    const usePhase2Compositor =
+      hasPhase2StackFeatures(currentLayers, currentGroups) ||
+      editingGroupMaskIdRef.current !== null;
+
+    const canUseWebGL =
+      !usePhase2Compositor &&
+      !hasLiveVectorStroke &&
+      glCanvas !== null &&
+      glRenderer !== null &&
+      glRenderer.isAvailable() &&
+      canUseWebGLFastCompositor(currentLayers) &&
+      !transformStateRef.current &&
+      effectsPreviewMapRef.current.size === 0 &&
+      !(pageAssistEnabledRef.current && pageAssistOnionSkinRef.current) &&
+      !(referenceRef.current && referenceRef.current.visible && referenceRef.current.mode === 'trace') &&
+      !(backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') &&
+      !selectionRegionRef.current &&
+      !(sessionNow && (sessionNow.tool === 'eraser' || Boolean(activeLayerMeta?.alphaLock)));
+
+    if (canUseWebGL && glRenderer && glCanvas) {
+      const liveDirty = sessionNow ? getStrokeDirtyRect(sessionNow, width, height) : null;
+      const renderedOnGpu = glRenderer.render({
+        layers: currentLayers,
+        layerCanvases: layerCanvasesRef.current,
+        activeLayerId: activeId,
+        liveStrokeCanvas: sessionNow ? liveCanvasNow : null,
+        liveStrokeOpacity: sessionNow ? sessionNow.opacity : 1,
+        liveStrokeDirtyRect: liveDirty,
+        liveStrokeIsEraser: sessionNow ? sessionNow.tool === 'eraser' : false,
+        liveStrokePigmentGlaze: Boolean(
+          sessionNow && sessionNow.pigmentMixing && sessionNow.wetness > 0.05
+        ),
+        canvasWidth: width,
+        canvasHeight: height,
+        viewport: vp,
+        dpr,
+        cssWidth: cssW,
+        cssHeight: cssH,
+        background: backgroundRef.current,
+        mirrorView: mirrorViewRef.current,
+      });
+
+      if (renderedOnGpu) {
+        if (glCanvas.style.visibility !== 'visible') {
+          glCanvas.style.visibility = 'visible';
+        }
+        // Draw crisp hairline document border + zero-commit predicted ink tip on the transparent 2D overlay
+        dctx.save();
+        dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        dctx.translate(vp.x, vp.y);
+        if (rot !== 0) {
+          dctx.rotate(rot);
+        }
+        if (mirrorViewRef.current) {
+          dctx.translate(docW, 0);
+          dctx.scale(-1, 1);
+        }
+
+        if (sessionNow && predictedPointsRef.current.length > 0) {
+          dctx.save();
+          dctx.beginPath();
+          dctx.rect(0, 0, docW, docH);
+          dctx.clip();
+          renderPredictedStrokeTip(dctx, sessionNow, predictedPointsRef.current, vp.scale);
+          dctx.restore();
+        }
+
+        dctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        dctx.lineWidth = 1;
+        dctx.strokeRect(-0.5, -0.5, docW + 1, docH + 1);
+        dctx.restore();
+        return;
+      }
+    }
+
+    if (glCanvas && glCanvas.style.visibility !== 'hidden') {
+      glCanvas.style.visibility = 'hidden';
+    }
+
+    // 1. Document paper backdrop + fast zero-blur elevation shadow (supports pan, zoom, rotation & Mirror View)
+    dctx.save();
+    dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    dctx.translate(vp.x, vp.y);
+    if (rot !== 0) {
+      dctx.rotate(rot);
+    }
+    if (mirrorViewRef.current) {
+      dctx.translate(docW, 0);
+      dctx.scale(-1, 1);
+    }
+
+    // Lightweight GPU-friendly elevation shadow (avoids expensive 42px Gaussian shadowBlur every frame)
+    dctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    dctx.fillRect(-5, 6, docW + 10, docH + 10);
+    dctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    dctx.fillRect(-1, 3, docW + 2, docH + 4);
+
+    dctx.fillStyle = backgroundRef.current === 'transparent' ? '#24242A' : backgroundRef.current;
+    dctx.fillRect(0, 0, docW, docH);
+
+    if (backgroundRef.current === 'transparent') {
+      if (!checkerPatternRef.current) {
+        const tile = document.createElement('canvas');
+        tile.width = 24;
+        tile.height = 24;
+        const tctx = tile.getContext('2d');
+        if (tctx) {
+          tctx.fillStyle = '#2B2B32';
+          tctx.fillRect(0, 0, 24, 24);
+          tctx.fillStyle = '#363640';
+          tctx.fillRect(0, 0, 12, 12);
+          tctx.fillRect(12, 12, 12, 12);
+          checkerPatternRef.current = dctx.createPattern(tile, 'repeat');
+        }
+      }
+      if (checkerPatternRef.current) {
+        dctx.fillStyle = checkerPatternRef.current;
+        dctx.fillRect(0, 0, docW, docH);
+      }
+    } else if (paperTextureRef.current !== 'smooth') {
+      drawPaperTextureOverlay(
+        dctx,
+        paperTextureRef.current,
+        backgroundRef.current,
+        docW,
+        docH,
+        0.58,
+        Math.max(0.25, vp.scale * 0.85)
+      );
+    }
+
+    // Clip all pixel layers strictly inside document bounds
+    dctx.save();
+    dctx.beginPath();
+    dctx.rect(0, 0, docW, docH);
+    dctx.clip();
+
+    const isInteracting =
+      strokeSessionRef.current !== null ||
+      blendSessionRef.current !== null ||
+      pinchStateRef.current.active;
+    dctx.imageSmoothingEnabled = vp.scale < 4;
+    dctx.imageSmoothingQuality = isInteracting ? 'medium' : 'high';
+
+    const session = sessionNow;
+    const liveCanvas = liveCanvasNow;
+    const scratch = layerScratchRef.current;
+    const clipScratch = clipScratchRef.current;
+    const activeTransform = transformStateRef.current;
+    const tfPreview = transformPreviewRef.current;
+
+    const drawTraceReference = () => {
+      const refState = referenceRef.current;
+      const refImg = referenceImgElRef.current;
+      if (!refState || !refState.visible || refState.mode !== 'trace' || !refImg) return;
+      dctx.save();
+      dctx.globalCompositeOperation = 'source-over';
+      dctx.globalAlpha = clamp(refState.opacity, 0.05, 1);
+      if (refState.grayscale) {
+        dctx.filter = 'grayscale(100%)';
+      }
+      const cx = refState.x * vp.scale;
+      const cy = refState.y * vp.scale;
+      dctx.translate(cx, cy);
+      dctx.rotate((refState.rotation * Math.PI) / 180);
+      dctx.scale(refState.flipX ? -1 : 1, 1);
+      const rw = refState.naturalWidth * refState.scale * vp.scale;
+      const rh = refState.naturalHeight * refState.scale * vp.scale;
+      dctx.drawImage(refImg, -rw / 2, -rh / 2, rw, rh);
+      dctx.restore();
+    };
+
+    // Draw reference trace overlay UNDER paint layers if selected
+    if (referenceRef.current?.placement === 'under') {
+      drawTraceReference();
+    }
+
+    // Fast path for multi-layer live drawing: cache static below/above normal-blend stacks
+    // once at stroke start so every stroke frame only composites 1-3 GPU textures instead of 12.
+    const activeIdx = currentLayers.findIndex((l) => l.id === activeId);
+    const activeLayer = activeIdx >= 0 ? currentLayers[activeIdx] : null;
+    const activeHasClippedChildren =
+      activeIdx >= 0 &&
+      activeIdx + 1 < currentLayers.length &&
+      Boolean(currentLayers[activeIdx + 1]?.clipped);
+    const canUseStaticStackCache =
+      !usePhase2Compositor &&
+      (session !== null || blendSessionRef.current !== null || hasLiveVectorStroke) &&
+      currentLayers.length > 1 &&
+      activeLayer !== null &&
+      !activeLayer.clipped &&
+      !activeHasClippedChildren &&
+      !activeTransform &&
+      !(pageAssistEnabledRef.current && pageAssistOnionSkinRef.current) &&
+      effectsPreviewMapRef.current.size === 0 &&
+      currentLayers.every(
+        (l, idx) => idx === activeIdx || !l.visible || l.blendMode === 'source-over'
+      );
+
+    if (usePhase2Compositor) {
+      // Phase 2 Non-Destructive Compositor: GPU-shader Adjustment Layers + Chained Clipping Masks + True Group Masking
+      let effectiveGroupMasks = groupMaskCanvasesRef.current;
+      const editingMaskGroupId = editingGroupMaskIdRef.current;
+      if (editingMaskGroupId && session && liveCanvas && scratch) {
+        const baseMask = groupMaskCanvasesRef.current.get(editingMaskGroupId);
+        const sctx = scratch.getContext('2d');
+        if (baseMask && sctx) {
+          sctx.setTransform(1, 0, 0, 1, 0, 0);
+          sctx.clearRect(0, 0, width, height);
+          sctx.globalCompositeOperation = 'source-over';
+          sctx.globalAlpha = 1;
+          sctx.drawImage(baseMask, 0, 0);
+          sctx.save();
+          if (selectionRegionRef.current) {
+            applySelectionClip(sctx, selectionRegionRef.current, width, height);
+          }
+          const isHiding =
+            session.tool === 'eraser' || groupMaskPaintModeRef.current === 'hide';
+          sctx.globalCompositeOperation = isHiding ? 'destination-out' : 'source-over';
+          sctx.globalAlpha = session.opacity;
+          sctx.drawImage(liveCanvas, 0, 0);
+          sctx.restore();
+          effectiveGroupMasks = new Map(groupMaskCanvasesRef.current);
+          effectiveGroupMasks.set(editingMaskGroupId, scratch);
+        }
+      }
+
+      const composited = compositePhase2LayerStack({
+        width,
+        height,
+        layers: currentLayers,
+        groups: currentGroups,
+        layerCanvases: layerCanvasesRef.current,
+        groupMaskCanvases: effectiveGroupMasks,
+        resolveLayerSource: (layer) => {
+          const fxPreview = effectsPreviewMapRef.current.get(layer.id);
+          if (fxPreview) return fxPreview;
+          if (activeTransform && activeTransform.layerId === layer.id && tfPreview) {
+            return tfPreview;
+          }
+          const baseCanvas = layerCanvasesRef.current.get(layer.id) ?? null;
+          if (!baseCanvas) return null;
+          if (
+            !editingMaskGroupId &&
+            layer.id === activeId &&
+            (session || hasLiveVectorStroke) &&
+            liveCanvas &&
+            scratch
+          ) {
+            const sctx = scratch.getContext('2d');
+            if (sctx) {
+              sctx.setTransform(1, 0, 0, 1, 0, 0);
+              sctx.clearRect(0, 0, width, height);
+              sctx.globalCompositeOperation = 'source-over';
+              sctx.globalAlpha = 1;
+              sctx.drawImage(baseCanvas, 0, 0);
+              sctx.save();
+              if (selectionRegionRef.current) {
+                applySelectionClip(sctx, selectionRegionRef.current, width, height);
+              }
+              if (session?.tool === 'eraser') {
+                sctx.globalCompositeOperation = 'destination-out';
+                sctx.globalAlpha = session.opacity;
+              } else {
+                sctx.globalCompositeOperation = layer.alphaLock ? 'source-atop' : 'source-over';
+                sctx.globalAlpha = session ? session.opacity : 1;
+              }
+              sctx.drawImage(liveCanvas, 0, 0);
+              sctx.restore();
+              return scratch;
+            }
+          }
+          return baseCanvas;
+        },
+      });
+
+      dctx.drawImage(composited, 0, 0, docW, docH);
+    } else if (canUseStaticStackCache && activeLayer) {
+      const cacheKey = `${stackCacheVersionRef.current}|${width}x${height}|${activeId}|${currentLayers
+        .map((l) => `${l.id}:${l.visible ? 1 : 0}:${l.opacity}:${l.blendMode}:${l.clipped ? 1 : 0}`)
+        .join(',')}`;
+
+      const hasBelow = currentLayers.slice(0, activeIdx).some((l) => l.visible);
+      const hasAbove = currentLayers.slice(activeIdx + 1).some((l) => l.visible);
+
+      if (stackCacheKeyRef.current !== cacheKey) {
+        const ensureCache = (ref: React.MutableRefObject<HTMLCanvasElement | null>) => {
+          if (!ref.current) {
+            ref.current = createOffscreenCanvas(width, height);
+          } else if (ref.current.width !== width || ref.current.height !== height) {
+            ref.current.width = width;
+            ref.current.height = height;
+          }
+          return ref.current;
+        };
+
+        const renderRange = (target: HTMLCanvasElement, startIdx: number, endIdx: number) => {
+          const rctx = target.getContext('2d');
+          if (!rctx) return;
+          rctx.setTransform(1, 0, 0, 1, 0, 0);
+          rctx.clearRect(0, 0, width, height);
+          let cBase: HTMLCanvasElement | null = null;
+          let cBaseVis = false;
+          for (let li = startIdx; li < endIdx; li++) {
+            const l = currentLayers[li];
+            const lc = layerCanvasesRef.current.get(l.id);
+            if (!lc) continue;
+            const clipped = Boolean(l.clipped && li > 0);
+            if (!clipped) {
+              cBase = lc;
+              cBaseVis = l.visible;
+              if (!l.visible) continue;
+              rctx.save();
+              rctx.globalCompositeOperation = l.blendMode;
+              rctx.globalAlpha = l.opacity;
+              rctx.drawImage(lc, 0, 0);
+              rctx.restore();
+            } else if (l.visible && cBaseVis && cBase && clipScratch) {
+              const cctx = clipScratch.getContext('2d');
+              if (!cctx) continue;
+              cctx.setTransform(1, 0, 0, 1, 0, 0);
+              cctx.clearRect(0, 0, width, height);
+              cctx.globalCompositeOperation = 'source-over';
+              cctx.globalAlpha = 1;
+              cctx.drawImage(lc, 0, 0);
+              cctx.globalCompositeOperation = 'destination-in';
+              cctx.drawImage(cBase, 0, 0);
+              rctx.save();
+              rctx.globalCompositeOperation = l.blendMode;
+              rctx.globalAlpha = l.opacity;
+              rctx.drawImage(clipScratch, 0, 0);
+              rctx.restore();
+            }
+          }
+        };
+
+        if (hasBelow) renderRange(ensureCache(belowStackCacheRef), 0, activeIdx);
+        if (hasAbove) renderRange(ensureCache(aboveStackCacheRef), activeIdx + 1, currentLayers.length);
+        stackCacheKeyRef.current = cacheKey;
+      }
+
+      if (hasBelow && belowStackCacheRef.current) {
+        dctx.drawImage(belowStackCacheRef.current, 0, 0, docW, docH);
+      }
+
+      const activeCanvas = layerCanvasesRef.current.get(activeLayer.id);
+      if (activeCanvas && activeLayer.visible) {
+        let sourceToDraw: HTMLCanvasElement = activeCanvas;
+        let drawLiveDirectly = false;
+        if ((session || hasLiveVectorStroke) && liveCanvas) {
+          const canDirectComposite =
+            activeLayer.opacity >= 0.999 &&
+            activeLayer.blendMode === 'source-over' &&
+            !activeLayer.alphaLock &&
+            !selectionRegionRef.current &&
+            session?.tool !== 'eraser';
+          if (canDirectComposite) {
+            drawLiveDirectly = true;
+          } else if (scratch) {
+            const sctx = scratch.getContext('2d');
+            if (sctx) {
+              sctx.setTransform(1, 0, 0, 1, 0, 0);
+              sctx.clearRect(0, 0, width, height);
+              sctx.globalCompositeOperation = 'source-over';
+              sctx.globalAlpha = 1;
+              sctx.drawImage(activeCanvas, 0, 0);
+              sctx.save();
+              if (selectionRegionRef.current) {
+                applySelectionClip(sctx, selectionRegionRef.current, width, height);
+              }
+              if (session?.tool === 'eraser') {
+                sctx.globalCompositeOperation = 'destination-out';
+                sctx.globalAlpha = session.opacity;
+              } else {
+                sctx.globalCompositeOperation = activeLayer.alphaLock ? 'source-atop' : 'source-over';
+                sctx.globalAlpha = session ? session.opacity : 1;
+              }
+              sctx.drawImage(liveCanvas, 0, 0);
+              sctx.restore();
+              sourceToDraw = scratch;
+            }
+          }
+        }
+        dctx.save();
+        dctx.globalCompositeOperation = activeLayer.blendMode;
+        dctx.globalAlpha = activeLayer.opacity;
+        dctx.drawImage(sourceToDraw, 0, 0, docW, docH);
+        if (drawLiveDirectly && (session || hasLiveVectorStroke) && liveCanvas) {
+          dctx.globalAlpha = session ? session.opacity : 1;
+          dctx.drawImage(liveCanvas, 0, 0, docW, docH);
+        }
+        dctx.restore();
+      }
+
+      if (hasAbove && aboveStackCacheRef.current) {
+        dctx.drawImage(aboveStackCacheRef.current, 0, 0, docW, docH);
+      }
+    } else {
+      let clipBaseCanvas: HTMLCanvasElement | null = null;
+      let clipBaseVisible = false;
+
+      for (let li = 0; li < currentLayers.length; li++) {
+        const layer = currentLayers[li];
+        const layerCanvas = layerCanvasesRef.current.get(layer.id);
+        if (!layerCanvas) continue;
+
+        const isClippedLayer = Boolean(layer.clipped && li > 0);
+        let sourceToDraw: HTMLCanvasElement = layerCanvas;
+        let drawLiveDirectly = false;
+        const fxPreview = effectsPreviewMapRef.current.get(layer.id);
+
+        if (fxPreview) {
+          sourceToDraw = fxPreview;
+        } else if (activeTransform && activeTransform.layerId === layer.id && tfPreview) {
+          sourceToDraw = tfPreview;
+        } else if (layer.id === activeId && (session || hasLiveVectorStroke) && liveCanvas) {
+          const hasClippedChildrenAbove =
+            !isClippedLayer &&
+            li + 1 < currentLayers.length &&
+            Boolean(currentLayers[li + 1]?.clipped);
+          const canDirectComposite =
+            !isClippedLayer &&
+            !hasClippedChildrenAbove &&
+            layer.opacity >= 0.999 &&
+            layer.blendMode === 'source-over' &&
+            !layer.alphaLock &&
+            !selectionRegionRef.current &&
+            session?.tool !== 'eraser';
+
+          if (canDirectComposite) {
+            drawLiveDirectly = true;
+          } else if (scratch) {
+            const sctx = scratch.getContext('2d');
+            if (sctx) {
+              sctx.setTransform(1, 0, 0, 1, 0, 0);
+              sctx.clearRect(0, 0, width, height);
+              sctx.globalCompositeOperation = 'source-over';
+              sctx.globalAlpha = 1;
+              sctx.drawImage(layerCanvas, 0, 0);
+
+              sctx.save();
+              if (selectionRegionRef.current) {
+                applySelectionClip(sctx, selectionRegionRef.current, width, height);
+              }
+              if (session?.tool === 'eraser') {
+                sctx.globalCompositeOperation = 'destination-out';
+                sctx.globalAlpha = session.opacity;
+              } else {
+                sctx.globalCompositeOperation = layer.alphaLock ? 'source-atop' : 'source-over';
+                sctx.globalAlpha = session ? session.opacity : 1;
+              }
+              sctx.drawImage(liveCanvas, 0, 0);
+              sctx.restore();
+              sourceToDraw = scratch;
+            }
+          }
+        }
+
+        if (!isClippedLayer) {
+          clipBaseCanvas = sourceToDraw;
+          clipBaseVisible = layer.visible;
+          if (!layer.visible) continue;
+
+          // Page Assist Onion Skin: faintly ghost the previous page right under the active page
+          if (
+            li === activeIdx &&
+            pageAssistEnabledRef.current &&
+            pageAssistOnionSkinRef.current &&
+            activeIdx > 0
+          ) {
+            const prevPageIdx = activeIdx - 1;
+            const prevLayer = currentLayers[prevPageIdx];
+            const prevIsPinnedBg = pageAssistBgPinnedRef.current && prevPageIdx === 0;
+            if (prevLayer && !prevLayer.visible && !prevIsPinnedBg) {
+              const prevCanvas = layerCanvasesRef.current.get(prevLayer.id);
+              if (prevCanvas) {
+                dctx.save();
+                dctx.globalCompositeOperation = 'source-over';
+                dctx.globalAlpha = 0.22;
+                dctx.drawImage(prevCanvas, 0, 0, docW, docH);
+                dctx.restore();
+              }
+            }
+          }
+
+          dctx.save();
+          dctx.globalCompositeOperation = layer.blendMode;
+          dctx.globalAlpha = layer.opacity;
+          dctx.drawImage(sourceToDraw, 0, 0, docW, docH);
+          if (drawLiveDirectly && (session || hasLiveVectorStroke) && liveCanvas) {
+            dctx.globalAlpha = session ? session.opacity : 1;
+            dctx.drawImage(liveCanvas, 0, 0, docW, docH);
+          }
+          dctx.restore();
+        } else {
+          if (!layer.visible || !clipBaseVisible || !clipBaseCanvas || !clipScratch) continue;
+          const cctx = clipScratch.getContext('2d');
+          if (!cctx) continue;
+          cctx.setTransform(1, 0, 0, 1, 0, 0);
+          cctx.clearRect(0, 0, width, height);
+          cctx.globalCompositeOperation = 'source-over';
+          cctx.globalAlpha = 1;
+          cctx.drawImage(sourceToDraw, 0, 0);
+          cctx.globalCompositeOperation = 'destination-in';
+          cctx.drawImage(clipBaseCanvas, 0, 0);
+
+          dctx.save();
+          dctx.globalCompositeOperation = layer.blendMode;
+          dctx.globalAlpha = layer.opacity;
+          dctx.drawImage(clipScratch, 0, 0, docW, docH);
+          dctx.restore();
+        }
+      }
+    }
+
+    // Subtle paper tooth pass over artwork so watercolor, charcoal & pencil absorb paper grain
+    if (backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
+      drawPaperTextureOverlay(
+        dctx,
+        paperTextureRef.current,
+        backgroundRef.current,
+        docW,
+        docH,
+        0.34,
+        Math.max(0.25, vp.scale * 0.85)
+      );
+    }
+
+    // Zero-commit predicted ink extension (getPredictedEvents) for sub-10ms perceived latency
+    if (session && predictedPointsRef.current.length > 0) {
+      renderPredictedStrokeTip(dctx, session, predictedPointsRef.current, vp.scale);
+    }
+
+    // Draw reference trace overlay OVER paint layers (ghosted) if selected
+    if (referenceRef.current?.placement === 'over') {
+      drawTraceReference();
+    }
+
+    dctx.restore();
+
+    // Crisp hairline document border
+    dctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    dctx.lineWidth = 1;
+    dctx.strokeRect(-0.5, -0.5, docW + 1, docH + 1);
+    dctx.restore();
+  }, [ensureDisplayBuffer, ensureDocumentBuffers]);
+
+  const scheduleComposite = useCallback(() => {
+    if (!rafPendingRef.current) {
+      rafPendingRef.current = true;
+      requestAnimationFrame(compositeNow);
+    }
+  }, [compositeNow]);
+
+  const computeFitViewport = useCallback((w: number, h: number): ViewportTransform => {
+    const stage = stageRef.current;
+    const vw = stage ? stage.clientWidth : window.innerWidth;
+    const vh = stage ? stage.clientHeight : window.innerHeight;
+    const profile = adaptiveProfileRef.current;
+    const padX = profile.canvasPadX;
+    const padY = profile.canvasPadY;
+    const availW = Math.max(140, vw - padX);
+    const availH = Math.max(140, vh - padY);
+    const scale = clamp(Math.min(availW / w, availH / h), 0.08, 1.5);
+    const x = Math.round((vw - w * scale) / 2);
+    const y = Math.round((vh - h * scale) / 2);
+    return { x, y, scale, rotation: 0 };
+  }, []);
+
+  const fitCanvasToViewport = useCallback(
+    (w: number, h: number) => {
+      const next = computeFitViewport(w, h);
+      viewportRef.current = next;
+      setViewport(next);
+      scheduleComposite();
+    },
+    [computeFitViewport, scheduleComposite]
+  );
+
+  const handleZoomStep = useCallback((factor: number) => {
+    const stage = stageRef.current;
+    const cx = stage ? stage.clientWidth * 0.5 : window.innerWidth * 0.5;
+    const cy = stage ? stage.clientHeight * 0.5 : window.innerHeight * 0.5;
+    const vp = viewportRef.current;
+    const nextScale = clamp(vp.scale * factor, MIN_SCALE, MAX_SCALE);
+    const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, nextScale, vp.rotation || 0);
+    preQuickPinchViewportRef.current = null;
+    viewportRef.current = next;
+    setViewport(next);
+  }, []);
+
+  const handleRotateStep = useCallback(
+    (deltaDeg: number) => {
+      const stage = stageRef.current;
+      const cx = stage ? stage.clientWidth * 0.5 : window.innerWidth * 0.5;
+      const cy = stage ? stage.clientHeight * 0.5 : window.innerHeight * 0.5;
+      const vp = viewportRef.current;
+      const nextRot = normalizeAngleRad((vp.rotation || 0) + (deltaDeg * Math.PI) / 180);
+      const snappedRot = Math.abs(nextRot) < 0.02 ? 0 : nextRot;
+      const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, vp.scale, snappedRot);
+      preQuickPinchViewportRef.current = null;
+      viewportRef.current = next;
+      setViewport(next);
+      showToast(`Canvas ${Math.round((snappedRot * 180) / Math.PI)}°`);
+    },
+    [showToast]
+  );
+
+  const handleResetRotation = useCallback(() => {
+    const stage = stageRef.current;
+    const cx = stage ? stage.clientWidth * 0.5 : window.innerWidth * 0.5;
+    const cy = stage ? stage.clientHeight * 0.5 : window.innerHeight * 0.5;
+    const vp = viewportRef.current;
+    if ((vp.rotation || 0) === 0) return;
+    const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, vp.scale, 0);
+    viewportRef.current = next;
+    setViewport(next);
+    showToast('Rotation Reset 0°');
+  }, [showToast]);
+
+  const buildArtworkThumbnail = useCallback((): string | undefined => {
+    try {
+      const { width, height } = canvasSizeRef.current;
+      const maxDim = 340;
+      const ratio = Math.min(maxDim / Math.max(1, width), maxDim / Math.max(1, height));
+      const tw = Math.max(40, Math.round(width * ratio));
+      const th = Math.max(40, Math.round(height * ratio));
+      if (!thumbCanvasRef.current) {
+        thumbCanvasRef.current = createOffscreenCanvas(tw, th);
+      } else if (thumbCanvasRef.current.width !== tw || thumbCanvasRef.current.height !== th) {
+        thumbCanvasRef.current.width = tw;
+        thumbCanvasRef.current.height = th;
+      }
+      if (!thumbClipCanvasRef.current) {
+        thumbClipCanvasRef.current = createOffscreenCanvas(tw, th);
+      } else if (
+        thumbClipCanvasRef.current.width !== tw ||
+        thumbClipCanvasRef.current.height !== th
+      ) {
+        thumbClipCanvasRef.current.width = tw;
+        thumbClipCanvasRef.current.height = th;
+      }
+      const thumb = thumbCanvasRef.current;
+      const tctx = thumb.getContext('2d');
+      if (!tctx) return undefined;
+      tctx.setTransform(1, 0, 0, 1, 0, 0);
+      tctx.fillStyle = backgroundRef.current === 'transparent' ? '#24242A' : backgroundRef.current;
+      tctx.fillRect(0, 0, tw, th);
+      if (backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
+        drawPaperTextureOverlay(tctx, paperTextureRef.current, backgroundRef.current, tw, th, 0.55, 0.45);
+      }
+      if (hasPhase2StackFeatures(layersRef.current, layerGroupsRef.current)) {
+        const composited = compositePhase2LayerStack({
+          width,
+          height,
+          layers: layersRef.current,
+          groups: layerGroupsRef.current,
+          layerCanvases: layerCanvasesRef.current,
+          groupMaskCanvases: groupMaskCanvasesRef.current,
+        });
+        tctx.drawImage(composited, 0, 0, tw, th);
+      } else {
+        let baseThumbCanvas: HTMLCanvasElement | null = null;
+        let baseThumbVisible = false;
+        const thumbClipBuf = thumbClipCanvasRef.current;
+        const tcCtx = thumbClipBuf.getContext('2d');
+        for (let li = 0; li < layersRef.current.length; li++) {
+          const layer = layersRef.current[li];
+          const c = layerCanvasesRef.current.get(layer.id);
+          if (!c) continue;
+          const isClipped = Boolean(layer.clipped && li > 0);
+          if (!isClipped) {
+            baseThumbCanvas = c;
+            baseThumbVisible = layer.visible;
+            if (!layer.visible) continue;
+            tctx.save();
+            tctx.globalCompositeOperation = layer.blendMode;
+            tctx.globalAlpha = layer.opacity;
+            tctx.drawImage(c, 0, 0, tw, th);
+            tctx.restore();
+          } else if (layer.visible && baseThumbVisible && baseThumbCanvas && tcCtx) {
+            tcCtx.setTransform(1, 0, 0, 1, 0, 0);
+            tcCtx.clearRect(0, 0, tw, th);
+            tcCtx.globalCompositeOperation = 'source-over';
+            tcCtx.drawImage(c, 0, 0, tw, th);
+            tcCtx.globalCompositeOperation = 'destination-in';
+            tcCtx.drawImage(baseThumbCanvas, 0, 0, tw, th);
+            tctx.save();
+            tctx.globalCompositeOperation = layer.blendMode;
+            tctx.globalAlpha = layer.opacity;
+            tctx.drawImage(thumbClipBuf, 0, 0);
+            tctx.restore();
+          }
+        }
+      }
+      return thumb.toDataURL('image/jpeg', 0.78);
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const flushAutosave = useCallback(
+    async (force = false) => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      // Never start heavy PNG encoding mid-stroke unless forced (page hide / gallery switch)
+      if (!force && (drawingPointerIdRef.current !== null || activePointersRef.current.size > 0)) {
+        saveTimerRef.current = window.setTimeout(() => {
+          void flushAutosave(false);
+        }, AUTOSAVE_DEBOUNCE_MS);
+        return;
+      }
+      if (autosaveInFlightRef.current) {
+        autosavePendingRef.current = true;
+        return;
+      }
+      autosaveInFlightRef.current = true;
+      autosavePendingRef.current = false;
+      try {
+        const thumb = buildArtworkThumbnail();
+        await saveProjectToIndexedDB(
+          canvasSizeRef.current.width,
+          canvasSizeRef.current.height,
+          backgroundRef.current,
+          activeLayerIdRef.current,
+          layersRef.current,
+          layerCanvasesRef.current,
+          referenceRef.current,
+          artworkIdRef.current,
+          artworkTitleRef.current,
+          thumb,
+          paperTextureRef.current,
+          saveCacheRef.current,
+          layerGroupsRef.current,
+          groupMaskCanvasesRef.current
+        );
+        // Phase 3: Silently mirror human-readable Open Project Package to connected local/cloud folder
+        const syncHandle = syncDirHandleRef.current;
+        if (syncHandle) {
+          const mirrored = await syncOpenProjectToDirectory(
+            syncHandle,
+            {
+              id: artworkIdRef.current,
+              title: artworkTitleRef.current,
+              width: canvasSizeRef.current.width,
+              height: canvasSizeRef.current.height,
+              background: backgroundRef.current,
+              paperTexture: paperTextureRef.current,
+              activeLayerId: activeLayerIdRef.current,
+              layers: layersRef.current,
+              layerCanvases: layerCanvasesRef.current,
+              layerGroups: layerGroupsRef.current,
+              groupMaskCanvases: groupMaskCanvasesRef.current,
+              thumbnailDataUrl: thumb,
+            },
+            false
+          );
+          if (mirrored) {
+            setFolderSync((prev) => ({ ...prev, lastSyncedAt: Date.now() }));
+          }
+        }
+      } catch {
+        // Ignore private browsing quota errors
+      } finally {
+        autosaveInFlightRef.current = false;
+        if (autosavePendingRef.current) {
+          autosavePendingRef.current = false;
+          if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = window.setTimeout(() => {
+            void flushAutosave(false);
+          }, AUTOSAVE_DEBOUNCE_MS);
+        }
+      }
+    },
+    [buildArtworkThumbnail]
+  );
+
+  const scheduleAutosave = useCallback(() => {
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void flushAutosave(false);
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }, [flushAutosave]);
+
+  // Initialize high-res pixel layers & migrate any legacy saved vectorOps cleanly
+  useEffect(() => {
+    let cancelled = false;
+
+    const init = async () => {
+      const saved = await loadProjectFromIndexedDB();
+      if (cancelled) return;
+
+      if (saved && saved.layers.length > 0) {
+        const { width, height } = saved;
+        const map = new Map<string, HTMLCanvasElement>();
+        const metas: LayerMeta[] = [];
+        resetSaveCache();
+
+        for (const rec of saved.layers) {
+          const c = createOffscreenCanvas(width, height);
+          try {
+            await drawBlobToCanvas(rec.blob, c);
+          } catch {
+            // Keep blank if decode fails
+          }
+
+          let migrated = false;
+          // Seamlessly bake any legacy vectorOps into the high-res pixel layer so no art is ever lost
+          if (Array.isArray(rec.vectorOps) && rec.vectorOps.length > 0) {
+            migrated = true;
+            const ctx = c.getContext('2d');
+            const scratch = createOffscreenCanvas(width, height);
+            const sctx = scratch.getContext('2d');
+            if (ctx && sctx) {
+              for (const op of rec.vectorOps) {
+                sctx.clearRect(0, 0, width, height);
+                renderVectorStrokeOp(sctx, op, width, height);
+                ctx.save();
+                ctx.globalCompositeOperation =
+                  op.tool === 'eraser'
+                    ? 'destination-out'
+                    : op.alphaLock
+                    ? 'source-atop'
+                    : 'source-over';
+                ctx.globalAlpha = op.settings.opacity;
+                ctx.drawImage(scratch, 0, 0);
+                ctx.restore();
+              }
+            }
+            releaseCanvas(scratch);
+          }
+
+          if (!migrated && rec.blob) {
+            saveCacheRef.current.layerBlobs.set(rec.id, rec.blob);
+          } else {
+            saveCacheRef.current.dirtyLayerIds.add(rec.id);
+          }
+
+          if (rec.kind === 'vector' && Array.isArray(rec.vectorStrokes) && rec.vectorStrokes.length > 0) {
+            renderVectorLayerToCanvas(rec.vectorStrokes, c);
+          }
+          map.set(rec.id, c);
+          metas.push({
+            id: rec.id,
+            name: rec.name,
+            visible: rec.visible,
+            opacity: rec.opacity,
+            blendMode: rec.blendMode ?? 'source-over',
+            alphaLock: rec.alphaLock ?? false,
+            clipped: rec.clipped ?? false,
+            kind: rec.kind,
+            adjustment: rec.adjustment,
+            vectorStrokes: rec.vectorStrokes,
+            groupId: rec.groupId ?? null,
+          });
+        }
+
+        // Hydrate Phase 2 Layer Groups & True Group Mask Canvases
+        const hydratedGroups: LayerGroupMeta[] = [];
+        const hydratedMasks = new Map<string, HTMLCanvasElement>();
+        if (Array.isArray(saved.layerGroups)) {
+          for (const g of saved.layerGroups) {
+            hydratedGroups.push({
+              id: g.id,
+              name: g.name,
+              visible: g.visible,
+              opacity: g.opacity,
+              blendMode: g.blendMode ?? 'source-over',
+              collapsed: g.collapsed ?? false,
+              maskEnabled: g.maskEnabled ?? false,
+              maskInverted: g.maskInverted ?? false,
+            });
+            if (g.maskEnabled) {
+              const mc = createOffscreenCanvas(width, height);
+              const mctx = mc.getContext('2d');
+              if (g.maskBlob) {
+                try {
+                  await drawBlobToCanvas(g.maskBlob, mc);
+                } catch {
+                  if (mctx) {
+                    mctx.fillStyle = '#FFFFFF';
+                    mctx.fillRect(0, 0, width, height);
+                  }
+                }
+              } else if (mctx) {
+                mctx.fillStyle = '#FFFFFF';
+                mctx.fillRect(0, 0, width, height);
+              }
+              hydratedMasks.set(g.id, mc);
+            }
+          }
+        }
+
+        if (cancelled) return;
+
+        layerCanvasesRef.current = map;
+        groupMaskCanvasesRef.current = hydratedMasks;
+        layerGroupsRef.current = hydratedGroups;
+        ensureDocumentBuffers(width, height);
+        canvasSizeRef.current = { width, height };
+        layersRef.current = metas;
+        const validActive = metas.some((m) => m.id === saved.activeLayerId)
+          ? saved.activeLayerId
+          : metas[metas.length - 1].id;
+        activeLayerIdRef.current = validActive;
+        backgroundRef.current = saved.background;
+        const loadedTexture: PaperTextureMode = saved.paperTexture ?? 'smooth';
+        paperTextureRef.current = loadedTexture;
+
+        setArtworkTitle(saved.title || 'Untitled Artwork');
+        setCanvasSize({ width, height });
+        setBackground(saved.background);
+        setPaperTexture(loadedTexture);
+        setLayers(metas);
+        setLayerGroups(hydratedGroups);
+        setActiveLayerId(validActive);
+        setRuler((prev) => ({
+          ...prev,
+          x1: Math.round(width * 0.2),
+          y1: Math.round(height * 0.5),
+          x2: Math.round(width * 0.8),
+          y2: Math.round(height * 0.5),
+        }));
+
+        if (saved.reference && saved.reference.blob) {
+          try {
+            const refDataUrl = await blobToDataUrl(saved.reference.blob);
+            if (!cancelled) {
+              setReference({
+                id: saved.reference.id,
+                name: saved.reference.name,
+                dataUrl: refDataUrl,
+                naturalWidth: saved.reference.naturalWidth,
+                naturalHeight: saved.reference.naturalHeight,
+                visible: saved.reference.visible,
+                mode: saved.reference.mode,
+                placement: saved.reference.placement,
+                opacity: saved.reference.opacity,
+                x: saved.reference.x,
+                y: saved.reference.y,
+                scale: saved.reference.scale,
+                rotation: saved.reference.rotation,
+                flipX: saved.reference.flipX,
+                grayscale: saved.reference.grayscale,
+                locked: saved.reference.locked,
+                editingOnCanvas: false,
+              });
+            }
+          } catch {
+            // Ignore malformed saved reference
+          }
+        }
+
+        setThumbnailVersion((v) => v + 1);
+        fitCanvasToViewport(width, height);
+        scheduleComposite();
+      } else {
+        const { width, height } = canvasSizeRef.current;
+        const baseCanvas = createOffscreenCanvas(width, height);
+        layerCanvasesRef.current.set('layer-base', baseCanvas);
+        ensureDocumentBuffers(width, height);
+        setRuler((prev) => ({
+          ...prev,
+          x1: Math.round(width * 0.2),
+          y1: Math.round(height * 0.5),
+          x2: Math.round(width * 0.8),
+          y2: Math.round(height * 0.5),
+        }));
+        fitCanvasToViewport(width, height);
+        scheduleComposite();
+      }
+      setIsLoaded(true);
+    };
+
+    init();
+
+    const handleResize = () => scheduleComposite();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') void flushAutosave(true);
+    };
+    const handlePageHide = () => {
+      void flushAutosave(true);
+    };
+
+    window.addEventListener('resize', handleResize);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      cancelled = true;
+      if (shapeHoldRef.current.rafId !== null) cancelAnimationFrame(shapeHoldRef.current.rafId);
+      if (quickShapeRef.current.timerId !== null) window.clearTimeout(quickShapeRef.current.timerId);
+      if (rulerTipRafRef.current !== null) cancelAnimationFrame(rulerTipRafRef.current);
+      for (const item of toolbarProximityRef.current) {
+        item.el.style.opacity = '';
+        item.el.style.pointerEvents = '';
+      }
+      toolbarProximityRef.current = [];
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [ensureDocumentBuffers, fitCanvasToViewport, flushAutosave, resetSaveCache, scheduleComposite]);
+
+  // Keep canvas smoothly centered & re-composited whenever the drawing stage resizes (e.g. docking/resizing side video panel)
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    lastStageSizeRef.current = { w: stage.clientWidth, h: stage.clientHeight };
+
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.round(entry.contentRect.width);
+      const h = Math.round(entry.contentRect.height);
+      if (w <= 0 || h <= 0) return;
+      const prev = lastStageSizeRef.current;
+      if (prev.w > 0 && prev.h > 0 && (prev.w !== w || prev.h !== h)) {
+        const dx = (w - prev.w) * 0.5;
+        const dy = (h - prev.h) * 0.5;
+        const vp = viewportRef.current;
+        const nextVp = { ...vp, x: vp.x + dx, y: vp.y + dy };
+        viewportRef.current = nextVp;
+        setViewport(nextVp);
+      }
+      lastStageSizeRef.current = { w, h };
+      scheduleComposite();
+    });
+
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [scheduleComposite]);
+
+  useEffect(() => {
+    saveToolSettings(toolSettings);
+  }, [toolSettings]);
+
+  useEffect(() => {
+    saveCustomSwatches(swatches);
+  }, [swatches]);
+
+  useEffect(() => {
+    saveFingerPointer(fingerPointer);
+  }, [fingerPointer]);
+
+  useEffect(() => {
+    saveInterfacePrefs(interfacePrefs);
+  }, [interfacePrefs]);
+
+  useEffect(() => {
+    saveFloatingLayout(floatingLayout);
+  }, [floatingLayout]);
+
+  // Reset per-layer wet paint map whenever switching active layers so wet strokes stay scoped cleanly
+  useEffect(() => {
+    if (wetPaintLayerIdRef.current && wetPaintLayerIdRef.current !== activeLayerId) {
+      clearWetPaintCanvas();
+    }
+  }, [activeLayerId, clearWetPaintCanvas]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(QUICKSHAPE_STORAGE_KEY, String(quickShapeEnabled));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [quickShapeEnabled]);
+
+  // Decode reference dataUrl into HTMLImageElement for instant canvas compositing
+  useEffect(() => {
+    if (!reference?.dataUrl) {
+      referenceImgElRef.current = null;
+      scheduleComposite();
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      referenceImgElRef.current = img;
+      scheduleComposite();
+    };
+    img.src = reference.dataUrl;
+  }, [reference?.dataUrl, scheduleComposite]);
+
+  useEffect(() => {
+    scheduleComposite();
+  }, [
+    layers,
+    activeLayerId,
+    background,
+    paperTexture,
+    mirrorView,
+    viewport,
+    transformState,
+    reference,
+    scheduleComposite,
+  ]);
+
+  // Apply Finger Offset Pointer translation when enabled (automatically bypassed for pinpoint S Pen nib)
+  const getEffectiveClientPoint = useCallback(
+    (clientX: number, clientY: number, pointerType?: string) => {
+      if (pointerType === 'pen') return { x: clientX, y: clientY };
+      const fp = fingerPointerRef.current;
+      if (!fp.enabled) return { x: clientX, y: clientY };
+      return { x: clientX + fp.offsetX, y: clientY + fp.offsetY };
+    },
+    []
+  );
+
+  // Auto-hide or proximity-dim floating toolbars while actively drawing
+  const updateToolbarProximity = useCallback(
+    (tipX: number, tipY: number, fingerX: number, fingerY: number) => {
+      if (interfacePrefsRef.current.autoHideWhileDrawing) return;
+      const items = toolbarProximityRef.current;
+      if (items.length === 0) return;
+
+      const brushSize = toolSettingsRef.current[activeToolRef.current]?.size ?? 12;
+      const brushRadiusPx = Math.min(54, brushSize * viewportRef.current.scale * 0.5);
+      const INNER_PX = 20;
+      const OUTER_PX = 132;
+      const MIN_OPACITY = 0.12;
+
+      for (const item of items) {
+        const r = item.rect;
+        const tipDx = Math.max(r.left - tipX, 0, tipX - r.right);
+        const tipDy = Math.max(r.top - tipY, 0, tipY - r.bottom);
+        const fingerDx = Math.max(r.left - fingerX, 0, fingerX - r.right);
+        const fingerDy = Math.max(r.top - fingerY, 0, fingerY - r.bottom);
+        const rawDist = Math.min(Math.hypot(tipDx, tipDy), Math.hypot(fingerDx, fingerDy));
+        const dist = Math.max(0, rawDist - brushRadiusPx);
+
+        let nextOpacity = 1;
+        if (dist <= INNER_PX) {
+          nextOpacity = MIN_OPACITY;
+        } else if (dist < OUTER_PX) {
+          const t = (dist - INNER_PX) / (OUTER_PX - INNER_PX);
+          const smooth = t * t * (3 - 2 * t);
+          nextOpacity = MIN_OPACITY + (1 - MIN_OPACITY) * smooth;
+        }
+
+        if (Math.abs(item.lastOpacity - nextOpacity) > 0.015) {
+          item.lastOpacity = nextOpacity;
+          item.el.style.opacity = nextOpacity >= 0.995 ? '' : nextOpacity.toFixed(3);
+        }
+      }
+    },
+    []
+  );
+
+  const beginToolbarProximity = useCallback(
+    (tipX: number, tipY: number, fingerX: number, fingerY: number) => {
+      const nodes = document.querySelectorAll<HTMLElement>('[data-studio-toolbar]');
+      const autoHide = interfacePrefsRef.current.autoHideWhileDrawing;
+      const cached: { el: HTMLElement; rect: DOMRect; lastOpacity: number }[] = [];
+      nodes.forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          el.style.pointerEvents = 'none';
+          if (autoHide) {
+            el.style.opacity = '0';
+          }
+          cached.push({ el, rect, lastOpacity: autoHide ? 0 : 1 });
+        }
+      });
+      toolbarProximityRef.current = cached;
+      if (!autoHide) {
+        updateToolbarProximity(tipX, tipY, fingerX, fingerY);
+      }
+    },
+    [updateToolbarProximity]
+  );
+
+  const clearToolbarProximity = useCallback(() => {
+    const items = toolbarProximityRef.current;
+    if (items.length === 0) return;
+    for (const item of items) {
+      item.el.style.opacity = '';
+      item.el.style.pointerEvents = '';
+    }
+    toolbarProximityRef.current = [];
+  }, []);
+
+  const clientToCanvas = useCallback((clientX: number, clientY: number) => {
+    const stage = stageRef.current;
+    const rect = stage ? stage.getBoundingClientRect() : { left: 0, top: 0 };
+    const pt = clientToCanvasPoint(clientX, clientY, rect, viewportRef.current);
+    if (mirrorViewRef.current) {
+      return { x: canvasSizeRef.current.width - pt.x, y: pt.y };
+    }
+    return pt;
+  }, []);
+
+  const canvasToClient = useCallback((canvasX: number, canvasY: number) => {
+    const stage = stageRef.current;
+    const rect = stage ? stage.getBoundingClientRect() : { left: 0, top: 0 };
+    const x = mirrorViewRef.current ? canvasSizeRef.current.width - canvasX : canvasX;
+    return canvasToClientPoint(x, canvasY, rect, viewportRef.current);
+  }, []);
+
+  const sampleColorAtClientPoint = useCallback((clientX: number, clientY: number): string | null => {
+    const display = displayCanvasRef.current;
+    const stage = stageRef.current;
+    if (!display || !stage) return null;
+    const rect = stage.getBoundingClientRect();
+    const { dpr } = stageMetricsRef.current;
+    const px = Math.floor((clientX - rect.left) * dpr);
+    const py = Math.floor((clientY - rect.top) * dpr);
+    if (px < 0 || py < 0 || px >= display.width || py >= display.height) return null;
+
+    const ctx = display.getContext('2d');
+    if (!ctx) return null;
+    const pixel = ctx.getImageData(px, py, 1, 1).data;
+    if (pixel[3] === 0) return '#FFFFFF';
+    return rgbToHex({ r: pixel[0], g: pixel[1], b: pixel[2] });
+  }, []);
+
+  const handleSelectColor = useCallback((hex: string) => {
+    const upper = hex.toUpperCase();
+    const prevHex = colorRef.current.toUpperCase();
+    const changed = prevHex !== upper;
+
+    if (changed) {
+      setPreviousColor(prevHex);
+      previousColorRef.current = prevHex;
+      colorRef.current = upper;
+      setColor(upper);
+      setRecentColors((prev) => {
+        const next = [upper, ...prev.filter((c) => c.toUpperCase() !== upper)].slice(0, 8);
+        saveRecentColors(next);
+        return next;
+      });
+    }
+
+    if (changed || interfacePrefsRef.current.colorNotifications) {
+      const desc = describeColor(upper);
+      if (interfacePrefsRef.current.colorNotifications) {
+        setColorNotification({ hex: upper, desc });
+        setAriaAnnouncement(`Color selected: ${desc.name}, ${desc.toneSummary}`);
+        if (colorNotifTimerRef.current) window.clearTimeout(colorNotifTimerRef.current);
+        colorNotifTimerRef.current = window.setTimeout(() => {
+          setColorNotification(null);
+        }, 2300);
+      }
+      if (changed && interfacePrefsRef.current.spokenFeedback) {
+        if (colorSpeechTimerRef.current) window.clearTimeout(colorSpeechTimerRef.current);
+        colorSpeechTimerRef.current = window.setTimeout(() => {
+          colorSpeechTimerRef.current = null;
+          speakAccessibilityText(desc.name);
+        }, 120);
+      }
+    }
+  }, []);
+
+  const handleSwapColors = useCallback(() => {
+    handleSelectColor(previousColorRef.current);
+  }, [handleSelectColor]);
+
+  const closeAllPopovers = useCallback(() => {
+    setBrushLibraryOpen(false);
+    setBrushStudioOpen(false);
+    setLayersOpen(false);
+    setColorOpen(false);
+    setDynamicsOpen(false);
+    setStabilizerOpen(false);
+    setEffectsOpen(false);
+    setReferenceOpen(false);
+    setOffsetOpen(false);
+    setAssistOpen(false);
+    setActionsOpen(false);
+    setTopMenuOpen(false);
+    setCopyPasteOpen(false);
+    setLayoutEditMode(false);
+    setEditingAdjustmentLayerId(null);
+    setQuickMenu((prev) => (prev.open ? { open: false, anchor: null } : prev));
+  }, []);
+
+  const handleUpdateWidgetLayout = useCallback(
+    (id: FloatingWidgetId, partial: Partial<FloatingWidgetLayout>) => {
+      setFloatingLayout((prev) => ({
+        ...prev,
+        [id]: {
+          ...prev[id],
+          ...partial,
+        },
+      }));
+    },
+    []
+  );
+
+  const handleApplyScaleToAllWidgets = useCallback(
+    (scale: number) => {
+      const clamped = Math.min(1.35, Math.max(0.75, scale));
+      setFloatingLayout((prev) => ({
+        layers: { ...prev.layers, scale: clamped },
+        colors: { ...prev.colors, scale: clamped },
+        dock: { ...prev.dock, scale: clamped },
+        assist: { ...prev.assist, scale: clamped },
+      }));
+      showToast(`All floating buttons set to ${Math.round(clamped * 100)}%`);
+    },
+    [showToast]
+  );
+
+  const handleResetFloatingLayout = useCallback(() => {
+    const profile = adaptiveProfileRef.current;
+    const adaptiveLayout = buildAdaptiveFloatingLayout(
+      profile.effectiveMode,
+      interfacePrefsRef.current.rightHandInterface
+    );
+    setFloatingLayout(adaptiveLayout);
+    showToast(`Reset layout for ${profile.label}`);
+  }, [showToast]);
+
+  const handleChangeWorkspaceMode = useCallback(
+    (mode: WorkspaceLayoutMode) => {
+      setInterfacePrefs((prev) => ({ ...prev, workspaceLayoutMode: mode }));
+      const nextProfile = resolveAdaptiveWorkspaceProfile(
+        window.innerWidth,
+        window.innerHeight,
+        mode,
+        interfacePrefsRef.current.desktopStudioRail ?? true
+      );
+      setFloatingLayout(
+        buildAdaptiveFloatingLayout(
+          nextProfile.effectiveMode,
+          interfacePrefsRef.current.rightHandInterface
+        )
+      );
+      showToast(`Workspace · ${nextProfile.label}`);
+    },
+    [showToast]
+  );
+
+  const handleToggleDesktopStudioRail = useCallback(() => {
+    setInterfacePrefs((prev) => {
+      const nextVal = !(prev.desktopStudioRail ?? true);
+      showToast(nextVal ? 'Desktop Quick-Access Rail On' : 'Desktop Quick-Access Rail Off');
+      return { ...prev, desktopStudioRail: nextVal };
+    });
+  }, [showToast]);
+
+  const handleEnterLayoutEditMode = useCallback(
+    (id: FloatingWidgetId) => {
+      closeAllPopovers();
+      setSelectedLayoutWidget(id);
+      setLayoutEditMode(true);
+    },
+    [closeAllPopovers]
+  );
+
+  // Native Android (Capacitor): configure dark status bar & intercept hardware/gesture back button
+  const androidBackHandlerRef = useRef<() => boolean>(() => false);
+  androidBackHandlerRef.current = () => {
+    if (exportOpen) {
+      setExportOpen(false);
+      return true;
+    }
+    if (brushStudioOpen) {
+      setBrushStudioOpen(false);
+      return true;
+    }
+    if (galleryOpen) {
+      setGalleryOpen(false);
+      return true;
+    }
+    if (layoutEditMode) {
+      setLayoutEditMode(false);
+      return true;
+    }
+    if (
+      brushLibraryOpen ||
+      layersOpen ||
+      colorOpen ||
+      dynamicsOpen ||
+      stabilizerOpen ||
+      effectsOpen ||
+      referenceOpen ||
+      offsetOpen ||
+      assistOpen ||
+      actionsOpen ||
+      topMenuOpen ||
+      copyPasteOpen ||
+      quickMenu.open
+    ) {
+      closeAllPopovers();
+      return true;
+    }
+    if (eyedropperMode) {
+      setEyedropperMode(false);
+      setEyedropperLoupe(null);
+      return true;
+    }
+    if (selectionToolActive) {
+      setSelectionToolActive(false);
+      return true;
+    }
+    if (panelsHidden) {
+      setPanelsHidden(false);
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    void initNativeAndroidChrome();
+    return registerAndroidBackButton(() => androidBackHandlerRef.current());
+  }, []);
+
+  const replaceActiveSlotTool = useCallback((nextTool: ToolType) => {
+    const currentSlots = dockSlotsRef.current;
+    const existingIdx = currentSlots.indexOf(nextTool);
+
+    if (existingIdx !== -1) {
+      // Tool is already in the tool bar: switch to its existing slot and update it in-place
+      // instead of overwriting a different tool slot
+      activeSlotIndexRef.current = existingIdx;
+      setActiveSlotIndex(existingIdx);
+    } else {
+      const slotIdx = activeSlotIndexRef.current;
+      const next = [...currentSlots];
+      next[slotIdx] = nextTool;
+      dockSlotsRef.current = next;
+      setDockSlots(next);
+      saveDockToolSlots(next);
+    }
+
+    if (isBrushTool(nextTool)) setActiveBrush(nextTool);
+    setActiveTool(nextTool);
+  }, []);
+
+  const beginEyedropperSession = useCallback(
+    (
+      pointerId: number,
+      startX: number,
+      startY: number,
+      stayActiveAfterPick = false,
+      dragOffset?: { dx: number; dy: number },
+      pointerType?: string
+    ) => {
+      eyedropperCleanupRef.current?.();
+      eyedropperCleanupRef.current = null;
+      closeAllPopovers();
+      const resolveSamplePoint = (cx: number, cy: number, pType?: string) => {
+        if (dragOffset) {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          return {
+            x: clamp(cx + dragOffset.dx, 24, Math.max(24, vw - 24)),
+            y: clamp(cy + dragOffset.dy, 24, Math.max(24, vh - 24)),
+          };
+        }
+        return getEffectiveClientPoint(cx, cy, pType);
+      };
+
+      const eff = resolveSamplePoint(startX, startY, pointerType);
+      const initialHex = sampleColorAtClientPoint(eff.x, eff.y) ?? colorRef.current;
+      let latestHex = initialHex;
+      let latestX = eff.x;
+      let latestY = eff.y;
+      let finished = false;
+      setEyedropperLoupe({ screenX: eff.x, screenY: eff.y, sampledHex: initialHex });
+
+      const cleanupListeners = () => {
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onEnd, true);
+        window.removeEventListener('pointercancel', onEnd, true);
+        window.removeEventListener('blur', onBlur);
+        if (eyedropperCleanupRef.current === cleanupListeners) {
+          eyedropperCleanupRef.current = null;
+        }
+      };
+
+      const dismissLoupe = () => {
+        eyedropperModeRef.current = false;
+        setEyedropperMode(false);
+        setEyedropperLoupe(null);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (finished || ev.pointerId !== pointerId) return;
+        const p = resolveSamplePoint(ev.clientX, ev.clientY, ev.pointerType);
+        latestX = p.x;
+        latestY = p.y;
+        const sampled = sampleColorAtClientPoint(p.x, p.y);
+        if (sampled) latestHex = sampled;
+        setEyedropperLoupe({ screenX: p.x, screenY: p.y, sampledHex: latestHex });
+      };
+
+      const onEnd = (ev: PointerEvent) => {
+        if (finished || ev.pointerId !== pointerId) return;
+        finished = true;
+        cleanupListeners();
+        if (ev.type === 'pointerup') {
+          const finalPt = resolveSamplePoint(ev.clientX, ev.clientY, ev.pointerType);
+          latestX = finalPt.x;
+          latestY = finalPt.y;
+          const finalSample = sampleColorAtClientPoint(finalPt.x, finalPt.y);
+          if (finalSample) latestHex = finalSample;
+        }
+        if (stayActiveAfterPick && eyedropperModeRef.current) {
+          setEyedropperLoupe({ screenX: latestX, screenY: latestY, sampledHex: latestHex });
+        } else {
+          dismissLoupe();
+        }
+        if (ev.type === 'pointerup') {
+          const pickedDesc = describeColor(latestHex);
+          handleSelectColor(latestHex);
+          showToast(
+            interfacePrefsRef.current.colorNotifications
+              ? `Picked ${pickedDesc.name}`
+              : `Picked ${latestHex}`,
+            'eyedropper'
+          );
+        }
+      };
+
+      const onBlur = () => {
+        if (finished) return;
+        finished = true;
+        cleanupListeners();
+        dismissLoupe();
+      };
+
+      eyedropperCleanupRef.current = cleanupListeners;
+      window.addEventListener('pointermove', onMove, { capture: true });
+      window.addEventListener('pointerup', onEnd, { capture: true });
+      window.addEventListener('pointercancel', onEnd, { capture: true });
+      window.addEventListener('blur', onBlur);
+    },
+    [closeAllPopovers, getEffectiveClientPoint, handleSelectColor, sampleColorAtClientPoint, showToast]
+  );
+
+  // Immediately show the draggable Sketches teardrop + crosshair when Eyedropper mode is toggled ON
+  useEffect(() => {
+    if (eyedropperMode) {
+      setEyedropperLoupe((prev) => {
+        if (prev) return prev;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        // Center the teardrop visually while placing the crosshair slightly right of center
+        const targetX = Math.round(clamp(vw * 0.5 + 56, 176, vw - 44));
+        const targetY = Math.round(vh * 0.44);
+        const sampled = sampleColorAtClientPoint(targetX, targetY) ?? colorRef.current;
+        return { screenX: targetX, screenY: targetY, sampledHex: sampled };
+      });
+    } else {
+      setEyedropperLoupe(null);
+    }
+  }, [eyedropperMode, sampleColorAtClientPoint]);
+
+  // Fill Bucket with configurable edge tolerance
+  const executeFillAt = useCallback(
+    (canvasX: number, canvasY: number) => {
+      const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+      if (!activeLayer || !activeLayer.visible) {
+        showToast('Active layer is hidden');
+        return;
+      }
+      const activeCanvas = layerCanvasesRef.current.get(activeLayer.id);
+      const actx = activeCanvas?.getContext('2d', { willReadFrequently: true });
+      if (!activeCanvas || !actx) return;
+
+      const fillSettings = toolSettingsRef.current.fill;
+      const fillOpacity = fillSettings.opacity;
+      const tolerance = clamp(Math.round(fillSettings.fillTolerance ?? 38), 0, 120);
+      const result = floodFillLayer(
+        actx,
+        canvasX,
+        canvasY,
+        colorRef.current,
+        fillOpacity,
+        tolerance,
+        activeLayer.alphaLock
+      );
+      if (result) {
+        pushHistory({
+          type: 'patch',
+          layerId: activeLayer.id,
+          rect: result.rect,
+          before: result.before,
+          after: result.after,
+        });
+        setThumbnailVersion((v) => v + 1);
+        scheduleComposite();
+        scheduleAutosave();
+      }
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Live non-destructive Canvas & Layer Effects preview (for Blur & Color Grading sliders)
+  const handlePreviewPixelEffect = useCallback(
+    (effect: CanvasPixelEffect | null, scope: 'active' | 'all') => {
+      if (effectsPreviewRafRef.current !== null) {
+        cancelAnimationFrame(effectsPreviewRafRef.current);
+        effectsPreviewRafRef.current = null;
+      }
+
+      if (!effect) {
+        if (effectsPreviewMapRef.current.size > 0) {
+          effectsPreviewMapRef.current.clear();
+          scheduleComposite();
+        }
+        return;
+      }
+
+      effectsPreviewRafRef.current = requestAnimationFrame(() => {
+        effectsPreviewRafRef.current = null;
+        const targetLayers =
+          scope === 'active'
+            ? layersRef.current.filter((l) => l.id === activeLayerIdRef.current && l.visible)
+            : layersRef.current.filter((l) => l.visible);
+
+        const nextMap = new Map<string, HTMLCanvasElement>();
+        for (const layer of targetLayers) {
+          const src = layerCanvasesRef.current.get(layer.id);
+          if (!src) continue;
+          const existing = effectsPreviewMapRef.current.get(layer.id);
+          const previewCanvas = existing ?? document.createElement('canvas');
+          if (renderPixelEffectPreview(src, previewCanvas, effect)) {
+            nextMap.set(layer.id, previewCanvas);
+          }
+        }
+        effectsPreviewMapRef.current = nextMap;
+        scheduleComposite();
+      });
+    },
+    [scheduleComposite]
+  );
+
+  // Canvas & Layer Pixel Effects handler (Invert, Darken, Lighten, Blur, Grading)
+  const handleApplyPixelEffect = useCallback(
+    (effect: CanvasPixelEffect, scope: 'active' | 'all'): boolean => {
+      if (effectsPreviewRafRef.current !== null) {
+        cancelAnimationFrame(effectsPreviewRafRef.current);
+        effectsPreviewRafRef.current = null;
+      }
+      effectsPreviewMapRef.current.clear();
+
+      const targetLayers =
+        scope === 'active'
+          ? layersRef.current.filter((l) => l.id === activeLayerIdRef.current)
+          : layersRef.current.filter((l) => l.visible);
+
+      const patches: {
+        layerId: string;
+        rect: { x: number; y: number; w: number; h: number };
+        before: ImageData;
+        after: ImageData;
+      }[] = [];
+
+      for (const layer of targetLayers) {
+        const c = layerCanvasesRef.current.get(layer.id);
+        if (!c) continue;
+        const res = applyPixelEffectToCanvas(c, effect);
+        if (res) {
+          patches.push({
+            layerId: layer.id,
+            rect: res.rect,
+            before: res.before,
+            after: res.after,
+          });
+        }
+      }
+
+      if (patches.length === 0) {
+        scheduleComposite();
+        showToast('Layer is empty — paint something first');
+        return false;
+      }
+
+      if (patches.length === 1) {
+        pushHistory({
+          type: 'patch',
+          layerId: patches[0].layerId,
+          rect: patches[0].rect,
+          before: patches[0].before,
+          after: patches[0].after,
+        });
+      } else {
+        pushHistory({ type: 'multi-patch', patches });
+      }
+
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+
+      const labelMap: Record<CanvasPixelEffect['kind'], string> = {
+        invert: 'Inverted Colors',
+        darken: 'Darkened',
+        lighten: 'Lightened',
+        adjust: 'Applied Color Grading',
+        grayscale: 'Converted to B&W',
+        sepia: 'Applied Warm Sepia',
+        blur: 'Applied Soft Blur',
+        'relief-hq': 'Applied Relief HQ',
+        'oil-paint': 'Applied Oil Paint',
+        'gradient-map': 'Applied Gradient Map',
+      };
+      showToast(labelMap[effect.kind]);
+      return true;
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Phase 2: Matrix-Based Non-Destructive Transform Tool handlers
+  // Preserves pristine un-resampled layer pixels + 3×3 transform matrix across repeated edits
+  const renderTransformPreviewCanvas = useCallback(
+    (bounds: LayerBounds, quad: TransformQuad) => {
+      const src = transformSourceRef.current;
+      const preview = transformPreviewRef.current;
+      if (!src || !preview) return;
+      const pctx = preview.getContext('2d');
+      if (!pctx) return;
+      pctx.setTransform(1, 0, 0, 1, 0, 0);
+      pctx.clearRect(0, 0, preview.width, preview.height);
+      renderMatrixTransformedSource(src, bounds, quad, pctx, { highQuality: false });
+      scheduleComposite();
+    },
+    [scheduleComposite]
+  );
+
+  const startTransformForLayer = useCallback(
+    (layerId: string) => {
+      const targetLayer = layersRef.current.find((l) => l.id === layerId);
+      if (!targetLayer || !targetLayer.visible) {
+        showToast('Layer is hidden');
+        return;
+      }
+      if (targetLayer.kind === 'adjustment') {
+        closeAllPopovers();
+        setEditingAdjustmentLayerId(targetLayer.id);
+        showToast('Adjustment layers are live GPU shaders — edit parameters');
+        return;
+      }
+      const layerCanvas = layerCanvasesRef.current.get(targetLayer.id);
+      if (!layerCanvas) return;
+
+      const { width, height } = canvasSizeRef.current;
+      ensureDocumentBuffers(width, height);
+
+      // Reuse pristine un-resampled source & quad if this layer was already matrix-transformed
+      const existingRec = nonDestructiveTransformsRef.current.get(targetLayer.id);
+      let srcCopy: HTMLCanvasElement;
+      let bounds: LayerBounds;
+      let initialQuad: TransformQuad;
+      let startQuad: TransformQuad;
+
+      if (
+        existingRec &&
+        existingRec.pristineCanvas.width === width &&
+        existingRec.pristineCanvas.height === height
+      ) {
+        srcCopy = existingRec.pristineCanvas;
+        bounds = existingRec.bounds;
+        initialQuad = existingRec.initialQuad;
+        startQuad = existingRec.quad.map((p) => ({ ...p })) as TransformQuad;
+      } else {
+        bounds = findLayerContentBounds(layerCanvas);
+        if (bounds.isEmpty) {
+          showToast('Nothing on layer to transform');
+          return;
+        }
+        srcCopy = createOffscreenCanvas(width, height);
+        srcCopy.getContext('2d')?.drawImage(layerCanvas, 0, 0);
+        initialQuad = [
+          { x: bounds.x, y: bounds.y },
+          { x: bounds.x + bounds.w, y: bounds.y },
+          { x: bounds.x + bounds.w, y: bounds.y + bounds.h },
+          { x: bounds.x, y: bounds.y + bounds.h },
+        ];
+        startQuad = initialQuad.map((p) => ({ ...p })) as TransformQuad;
+      }
+
+      activeLayerIdRef.current = targetLayer.id;
+      setActiveLayerId(targetLayer.id);
+      closeAllPopovers();
+      transformSourceRef.current = srcCopy;
+
+      setTransformState({
+        layerId: targetLayer.id,
+        bounds,
+        initialQuad,
+        quad: startQuad,
+        mode: 'uniform',
+      });
+      renderTransformPreviewCanvas(bounds, startQuad);
+    },
+    [closeAllPopovers, ensureDocumentBuffers, renderTransformPreviewCanvas, showToast]
+  );
+
+  const handleToggleTransform = useCallback(() => {
+    if (transformStateRef.current) {
+      setTransformState(null);
+      transformSourceRef.current = null;
+      scheduleComposite();
+      return;
+    }
+    startTransformForLayer(activeLayerIdRef.current);
+  }, [scheduleComposite, startTransformForLayer]);
+
+  const handleChangeTransformQuad = useCallback(
+    (nextQuad: TransformQuad) => {
+      setTransformState((prev) => {
+        if (!prev) return null;
+        renderTransformPreviewCanvas(prev.bounds, nextQuad);
+        return { ...prev, quad: nextQuad };
+      });
+    },
+    [renderTransformPreviewCanvas]
+  );
+
+  const handleResetTransform = useCallback(() => {
+    setTransformState((prev) => {
+      if (!prev) return null;
+      const fresh = prev.initialQuad.map((p) => ({ ...p })) as TransformQuad;
+      renderTransformPreviewCanvas(prev.bounds, fresh);
+      return { ...prev, quad: fresh };
+    });
+  }, [renderTransformPreviewCanvas]);
+
+  const handleApplyTransform = useCallback(() => {
+    const tf = transformStateRef.current;
+    const src = transformSourceRef.current;
+    if (!tf || !src) return;
+    const targetCanvas = layerCanvasesRef.current.get(tf.layerId);
+    const tctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+    if (!targetCanvas || !tctx) return;
+
+    const { width, height } = canvasSizeRef.current;
+    const before = tctx.getImageData(0, 0, width, height);
+
+    tctx.setTransform(1, 0, 0, 1, 0, 0);
+    tctx.clearRect(0, 0, width, height);
+    const { matrix, isAffine } = renderMatrixTransformedSource(src, tf.bounds, tf.quad, tctx, {
+      highQuality: true,
+    });
+
+    const tilePatch = captureSparseTilePatch(
+      tf.layerId,
+      { x: 0, y: 0, w: width, h: height },
+      before,
+      tctx,
+      width,
+      height
+    );
+    if (tilePatch) {
+      pushHistory({ type: 'tile-patch', patch: tilePatch });
+    }
+
+    // Store pristine un-resampled pixels + 3×3 matrix AFTER pushHistory so subsequent
+    // re-transforms stay 100% lossless until direct pixel painting bakes the layer.
+    nonDestructiveTransformsRef.current.set(tf.layerId, {
+      layerId: tf.layerId,
+      pristineCanvas: src,
+      bounds: tf.bounds,
+      initialQuad: tf.initialQuad,
+      quad: tf.quad.map((p) => ({ ...p })) as TransformQuad,
+      matrix,
+      isAffine,
+    });
+
+    setTransformState(null);
+    transformSourceRef.current = null;
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast(isAffine ? 'Matrix Transform Applied' : 'Perspective Homography Applied');
+  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  const handleCancelTransform = useCallback(() => {
+    setTransformState(null);
+    transformSourceRef.current = null;
+    scheduleComposite();
+  }, [scheduleComposite]);
+
+  // Reset hold-to-shape & QuickShape timers
+  const resetShapeHold = useCallback(() => {
+    const hold = shapeHoldRef.current;
+    if (hold.rafId !== null) {
+      cancelAnimationFrame(hold.rafId);
+      hold.rafId = null;
+    }
+    hold.monitoring = false;
+    hold.pointerId = null;
+    hold.mode = 'none';
+    hold.draggingShape = false;
+    setHoldHud(null);
+  }, []);
+
+  const resetQuickShape = useCallback(() => {
+    const qs = quickShapeRef.current;
+    if (qs.timerId !== null) {
+      window.clearTimeout(qs.timerId);
+      qs.timerId = null;
+    }
+    qs.points = [];
+    qs.snapped = false;
+  }, []);
+
+  const clearLiveStrokeCanvas = useCallback((dirty?: DirtyRect | null) => {
+    predictedPointsRef.current = [];
+    webglRendererRef.current?.clearLiveStrokeTiles();
+    const live = liveStrokeCanvasRef.current;
+    if (!live) return;
+    const ctx = live.getContext('2d');
+    if (!ctx) return;
+    if (dirty && dirty.w > 0 && dirty.h > 0) {
+      const pad = 6;
+      const x = Math.max(0, dirty.x - pad);
+      const y = Math.max(0, dirty.y - pad);
+      const w = Math.min(live.width - x, dirty.w + pad * 2);
+      const h = Math.min(live.height - y, dirty.h + pad * 2);
+      ctx.clearRect(x, y, w, h);
+    } else {
+      ctx.clearRect(0, 0, live.width, live.height);
+    }
+  }, []);
+
+  const attemptQuickShapeSnap = useCallback(() => {
+    const qs = quickShapeRef.current;
+    qs.timerId = null;
+    if (qs.snapped || !quickShapeEnabledRef.current) return;
+    if (shapeHoldRef.current.mode !== 'none' || shapeHoldRef.current.draggingShape) return;
+
+    const session = strokeSessionRef.current;
+    if (!session || session.tool === 'eraser' || session.tool === 'airbrush') return;
+
+    const recognized = recognizeDrawnShape(qs.points);
+    if (!recognized) return;
+
+    const live = liveStrokeCanvasRef.current;
+    const liveCtx = live?.getContext('2d');
+    if (!live || !liveCtx) return;
+
+    const { width, height } = canvasSizeRef.current;
+    const settings = toolSettingsRef.current[session.tool];
+    liveCtx.clearRect(0, 0, width, height);
+
+    let nextSession: ActiveStrokeSession;
+    if (recognized.kind === 'line') {
+      nextSession = renderLineShape(
+        liveCtx,
+        session.tool,
+        session.color,
+        settings,
+        recognized.x0,
+        recognized.y0,
+        recognized.x1,
+        recognized.y1,
+        width,
+        height,
+        symmetryRef.current,
+        session.initialSeed
+      );
+    } else if (recognized.kind === 'circle') {
+      nextSession = renderCircleShape(
+        liveCtx,
+        session.tool,
+        session.color,
+        settings,
+        recognized.cx,
+        recognized.cy,
+        recognized.radius,
+        width,
+        height,
+        symmetryRef.current,
+        session.initialSeed
+      );
+    } else if (recognized.kind === 'oval') {
+      nextSession = renderOvalShape(
+        liveCtx,
+        session.tool,
+        session.color,
+        settings,
+        recognized.cx,
+        recognized.cy,
+        recognized.rx,
+        recognized.ry,
+        recognized.angle,
+        width,
+        height,
+        symmetryRef.current,
+        session.initialSeed
+      );
+    } else {
+      nextSession = renderPolygonShape(
+        liveCtx,
+        session.tool,
+        session.color,
+        settings,
+        recognized.vertices,
+        true,
+        width,
+        height,
+        symmetryRef.current,
+        session.initialSeed
+      );
+    }
+
+    qs.snapped = true;
+    strokeSessionRef.current = nextSession;
+    scheduleComposite();
+    showToast(`Snapped · ${recognized.label}`);
+  }, [scheduleComposite, showToast]);
+
+  const scheduleQuickShapeCheck = useCallback(() => {
+    const qs = quickShapeRef.current;
+    if (qs.timerId !== null) {
+      window.clearTimeout(qs.timerId);
+      qs.timerId = null;
+    }
+    if (!quickShapeEnabledRef.current || qs.snapped) return;
+    if (shapeHoldRef.current.mode !== 'none' || shapeHoldRef.current.draggingShape) return;
+    if (qs.points.length < 5) return;
+    qs.timerId = window.setTimeout(attemptQuickShapeSnap, QUICKSHAPE_PAUSE_MS);
+  }, [attemptQuickShapeSnap]);
+
+  const startHoldMonitor = useCallback(
+    (
+      pointerId: number,
+      screenX: number,
+      screenY: number,
+      canvasX: number,
+      canvasY: number
+    ) => {
+      resetShapeHold();
+      const hold = shapeHoldRef.current;
+      hold.monitoring = true;
+      hold.pointerId = pointerId;
+      hold.startClientX = screenX;
+      hold.startClientY = screenY;
+      hold.anchorCanvasX = canvasX;
+      hold.anchorCanvasY = canvasY;
+      hold.startTime = performance.now();
+      hold.mode = 'none';
+      hold.draggingShape = false;
+
+      const tick = (now: number) => {
+        if (!hold.monitoring || hold.pointerId !== pointerId) return;
+        const elapsed = now - hold.startTime;
+
+        if (elapsed >= HOLD_CIRCLE_MS) {
+          if (hold.mode !== 'circle') {
+            hold.mode = 'circle';
+            clearLiveStrokeCanvas();
+            scheduleComposite();
+          }
+          setHoldHud({
+            screenX: hold.startClientX,
+            screenY: hold.startClientY,
+            phase: 'circle-ready',
+            progress: 1,
+            elapsedSec: elapsed / 1000,
+          });
+          hold.rafId = null;
+          return;
+        }
+
+        if (elapsed >= HOLD_LINE_MS) {
+          if (hold.mode !== 'line') {
+            hold.mode = 'line';
+            clearLiveStrokeCanvas();
+            scheduleComposite();
+          }
+          const circleProgress = clamp(
+            (elapsed - HOLD_LINE_MS) / (HOLD_CIRCLE_MS - HOLD_LINE_MS),
+            0,
+            1
+          );
+          setHoldHud({
+            screenX: hold.startClientX,
+            screenY: hold.startClientY,
+            phase: 'line-ready',
+            progress: circleProgress,
+            elapsedSec: elapsed / 1000,
+          });
+        } else if (elapsed >= HOLD_RING_DELAY_MS) {
+          const lineProgress = clamp(elapsed / HOLD_LINE_MS, 0, 1);
+          setHoldHud({
+            screenX: hold.startClientX,
+            screenY: hold.startClientY,
+            phase: 'charging-line',
+            progress: lineProgress,
+            elapsedSec: elapsed / 1000,
+          });
+        }
+
+        hold.rafId = requestAnimationFrame(tick);
+      };
+
+      hold.rafId = requestAnimationFrame(tick);
+    },
+    [clearLiveStrokeCanvas, resetShapeHold, scheduleComposite]
+  );
+
+  // Cancel active stroke or blend without modifying canvas
+  const cancelActiveStroke = useCallback(() => {
+    const activeId = activeLayerIdRef.current;
+    if (blendSessionRef.current && backupCanvasRef.current) {
+      const target = layerCanvasesRef.current.get(activeId);
+      const tctx = target?.getContext('2d');
+      if (target && tctx) {
+        tctx.clearRect(0, 0, target.width, target.height);
+        tctx.drawImage(backupCanvasRef.current, 0, 0);
+      }
+      blendSessionRef.current = null;
+    }
+
+    if (activeVectorStrokeRef.current) {
+      const vecActive = activeVectorStrokeRef.current;
+      if (vecActive.isErasing && vecActive.erasedAny) {
+        const nextLayers = layersRef.current.map((l) =>
+          l.id === vecActive.layerId ? { ...l, vectorStrokes: vecActive.beforeStrokes } : l
+        );
+        layersRef.current = nextLayers;
+        setLayers(nextLayers);
+        const vecCanvas = layerCanvasesRef.current.get(vecActive.layerId);
+        if (vecCanvas) {
+          renderVectorLayerToCanvas(vecActive.beforeStrokes, vecCanvas);
+        }
+        markLayersDirty([vecActive.layerId]);
+      }
+      activeVectorStrokeRef.current = null;
+    }
+
+    clearLiveStrokeCanvas();
+    strokeSessionRef.current = null;
+    perspectiveAxisRef.current = null;
+    rulerStrokeAxisRef.current = null;
+    drawingPointerIdRef.current = null;
+    clearToolbarProximity();
+    updatePointerCursor(null);
+    scheduleComposite();
+  }, [clearLiveStrokeCanvas, clearToolbarProximity, markLayersDirty, scheduleComposite, updatePointerCursor]);
+
+  // Commit active high-res pixel stroke or blend with tight dirty-rect Undo patch
+  const commitActiveStroke = useCallback(
+    (applyTaper = true) => {
+      const activeId = activeLayerIdRef.current;
+      const activeLayer = layersRef.current.find((l) => l.id === activeId);
+      const targetCanvas = layerCanvasesRef.current.get(activeId);
+      const { width, height } = canvasSizeRef.current;
+
+      // 0. Commit Phase 3 Pressure-Sensitive Vector Ink Stroke / Vector Stroke Eraser
+      const vecActive = activeVectorStrokeRef.current;
+      if (vecActive) {
+        const vecLayer = layersRef.current.find((l) => l.id === vecActive.layerId);
+        const vecCanvas = layerCanvasesRef.current.get(vecActive.layerId);
+        if (vecLayer && vecCanvas) {
+          if (vecActive.isErasing) {
+            if (vecActive.erasedAny) {
+              pushHistory({
+                type: 'vector-strokes',
+                layerId: vecActive.layerId,
+                before: vecActive.beforeStrokes,
+                after: vecLayer.vectorStrokes ?? [],
+              });
+            }
+          } else {
+            const simplifiedPoints = simplifyVectorPoints(vecActive.stroke.points, 0.85);
+            const finalStroke: VectorInkStroke = {
+              ...vecActive.stroke,
+              points: simplifiedPoints,
+            };
+            const expanded = expandSymmetryVectorStrokes(
+              finalStroke,
+              symmetryRef.current,
+              width,
+              height
+            );
+            const nextStrokes = [...vecActive.beforeStrokes, ...expanded];
+            const nextLayers = layersRef.current.map((l) =>
+              l.id === vecActive.layerId ? { ...l, vectorStrokes: nextStrokes } : l
+            );
+            layersRef.current = nextLayers;
+            setLayers(nextLayers);
+            renderVectorLayerToCanvas(nextStrokes, vecCanvas);
+            pushHistory({
+              type: 'vector-strokes',
+              layerId: vecActive.layerId,
+              before: vecActive.beforeStrokes,
+              after: nextStrokes,
+            });
+          }
+        }
+        clearLiveStrokeCanvas();
+        activeVectorStrokeRef.current = null;
+        rulerStrokeAxisRef.current = null;
+        drawingPointerIdRef.current = null;
+        clearToolbarProximity();
+        updatePointerCursor(null);
+        setThumbnailVersion((v) => v + 1);
+        scheduleComposite();
+        scheduleAutosave();
+        return;
+      }
+
+      // 1. Commit Blend/Smudge session
+      const blend = blendSessionRef.current;
+      if (blend && targetCanvas && backupCanvasRef.current) {
+        const dirty = getBlendDirtyRect(blend, width, height);
+        const tctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+        const bctx = backupCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        if (dirty && tctx && bctx) {
+          // For Water Blend mode, run a gentle capillary diffusion pass along paper fibers
+          // so pigment softens organically into the grain before capturing Undo history
+          if (blend.mode === 'watercolor') {
+            applyWatercolorDiffusion(
+              tctx,
+              null,
+              dirty,
+              0.46,
+              paperTextureRef.current,
+              Boolean(activeLayer?.alphaLock),
+              hasWetPaintRef.current && wetPaintLayerIdRef.current === activeId
+                ? {
+                    pixels: wetPaintPixelsRef.current,
+                    w: wetPaintDimsRef.current.w,
+                    h: wetPaintDimsRef.current.h,
+                    scale: wetPaintScaleRef.current,
+                  }
+                : null
+            );
+          }
+
+          // Respect active Selection Mask on Blend/Smudge commit
+          if (selectionRegionRef.current && layerScratchRef.current) {
+            const sc = layerScratchRef.current;
+            const sctx = sc.getContext('2d');
+            if (sctx) {
+              sctx.setTransform(1, 0, 0, 1, 0, 0);
+              sctx.clearRect(0, 0, width, height);
+              sctx.drawImage(backupCanvasRef.current, 0, 0);
+              sctx.save();
+              applySelectionClip(sctx, selectionRegionRef.current, width, height);
+              sctx.clearRect(0, 0, width, height);
+              sctx.drawImage(targetCanvas, 0, 0);
+              sctx.restore();
+              tctx.clearRect(0, 0, width, height);
+              tctx.drawImage(sc, 0, 0);
+            }
+          }
+          const tilePatch = captureSparseTilePatchFromSnapshots(
+            activeId,
+            dirty,
+            bctx,
+            tctx,
+            width,
+            height
+          );
+          if (tilePatch) {
+            pushHistory({ type: 'tile-patch', patch: tilePatch });
+          }
+
+          // Re-wet the Water Blend region so subsequent Watercolor strokes bleed into it
+          if (blend.mode === 'watercolor') {
+            const wetCanvas = ensureWetPaintCanvas(width, height, activeId);
+            const wctx = wetCanvas.getContext('2d', { willReadFrequently: true });
+            if (wctx) {
+              const s = wetPaintScaleRef.current;
+              const dx = dirty.x * s;
+              const dy = dirty.y * s;
+              const dw = dirty.w * s;
+              const dh = dirty.h * s;
+              wctx.save();
+              if (selectionRegionRef.current) {
+                wctx.scale(s, s);
+                applySelectionClip(wctx, selectionRegionRef.current, width, height);
+                wctx.setTransform(1, 0, 0, 1, 0, 0);
+              }
+              wctx.globalCompositeOperation = activeLayer?.alphaLock ? 'source-atop' : 'source-over';
+              wctx.globalAlpha = 0.72;
+              wctx.drawImage(targetCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dx, dy, dw, dh);
+              wctx.restore();
+              syncWetPixelsPatch(wctx, dx - 1, dy - 1, dw + 2, dh + 2);
+              if (!hasWetPaintRef.current) {
+                hasWetPaintRef.current = true;
+                setHasWetPaint(true);
+              }
+            }
+          }
+        }
+        blendSessionRef.current = null;
+        drawingPointerIdRef.current = null;
+        clearToolbarProximity();
+        updatePointerCursor(null);
+        setThumbnailVersion((v) => v + 1);
+        scheduleComposite();
+        scheduleAutosave();
+        return;
+      }
+
+      // 1b. Commit True Group Mask Paint Stroke (sparse tile diff on group mask canvas)
+      const editingMaskGroupId = editingGroupMaskIdRef.current;
+      if (editingMaskGroupId) {
+        const session = strokeSessionRef.current;
+        const liveCanvas = liveStrokeCanvasRef.current;
+        const maskCanvas = groupMaskCanvasesRef.current.get(editingMaskGroupId);
+        if (session && liveCanvas && maskCanvas) {
+          const liveCtx = liveCanvas.getContext('2d');
+          const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+          if (liveCtx && mctx) {
+            if (applyTaper) {
+              finishStrokeTaper(liveCtx, session);
+            }
+            const dirty = getStrokeDirtyRect(session, width, height);
+            if (dirty) {
+              const before = mctx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h);
+              mctx.save();
+              if (selectionRegionRef.current) {
+                applySelectionClip(mctx, selectionRegionRef.current, width, height);
+              }
+              const isHiding =
+                session.tool === 'eraser' || groupMaskPaintModeRef.current === 'hide';
+              mctx.globalCompositeOperation = isHiding ? 'destination-out' : 'source-over';
+              mctx.globalAlpha = session.opacity;
+              mctx.drawImage(
+                liveCanvas,
+                dirty.x,
+                dirty.y,
+                dirty.w,
+                dirty.h,
+                dirty.x,
+                dirty.y,
+                dirty.w,
+                dirty.h
+              );
+              mctx.restore();
+
+              const tilePatch = captureSparseTilePatch(
+                editingMaskGroupId,
+                dirty,
+                before,
+                mctx,
+                width,
+                height
+              );
+              if (tilePatch) {
+                pushHistory({
+                  type: 'group-mask-patch',
+                  groupId: editingMaskGroupId,
+                  patch: tilePatch,
+                });
+              }
+            }
+          }
+        }
+        clearLiveStrokeCanvas();
+        predictedPointsRef.current = [];
+        strokeSessionRef.current = null;
+        drawingPointerIdRef.current = null;
+        clearToolbarProximity();
+        updatePointerCursor(null);
+        scheduleComposite();
+        scheduleAutosave();
+        return;
+      }
+
+      // 2. Commit High-Res Brush / Shape / Eraser stroke
+      const session = strokeSessionRef.current;
+      const liveCanvas = liveStrokeCanvasRef.current;
+      if (!session || !liveCanvas || !targetCanvas || !activeLayer) {
+        clearLiveStrokeCanvas();
+        strokeSessionRef.current = null;
+        drawingPointerIdRef.current = null;
+        clearToolbarProximity();
+        updatePointerCursor(null);
+        return;
+      }
+
+      const liveCtx = liveCanvas.getContext('2d');
+      const tctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+      if (!liveCtx || !tctx) return;
+
+      const isShape =
+        quickShapeRef.current.snapped ||
+        shapeHoldRef.current.draggingShape ||
+        shapeHoldRef.current.mode !== 'none';
+
+      const finalSession = session;
+      if (applyTaper && !isShape) {
+        // Keep freehand strokes 100% WYSIWYG on stylus/finger lift (smoothing already runs live
+        // in renderStrokeSegment) so lines never shrink, jump, or lose tilt width when lifted
+        finishStrokeTaper(liveCtx, session);
+      }
+
+      const dirty = getStrokeDirtyRect(finalSession, width, height);
+      if (dirty) {
+        const before = tctx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h);
+
+        tctx.save();
+        if (selectionRegionRef.current) {
+          applySelectionClip(tctx, selectionRegionRef.current, width, height);
+        }
+        if (finalSession.tool === 'eraser') {
+          tctx.globalCompositeOperation = 'destination-out';
+          tctx.globalAlpha = finalSession.opacity;
+        } else {
+          tctx.globalCompositeOperation = activeLayer.alphaLock ? 'source-atop' : 'source-over';
+          tctx.globalAlpha = finalSession.opacity;
+        }
+        // Copy ONLY the stroke's dirty rect instead of all 2400x3200 pixels
+        tctx.drawImage(
+          liveCanvas,
+          dirty.x,
+          dirty.y,
+          dirty.w,
+          dirty.h,
+          dirty.x,
+          dirty.y,
+          dirty.w,
+          dirty.h
+        );
+        tctx.restore();
+
+        // Paper-guided wet-on-wet watercolor capillary diffusion & pigment feathering
+        if (finalSession.tool === 'water' && finalSession.wetness > 0.16) {
+          applyWatercolorDiffusion(
+            tctx,
+            liveCanvas,
+            dirty,
+            finalSession.wetness,
+            paperTextureRef.current,
+            activeLayer.alphaLock,
+            hasWetPaintRef.current && wetPaintLayerIdRef.current === activeId
+              ? {
+                  pixels: wetPaintPixelsRef.current,
+                  w: wetPaintDimsRef.current.w,
+                  h: wetPaintDimsRef.current.h,
+                  scale: wetPaintScaleRef.current,
+                }
+              : null
+          );
+
+          // If a selection mask is active, ensure diffused pigment stays clipped inside it
+          if (selectionRegionRef.current && layerScratchRef.current) {
+            const sc = layerScratchRef.current;
+            const sctx = sc.getContext('2d');
+            if (sctx) {
+              sctx.setTransform(1, 0, 0, 1, 0, 0);
+              sctx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h);
+              sctx.putImageData(before, dirty.x, dirty.y);
+              sctx.save();
+              applySelectionClip(sctx, selectionRegionRef.current, width, height);
+              sctx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h);
+              sctx.drawImage(
+                targetCanvas,
+                dirty.x,
+                dirty.y,
+                dirty.w,
+                dirty.h,
+                dirty.x,
+                dirty.y,
+                dirty.w,
+                dirty.h
+              );
+              sctx.restore();
+              tctx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h);
+              tctx.drawImage(
+                sc,
+                dirty.x,
+                dirty.y,
+                dirty.w,
+                dirty.h,
+                dirty.x,
+                dirty.y,
+                dirty.w,
+                dirty.h
+              );
+            }
+          }
+        }
+
+        const tilePatch = captureSparseTilePatch(
+          activeId,
+          dirty,
+          before,
+          tctx,
+          width,
+          height
+        );
+        if (tilePatch) {
+          pushHistory({ type: 'tile-patch', patch: tilePatch });
+        }
+
+        // Record wet paint into the downscaled offscreen wet buffer + sync dirty patch to fast CPU lookup array
+        if (finalSession.tool === 'eraser') {
+          if (
+            hasWetPaintRef.current &&
+            wetPaintLayerIdRef.current === activeId &&
+            wetPaintCanvasRef.current
+          ) {
+            const wctx = wetPaintCanvasRef.current.getContext('2d', { willReadFrequently: true });
+            if (wctx) {
+              const s = wetPaintScaleRef.current;
+              const dx = dirty.x * s;
+              const dy = dirty.y * s;
+              const dw = dirty.w * s;
+              const dh = dirty.h * s;
+              wctx.save();
+              if (selectionRegionRef.current) {
+                wctx.scale(s, s);
+                applySelectionClip(wctx, selectionRegionRef.current, width, height);
+                wctx.setTransform(1, 0, 0, 1, 0, 0);
+              }
+              wctx.globalCompositeOperation = 'destination-out';
+              wctx.globalAlpha = finalSession.opacity;
+              wctx.drawImage(liveCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dx, dy, dw, dh);
+              wctx.restore();
+              syncWetPixelsPatch(wctx, dx - 1, dy - 1, dw + 2, dh + 2);
+            }
+          }
+        } else if (finalSession.wetness > 0.05) {
+          const wetCanvas = ensureWetPaintCanvas(width, height, activeId);
+          const wctx = wetCanvas.getContext('2d', { willReadFrequently: true });
+          if (wctx) {
+            const s = wetPaintScaleRef.current;
+            const dx = dirty.x * s;
+            const dy = dirty.y * s;
+            const dw = dirty.w * s;
+            const dh = dirty.h * s;
+            wctx.save();
+            if (selectionRegionRef.current) {
+              wctx.scale(s, s);
+              applySelectionClip(wctx, selectionRegionRef.current, width, height);
+              wctx.setTransform(1, 0, 0, 1, 0, 0);
+            }
+            wctx.globalCompositeOperation = activeLayer.alphaLock ? 'source-atop' : 'source-over';
+            wctx.globalAlpha = clamp(
+              finalSession.opacity * (0.45 + finalSession.wetness * 0.55),
+              0.15,
+              1
+            );
+            wctx.drawImage(liveCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dx, dy, dw, dh);
+            wctx.restore();
+            syncWetPixelsPatch(wctx, dx - 1, dy - 1, dw + 2, dh + 2);
+            if (!hasWetPaintRef.current) {
+              hasWetPaintRef.current = true;
+              setHasWetPaint(true);
+            }
+          }
+        }
+      }
+
+      clearLiveStrokeCanvas(dirty);
+      strokeSessionRef.current = null;
+      perspectiveAxisRef.current = null;
+      rulerStrokeAxisRef.current = null;
+      drawingPointerIdRef.current = null;
+      clearToolbarProximity();
+      updatePointerCursor(null);
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [
+      clearLiveStrokeCanvas,
+      clearToolbarProximity,
+      ensureWetPaintCanvas,
+      pushHistory,
+      scheduleAutosave,
+      scheduleComposite,
+      syncWetPixelsPatch,
+      updatePointerCursor,
+    ]
+  );
+
+  // Undo (byte-budgeted)
+  const handleUndo = useCallback(() => {
+    const entry = undoStackRef.current.pop();
+    if (!entry) return;
+    const entryBytes = estimateHistoryEntryBytes(entry);
+    undoBytesRef.current = Math.max(0, undoBytesRef.current - entryBytes);
+    redoStackRef.current.push(entry);
+    redoBytesRef.current += entryBytes;
+
+    if (entry.type === 'tile-patch') {
+      const c = layerCanvasesRef.current.get(entry.patch.layerId);
+      const ctx = c?.getContext('2d');
+      if (ctx) {
+        applySparseTilePatch(ctx, entry.patch, 'before');
+      }
+    } else if (entry.type === 'patch') {
+      const c = layerCanvasesRef.current.get(entry.layerId);
+      c?.getContext('2d')?.putImageData(entry.before, entry.rect.x, entry.rect.y);
+    } else if (entry.type === 'multi-patch') {
+      for (const p of entry.patches) {
+        const c = layerCanvasesRef.current.get(p.layerId);
+        c?.getContext('2d')?.putImageData(p.before, p.rect.x, p.rect.y);
+      }
+    } else if (entry.type === 'layer-add') {
+      releaseCanvas(layerCanvasesRef.current.get(entry.layer.id));
+      layerCanvasesRef.current.delete(entry.layer.id);
+      setLayers((prev) => prev.filter((l) => l.id !== entry.layer.id));
+      setActiveLayerId(entry.prevActiveId);
+    } else if (entry.type === 'layer-delete') {
+      const { width, height } = canvasSizeRef.current;
+      const restored = createOffscreenCanvas(width, height);
+      restored.getContext('2d')?.putImageData(entry.imageData, 0, 0);
+      layerCanvasesRef.current.set(entry.layer.id, restored);
+      setLayers((prev) => {
+        const next = [...prev];
+        next.splice(entry.index, 0, entry.layer);
+        return next;
+      });
+      setActiveLayerId(entry.prevActiveId);
+    } else if (entry.type === 'layer-merge') {
+      const { width, height } = canvasSizeRef.current;
+      const restoredUpper = createOffscreenCanvas(width, height);
+      restoredUpper.getContext('2d')?.putImageData(entry.upperData, 0, 0);
+      layerCanvasesRef.current.set(entry.upperLayer.id, restoredUpper);
+
+      const lowerCanvas = layerCanvasesRef.current.get(entry.lowerLayerId);
+      lowerCanvas?.getContext('2d')?.putImageData(entry.lowerBefore, 0, 0);
+
+      setLayers((prev) => {
+        const next = [...prev];
+        next.splice(entry.upperIndex, 0, entry.upperLayer);
+        return next;
+      });
+      setActiveLayerId(entry.prevActiveId);
+    } else if (entry.type === 'layers-merge') {
+      const { width, height } = canvasSizeRef.current;
+      for (const removed of entry.removedLayers) {
+        const restored = createOffscreenCanvas(width, height);
+        restored.getContext('2d')?.putImageData(removed.data, 0, 0);
+        layerCanvasesRef.current.set(removed.layer.id, restored);
+      }
+      const targetCanvas = layerCanvasesRef.current.get(entry.targetLayerId);
+      targetCanvas?.getContext('2d')?.putImageData(entry.targetBefore, 0, 0);
+      layersRef.current = entry.beforeLayers;
+      activeLayerIdRef.current = entry.prevActiveId;
+      setLayers(entry.beforeLayers);
+      setActiveLayerId(entry.prevActiveId);
+    } else if (entry.type === 'layer-reorder') {
+      setLayers((prev) => {
+        const next = [...prev];
+        const [moved] = next.splice(entry.toIndex, 1);
+        next.splice(entry.fromIndex, 0, moved);
+        return next;
+      });
+    } else if (entry.type === 'layer-visibility') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, visible: entry.before } : l))
+      );
+    } else if (entry.type === 'layer-opacity') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, opacity: entry.before } : l))
+      );
+    } else if (entry.type === 'layer-blend') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, blendMode: entry.before } : l))
+      );
+    } else if (entry.type === 'layer-alphalock') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, alphaLock: entry.before } : l))
+      );
+    } else if (entry.type === 'layer-clip') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, clipped: entry.before } : l))
+      );
+    } else if (entry.type === 'layer-adjustment') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, adjustment: entry.before } : l))
+      );
+    } else if (entry.type === 'group-mask-patch') {
+      const mc = groupMaskCanvasesRef.current.get(entry.groupId);
+      const mctx = mc?.getContext('2d');
+      if (mctx) {
+        applySparseTilePatch(mctx, entry.patch, 'before');
+      }
+    } else if (entry.type === 'vector-strokes') {
+      const nextLayers = layersRef.current.map((l) =>
+        l.id === entry.layerId ? { ...l, vectorStrokes: entry.before } : l
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      const vc = layerCanvasesRef.current.get(entry.layerId);
+      if (vc) {
+        renderVectorLayerToCanvas(entry.before, vc);
+      }
+    }
+
+    const affected = getHistoryAffectedLayerIds(entry);
+    if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
+    else invalidateLayerStackCache();
+
+    clearWetPaintCanvas();
+    syncHistoryMeta();
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    triggerFeedbackCue('undo');
+    if (interfacePrefsRef.current.spokenFeedback && !gestureMetaRef.current.rapidTriggered) {
+      speakAccessibilityText('Undo');
+    }
+  }, [
+    clearWetPaintCanvas,
+    invalidateLayerStackCache,
+    markLayersDirty,
+    scheduleAutosave,
+    scheduleComposite,
+    syncHistoryMeta,
+    triggerFeedbackCue,
+  ]);
+
+  // Redo
+  const handleRedo = useCallback(() => {
+    const entry = redoStackRef.current.pop();
+    if (!entry) return;
+    const entryBytes = estimateHistoryEntryBytes(entry);
+    redoBytesRef.current = Math.max(0, redoBytesRef.current - entryBytes);
+    undoStackRef.current.push(entry);
+    undoBytesRef.current += entryBytes;
+
+    if (entry.type === 'tile-patch') {
+      const c = layerCanvasesRef.current.get(entry.patch.layerId);
+      const ctx = c?.getContext('2d');
+      if (ctx) {
+        applySparseTilePatch(ctx, entry.patch, 'after');
+      }
+    } else if (entry.type === 'patch') {
+      const c = layerCanvasesRef.current.get(entry.layerId);
+      c?.getContext('2d')?.putImageData(entry.after, entry.rect.x, entry.rect.y);
+    } else if (entry.type === 'multi-patch') {
+      for (const p of entry.patches) {
+        const c = layerCanvasesRef.current.get(p.layerId);
+        c?.getContext('2d')?.putImageData(p.after, p.rect.x, p.rect.y);
+      }
+    } else if (entry.type === 'layer-add') {
+      const { width, height } = canvasSizeRef.current;
+      const fresh = createOffscreenCanvas(width, height);
+      if (entry.layer.kind === 'vector' && entry.layer.vectorStrokes?.length) {
+        renderVectorLayerToCanvas(entry.layer.vectorStrokes, fresh);
+      } else if (entry.imageData) {
+        fresh.getContext('2d')?.putImageData(entry.imageData, 0, 0);
+      }
+      layerCanvasesRef.current.set(entry.layer.id, fresh);
+      setLayers((prev) => {
+        const next = [...prev];
+        next.splice(entry.index, 0, entry.layer);
+        return next;
+      });
+      setActiveLayerId(entry.layer.id);
+    } else if (entry.type === 'layer-delete') {
+      releaseCanvas(layerCanvasesRef.current.get(entry.layer.id));
+      layerCanvasesRef.current.delete(entry.layer.id);
+      setLayers((prev) => prev.filter((l) => l.id !== entry.layer.id));
+      setActiveLayerId(entry.nextActiveId);
+    } else if (entry.type === 'layer-merge') {
+      releaseCanvas(layerCanvasesRef.current.get(entry.upperLayer.id));
+      layerCanvasesRef.current.delete(entry.upperLayer.id);
+      const lowerCanvas = layerCanvasesRef.current.get(entry.lowerLayerId);
+      lowerCanvas?.getContext('2d')?.putImageData(entry.lowerAfter, 0, 0);
+      setLayers((prev) => prev.filter((l) => l.id !== entry.upperLayer.id));
+      setActiveLayerId(entry.lowerLayerId);
+    } else if (entry.type === 'layers-merge') {
+      for (const removed of entry.removedLayers) {
+        releaseCanvas(layerCanvasesRef.current.get(removed.layer.id));
+        layerCanvasesRef.current.delete(removed.layer.id);
+      }
+      const targetCanvas = layerCanvasesRef.current.get(entry.targetLayerId);
+      targetCanvas?.getContext('2d')?.putImageData(entry.targetAfter, 0, 0);
+      layersRef.current = entry.afterLayers;
+      activeLayerIdRef.current = entry.nextActiveId;
+      setLayers(entry.afterLayers);
+      setActiveLayerId(entry.nextActiveId);
+    } else if (entry.type === 'layer-reorder') {
+      setLayers((prev) => {
+        const next = [...prev];
+        const [moved] = next.splice(entry.fromIndex, 1);
+        next.splice(entry.toIndex, 0, moved);
+        return next;
+      });
+    } else if (entry.type === 'layer-visibility') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, visible: entry.after } : l))
+      );
+    } else if (entry.type === 'layer-opacity') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, opacity: entry.after } : l))
+      );
+    } else if (entry.type === 'layer-blend') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, blendMode: entry.after } : l))
+      );
+    } else if (entry.type === 'layer-alphalock') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, alphaLock: entry.after } : l))
+      );
+    } else if (entry.type === 'layer-clip') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, clipped: entry.after } : l))
+      );
+    } else if (entry.type === 'layer-adjustment') {
+      setLayers((prev) =>
+        prev.map((l) => (l.id === entry.layerId ? { ...l, adjustment: entry.after } : l))
+      );
+    } else if (entry.type === 'group-mask-patch') {
+      const mc = groupMaskCanvasesRef.current.get(entry.groupId);
+      const mctx = mc?.getContext('2d');
+      if (mctx) {
+        applySparseTilePatch(mctx, entry.patch, 'after');
+      }
+    } else if (entry.type === 'vector-strokes') {
+      const nextLayers = layersRef.current.map((l) =>
+        l.id === entry.layerId ? { ...l, vectorStrokes: entry.after } : l
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      const vc = layerCanvasesRef.current.get(entry.layerId);
+      if (vc) {
+        renderVectorLayerToCanvas(entry.after, vc);
+      }
+    }
+
+    const affected = getHistoryAffectedLayerIds(entry);
+    if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
+    else invalidateLayerStackCache();
+
+    syncHistoryMeta();
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    triggerFeedbackCue('redo');
+    if (interfacePrefsRef.current.spokenFeedback && !gestureMetaRef.current.rapidTriggered) {
+      speakAccessibilityText('Redo');
+    }
+  }, [
+    invalidateLayerStackCache,
+    markLayersDirty,
+    scheduleAutosave,
+    scheduleComposite,
+    syncHistoryMeta,
+    triggerFeedbackCue,
+  ]);
+
+  // Late-bound gesture & shortcut callback ref (keeps pointer handlers stable)
+  const gestureCallbacksRef = useRef<{
+    clearActiveLayer: () => void;
+    toggleFullscreen: () => void;
+    copy: () => void;
+    cut: () => void;
+    paste: () => void;
+    toggleSelection: () => void;
+    toggleTransform: () => void;
+    adjustBrushSize: (delta: number) => void;
+  }>({
+    clearActiveLayer: () => {},
+    toggleFullscreen: () => {},
+    copy: () => {},
+    cut: () => {},
+    paste: () => {},
+    toggleSelection: () => {},
+    toggleTransform: () => {},
+    adjustBrushSize: () => {},
+  });
+
+  const cancelRapidHistory = useCallback(() => {
+    const rh = rapidHistoryRef.current;
+    if (rh.timerId !== null) {
+      window.clearTimeout(rh.timerId);
+      rh.timerId = null;
+    }
+    if (rh.intervalId !== null) {
+      window.clearInterval(rh.intervalId);
+      rh.intervalId = null;
+    }
+    rh.count = 0;
+  }, []);
+
+  const cancelTouchHoldEyedropper = useCallback(() => {
+    const th = touchHoldEyedropperRef.current;
+    if (th.timerId !== null) {
+      window.clearTimeout(th.timerId);
+      th.timerId = null;
+    }
+    th.pointerId = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelRapidHistory();
+      cancelTouchHoldEyedropper();
+    };
+  }, [cancelRapidHistory, cancelTouchHoldEyedropper]);
+
+  // Unified Pointer Events handler (Full Procreate Multi-Touch & Single-Touch Gestures)
+  const handleStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (transformStateRef.current) return;
+      closeAllPopovers();
+
+      if (e.pointerType === 'mouse' && e.button === 2) return;
+
+      if (eyedropperModeRef.current) {
+        beginEyedropperSession(e.pointerId, e.clientX, e.clientY, false, undefined, e.pointerType);
+        return;
+      }
+
+      if (e.pointerType === 'mouse' && (e.button === 1 || spacePanRef.current.held)) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        spacePanRef.current.dragging = true;
+        spacePanRef.current.lastX = e.clientX;
+        spacePanRef.current.lastY = e.clientY;
+        return;
+      }
+
+      e.currentTarget.setPointerCapture(e.pointerId);
+
+      const now = performance.now();
+      activePointersRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        pointerType: e.pointerType,
+        downTime: now,
+      });
+
+      const count = activePointersRef.current.size;
+
+      if (count === 1) {
+        cancelRapidHistory();
+        cancelTouchHoldEyedropper();
+        gestureMetaRef.current = {
+          maxPointers: 1,
+          startTime: now,
+          maxMove: 0,
+          wasPinchOrMulti: false,
+          threeStartMidX: 0,
+          threeStartMidY: 0,
+          threeLastX: 0,
+          threeDir: 0,
+          threeReversals: 0,
+          threeTravelX: 0,
+          threeTriggered: false,
+          rapidTriggered: false,
+        };
+
+        // Single Touch Companion Move/Pan Mode: 1 finger drags canvas smoothly
+        if (singleTouchPanModeRef.current && e.pointerType !== 'pen') {
+          spacePanRef.current.dragging = true;
+          spacePanRef.current.lastX = e.clientX;
+          spacePanRef.current.lastY = e.clientY;
+          return;
+        }
+
+        // Samsung S Pen-Only Mode & Palm Rejection (2/3/4-finger gestures stay active!)
+        if (e.pointerType === 'touch') {
+          const palmMode = interfacePrefsRef.current.sPenOnlyMode;
+          if (palmMode === 'palm-reject') {
+            return;
+          }
+          if (palmMode === 'finger-pan') {
+            spacePanRef.current.dragging = true;
+            spacePanRef.current.lastX = e.clientX;
+            spacePanRef.current.lastY = e.clientY;
+            return;
+          }
+        }
+
+        // Samsung S Pen Side Barrel Button & Double-Press Shortcuts
+        let sPenHoldEraseStroke = false;
+        if (e.pointerType === 'pen') {
+          const barrelDown = isSPenBarrelButtonDown(e);
+          if (barrelDown) {
+            const prefsNow = interfacePrefsRef.current;
+            const isDoublePress = now - sPenLastBarrelTapRef.current < 360;
+            sPenLastBarrelTapRef.current = now;
+            sPenBarrelHeldRef.current = true;
+
+            const chosenAction: SPenButtonAction =
+              isDoublePress && prefsNow.sPenDoublePressAction !== 'off'
+                ? prefsNow.sPenDoublePressAction
+                : prefsNow.sPenButtonAction;
+
+            if (chosenAction === 'hold-eraser') {
+              sPenHoldEraseStroke = true;
+              triggerSPenHaptic(prefsNow.sPenHaptics, 10);
+            } else if (chosenAction === 'toggle-eraser') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 14);
+              activePointersRef.current.delete(e.pointerId);
+              if (activeToolRef.current === 'eraser') {
+                setActiveTool(activeBrushRef.current);
+                showToast(`S Pen · ${TOOL_DESCRIPTIONS[activeBrushRef.current].label}`);
+              } else {
+                setActiveTool('eraser');
+                showToast('S Pen · Eraser');
+              }
+              return;
+            } else if (chosenAction === 'eyedropper') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              activePointersRef.current.delete(e.pointerId);
+              beginEyedropperSession(e.pointerId, e.clientX, e.clientY, false);
+              return;
+            } else if (chosenAction === 'quickmenu') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 14);
+              activePointersRef.current.delete(e.pointerId);
+              closeAllPopovers();
+              setQuickMenu({ open: true, anchor: { x: e.clientX, y: e.clientY } });
+              return;
+            } else if (chosenAction === 'undo') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              activePointersRef.current.delete(e.pointerId);
+              handleUndo();
+              showToast('S Pen · Undo');
+              return;
+            } else if (chosenAction === 'color-picker') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              activePointersRef.current.delete(e.pointerId);
+              closeAllPopovers();
+              setColorOpen(true);
+              return;
+            }
+          }
+        }
+
+        const eff = getEffectiveClientPoint(e.clientX, e.clientY, e.pointerType);
+        const tool: ToolType = sPenHoldEraseStroke ? 'eraser' : activeToolRef.current;
+
+        // Procreate Touch & Hold Eyedropper timer (cancels initial dot if held stationary)
+        if (interfacePrefsRef.current.touchHoldAction === 'eyedropper' && !sPenHoldEraseStroke) {
+          const holdPointerId = e.pointerId;
+          const holdClientX = e.clientX;
+          const holdClientY = e.clientY;
+          touchHoldEyedropperRef.current = {
+            pointerId: holdPointerId,
+            startX: holdClientX,
+            startY: holdClientY,
+            timerId: window.setTimeout(() => {
+              if (
+                activePointersRef.current.size !== 1 ||
+                !activePointersRef.current.has(holdPointerId)
+              ) {
+                return;
+              }
+              const trackedPtr = activePointersRef.current.get(holdPointerId);
+              if (!trackedPtr) return;
+              if (Math.hypot(trackedPtr.x - holdClientX, trackedPtr.y - holdClientY) > 12) {
+                return;
+              }
+              cancelTouchHoldEyedropper();
+              resetShapeHold();
+              resetQuickShape();
+              cancelActiveStroke();
+              activePointersRef.current.delete(holdPointerId);
+              beginEyedropperSession(holdPointerId, trackedPtr.x, trackedPtr.y, false);
+            }, clamp(interfacePrefsRef.current.touchHoldDelayMs || 420, 220, 1000)),
+          };
+        }
+
+        if (tool !== 'fill' || fingerPointerRef.current.enabled || rulerRef.current.showEdgeRulers) {
+          updatePointerCursor({
+            fingerX: e.clientX,
+            fingerY: e.clientY,
+            tipX: eff.x,
+            tipY: eff.y,
+            visible: true,
+            pointerType: e.pointerType,
+            isHovering: false,
+            tiltX: e.tiltX || 0,
+            tiltY: e.tiltY || 0,
+            twist: e.twist || 0,
+          });
+        }
+
+        if (tool === 'fill') {
+          if (editingGroupMaskIdRef.current) {
+            showToast('Use a brush or eraser to paint the Group Mask');
+            return;
+          }
+          const fillLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+          if (fillLayer?.kind === 'adjustment') {
+            setEditingAdjustmentLayerId(fillLayer.id);
+            showToast('Adjustment layer — edit GPU shader or switch to a paint layer');
+            return;
+          }
+          if (fillLayer?.kind === 'vector') {
+            showToast('Vector Ink layer — use any pen/brush or eraser (or Rasterize)');
+            return;
+          }
+          drawingPointerIdRef.current = e.pointerId;
+          return;
+        }
+
+        const editingMaskGroupId = editingGroupMaskIdRef.current;
+        const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+        if (editingMaskGroupId) {
+          const targetGroup = layerGroupsRef.current.find((g) => g.id === editingMaskGroupId);
+          if (!targetGroup || !targetGroup.visible) {
+            showToast('Group is hidden');
+            return;
+          }
+          if (tool === 'blend') {
+            showToast('Use any brush or eraser to paint the Group Mask');
+            return;
+          }
+        } else {
+          if (!activeLayer || !activeLayer.visible) {
+            showToast('Active layer is hidden');
+            return;
+          }
+          if (activeLayer.kind === 'adjustment') {
+            setEditingAdjustmentLayerId(activeLayer.id);
+            showToast('Adjustment layer — edit GPU shader or select a paint layer');
+            return;
+          }
+        }
+
+        let pos = clientToCanvas(eff.x, eff.y);
+        const { width, height } = canvasSizeRef.current;
+        ensureDocumentBuffers(width, height);
+
+        // Straightedge Proportion Ruler Snap initialization
+        rulerStrokeAxisRef.current = null;
+        const activeRuler = rulerRef.current;
+        if (activeRuler.showProportionBar && activeRuler.snapToRuler && tool !== 'blend') {
+          const rdx = activeRuler.x2 - activeRuler.x1;
+          const rdy = activeRuler.y2 - activeRuler.y1;
+          const rlen = Math.hypot(rdx, rdy);
+          if (rlen > 1) {
+            const ux = rdx / rlen;
+            const uy = rdy / rlen;
+            const nx = -uy;
+            const ny = ux;
+            const topEdgeOffsetCanvas = -22 / Math.max(0.05, viewportRef.current.scale);
+            const ex = activeRuler.x1 + nx * topEdgeOffsetCanvas;
+            const ey = activeRuler.y1 + ny * topEdgeOffsetCanvas;
+            const distToEdge = Math.abs((pos.x - ex) * nx + (pos.y - ey) * ny);
+            const snapBandCanvas = 40 / Math.max(0.05, viewportRef.current.scale);
+            if (distToEdge <= snapBandCanvas) {
+              const proj = (pos.x - ex) * ux + (pos.y - ey) * uy;
+              pos = { x: ex + ux * proj, y: ey + uy * proj };
+              rulerStrokeAxisRef.current = { ox: ex, oy: ey, ux, uy };
+            } else {
+              rulerStrokeAxisRef.current = { ox: pos.x, oy: pos.y, ux, uy };
+            }
+          }
+        }
+
+        // Phase 3: Pressure-Sensitive Vector Ink Layer live drawing & Vector Stroke Eraser
+        if (!editingMaskGroupId && activeLayer?.kind === 'vector') {
+          if (tool === 'blend') {
+            showToast('Vector Ink layer — use any pen/brush or eraser (or Rasterize)');
+            return;
+          }
+          const beforeStrokes = activeLayer.vectorStrokes ?? [];
+          if (tool === 'eraser') {
+            const eraserRadius = Math.max(8, (toolSettingsRef.current.eraser?.size ?? 24) * 0.5);
+            const { remaining, erasedCount } = eraseIntersectingVectorStrokes(
+              beforeStrokes,
+              [{ x: pos.x, y: pos.y }],
+              eraserRadius
+            );
+            if (erasedCount > 0) {
+              const nextLayers = layersRef.current.map((l) =>
+                l.id === activeLayer.id ? { ...l, vectorStrokes: remaining } : l
+              );
+              layersRef.current = nextLayers;
+              setLayers(nextLayers);
+              const vc = layerCanvasesRef.current.get(activeLayer.id);
+              if (vc) renderVectorLayerToCanvas(remaining, vc);
+              markLayersDirty([activeLayer.id]);
+            }
+            activeVectorStrokeRef.current = {
+              layerId: activeLayer.id,
+              stroke: {
+                id: createId('ve'),
+                color: '#000000',
+                opacity: 1,
+                baseSize: eraserRadius * 2,
+                taper: 0,
+                streamline: 0,
+                points: [],
+              },
+              isErasing: true,
+              beforeStrokes,
+              eraserPts: [{ x: pos.x, y: pos.y }],
+              eraserRadius,
+              erasedAny: erasedCount > 0,
+            };
+          } else {
+            const vSettings = toolSettingsRef.current[tool];
+            const prefsNow = interfacePrefsRef.current;
+            const rawPressure =
+              e.pointerType === 'pen' && e.pressure > 0
+                ? normalizeSPenHardwarePressure(e.pressure)
+                : 0.65;
+            const initPressure = prefsNow.sPenPressureEnabled
+              ? clamp(evaluateSPenPressureCurve(rawPressure, prefsNow.sPenPressureCurve), 0.08, 1)
+              : 0.65;
+            const newStroke: VectorInkStroke = {
+              id: createId('vs'),
+              color: colorRef.current,
+              opacity: clamp(vSettings?.opacity ?? 1, 0.05, 1),
+              baseSize: clamp(vSettings?.size ?? 12, 1, 220),
+              taper: clamp(vSettings?.taper ?? 0.55, 0, 1),
+              streamline: clamp(
+                Math.max(vSettings?.streamline ?? 0.35, prefsNow.globalStabilization * 0.65),
+                0,
+                1
+              ),
+              points: [{ x: pos.x, y: pos.y, pressure: initPressure }],
+            };
+            activeVectorStrokeRef.current = {
+              layerId: activeLayer.id,
+              stroke: newStroke,
+              isErasing: false,
+              beforeStrokes,
+              eraserPts: [],
+              eraserRadius: 0,
+              erasedAny: false,
+            };
+            const live = liveStrokeCanvasRef.current;
+            const liveCtx = live?.getContext('2d');
+            if (live && liveCtx) {
+              liveCtx.clearRect(0, 0, width, height);
+              const expanded = expandSymmetryVectorStrokes(
+                newStroke,
+                symmetryRef.current,
+                width,
+                height
+              );
+              for (const s of expanded) {
+                renderVectorInkStroke(liveCtx, s);
+              }
+            }
+          }
+          drawingPointerIdRef.current = e.pointerId;
+          strokeStartTimeRef.current = now;
+          beginToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
+          scheduleComposite();
+          return;
+        }
+
+        // Intuitive Blend / Smudge tool
+        if (tool === 'blend' && activeLayer) {
+          const activeCanvas = layerCanvasesRef.current.get(activeLayer.id);
+          const actx = activeCanvas?.getContext('2d', { willReadFrequently: true });
+          const backup = backupCanvasRef.current;
+          if (!activeCanvas || !actx || !backup) return;
+
+          const bctx = backup.getContext('2d');
+          if (bctx) {
+            bctx.clearRect(0, 0, width, height);
+            bctx.drawImage(activeCanvas, 0, 0);
+          }
+
+          const prefsNow = interfacePrefsRef.current;
+          blendSessionRef.current = createBlendSession(
+            actx,
+            pos.x,
+            pos.y,
+            toolSettingsRef.current.blend,
+            width,
+            height,
+            symmetryRef.current,
+            e.pointerType,
+            e.pressure,
+            {
+              pressureEnabled: prefsNow.sPenPressureEnabled,
+              pressureCurve: prefsNow.sPenPressureCurve,
+            },
+            now
+          );
+          drawingPointerIdRef.current = e.pointerId;
+          strokeStartTimeRef.current = now;
+          beginToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
+          return;
+        }
+
+        // High-res Pixel Brush / Eraser stroke (also drives live Group Mask painting in white alpha)
+        const vecTool: VectorToolType = tool === 'blend' ? 'pen' : tool;
+        const settings = toolSettingsRef.current[vecTool];
+        const prefsNow = interfacePrefsRef.current;
+        const session = createStrokeSession(
+          vecTool,
+          editingMaskGroupId ? '#FFFFFF' : colorRef.current,
+          settings,
+          pos.x,
+          pos.y,
+          e.pressure,
+          e.pointerType,
+          now,
+          width,
+          height,
+          symmetryRef.current,
+          undefined,
+          {
+            globalStabilization: prefsNow.globalStabilization,
+            globalMotionFiltering: prefsNow.globalMotionFiltering,
+            viewportScale: viewportRef.current.scale,
+            sPen: {
+              pressureEnabled: prefsNow.sPenPressureEnabled,
+              pressureOpacity: prefsNow.sPenPressureOpacity,
+              pressureCurve: prefsNow.sPenPressureCurve,
+              tiltEnabled: prefsNow.sPenTiltEnabled,
+              tiltStrength: prefsNow.sPenTiltStrength,
+              azimuthEnabled: prefsNow.sPenAzimuthEnabled,
+              initialSample: {
+                tiltX: e.tiltX || 0,
+                tiltY: e.tiltY || 0,
+                twist: e.twist || 0,
+              },
+            },
+          }
+        );
+
+        strokeSessionRef.current = session;
+        perspectiveAxisRef.current = null;
+        drawingPointerIdRef.current = e.pointerId;
+        strokeStartTimeRef.current = now;
+        beginToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
+        resetQuickShape();
+        quickShapeRef.current.points = [{ x: pos.x, y: pos.y }];
+
+        const live = liveStrokeCanvasRef.current;
+        const liveCtx = live?.getContext('2d');
+        if (live && liveCtx) {
+          liveCtx.clearRect(0, 0, width, height);
+          stampInitialPoint(liveCtx, session);
+        }
+
+        if (session.ropeScreenPx > 1) {
+          updatePointerCursor({
+            fingerX: e.clientX,
+            fingerY: e.clientY,
+            tipX: eff.x,
+            tipY: eff.y,
+            ropeAnchorX: eff.x,
+            ropeAnchorY: eff.y,
+            ropeRadiusPx: session.ropeScreenPx,
+            visible: true,
+            pointerType: e.pointerType,
+            isHovering: false,
+            tiltX: e.tiltX || 0,
+            tiltY: e.tiltY || 0,
+            twist: e.twist || 0,
+          });
+        }
+
+        if (!rulerStrokeAxisRef.current && interfacePrefsRef.current.touchHoldAction === 'shape-hold') {
+          startHoldMonitor(e.pointerId, eff.x, eff.y, pos.x, pos.y);
+        }
+        scheduleComposite();
+      } else if (count >= 2) {
+        spacePanRef.current.dragging = false;
+        cancelTouchHoldEyedropper();
+        cancelRapidHistory();
+        resetShapeHold();
+        resetQuickShape();
+        updatePointerCursor(null);
+        gestureMetaRef.current.maxPointers = Math.max(gestureMetaRef.current.maxPointers, count);
+        gestureMetaRef.current.wasPinchOrMulti = true;
+
+        if (strokeSessionRef.current || blendSessionRef.current || activeVectorStrokeRef.current) {
+          if (now - strokeStartTimeRef.current < 260) {
+            cancelActiveStroke();
+          } else {
+            commitActiveStroke(false);
+          }
+        }
+        drawingPointerIdRef.current = null;
+
+        if (count === 2) {
+          const pts = Array.from(activePointersRef.current.values());
+          const midX = (pts[0].x + pts[1].x) * 0.5;
+          const midY = (pts[0].y + pts[1].y) * 0.5;
+          const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+          pinchStateRef.current = {
+            active: true,
+            prevMidX: midX,
+            prevMidY: midY,
+            prevDist: dist,
+            startDist: dist,
+            prevAngle: angle,
+            startAngle: angle,
+            rotationUnlocked: false,
+            startTime: now,
+            snappedFit: false,
+          };
+
+          // Procreate Two-Finger Tap & Hold -> Continuous Rapid Undo
+          if (
+            interfacePrefsRef.current.rapidUndoRedoHold &&
+            interfacePrefsRef.current.twoFingerUndo
+          ) {
+            rapidHistoryRef.current.timerId = window.setTimeout(() => {
+              if (
+                activePointersRef.current.size === 2 &&
+                gestureMetaRef.current.maxMove < 22 &&
+                !pinchStateRef.current.snappedFit
+              ) {
+                gestureMetaRef.current.rapidTriggered = true;
+                pinchStateRef.current.active = false;
+                const step = () => {
+                  if (undoStackRef.current.length === 0) {
+                    cancelRapidHistory();
+                    return;
+                  }
+                  handleUndo();
+                  rapidHistoryRef.current.count += 1;
+                  showToast(`Rapid Undo · ${rapidHistoryRef.current.count}`);
+                };
+                step();
+                rapidHistoryRef.current.intervalId = window.setInterval(step, 115);
+              }
+            }, 600);
+          }
+        } else {
+          pinchStateRef.current.active = false;
+          if (count === 3) {
+            const pts = Array.from(activePointersRef.current.values());
+            const avgX = (pts[0].x + pts[1].x + pts[2].x) / 3;
+            const avgY = (pts[0].y + pts[1].y + pts[2].y) / 3;
+            gestureMetaRef.current.threeStartMidX = avgX;
+            gestureMetaRef.current.threeStartMidY = avgY;
+            gestureMetaRef.current.threeLastX = avgX;
+            gestureMetaRef.current.threeDir = 0;
+            gestureMetaRef.current.threeReversals = 0;
+            gestureMetaRef.current.threeTravelX = 0;
+            gestureMetaRef.current.threeTriggered = false;
+
+            // Procreate Three-Finger Tap & Hold -> Continuous Rapid Redo
+            if (
+              interfacePrefsRef.current.rapidUndoRedoHold &&
+              interfacePrefsRef.current.threeFingerRedo
+            ) {
+              rapidHistoryRef.current.timerId = window.setTimeout(() => {
+                if (
+                  activePointersRef.current.size === 3 &&
+                  gestureMetaRef.current.maxMove < 22 &&
+                  !gestureMetaRef.current.threeTriggered
+                ) {
+                  gestureMetaRef.current.rapidTriggered = true;
+                  gestureMetaRef.current.threeTriggered = true;
+                  const step = () => {
+                    if (redoStackRef.current.length === 0) {
+                      cancelRapidHistory();
+                      return;
+                    }
+                    handleRedo();
+                    rapidHistoryRef.current.count += 1;
+                    showToast(`Rapid Redo · ${rapidHistoryRef.current.count}`);
+                  };
+                  step();
+                  rapidHistoryRef.current.intervalId = window.setInterval(step, 115);
+                }
+              }, 600);
+            }
+          }
+        }
+      }
+    },
+    [
+      beginEyedropperSession,
+      beginToolbarProximity,
+      cancelActiveStroke,
+      cancelRapidHistory,
+      cancelTouchHoldEyedropper,
+      clientToCanvas,
+      closeAllPopovers,
+      commitActiveStroke,
+      ensureDocumentBuffers,
+      getEffectiveClientPoint,
+      handleRedo,
+      handleUndo,
+      resetQuickShape,
+      resetShapeHold,
+      scheduleComposite,
+      showToast,
+      startHoldMonitor,
+      updatePointerCursor,
+    ]
+  );
+
+  const handleStagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (transformStateRef.current) return;
+
+      if (spacePanRef.current.dragging && activePointersRef.current.size <= 1) {
+        const dx = e.clientX - spacePanRef.current.lastX;
+        const dy = e.clientY - spacePanRef.current.lastY;
+        spacePanRef.current.lastX = e.clientX;
+        spacePanRef.current.lastY = e.clientY;
+        const next = {
+          ...viewportRef.current,
+          x: viewportRef.current.x + dx,
+          y: viewportRef.current.y + dy,
+        };
+        preQuickPinchViewportRef.current = null;
+        viewportRef.current = next;
+        setViewport(next);
+        return;
+      }
+
+      const tracked = activePointersRef.current.get(e.pointerId);
+      if (!tracked) {
+        // Samsung S Pen Air View hover: detect barrel button press/double-press in mid-air
+        if (e.pointerType === 'pen') {
+          const barrelNow = isSPenBarrelButtonDown(e);
+          if (barrelNow && !sPenBarrelHeldRef.current) {
+            sPenBarrelHeldRef.current = true;
+            const nowHover = performance.now();
+            const isDoublePress = nowHover - sPenLastBarrelTapRef.current < 360;
+            sPenLastBarrelTapRef.current = nowHover;
+            const prefsNow = interfacePrefsRef.current;
+            const action: SPenButtonAction =
+              isDoublePress && prefsNow.sPenDoublePressAction !== 'off'
+                ? prefsNow.sPenDoublePressAction
+                : prefsNow.sPenButtonAction;
+
+            if (action === 'toggle-eraser') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 14);
+              if (activeToolRef.current === 'eraser') {
+                setActiveTool(activeBrushRef.current);
+                showToast(`S Pen · ${TOOL_DESCRIPTIONS[activeBrushRef.current].label}`);
+              } else {
+                setActiveTool('eraser');
+                showToast('S Pen · Eraser');
+              }
+            } else if (action === 'quickmenu') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 14);
+              closeAllPopovers();
+              setQuickMenu({ open: true, anchor: { x: e.clientX, y: e.clientY } });
+            } else if (action === 'undo') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              handleUndo();
+              showToast('S Pen · Undo');
+            } else if (action === 'color-picker') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              closeAllPopovers();
+              setColorOpen(true);
+            } else if (action === 'eyedropper') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 10);
+              const hex = sampleColorAtClientPoint(e.clientX, e.clientY);
+              if (hex) {
+                handleSelectColor(hex);
+                showToast(`S Pen Picked ${hex}`);
+              }
+            }
+          } else if (!barrelNow && sPenBarrelHeldRef.current) {
+            sPenBarrelHeldRef.current = false;
+          }
+        }
+
+        const allowHover =
+          e.pointerType === 'pen'
+            ? interfacePrefsRef.current.sPenHoverPreview ||
+              interfacePrefsRef.current.hoverBrushPreview ||
+              rulerRef.current.showEdgeRulers
+            : e.pointerType !== 'touch' &&
+              (interfacePrefsRef.current.hoverBrushPreview ||
+                fingerPointerRef.current.enabled ||
+                rulerRef.current.showEdgeRulers);
+
+        if (
+          e.pointerType !== 'touch' &&
+          !singleTouchPanModeRef.current &&
+          allowHover &&
+          (activeToolRef.current !== 'fill' ||
+            fingerPointerRef.current.enabled ||
+            rulerRef.current.showEdgeRulers)
+        ) {
+          const effHover = getEffectiveClientPoint(e.clientX, e.clientY, e.pointerType);
+          updatePointerCursor({
+            fingerX: e.clientX,
+            fingerY: e.clientY,
+            tipX: effHover.x,
+            tipY: effHover.y,
+            visible: true,
+            pointerType: e.pointerType,
+            isHovering: true,
+            tiltX: e.tiltX || 0,
+            tiltY: e.tiltY || 0,
+            twist: e.twist || 0,
+          });
+        } else if (
+          !interfacePrefsRef.current.hoverBrushPreview &&
+          !interfacePrefsRef.current.sPenHoverPreview &&
+          !fingerPointerRef.current.enabled
+        ) {
+          updatePointerCursor(null);
+        }
+        return;
+      }
+      tracked.x = e.clientX;
+      tracked.y = e.clientY;
+
+      const moveFromDown = Math.hypot(e.clientX - tracked.startX, e.clientY - tracked.startY);
+      if (moveFromDown > gestureMetaRef.current.maxMove) {
+        gestureMetaRef.current.maxMove = moveFromDown;
+      }
+
+      if (moveFromDown > 12 && touchHoldEyedropperRef.current.pointerId === e.pointerId) {
+        cancelTouchHoldEyedropper();
+      }
+      if (moveFromDown > 22 && !gestureMetaRef.current.rapidTriggered) {
+        cancelRapidHistory();
+      }
+
+      // Three-finger Swipe Down -> Copy/Paste Menu | Three-finger Scrub -> Clear Layer
+      if (activePointersRef.current.size === 3 && !gestureMetaRef.current.threeTriggered) {
+        const pts = Array.from(activePointersRef.current.values());
+        const avgX = (pts[0].x + pts[1].x + pts[2].x) / 3;
+        const avgY = (pts[0].y + pts[1].y + pts[2].y) / 3;
+        const meta = gestureMetaRef.current;
+        const dxTotal = avgX - meta.threeStartMidX;
+        const dyTotal = avgY - meta.threeStartMidY;
+
+        if (
+          interfacePrefsRef.current.threeFingerSwipeCopyPaste &&
+          dyTotal > 68 &&
+          Math.abs(dyTotal) > Math.abs(dxTotal) * 1.35
+        ) {
+          cancelRapidHistory();
+          meta.threeTriggered = true;
+          closeAllPopovers();
+          setCopyPasteOpen(true);
+          return;
+        }
+
+        const stepX = avgX - meta.threeLastX;
+        if (Math.abs(stepX) > 10) {
+          const dir = stepX > 0 ? 1 : -1;
+          if (meta.threeDir !== 0 && dir !== meta.threeDir) {
+            meta.threeReversals += 1;
+          }
+          meta.threeDir = dir;
+          meta.threeTravelX += Math.abs(stepX);
+          meta.threeLastX = avgX;
+
+          if (
+            interfacePrefsRef.current.threeFingerScrubClear &&
+            meta.threeReversals >= 2 &&
+            meta.threeTravelX > 100
+          ) {
+            cancelRapidHistory();
+            meta.threeTriggered = true;
+            gestureCallbacksRef.current.clearActiveLayer();
+            return;
+          }
+        }
+        return;
+      }
+
+      // Two-finger Pinch-Zoom, Pinch-Twist Rotate, Quick-Pinch Fit & Reverse Quick-Pinch Restore
+      if (activePointersRef.current.size === 2 && pinchStateRef.current.active) {
+        const pts = Array.from(activePointersRef.current.values());
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+
+        const prev = pinchStateRef.current;
+        const elapsedPinch = performance.now() - prev.startTime;
+
+        // Procreate Quick-Pinch In -> Snap to Fit Screen (and remember previous view for Reverse Quick-Pinch!)
+        if (
+          interfacePrefsRef.current.quickPinchFit &&
+          !prev.snappedFit &&
+          elapsedPinch < 270 &&
+          prev.startDist > 90 &&
+          dist < prev.startDist * 0.62
+        ) {
+          cancelRapidHistory();
+          pinchStateRef.current.snappedFit = true;
+          const fitVp = computeFitViewport(canvasSizeRef.current.width, canvasSizeRef.current.height);
+          const curVp = viewportRef.current;
+          const alreadyAtFit =
+            Math.abs(curVp.scale - fitVp.scale) < 0.03 &&
+            Math.abs(curVp.x - fitVp.x) < 24 &&
+            Math.abs(curVp.y - fitVp.y) < 24 &&
+            Math.abs(curVp.rotation || 0) < 0.05;
+          if (!alreadyAtFit) {
+            preQuickPinchViewportRef.current = { ...curVp };
+          }
+          viewportRef.current = fitVp;
+          setViewport(fitVp);
+          scheduleComposite();
+          showToast('Fit to Screen');
+          return;
+        }
+
+        // Procreate Reverse Quick-Pinch Out -> Return to Exact Previous Zoom/Pan/Rotation View!
+        if (
+          interfacePrefsRef.current.quickPinchFit &&
+          !prev.snappedFit &&
+          preQuickPinchViewportRef.current &&
+          elapsedPinch < 280 &&
+          prev.startDist < 220 &&
+          dist > prev.startDist * 1.48
+        ) {
+          cancelRapidHistory();
+          pinchStateRef.current.snappedFit = true;
+          const restored = preQuickPinchViewportRef.current;
+          preQuickPinchViewportRef.current = null;
+          viewportRef.current = restored;
+          setViewport(restored);
+          scheduleComposite();
+          showToast('Restored Previous View');
+          return;
+        }
+
+        if (prev.snappedFit) return;
+
+        const vp = viewportRef.current;
+        const stage = stageRef.current;
+        const rect = stage ? stage.getBoundingClientRect() : { left: 0, top: 0 };
+
+        const scaleRatio = dist / prev.prevDist;
+        const nextScale = clamp(vp.scale * scaleRatio, MIN_SCALE, MAX_SCALE);
+
+        // Pinch-Twist Rotation with small deadzone & magnetic upright 0° snap
+        let nextRotation = vp.rotation || 0;
+        let rotationUnlocked = prev.rotationUnlocked;
+        if (interfacePrefsRef.current.rotateWithPinch) {
+          const totalTwist = Math.abs(normalizeAngleRad(angle - prev.startAngle));
+          if (!rotationUnlocked && totalTwist > 0.12) {
+            rotationUnlocked = true;
+          }
+          if (rotationUnlocked) {
+            const deltaAngle = normalizeAngleRad(angle - prev.prevAngle);
+            nextRotation = normalizeAngleRad(nextRotation + deltaAngle);
+            // Magnetic gentle snap to 0° when within ±2.5°
+            if (Math.abs(nextRotation) < 0.043 && Math.abs(deltaAngle) < 0.06) {
+              nextRotation = 0;
+            }
+          }
+        }
+
+        const prevLocalX = prev.prevMidX - rect.left;
+        const prevLocalY = prev.prevMidY - rect.top;
+        const nextLocalX = midX - rect.left;
+        const nextLocalY = midY - rect.top;
+
+        const nextViewport = transformViewportAroundFocal(
+          vp,
+          prevLocalX,
+          prevLocalY,
+          nextLocalX,
+          nextLocalY,
+          nextScale,
+          nextRotation
+        );
+
+        viewportRef.current = nextViewport;
+        setViewport(nextViewport);
+
+        pinchStateRef.current = {
+          ...prev,
+          active: true,
+          prevMidX: midX,
+          prevMidY: midY,
+          prevDist: dist,
+          prevAngle: angle,
+          rotationUnlocked,
+        };
+        return;
+      }
+
+      if (activePointersRef.current.size !== 1 || drawingPointerIdRef.current !== e.pointerId) {
+        return;
+      }
+
+      const eff = getEffectiveClientPoint(e.clientX, e.clientY, e.pointerType);
+      if (
+        activeToolRef.current !== 'fill' ||
+        fingerPointerRef.current.enabled ||
+        rulerRef.current.showEdgeRulers
+      ) {
+        updatePointerCursor({
+          fingerX: e.clientX,
+          fingerY: e.clientY,
+          tipX: eff.x,
+          tipY: eff.y,
+          visible: true,
+          pointerType: e.pointerType,
+          isHovering: false,
+          tiltX: e.tiltX || 0,
+          tiltY: e.tiltY || 0,
+          twist: e.twist || 0,
+        });
+      }
+
+      updateToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
+
+      // Phase 3: Live Pressure-Sensitive Vector Ink Drawing & Vector Stroke Eraser
+      const vecActive = activeVectorStrokeRef.current;
+      if (vecActive) {
+        const { width, height } = canvasSizeRef.current;
+        const nativeEv = e.nativeEvent as PointerEvent;
+        const coalesced =
+          typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
+        const eventsToProcess = coalesced.length > 0 ? coalesced : [nativeEv];
+        const prefsNow = interfacePrefsRef.current;
+        const rAxis = rulerStrokeAxisRef.current;
+
+        let lastEvX = Number.NaN;
+        let lastEvY = Number.NaN;
+        const newErasePts: { x: number; y: number }[] = [];
+
+        for (let i = 0; i < eventsToProcess.length; i++) {
+          const isLast = i === eventsToProcess.length - 1;
+          const ev = eventsToProcess[i];
+          if (
+            !isLast &&
+            !Number.isNaN(lastEvX) &&
+            Math.hypot(ev.clientX - lastEvX, ev.clientY - lastEvY) < 1.5
+          ) {
+            continue;
+          }
+          lastEvX = ev.clientX;
+          lastEvY = ev.clientY;
+          const se = getEffectiveClientPoint(ev.clientX, ev.clientY, ev.pointerType || e.pointerType);
+          let pos = clientToCanvas(se.x, se.y);
+          if (rAxis) {
+            const proj = (pos.x - rAxis.ox) * rAxis.ux + (pos.y - rAxis.oy) * rAxis.uy;
+            pos = { x: rAxis.ox + rAxis.ux * proj, y: rAxis.oy + rAxis.uy * proj };
+          }
+
+          if (vecActive.isErasing) {
+            newErasePts.push(pos);
+          } else {
+            const pts = vecActive.stroke.points;
+            const prevPt = pts[pts.length - 1];
+            if (!prevPt || Math.hypot(pos.x - prevPt.x, pos.y - prevPt.y) >= 1.5) {
+              const rawP =
+                ev.pointerType === 'pen' && ev.pressure > 0
+                  ? normalizeSPenHardwarePressure(ev.pressure)
+                  : 0.65;
+              const calibratedP = prefsNow.sPenPressureEnabled
+                ? clamp(evaluateSPenPressureCurve(rawP, prefsNow.sPenPressureCurve), 0.08, 1)
+                : 0.65;
+              pts.push({ x: pos.x, y: pos.y, pressure: calibratedP });
+            }
+          }
+        }
+
+        if (vecActive.isErasing) {
+          if (newErasePts.length > 0) {
+            vecActive.eraserPts.push(...newErasePts);
+            const curLayer = layersRef.current.find((l) => l.id === vecActive.layerId);
+            const curStrokes = curLayer?.vectorStrokes ?? [];
+            const { remaining, erasedCount } = eraseIntersectingVectorStrokes(
+              curStrokes,
+              newErasePts,
+              vecActive.eraserRadius
+            );
+            if (erasedCount > 0) {
+              vecActive.erasedAny = true;
+              const nextLayers = layersRef.current.map((l) =>
+                l.id === vecActive.layerId ? { ...l, vectorStrokes: remaining } : l
+              );
+              layersRef.current = nextLayers;
+              setLayers(nextLayers);
+              const vc = layerCanvasesRef.current.get(vecActive.layerId);
+              if (vc) renderVectorLayerToCanvas(remaining, vc);
+              markLayersDirty([vecActive.layerId]);
+              scheduleComposite();
+            }
+          }
+        } else {
+          const live = liveStrokeCanvasRef.current;
+          const liveCtx = live?.getContext('2d');
+          if (live && liveCtx) {
+            liveCtx.clearRect(0, 0, width, height);
+            const expanded = expandSymmetryVectorStrokes(
+              vecActive.stroke,
+              symmetryRef.current,
+              width,
+              height
+            );
+            for (const s of expanded) {
+              renderVectorInkStroke(liveCtx, s);
+            }
+          }
+          scheduleComposite();
+        }
+        return;
+      }
+
+      // Intuitive Blend / Smudge live movement
+      const blend = blendSessionRef.current;
+      if (blend) {
+        const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+        const activeCanvas = activeLayer ? layerCanvasesRef.current.get(activeLayer.id) : null;
+        const actx = activeCanvas?.getContext('2d');
+        if (activeLayer && actx) {
+          const nativeEv = e.nativeEvent as PointerEvent;
+          const samples =
+            typeof nativeEv.getCoalescedEvents === 'function'
+              ? nativeEv.getCoalescedEvents()
+              : [];
+          const list = samples.length > 0 ? samples : [nativeEv];
+          const moveBudgetStart = performance.now();
+          let lastEvX = Number.NaN;
+          let lastEvY = Number.NaN;
+          for (let i = 0; i < list.length; i++) {
+            const isLast = i === list.length - 1;
+            const ev = list[i];
+            if (
+              !isLast &&
+              !Number.isNaN(lastEvX) &&
+              Math.hypot(ev.clientX - lastEvX, ev.clientY - lastEvY) < 1.5
+            ) {
+              continue;
+            }
+            if (!isLast && performance.now() - moveBudgetStart > 14) {
+              // Budget exceeded — jump straight to final pointer sample so stroke stays locked with zero freeze
+              i = list.length - 2;
+              continue;
+            }
+            lastEvX = ev.clientX;
+            lastEvY = ev.clientY;
+            const se = getEffectiveClientPoint(ev.clientX, ev.clientY, ev.pointerType);
+            const pos = clientToCanvas(se.x, se.y);
+            const wetInfo = hasWetPaintRef.current
+              ? sampleWetPaintAtCanvas(pos.x, pos.y)
+              : { hex: null, wetness: 0 };
+            applyBlendSegment(
+              actx,
+              blend,
+              pos.x,
+              pos.y,
+              activeLayer.alphaLock,
+              ev.pressure,
+              ev.timeStamp || performance.now(),
+              wetInfo.wetness
+            );
+            const br = Math.ceil(blend.size * 0.7 + 12);
+            webglRendererRef.current?.markLayerDirtyRect(activeLayer.id, {
+              x: pos.x - br,
+              y: pos.y - br,
+              w: br * 2,
+              h: br * 2,
+            });
+          }
+          scheduleComposite();
+        }
+        return;
+      }
+
+      const session = strokeSessionRef.current;
+      const live = liveStrokeCanvasRef.current;
+      if (!session || !live) return;
+
+      const hold = shapeHoldRef.current;
+      const { width, height } = canvasSizeRef.current;
+
+      // Hold-to-Shape Live Line / Circle Dragging
+      if (hold.pointerId === e.pointerId && (hold.monitoring || hold.draggingShape)) {
+        const distFromHold = Math.hypot(eff.x - hold.startClientX, eff.y - hold.startClientY);
+
+        if (hold.mode === 'none' && distFromHold > HOLD_MOVE_TOLERANCE_PX) {
+          resetShapeHold();
+        } else if (hold.mode === 'line' || hold.mode === 'circle') {
+          if (!hold.draggingShape && distFromHold > 6) {
+            hold.draggingShape = true;
+            hold.monitoring = false;
+            if (hold.rafId !== null) {
+              cancelAnimationFrame(hold.rafId);
+              hold.rafId = null;
+            }
+          }
+
+          if (hold.draggingShape) {
+            const pos = clientToCanvas(eff.x, eff.y);
+            const liveCtx = live.getContext('2d');
+            if (!liveCtx) return;
+            liveCtx.clearRect(0, 0, width, height);
+
+            const settings = toolSettingsRef.current[session.tool];
+            if (hold.mode === 'line') {
+              const nextSession = renderLineShape(
+                liveCtx,
+                session.tool,
+                session.color,
+                settings,
+                hold.anchorCanvasX,
+                hold.anchorCanvasY,
+                pos.x,
+                pos.y,
+                width,
+                height,
+                symmetryRef.current,
+                session.initialSeed
+              );
+              strokeSessionRef.current = nextSession;
+              const lenPx = Math.round(
+                Math.hypot(pos.x - hold.anchorCanvasX, pos.y - hold.anchorCanvasY)
+              );
+              const deg = Math.round(
+                (Math.atan2(pos.y - hold.anchorCanvasY, pos.x - hold.anchorCanvasX) * 180) /
+                  Math.PI
+              );
+              setHoldHud({
+                screenX: eff.x,
+                screenY: eff.y,
+                phase: 'drawing-line',
+                progress: 1,
+                elapsedSec: 0,
+                metricLabel: `Line · ${lenPx}px · ${deg}°`,
+              });
+            } else {
+              const radius = Math.max(
+                4,
+                Math.hypot(pos.x - hold.anchorCanvasX, pos.y - hold.anchorCanvasY)
+              );
+              const nextSession = renderCircleShape(
+                liveCtx,
+                session.tool,
+                session.color,
+                settings,
+                hold.anchorCanvasX,
+                hold.anchorCanvasY,
+                radius,
+                width,
+                height,
+                symmetryRef.current,
+                session.initialSeed
+              );
+              strokeSessionRef.current = nextSession;
+              setHoldHud({
+                screenX: eff.x,
+                screenY: eff.y,
+                phase: 'drawing-circle',
+                progress: 1,
+                elapsedSec: 0,
+                metricLabel: `Circle · R ${Math.round(radius)}px`,
+              });
+            }
+            scheduleComposite();
+          }
+          return;
+        }
+      }
+
+      if (quickShapeRef.current.snapped) return;
+
+      // Coalesced high-frequency freehand pixel stroke (with optional Perspective Snap Assist!)
+      const liveCtx = live.getContext('2d');
+      if (!liveCtx) return;
+
+      const nativeEv = e.nativeEvent as PointerEvent;
+      const coalesced =
+        typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
+      const eventsToProcess = coalesced.length > 0 ? coalesced : [nativeEv];
+
+      const wetCanvasPt =
+        hasWetPaintRef.current && session.wetness > 0.05 && !session.multiColorEnabled
+          ? clientToCanvas(eff.x, eff.y)
+          : null;
+      const wetSample = wetCanvasPt ? sampleWetPaintAtCanvas(wetCanvasPt.x, wetCanvasPt.y).hex : null;
+
+      const persp = perspectiveRef.current;
+      const moveBudgetStart = performance.now();
+      let lastEvX = Number.NaN;
+      let lastEvY = Number.NaN;
+
+      for (let i = 0; i < eventsToProcess.length; i++) {
+        const isLast = i === eventsToProcess.length - 1;
+        const sampleEv = eventsToProcess[i];
+        if (
+          !isLast &&
+          !Number.isNaN(lastEvX) &&
+          Math.hypot(sampleEv.clientX - lastEvX, sampleEv.clientY - lastEvY) < 1.5
+        ) {
+          continue;
+        }
+        if (!isLast && performance.now() - moveBudgetStart > 14) {
+          // Frame budget guard: skip backlog and land directly on the latest stylus/finger position
+          i = eventsToProcess.length - 2;
+          continue;
+        }
+        lastEvX = sampleEv.clientX;
+        lastEvY = sampleEv.clientY;
+
+        const se = getEffectiveClientPoint(
+          sampleEv.clientX,
+          sampleEv.clientY,
+          sampleEv.pointerType || e.pointerType
+        );
+        let pos = clientToCanvas(se.x, se.y);
+
+        // Straightedge Proportion Ruler Snap projection
+        const rAxis = rulerStrokeAxisRef.current;
+        if (rAxis) {
+          const proj = (pos.x - rAxis.ox) * rAxis.ux + (pos.y - rAxis.oy) * rAxis.uy;
+          pos = {
+            x: rAxis.ox + rAxis.ux * proj,
+            y: rAxis.oy + rAxis.uy * proj,
+          };
+        } else if (persp.mode !== 'off' && persp.snapAssist) {
+          // Perspective Guide Snap Assist!
+          const startPt = session.recordedPoints[0];
+          if (startPt) {
+            if (!perspectiveAxisRef.current) {
+              const locked = lockPerspectiveStrokeAxis(
+                startPt.x,
+                startPt.y,
+                pos.x,
+                pos.y,
+                persp,
+                width,
+                height
+              );
+              if (locked) {
+                perspectiveAxisRef.current = {
+                  startX: startPt.x,
+                  startY: startPt.y,
+                  ux: locked.ux,
+                  uy: locked.uy,
+                };
+              }
+            }
+            const axis = perspectiveAxisRef.current;
+            if (axis) {
+              const proj = (pos.x - axis.startX) * axis.ux + (pos.y - axis.startY) * axis.uy;
+              pos = {
+                x: axis.startX + axis.ux * proj,
+                y: axis.startY + axis.uy * proj,
+              };
+            }
+          }
+        }
+
+        renderStrokeSegment(
+          liveCtx,
+          session,
+          pos.x,
+          pos.y,
+          sampleEv.pressure,
+          sampleEv.timeStamp || performance.now(),
+          wetSample,
+          e.pointerType === 'pen'
+            ? {
+                tiltX: sampleEv.tiltX || 0,
+                tiltY: sampleEv.tiltY || 0,
+                twist: sampleEv.twist || 0,
+              }
+            : undefined
+        );
+
+        const qsPts = quickShapeRef.current.points;
+        if (qsPts.length < MAX_QUICKSHAPE_POINTS) {
+          const prevPt = qsPts[qsPts.length - 1];
+          const sx = session.lastPoint.x;
+          const sy = session.lastPoint.y;
+          if (!prevPt || Math.hypot(sx - prevPt.x, sy - prevPt.y) >= 3) {
+            qsPts.push({ x: sx, y: sy });
+          }
+        }
+      }
+
+      // Capture PointerEvent.getPredictedEvents() for zero-commit sub-10ms predicted ink tip
+      const predNative = nativeEv as PointerEvent & { getPredictedEvents?: () => PointerEvent[] };
+      if (
+        typeof predNative.getPredictedEvents === 'function' &&
+        !rulerStrokeAxisRef.current &&
+        !(persp.mode !== 'off' && persp.snapAssist) &&
+        session.ropeScreenPx <= 1
+      ) {
+        const predicted = predNative.getPredictedEvents();
+        if (predicted && predicted.length > 0) {
+          const mapped: PredictedCanvasPoint[] = [];
+          for (let pIdx = 0; pIdx < Math.min(3, predicted.length); pIdx++) {
+            const pe = predicted[pIdx];
+            const pse = getEffectiveClientPoint(
+              pe.clientX,
+              pe.clientY,
+              pe.pointerType || e.pointerType
+            );
+            const pCanvas = clientToCanvas(pse.x, pse.y);
+            mapped.push({
+              x: pCanvas.x,
+              y: pCanvas.y,
+              pressure: pe.pressure || session.smoothedPressure,
+            });
+          }
+          predictedPointsRef.current = mapped;
+        } else {
+          predictedPointsRef.current = [];
+        }
+      } else {
+        predictedPointsRef.current = [];
+      }
+
+      // Live visual rope pull-string tether & stabilized nib cursor tracking
+      if (session.ropeScreenPx > 1 || session.streamline > 0.3) {
+        const nibClient = canvasToClient(session.lastPoint.x, session.lastPoint.y);
+        updatePointerCursor({
+          fingerX: e.clientX,
+          fingerY: e.clientY,
+          tipX: nibClient.x,
+          tipY: nibClient.y,
+          ropeAnchorX: session.ropeScreenPx > 1 ? eff.x : undefined,
+          ropeAnchorY: session.ropeScreenPx > 1 ? eff.y : undefined,
+          ropeRadiusPx: session.ropeScreenPx > 1 ? session.ropeScreenPx : undefined,
+          visible: true,
+          pointerType: e.pointerType,
+          isHovering: false,
+          tiltX: e.tiltX || 0,
+          tiltY: e.tiltY || 0,
+          twist: e.twist || 0,
+        });
+      }
+
+      if (
+        !perspectiveAxisRef.current &&
+        !rulerStrokeAxisRef.current &&
+        quickShapeRef.current.points.length < MAX_QUICKSHAPE_POINTS
+      ) {
+        scheduleQuickShapeCheck();
+      }
+      scheduleComposite();
+    },
+    [
+      cancelRapidHistory,
+      cancelTouchHoldEyedropper,
+      canvasToClient,
+      clientToCanvas,
+      closeAllPopovers,
+      computeFitViewport,
+      getEffectiveClientPoint,
+      handleSelectColor,
+      handleUndo,
+      markLayersDirty,
+      resetShapeHold,
+      sampleWetPaintAtCanvas,
+      scheduleComposite,
+      scheduleQuickShapeCheck,
+      showToast,
+      updatePointerCursor,
+      updateToolbarProximity,
+    ]
+  );
+
+  const handleStagePointerUpOrCancel = useCallback(
+    (e: React.PointerEvent<HTMLElement>, canceled: boolean) => {
+      if (e.pointerType === 'pen') {
+        sPenBarrelHeldRef.current = false;
+      }
+      if (touchHoldEyedropperRef.current.pointerId === e.pointerId) {
+        cancelTouchHoldEyedropper();
+      }
+
+      if (spacePanRef.current.dragging) {
+        spacePanRef.current.dragging = false;
+        activePointersRef.current.delete(e.pointerId);
+        return;
+      }
+
+      activePointersRef.current.delete(e.pointerId);
+
+      if (activePointersRef.current.size < 2) {
+        pinchStateRef.current.active = false;
+        cancelRapidHistory();
+      }
+
+      if (drawingPointerIdRef.current === e.pointerId) {
+        const wasHoldMode = shapeHoldRef.current.mode !== 'none';
+        const wasDraggingShape = shapeHoldRef.current.draggingShape;
+        const wasQuickSnapped = quickShapeRef.current.snapped;
+
+        if (!canceled && activeToolRef.current === 'fill' && !gestureMetaRef.current.wasPinchOrMulti) {
+          const eff = getEffectiveClientPoint(e.clientX, e.clientY);
+          const pos = clientToCanvas(eff.x, eff.y);
+          executeFillAt(pos.x, pos.y);
+          drawingPointerIdRef.current = null;
+          updatePointerCursor(null);
+        } else if (canceled) {
+          cancelActiveStroke();
+        } else if (wasHoldMode && !wasDraggingShape) {
+          cancelActiveStroke();
+        } else {
+          commitActiveStroke(!wasDraggingShape && !wasQuickSnapped);
+        }
+
+        resetShapeHold();
+        resetQuickShape();
+      }
+
+      if (activePointersRef.current.size === 0) {
+        clearToolbarProximity();
+      }
+
+      // Procreate Multi-Finger Taps: 2-finger Undo | 3-finger Redo | 4-finger Fullscreen
+      if (activePointersRef.current.size === 0 && !canceled) {
+        const meta = gestureMetaRef.current;
+        const duration = performance.now() - meta.startTime;
+        if (!meta.threeTriggered && !meta.rapidTriggered && duration < 350 && meta.maxMove < 26) {
+          if (meta.maxPointers === 2 && interfacePrefsRef.current.twoFingerUndo) {
+            handleUndo();
+            showToast('Undo');
+          } else if (meta.maxPointers === 3 && interfacePrefsRef.current.threeFingerRedo) {
+            handleRedo();
+            showToast('Redo');
+          } else if (meta.maxPointers === 4 && interfacePrefsRef.current.fourFingerFullscreen) {
+            gestureCallbacksRef.current.toggleFullscreen();
+          }
+        }
+      }
+    },
+    [
+      cancelActiveStroke,
+      cancelRapidHistory,
+      cancelTouchHoldEyedropper,
+      clearToolbarProximity,
+      clientToCanvas,
+      commitActiveStroke,
+      executeFillAt,
+      getEffectiveClientPoint,
+      handleRedo,
+      handleUndo,
+      resetQuickShape,
+      resetShapeHold,
+      showToast,
+    ]
+  );
+
+  // Desktop mouse wheel zoom (preserves rotation) + keyboard shortcuts
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const vp = viewportRef.current;
+      const rect = stage.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      const localY = e.clientY - rect.top;
+
+      const zoomIntensity = e.ctrlKey ? 0.01 : 0.0018;
+      const factor = Math.exp(-e.deltaY * zoomIntensity);
+      const nextScale = clamp(vp.scale * factor, MIN_SCALE, MAX_SCALE);
+
+      const next = transformViewportAroundFocal(
+        vp,
+        localX,
+        localY,
+        localX,
+        localY,
+        nextScale,
+        vp.rotation || 0
+      );
+      preQuickPinchViewportRef.current = null;
+      viewportRef.current = next;
+      setViewport(next);
+    };
+
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        document.activeElement instanceof HTMLInputElement ||
+        document.activeElement instanceof HTMLTextAreaElement ||
+        document.activeElement instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        spacePanRef.current.held = true;
+      } else if ((e.metaKey || e.ctrlKey) && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && key === 'y') {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.metaKey || e.ctrlKey) && key === 'c') {
+        e.preventDefault();
+        gestureCallbacksRef.current.copy();
+      } else if ((e.metaKey || e.ctrlKey) && key === 'x') {
+        e.preventDefault();
+        gestureCallbacksRef.current.cut();
+      } else if ((e.metaKey || e.ctrlKey) && key === 'v') {
+        e.preventDefault();
+        gestureCallbacksRef.current.paste();
+      } else if ((e.metaKey || e.ctrlKey) && key === '0') {
+        e.preventDefault();
+        fitCanvasToViewport(canvasSizeRef.current.width, canvasSizeRef.current.height);
+      } else if (e.key === 'Escape') {
+        if (transformStateRef.current) handleCancelTransform();
+        else {
+          setSelectionToolActive(false);
+          closeAllPopovers();
+        }
+      } else if (e.key === 'Enter' && transformStateRef.current) {
+        handleApplyTransform();
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (key === 'b') {
+          setEyedropperMode(false);
+          const idx = dockSlotsRef.current.indexOf(activeBrush);
+          if (idx !== -1) {
+            activeSlotIndexRef.current = idx;
+            setActiveSlotIndex(idx);
+          }
+          setActiveTool(activeBrush);
+        } else if (key === 's') {
+          setEyedropperMode(false);
+          const idx = dockSlotsRef.current.indexOf('blend');
+          if (idx !== -1) {
+            activeSlotIndexRef.current = idx;
+            setActiveSlotIndex(idx);
+          }
+          setActiveTool('blend');
+        } else if (key === 'e') {
+          setEyedropperMode(false);
+          const idx = dockSlotsRef.current.indexOf('eraser');
+          if (idx !== -1) {
+            activeSlotIndexRef.current = idx;
+            setActiveSlotIndex(idx);
+          }
+          setActiveTool('eraser');
+        } else if (key === 'l') {
+          closeAllPopovers();
+          setLayersOpen((v) => !v);
+        } else if (key === 'c') {
+          closeAllPopovers();
+          setColorOpen((v) => !v);
+        } else if (key === 'm') {
+          gestureCallbacksRef.current.toggleSelection();
+        } else if (key === 'v') {
+          gestureCallbacksRef.current.toggleTransform();
+        } else if (key === 'x') {
+          handleSwapColors();
+        } else if (key === 'q') {
+          closeAllPopovers();
+          setQuickMenu({ open: true, anchor: null });
+        } else if (e.key === '[') {
+          gestureCallbacksRef.current.adjustBrushSize(-4);
+        } else if (e.key === ']') {
+          gestureCallbacksRef.current.adjustBrushSize(4);
+        } else if (key === 'k' && videosOpenRef.current) {
+          e.preventDefault();
+          videoPlayerRef.current?.togglePlayPause();
+        } else if (key === 'j' && videosOpenRef.current) {
+          e.preventDefault();
+          videoPlayerRef.current?.rewindSeconds(5);
+        } else if (key === 't' && videosOpenRef.current) {
+          e.preventDefault();
+          videoPlayerRef.current?.placeTimestamp();
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        spacePanRef.current.held = false;
+        spacePanRef.current.dragging = false;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    activeBrush,
+    closeAllPopovers,
+    fitCanvasToViewport,
+    handleApplyTransform,
+    handleCancelTransform,
+    handleRedo,
+    handleSwapColors,
+    handleUndo,
+  ]);
+
+  // Tool settings & Custom Brush Library handlers
+  const currentToolSetting = effectiveToolSettings[activeTool];
+
+  const handleChangeBrushLibraries = useCallback((next: BrushLibraryCollection[]) => {
+    setBrushLibraries(next);
+    saveBrushLibraries(next);
+  }, []);
+
+  const handleChangeActiveLibraryId = useCallback((id: string) => {
+    setActiveLibraryId(id);
+    saveActiveBrushLibraryId(id);
+    setActiveCustomBrushId(null);
+  }, []);
+
+  const handleSaveBrushStudioPreset = useCallback(
+    (name: string, nextSettings: ToolSettings) => {
+      const cleanName = name.trim().slice(0, 40) || 'Custom Studio Brush';
+      const baseTool: BrushToolType = isBrushTool(activeTool) ? activeTool : activeBrush;
+      const newPreset: CustomBrushPreset = {
+        id: `cb-studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        baseTool,
+        settings: {
+          ...nextSettings,
+          shaderParams: nextSettings.shaderParams ? { ...nextSettings.shaderParams } : undefined,
+        },
+        createdAt: Date.now(),
+      };
+      if (newPreset.settings.shaderParams?.tipImageDataUrl) {
+        preloadCustomBrushTip(newPreset.settings.shaderParams.tipImageDataUrl);
+      }
+      setBrushLibraries((prev) => {
+        const next = prev.map((lib) => {
+          if (lib.id !== activeLibraryId) return lib;
+          const studioSet = lib.sets.find((s) => s.name === 'Brush Studio');
+          const nextSets: BrushSetCollection[] = studioSet
+            ? lib.sets.map((s) =>
+                s.id === studioSet.id
+                  ? { ...s, brushIds: [newPreset.id, ...s.brushIds] }
+                  : s
+              )
+            : [
+                {
+                  id: `set-studio-${Date.now()}`,
+                  name: 'Brush Studio',
+                  subtitle: 'Custom shader presets',
+                  brushIds: [newPreset.id],
+                },
+                ...lib.sets,
+              ];
+          return {
+            ...lib,
+            customBrushes: { ...lib.customBrushes, [newPreset.id]: newPreset },
+            sets: nextSets,
+          };
+        });
+        saveBrushLibraries(next);
+        return next;
+      });
+      setActiveCustomBrushId(newPreset.id);
+      replaceActiveSlotTool(baseTool);
+      showToast(`Saved "${cleanName}" to Brush Studio`);
+    },
+    [activeBrush, activeLibraryId, activeTool, replaceActiveSlotTool, showToast]
+  );
+
+  const handleImportAbrPresets = useCallback(
+    (packName: string, presets: CustomBrushPreset[]) => {
+      if (presets.length === 0) return;
+      const newCustom: Record<string, CustomBrushPreset> = {};
+      const ids: string[] = [];
+      for (const preset of presets) {
+        if (preset.settings.shaderParams?.tipImageDataUrl) {
+          preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
+        }
+        newCustom[preset.id] = preset;
+        ids.push(preset.id);
+      }
+      const newSet: BrushSetCollection = {
+        id: `set-abr-${Date.now()}`,
+        name: packName.slice(0, 40),
+        subtitle: `Imported .ABR (${ids.length} tips)`,
+        brushIds: ids,
+      };
+      setBrushLibraries((prev) => {
+        const next = prev.map((lib) =>
+          lib.id === activeLibraryId
+            ? {
+                ...lib,
+                customBrushes: { ...lib.customBrushes, ...newCustom },
+                sets: [newSet, ...lib.sets],
+              }
+            : lib
+        );
+        saveBrushLibraries(next);
+        return next;
+      });
+      setActiveCustomBrushId(presets[0].id);
+      replaceActiveSlotTool(presets[0].baseTool);
+      showToast(`Imported ${ids.length} .ABR brush${ids.length === 1 ? '' : 'es'}`);
+    },
+    [activeLibraryId, replaceActiveSlotTool, showToast]
+  );
+
+  const updateCurrentBrushOrToolSettings = useCallback(
+    (partial: Partial<ToolSettings>) => {
+      const cid = activeCustomBrushIdRef.current;
+      if (cid) {
+        let updatedCustom = false;
+        setBrushLibraries((prev) => {
+          const next = prev.map((lib) => {
+            if (lib.id !== activeLibraryId) return lib;
+            const existing = lib.customBrushes[cid];
+            if (!existing || existing.baseTool !== activeTool) return lib;
+            updatedCustom = true;
+            return {
+              ...lib,
+              customBrushes: {
+                ...lib.customBrushes,
+                [cid]: {
+                  ...existing,
+                  settings: { ...existing.settings, ...partial },
+                },
+              },
+            };
+          });
+          if (updatedCustom) saveBrushLibraries(next);
+          return next;
+        });
+        if (updatedCustom) return;
+      }
+      setToolSettings((prev) => ({
+        ...prev,
+        [activeTool]: { ...prev[activeTool], ...partial },
+      }));
+    },
+    [activeLibraryId, activeTool]
+  );
+
+  const handleSizeChange = useCallback(
+    (size: number) => {
+      updateCurrentBrushOrToolSettings({ size });
+    },
+    [updateCurrentBrushOrToolSettings]
+  );
+
+  const handleOpacityChange = useCallback(
+    (opacity: number) => {
+      updateCurrentBrushOrToolSettings({ opacity });
+    },
+    [updateCurrentBrushOrToolSettings]
+  );
+
+  const handleUpdateToolDynamics = useCallback(
+    (partial: Partial<ToolSettings>) => {
+      updateCurrentBrushOrToolSettings(partial);
+    },
+    [updateCurrentBrushOrToolSettings]
+  );
+
+  const handleResetBuiltInBrush = useCallback(
+    (toolId: BrushToolType) => {
+      setToolSettings((prev) => ({
+        ...prev,
+        [toolId]: {
+          ...DEFAULT_TOOL_SETTINGS[toolId],
+          multiColors: [...DEFAULT_TOOL_SETTINGS[toolId].multiColors],
+        },
+      }));
+      showToast(`${TOOL_DESCRIPTIONS[toolId].label} reset to default`);
+    },
+    [showToast]
+  );
+
+  const handleResetActiveTool = useCallback(() => {
+    const cid = activeCustomBrushIdRef.current;
+    if (cid && activeCustomBrush) {
+      const def = DEFAULT_TOOL_SETTINGS[activeCustomBrush.baseTool];
+      updateCurrentBrushOrToolSettings({
+        ...def,
+        multiColors: [...def.multiColors],
+      });
+      showToast(`${activeCustomBrush.name} reset to base defaults`);
+      return;
+    }
+    setToolSettings((prev) => ({
+      ...prev,
+      [activeTool]: {
+        ...DEFAULT_TOOL_SETTINGS[activeTool],
+        multiColors: [...DEFAULT_TOOL_SETTINGS[activeTool].multiColors],
+      },
+    }));
+    showToast(`${TOOL_DESCRIPTIONS[activeTool].label} reset to default`);
+  }, [activeCustomBrush, activeTool, showToast, updateCurrentBrushOrToolSettings]);
+
+  const handleResetAllTools = useCallback(() => {
+    setToolSettings(createDefaultToolSettings());
+    showToast('All brushes reset to defaults');
+  }, [showToast]);
+
+  const handleAddSwatch = useCallback((hex: string) => {
+    setSwatches((prev) => {
+      const upper = hex.toUpperCase();
+      if (prev.includes(upper)) return prev;
+      return [...prev, upper];
+    });
+  }, []);
+
+  const handleRemoveSwatch = useCallback((hex: string) => {
+    setSwatches((prev) => prev.filter((c) => c !== hex));
+  }, []);
+
+  // Layer operations
+  const handleAddLayer = useCallback(() => {
+    if (layersRef.current.length >= 12) return;
+    const { width, height } = canvasSizeRef.current;
+    const newId = createId('layer');
+    const newLayer: LayerMeta = {
+      id: newId,
+      name: `Layer ${layersRef.current.length + 1}`,
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      alphaLock: false,
+    };
+    const prevActive = activeLayerIdRef.current;
+    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+    const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+
+    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
+    setLayers((prev) => {
+      const next = [...prev];
+      next.splice(insertIndex, 0, newLayer);
+      return next;
+    });
+    setActiveLayerId(newId);
+
+    pushHistory({
+      type: 'layer-add',
+      layer: newLayer,
+      index: insertIndex,
+      prevActiveId: prevActive,
+    });
+    setThumbnailVersion((v) => v + 1);
+    scheduleAutosave();
+  }, [pushHistory, scheduleAutosave]);
+
+  // Phase 3: Pressure-Sensitive Vector Ink Layer Operations
+  const handleAddVectorLayer = useCallback(() => {
+    if (layersRef.current.length >= 12) return;
+    const { width, height } = canvasSizeRef.current;
+    const newId = createId('vec');
+    const prevActive = activeLayerIdRef.current;
+    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+    const activeLayer = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
+    const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+    const vectorCount = layersRef.current.filter((l) => l.kind === 'vector').length + 1;
+
+    const newLayer: LayerMeta = {
+      id: newId,
+      name: `Vector Ink ${vectorCount}`,
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      alphaLock: false,
+      kind: 'vector',
+      vectorStrokes: [],
+      groupId: activeLayer?.groupId ?? null,
+    };
+
+    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
+    setLayers((prev) => {
+      const next = [...prev];
+      next.splice(insertIndex, 0, newLayer);
+      return next;
+    });
+    setActiveLayerId(newId);
+    setEditingGroupMaskId(null);
+
+    pushHistory({
+      type: 'layer-add',
+      layer: newLayer,
+      index: insertIndex,
+      prevActiveId: prevActive,
+    });
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast(`Added ${newLayer.name}`);
+  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  const handleScaleVectorStrokeWidth = useCallback(
+    (layerId: string, factor: number) => {
+      const target = layersRef.current.find((l) => l.id === layerId);
+      if (!target || target.kind !== 'vector') return;
+      const before = target.vectorStrokes ?? [];
+      if (before.length === 0) return;
+      const after = scaleVectorStrokeWidths(before, factor);
+      const nextLayers = layersRef.current.map((l) =>
+        l.id === layerId ? { ...l, vectorStrokes: after } : l
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      const vc = layerCanvasesRef.current.get(layerId);
+      if (vc) renderVectorLayerToCanvas(after, vc);
+      pushHistory({ type: 'vector-strokes', layerId, before, after });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(factor > 1 ? 'Thickened vector ink (+15%)' : 'Refined vector ink (-15%)');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleRecolorVectorLayer = useCallback(
+    (layerId: string, nextColor: string) => {
+      const target = layersRef.current.find((l) => l.id === layerId);
+      if (!target || target.kind !== 'vector') return;
+      const before = target.vectorStrokes ?? [];
+      if (before.length === 0) return;
+      const after = recolorVectorStrokes(before, nextColor);
+      const nextLayers = layersRef.current.map((l) =>
+        l.id === layerId ? { ...l, vectorStrokes: after } : l
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      const vc = layerCanvasesRef.current.get(layerId);
+      if (vc) renderVectorLayerToCanvas(after, vc);
+      pushHistory({ type: 'vector-strokes', layerId, before, after });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Recolored vector ink');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleRasterizeVectorLayer = useCallback(
+    (layerId: string) => {
+      const target = layersRef.current.find((l) => l.id === layerId);
+      if (!target || target.kind !== 'vector') return;
+      const vc = layerCanvasesRef.current.get(layerId);
+      if (vc && target.vectorStrokes) {
+        renderVectorLayerToCanvas(target.vectorStrokes, vc);
+      }
+      const nextLayers = layersRef.current.map((l) =>
+        l.id === layerId ? { ...l, kind: 'raster' as const, vectorStrokes: undefined } : l
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      markLayersDirty([layerId]);
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Rasterized to Paint Layer');
+    },
+    [markLayersDirty, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Phase 2: Live GPU-Shader Adjustment Layers & Layer Groups with True Group Masking
+  const ensureGroupMaskCanvas = useCallback((groupId: string): HTMLCanvasElement => {
+    const { width, height } = canvasSizeRef.current;
+    let mask = groupMaskCanvasesRef.current.get(groupId);
+    if (!mask || mask.width !== width || mask.height !== height) {
+      mask = createOffscreenCanvas(width, height);
+      const mctx = mask.getContext('2d');
+      if (mctx) {
+        mctx.fillStyle = '#FFFFFF';
+        mctx.fillRect(0, 0, width, height);
+      }
+      groupMaskCanvasesRef.current.set(groupId, mask);
+    }
+    return mask;
+  }, []);
+
+  const handleAddAdjustmentLayer = useCallback(
+    (type: AdjustmentType = 'curves') => {
+      if (layersRef.current.length >= 12) return;
+      const newId = createId('adj');
+      const prevActive = activeLayerIdRef.current;
+      const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+      const activeLayer = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
+      const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+
+      const newLayer: LayerMeta = {
+        id: newId,
+        name: ADJUSTMENT_TYPE_LABELS[type],
+        visible: true,
+        opacity: 1,
+        blendMode: 'source-over',
+        alphaLock: false,
+        kind: 'adjustment',
+        adjustment: createDefaultAdjustment(type),
+        groupId: activeLayer?.groupId ?? null,
+      };
+
+      // Tiny 1×1 placeholder keeps layerCanvasesRef lookups safe at 4 bytes RAM
+      layerCanvasesRef.current.set(newId, createOffscreenCanvas(1, 1));
+      setLayers((prev) => {
+        const next = [...prev];
+        next.splice(insertIndex, 0, newLayer);
+        return next;
+      });
+      setActiveLayerId(newId);
+      setLayersOpen(false);
+      setEditingAdjustmentLayerId(newId);
+
+      pushHistory({
+        type: 'layer-add',
+        layer: newLayer,
+        index: insertIndex,
+        prevActiveId: prevActive,
+      });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(`Added ${ADJUSTMENT_TYPE_LABELS[type]} Adjustment`);
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleUpdateAdjustmentLayer = useCallback(
+    (layerId: string, nextConfig: AdjustmentConfig, commit: boolean) => {
+      const target = layersRef.current.find((l) => l.id === layerId);
+      if (!target || target.kind !== 'adjustment') return;
+
+      if (
+        !adjustmentHistorySnapshotRef.current ||
+        adjustmentHistorySnapshotRef.current.layerId !== layerId
+      ) {
+        adjustmentHistorySnapshotRef.current = {
+          layerId,
+          before: target.adjustment ?? createDefaultAdjustment(nextConfig.type),
+        };
+      }
+
+      const nextName =
+        target.name === ADJUSTMENT_TYPE_LABELS[target.adjustment?.type ?? 'curves']
+          ? ADJUSTMENT_TYPE_LABELS[nextConfig.type]
+          : target.name;
+
+      const updatedLayers = layersRef.current.map((l) =>
+        l.id === layerId ? { ...l, name: nextName, adjustment: nextConfig } : l
+      );
+      layersRef.current = updatedLayers;
+      setLayers(updatedLayers);
+      scheduleComposite();
+
+      if (commit && adjustmentHistorySnapshotRef.current) {
+        const before = adjustmentHistorySnapshotRef.current.before;
+        adjustmentHistorySnapshotRef.current = null;
+        if (JSON.stringify(before) !== JSON.stringify(nextConfig)) {
+          pushHistory({
+            type: 'layer-adjustment',
+            layerId,
+            before,
+            after: nextConfig,
+          });
+        }
+        scheduleAutosave();
+      }
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite]
+  );
+
+  const handleCreateGroupFromLayer = useCallback(
+    (layerId: string) => {
+      const idx = layersRef.current.findIndex((l) => l.id === layerId);
+      if (idx < 0) return;
+      const target = layersRef.current[idx];
+      if (target.groupId) {
+        showToast('Layer is already in a group');
+        return;
+      }
+
+      const groupId = createId('group');
+      const groupName = `Group ${layerGroupsRef.current.length + 1}`;
+      const newGroup: LayerGroupMeta = {
+        id: groupId,
+        name: groupName,
+        visible: true,
+        opacity: 1,
+        blendMode: 'source-over',
+        collapsed: false,
+        maskEnabled: false,
+        maskInverted: false,
+      };
+
+      // Include any clipped layers immediately above the target base layer
+      const memberIds = new Set<string>([target.id]);
+      let ci = idx + 1;
+      while (ci < layersRef.current.length && layersRef.current[ci].clipped) {
+        memberIds.add(layersRef.current[ci].id);
+        ci += 1;
+      }
+
+      const nextGroups = [...layerGroupsRef.current, newGroup];
+      const nextLayers = layersRef.current.map((l) =>
+        memberIds.has(l.id) ? { ...l, groupId } : l
+      );
+      layerGroupsRef.current = nextGroups;
+      layersRef.current = nextLayers;
+      setLayerGroups(nextGroups);
+      setLayers(nextLayers);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(`Created ${groupName}`);
+    },
+    [scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleToggleGroupCollapsed = useCallback((groupId: string) => {
+    setLayerGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, collapsed: !g.collapsed } : g))
+    );
+  }, []);
+
+  const handleToggleGroupVisibility = useCallback(
+    (groupId: string) => {
+      const nextGroups = layerGroupsRef.current.map((g) =>
+        g.id === groupId ? { ...g, visible: !g.visible } : g
+      );
+      layerGroupsRef.current = nextGroups;
+      setLayerGroups(nextGroups);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [scheduleAutosave, scheduleComposite]
+  );
+
+  const handleToggleGroupMask = useCallback(
+    (groupId: string) => {
+      const current = layerGroupsRef.current.find((g) => g.id === groupId);
+      if (!current) return;
+      const nextEnabled = !current.maskEnabled;
+      if (nextEnabled) {
+        ensureGroupMaskCanvas(groupId);
+      } else if (editingGroupMaskIdRef.current === groupId) {
+        setEditingGroupMaskId(null);
+      }
+      const nextGroups = layerGroupsRef.current.map((g) =>
+        g.id === groupId ? { ...g, maskEnabled: nextEnabled } : g
+      );
+      layerGroupsRef.current = nextGroups;
+      setLayerGroups(nextGroups);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(nextEnabled ? 'Group Mask enabled — tap Paint Mask' : 'Group Mask disabled');
+    },
+    [ensureGroupMaskCanvas, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleInvertGroupMask = useCallback(
+    (groupId: string) => {
+      const nextGroups = layerGroupsRef.current.map((g) =>
+        g.id === groupId ? { ...g, maskInverted: !g.maskInverted } : g
+      );
+      layerGroupsRef.current = nextGroups;
+      setLayerGroups(nextGroups);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [scheduleAutosave, scheduleComposite]
+  );
+
+  const handleEditGroupMask = useCallback(
+    (groupId: string | null) => {
+      if (!groupId) {
+        setEditingGroupMaskId(null);
+        scheduleComposite();
+        showToast('Finished editing Group Mask');
+        return;
+      }
+      ensureGroupMaskCanvas(groupId);
+      const nextGroups = layerGroupsRef.current.map((g) =>
+        g.id === groupId ? { ...g, maskEnabled: true, visible: true } : g
+      );
+      layerGroupsRef.current = nextGroups;
+      setLayerGroups(nextGroups);
+      setGroupMaskPaintMode('hide');
+      setEditingGroupMaskId(groupId);
+      setLayersOpen(false);
+      scheduleComposite();
+      showToast('Painting Group Mask — stroke hides group');
+    },
+    [ensureGroupMaskCanvas, scheduleComposite, showToast]
+  );
+
+  const handleResetGroupMask = useCallback(
+    (groupId: string) => {
+      const maskCanvas = ensureGroupMaskCanvas(groupId);
+      const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+      if (!mctx) return;
+      const { width, height } = canvasSizeRef.current;
+      const before = mctx.getImageData(0, 0, width, height);
+      mctx.setTransform(1, 0, 0, 1, 0, 0);
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.globalAlpha = 1;
+      mctx.fillStyle = '#FFFFFF';
+      mctx.fillRect(0, 0, width, height);
+      const tilePatch = captureSparseTilePatch(
+        groupId,
+        { x: 0, y: 0, w: width, h: height },
+        before,
+        mctx,
+        width,
+        height
+      );
+      if (tilePatch) {
+        pushHistory({ type: 'group-mask-patch', groupId, patch: tilePatch });
+      }
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Group Mask Reset');
+    },
+    [ensureGroupMaskCanvas, pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleUngroup = useCallback(
+    (groupId: string) => {
+      if (editingGroupMaskIdRef.current === groupId) {
+        setEditingGroupMaskId(null);
+      }
+      releaseCanvas(groupMaskCanvasesRef.current.get(groupId));
+      groupMaskCanvasesRef.current.delete(groupId);
+      const nextGroups = layerGroupsRef.current.filter((g) => g.id !== groupId);
+      const nextLayers = layersRef.current.map((l) =>
+        l.groupId === groupId ? { ...l, groupId: null } : l
+      );
+      layerGroupsRef.current = nextGroups;
+      layersRef.current = nextLayers;
+      setLayerGroups(nextGroups);
+      setLayers(nextLayers);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Ungrouped');
+    },
+    [scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleAssignLayerGroup = useCallback(
+    (layerId: string, groupId: string | null) => {
+      const current = [...layersRef.current];
+      const idx = current.findIndex((l) => l.id === layerId);
+      if (idx < 0) return;
+
+      const [layer] = current.splice(idx, 1);
+      const updatedLayer: LayerMeta = { ...layer, groupId };
+
+      if (groupId) {
+        // Place layer adjacent to the top of its target group so the group stays contiguous
+        let lastMemberIdx = -1;
+        for (let i = 0; i < current.length; i++) {
+          if (current[i].groupId === groupId) lastMemberIdx = i;
+        }
+        if (lastMemberIdx >= 0) {
+          current.splice(lastMemberIdx + 1, 0, updatedLayer);
+        } else {
+          current.splice(idx, 0, updatedLayer);
+        }
+      } else {
+        current.splice(idx, 0, updatedLayer);
+      }
+
+      // Prune any groups that now have zero member layers
+      const activeGroupIds = new Set(current.map((l) => l.groupId).filter(Boolean));
+      const nextGroups = layerGroupsRef.current.filter((g) => activeGroupIds.has(g.id));
+      for (const oldG of layerGroupsRef.current) {
+        if (!activeGroupIds.has(oldG.id)) {
+          releaseCanvas(groupMaskCanvasesRef.current.get(oldG.id));
+          groupMaskCanvasesRef.current.delete(oldG.id);
+          if (editingGroupMaskIdRef.current === oldG.id) {
+            setEditingGroupMaskId(null);
+          }
+        }
+      }
+
+      layerGroupsRef.current = nextGroups;
+      layersRef.current = current;
+      setLayerGroups(nextGroups);
+      setLayers(current);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [scheduleAutosave, scheduleComposite]
+  );
+
+  const handleRenameLayer = useCallback(
+    (id: string, name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, name: clean } : l)));
+      scheduleAutosave();
+    },
+    [scheduleAutosave]
+  );
+
+  const handleDuplicateLayer = useCallback(
+    (id: string) => {
+      if (layersRef.current.length >= 12) return;
+      const srcIdx = layersRef.current.findIndex((l) => l.id === id);
+      const srcLayer = layersRef.current[srcIdx];
+      const srcCanvas = layerCanvasesRef.current.get(id);
+      if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
+
+      const { width, height } = canvasSizeRef.current;
+      const newId = createId('layer');
+      const dupCanvas = createOffscreenCanvas(width, height);
+      const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
+      dctx?.drawImage(srcCanvas, 0, 0);
+      const imgData = dctx?.getImageData(0, 0, width, height);
+
+      const newLayer: LayerMeta = {
+        ...srcLayer,
+        id: newId,
+        name: `${srcLayer.name} Copy`,
+      };
+      const insertIndex = srcIdx + 1;
+      const prevActive = activeLayerIdRef.current;
+
+      layerCanvasesRef.current.set(newId, dupCanvas);
+      setLayers((prev) => {
+        const next = [...prev];
+        next.splice(insertIndex, 0, newLayer);
+        return next;
+      });
+      setActiveLayerId(newId);
+
+      pushHistory({
+        type: 'layer-add',
+        layer: newLayer,
+        index: insertIndex,
+        prevActiveId: prevActive,
+        imageData: imgData,
+      });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Layer duplicated');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleMergeLayers = useCallback(
+    (layerIds: string[], toastLabel?: string) => {
+      const idSet = new Set(layerIds);
+      const currentLayers = layersRef.current;
+      const orderedTargets = currentLayers.filter((l) => idSet.has(l.id));
+      if (orderedTargets.length < 2) return;
+
+      const { width, height } = canvasSizeRef.current;
+      const bottomTarget = orderedTargets[0];
+      const targetCanvas = layerCanvasesRef.current.get(bottomTarget.id);
+      const targetCtx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      if (!targetCanvas || !targetCtx) return;
+
+      const targetBefore = targetCtx.getImageData(0, 0, width, height);
+      const removedLayers: { layer: LayerMeta; data: ImageData }[] = [];
+
+      // Composite all visible selected layers in true bottom-to-top order, baking opacity & blend modes
+      // accurately so upper layers never inherit lower-layer transparency or lose their visual appearance
+      const mergedCanvas = createOffscreenCanvas(width, height);
+      const mctx = mergedCanvas.getContext('2d', { willReadFrequently: true });
+      if (!mctx) return;
+
+      let hasDrawnFirst = false;
+      const clipMaskTemp = createOffscreenCanvas(width, height);
+      const cmCtx = clipMaskTemp.getContext('2d');
+      let lastNonClippedSrc: HTMLCanvasElement | null = null;
+      for (const layer of orderedTargets) {
+        const srcCanvas = layerCanvasesRef.current.get(layer.id);
+        if (!srcCanvas) continue;
+        if (layer.id !== bottomTarget.id) {
+          const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+          const data = sctx ? sctx.getImageData(0, 0, width, height) : new ImageData(width, height);
+          removedLayers.push({ layer: { ...layer }, data });
+        }
+        if (!layer.visible || layer.opacity <= 0.001) continue;
+
+        let drawSource: HTMLCanvasElement = srcCanvas;
+        if (layer.clipped && hasDrawnFirst && lastNonClippedSrc && cmCtx) {
+          cmCtx.setTransform(1, 0, 0, 1, 0, 0);
+          cmCtx.clearRect(0, 0, width, height);
+          cmCtx.globalCompositeOperation = 'source-over';
+          cmCtx.drawImage(srcCanvas, 0, 0);
+          cmCtx.globalCompositeOperation = 'destination-in';
+          cmCtx.drawImage(lastNonClippedSrc, 0, 0);
+          drawSource = clipMaskTemp;
+        } else if (!layer.clipped) {
+          lastNonClippedSrc = srcCanvas;
+        }
+
+        mctx.save();
+        mctx.globalCompositeOperation = hasDrawnFirst ? layer.blendMode : 'source-over';
+        mctx.globalAlpha = clamp(layer.opacity, 0, 1);
+        mctx.drawImage(drawSource, 0, 0);
+        mctx.restore();
+        hasDrawnFirst = true;
+      }
+
+      targetCtx.save();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.clearRect(0, 0, width, height);
+      targetCtx.globalCompositeOperation = 'source-over';
+      targetCtx.globalAlpha = 1;
+      targetCtx.drawImage(mergedCanvas, 0, 0);
+      targetCtx.restore();
+
+      const targetAfter = targetCtx.getImageData(0, 0, width, height);
+      const prevActive = activeLayerIdRef.current;
+      const removedIdSet = new Set(removedLayers.map((r) => r.layer.id));
+      const anyVisible = orderedTargets.some((l) => l.visible);
+
+      const beforeLayers = currentLayers.map((l) => ({ ...l }));
+      const afterLayers = currentLayers
+        .filter((l) => !removedIdSet.has(l.id))
+        .map((l, idx) =>
+          l.id === bottomTarget.id
+            ? {
+                ...l,
+                visible: anyVisible,
+                opacity: 1,
+                blendMode: 'source-over' as BlendMode,
+                alphaLock: false,
+                clipped: idx === 0 ? false : l.clipped,
+              }
+            : idx === 0 && l.clipped
+            ? { ...l, clipped: false }
+            : { ...l }
+        );
+
+      for (const removed of removedLayers) {
+        releaseCanvas(layerCanvasesRef.current.get(removed.layer.id));
+        layerCanvasesRef.current.delete(removed.layer.id);
+      }
+      releaseCanvas(mergedCanvas);
+      releaseCanvas(clipMaskTemp);
+
+      layersRef.current = afterLayers;
+      activeLayerIdRef.current = bottomTarget.id;
+      setLayers(afterLayers);
+      setActiveLayerId(bottomTarget.id);
+
+      pushHistory({
+        type: 'layers-merge',
+        beforeLayers,
+        afterLayers,
+        removedLayers,
+        targetLayerId: bottomTarget.id,
+        targetBefore,
+        targetAfter,
+        prevActiveId: prevActive,
+        nextActiveId: bottomTarget.id,
+      });
+
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(toastLabel ?? `Merged ${orderedTargets.length} layers`);
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleMergeDownLayer = useCallback(
+    (id: string) => {
+      const idx = layersRef.current.findIndex((l) => l.id === id);
+      if (idx <= 0) return;
+      const upperLayer = layersRef.current[idx];
+      const lowerLayer = layersRef.current[idx - 1];
+      handleMergeLayers(
+        [lowerLayer.id, upperLayer.id],
+        `Merged ${upperLayer.name} into ${lowerLayer.name}`
+      );
+    },
+    [handleMergeLayers]
+  );
+
+  const handleMergeVisibleLayers = useCallback(() => {
+    const visibleIds = layersRef.current.filter((l) => l.visible).map((l) => l.id);
+    if (visibleIds.length < 2) {
+      showToast('Need at least 2 visible layers to merge');
+      return;
+    }
+    handleMergeLayers(visibleIds, `Merged ${visibleIds.length} visible layers`);
+  }, [handleMergeLayers, showToast]);
+
+  const handleToggleLayerVisibility = useCallback(
+    (id: string) => {
+      const target = layersRef.current.find((l) => l.id === id);
+      if (!target) return;
+      if (soloLayerStateRef.current) {
+        setSoloLayerState(null);
+      }
+      const nextVis = !target.visible;
+      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, visible: nextVis } : l)));
+      pushHistory({ type: 'layer-visibility', layerId: id, before: target.visible, after: nextVis });
+      scheduleAutosave();
+    },
+    [pushHistory, scheduleAutosave]
+  );
+
+  const handleToggleSoloLayer = useCallback(
+    (id: string) => {
+      const currentSolo = soloLayerStateRef.current;
+      if (currentSolo && currentSolo.layerId === id) {
+        const prevMap = currentSolo.prevVisibility;
+        setLayers((prev) =>
+          prev.map((l) => ({
+            ...l,
+            visible: prevMap[l.id] !== undefined ? prevMap[l.id] : l.visible,
+          }))
+        );
+        setSoloLayerState(null);
+        scheduleAutosave();
+        showToast('Solo Mode off');
+        return;
+      }
+
+      const target = layersRef.current.find((l) => l.id === id);
+      if (!target) return;
+
+      const prevVisibility: Record<string, boolean> = currentSolo
+        ? currentSolo.prevVisibility
+        : Object.fromEntries(layersRef.current.map((l) => [l.id, l.visible]));
+
+      setLayers((prev) => prev.map((l) => ({ ...l, visible: l.id === id })));
+      setActiveLayerId(id);
+      setSoloLayerState({ layerId: id, prevVisibility });
+      scheduleAutosave();
+      showToast(`Solo · ${target.name}`);
+    },
+    [scheduleAutosave, showToast]
+  );
+
+  const handleToggleAlphaLock = useCallback(
+    (id: string) => {
+      const target = layersRef.current.find((l) => l.id === id);
+      if (!target) return;
+      const nextLock = !target.alphaLock;
+      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, alphaLock: nextLock } : l)));
+      pushHistory({ type: 'layer-alphalock', layerId: id, before: target.alphaLock, after: nextLock });
+      showToast(nextLock ? 'Alpha Lock on' : 'Alpha Lock off');
+      scheduleAutosave();
+    },
+    [pushHistory, scheduleAutosave, showToast]
+  );
+
+  const handleToggleClippingMask = useCallback(
+    (id: string) => {
+      const idx = layersRef.current.findIndex((l) => l.id === id);
+      if (idx <= 0) {
+        showToast('Bottom layer cannot be clipped');
+        return;
+      }
+      const target = layersRef.current[idx];
+      const nextClip = !target.clipped;
+      const nextLayers = layersRef.current.map((l) =>
+        l.id === id ? { ...l, clipped: nextClip } : l
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      pushHistory({
+        type: 'layer-clip',
+        layerId: id,
+        before: Boolean(target.clipped),
+        after: nextClip,
+      });
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(nextClip ? 'Clipping Mask on' : 'Clipping Mask off');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleChangeBlendMode = useCallback(
+    (id: string, blendMode: BlendMode) => {
+      const target = layersRef.current.find((l) => l.id === id);
+      if (!target || target.blendMode === blendMode) return;
+      const nextLayers = layersRef.current.map((l) => (l.id === id ? { ...l, blendMode } : l));
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      scheduleComposite();
+      pushHistory({ type: 'layer-blend', layerId: id, before: target.blendMode, after: blendMode });
+      scheduleAutosave();
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite]
+  );
+
+  const handleReorderLayer = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      setLayers((prev) => {
+        const next = [...prev];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        if (next[0]?.clipped) {
+          next[0] = { ...next[0], clipped: false };
+        }
+        return next;
+      });
+      pushHistory({ type: 'layer-reorder', fromIndex, toIndex });
+      scheduleAutosave();
+    },
+    [pushHistory, scheduleAutosave]
+  );
+
+  const handleDeleteLayer = useCallback(
+    (id: string) => {
+      if (layersRef.current.length <= 1) return;
+      const idx = layersRef.current.findIndex((l) => l.id === id);
+      if (idx < 0) return;
+      const target = layersRef.current[idx];
+      const canvas = layerCanvasesRef.current.get(id);
+      const { width, height } = canvasSizeRef.current;
+      const imgData =
+        target.kind === 'adjustment'
+          ? new ImageData(1, 1)
+          : canvas?.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
+            new ImageData(width, height);
+
+      const remaining = layersRef.current
+        .filter((l) => l.id !== id)
+        .map((l, i) => (i === 0 && l.clipped ? { ...l, clipped: false } : l));
+      const nextActive =
+        activeLayerIdRef.current === id
+          ? remaining[Math.max(0, idx - 1)].id
+          : activeLayerIdRef.current;
+      const prevActive = activeLayerIdRef.current;
+
+      releaseCanvas(layerCanvasesRef.current.get(id));
+      layerCanvasesRef.current.delete(id);
+      layersRef.current = remaining;
+      setLayers(remaining);
+      setActiveLayerId(nextActive);
+      setEditingAdjustmentLayerId((curr) => (curr === id ? null : curr));
+
+      // Prune any group that lost its last member layer
+      if (target.groupId) {
+        const stillHasMembers = remaining.some((l) => l.groupId === target.groupId);
+        if (!stillHasMembers) {
+          if (editingGroupMaskIdRef.current === target.groupId) {
+            setEditingGroupMaskId(null);
+          }
+          const nextGroups = layerGroupsRef.current.filter((g) => g.id !== target.groupId);
+          layerGroupsRef.current = nextGroups;
+          setLayerGroups(nextGroups);
+        }
+      }
+
+      pushHistory({
+        type: 'layer-delete',
+        layer: target,
+        index: idx,
+        imageData: imgData,
+        prevActiveId: prevActive,
+        nextActiveId: nextActive,
+      });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite]
+  );
+
+  // Page Assist helpers & handlers (turns layers into a multi-page sketchbook / storyboard)
+  const applyPageAssistVisibility = useCallback(
+    (
+      targetLayers: LayerMeta[],
+      targetActiveId: string,
+      bgPin: boolean,
+      fgPin: boolean
+    ): LayerMeta[] => {
+      const lastIdx = targetLayers.length - 1;
+      return targetLayers.map((l, idx) => ({
+        ...l,
+        visible:
+          l.id === targetActiveId ||
+          (bgPin && idx === 0) ||
+          (fgPin && idx === lastIdx && targetLayers.length > 1),
+      }));
+    },
+    []
+  );
+
+  const handleTogglePageAssist = useCallback(() => {
+    if (!pageAssistEnabledRef.current) {
+      const saved = new Map<string, boolean>();
+      layersRef.current.forEach((l) => saved.set(l.id, l.visible));
+      pageAssistSavedVisRef.current = saved;
+      const nextLayers = applyPageAssistVisibility(
+        layersRef.current,
+        activeLayerIdRef.current,
+        pageAssistBgPinnedRef.current,
+        pageAssistFgPinnedRef.current
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      setPageAssistEnabled(true);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      showToast('Page Assist enabled');
+    } else {
+      const saved = pageAssistSavedVisRef.current;
+      const restored = layersRef.current.map((l) => ({
+        ...l,
+        visible: saved.has(l.id) ? Boolean(saved.get(l.id)) : true,
+      }));
+      layersRef.current = restored;
+      setLayers(restored);
+      setPageAssistEnabled(false);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      showToast('Page Assist off');
+    }
+  }, [applyPageAssistVisibility, scheduleComposite, showToast]);
+
+  const handleSelectPageAssistPage = useCallback(
+    (layerId: string) => {
+      const nextLayers = applyPageAssistVisibility(
+        layersRef.current,
+        layerId,
+        pageAssistBgPinnedRef.current,
+        pageAssistFgPinnedRef.current
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      setActiveLayerId(layerId);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+    },
+    [applyPageAssistVisibility, scheduleComposite]
+  );
+
+  const handleAddPageAssistPage = useCallback(() => {
+    if (layersRef.current.length >= 12) {
+      showToast('Maximum 12 pages reached');
+      return;
+    }
+    const { width, height } = canvasSizeRef.current;
+    const newId = createId('layer');
+    const newLayer: LayerMeta = {
+      id: newId,
+      name: `Page ${layersRef.current.length + 1}`,
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      alphaLock: false,
+    };
+    const prevActive = activeLayerIdRef.current;
+    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+    let insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+    if (
+      pageAssistFgPinnedRef.current &&
+      layersRef.current.length > 1 &&
+      insertIndex === layersRef.current.length
+    ) {
+      insertIndex = layersRef.current.length - 1;
+    }
+
+    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
+    const inserted = [...layersRef.current];
+    inserted.splice(insertIndex, 0, newLayer);
+    const synced = applyPageAssistVisibility(
+      inserted,
+      newId,
+      pageAssistBgPinnedRef.current,
+      pageAssistFgPinnedRef.current
+    );
+    layersRef.current = synced;
+    setLayers(synced);
+    setActiveLayerId(newId);
+
+    pushHistory({
+      type: 'layer-add',
+      layer: newLayer,
+      index: insertIndex,
+      prevActiveId: prevActive,
+    });
+    setThumbnailVersion((v) => v + 1);
+    stackCacheVersionRef.current += 1;
+    scheduleComposite();
+    scheduleAutosave();
+    showToast(`Added Page ${insertIndex + 1}`);
+  }, [applyPageAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  const handleDuplicatePageAssistPage = useCallback(
+    (id: string) => {
+      if (layersRef.current.length >= 12) {
+        showToast('Maximum 12 pages reached');
+        return;
+      }
+      const srcIdx = layersRef.current.findIndex((l) => l.id === id);
+      const srcLayer = layersRef.current[srcIdx];
+      const srcCanvas = layerCanvasesRef.current.get(id);
+      if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
+
+      const { width, height } = canvasSizeRef.current;
+      const newId = createId('layer');
+      const dupCanvas = createOffscreenCanvas(width, height);
+      const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
+      dctx?.drawImage(srcCanvas, 0, 0);
+      const imgData = dctx?.getImageData(0, 0, width, height);
+
+      const newLayer: LayerMeta = {
+        ...srcLayer,
+        id: newId,
+        name: `${srcLayer.name} Copy`,
+        visible: true,
+      };
+      const insertIndex = srcIdx + 1;
+      const prevActive = activeLayerIdRef.current;
+
+      layerCanvasesRef.current.set(newId, dupCanvas);
+      const inserted = [...layersRef.current];
+      inserted.splice(insertIndex, 0, newLayer);
+      const synced = applyPageAssistVisibility(
+        inserted,
+        newId,
+        pageAssistBgPinnedRef.current,
+        pageAssistFgPinnedRef.current
+      );
+      layersRef.current = synced;
+      setLayers(synced);
+      setActiveLayerId(newId);
+
+      pushHistory({
+        type: 'layer-add',
+        layer: newLayer,
+        index: insertIndex,
+        prevActiveId: prevActive,
+        imageData: imgData,
+      });
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Page duplicated');
+    },
+    [applyPageAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleDeletePageAssistPage = useCallback(
+    (id: string) => {
+      if (layersRef.current.length <= 1) return;
+      const idx = layersRef.current.findIndex((l) => l.id === id);
+      if (idx < 0) return;
+      const target = layersRef.current[idx];
+      const canvas = layerCanvasesRef.current.get(id);
+      const { width, height } = canvasSizeRef.current;
+      const imgData =
+        canvas?.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
+        new ImageData(width, height);
+
+      const remaining = layersRef.current
+        .filter((l) => l.id !== id)
+        .map((l, i) => (i === 0 && l.clipped ? { ...l, clipped: false } : l));
+      const nextActive =
+        activeLayerIdRef.current === id
+          ? remaining[Math.max(0, idx - 1)].id
+          : activeLayerIdRef.current;
+      const prevActive = activeLayerIdRef.current;
+
+      releaseCanvas(layerCanvasesRef.current.get(id));
+      layerCanvasesRef.current.delete(id);
+      const synced = applyPageAssistVisibility(
+        remaining,
+        nextActive,
+        pageAssistBgPinnedRef.current,
+        pageAssistFgPinnedRef.current
+      );
+      layersRef.current = synced;
+      setLayers(synced);
+      setActiveLayerId(nextActive);
+
+      pushHistory({
+        type: 'layer-delete',
+        layer: target,
+        index: idx,
+        imageData: imgData,
+        prevActiveId: prevActive,
+        nextActiveId: nextActive,
+      });
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Page deleted');
+    },
+    [applyPageAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleTogglePageAssistBgPin = useCallback(() => {
+    const nextBg = !pageAssistBgPinnedRef.current;
+    setPageAssistBgPinned(nextBg);
+    const synced = applyPageAssistVisibility(
+      layersRef.current,
+      activeLayerIdRef.current,
+      nextBg,
+      pageAssistFgPinnedRef.current
+    );
+    layersRef.current = synced;
+    setLayers(synced);
+    stackCacheVersionRef.current += 1;
+    scheduleComposite();
+    showToast(nextBg ? 'Page 1 pinned as Background' : 'Background page unpinned');
+  }, [applyPageAssistVisibility, scheduleComposite, showToast]);
+
+  const handleTogglePageAssistFgPin = useCallback(() => {
+    const nextFg = !pageAssistFgPinnedRef.current;
+    setPageAssistFgPinned(nextFg);
+    const synced = applyPageAssistVisibility(
+      layersRef.current,
+      activeLayerIdRef.current,
+      pageAssistBgPinnedRef.current,
+      nextFg
+    );
+    layersRef.current = synced;
+    setLayers(synced);
+    stackCacheVersionRef.current += 1;
+    scheduleComposite();
+    showToast(nextFg ? 'Last page pinned as Foreground' : 'Foreground page unpinned');
+  }, [applyPageAssistVisibility, scheduleComposite, showToast]);
+
+  const handleTogglePageAssistOnionSkin = useCallback(() => {
+    setPageAssistOnionSkin((prev) => {
+      const next = !prev;
+      pageAssistOnionSkinRef.current = next;
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      showToast(next ? 'Previous page ghost enabled' : 'Previous page ghost off');
+      return next;
+    });
+  }, [scheduleComposite, showToast]);
+
+  const handleClearLayer = useCallback(
+    (id: string) => {
+      const targetLayer = layersRef.current.find((l) => l.id === id);
+      const canvas = layerCanvasesRef.current.get(id);
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (!canvas || !ctx) return;
+
+      if (targetLayer?.kind === 'vector') {
+        const before = targetLayer.vectorStrokes ?? [];
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const nextLayers = layersRef.current.map((l) =>
+          l.id === id ? { ...l, vectorStrokes: [] } : l
+        );
+        layersRef.current = nextLayers;
+        setLayers(nextLayers);
+        if (before.length > 0) {
+          pushHistory({ type: 'vector-strokes', layerId: id, before, after: [] });
+        }
+        setThumbnailVersion((v) => v + 1);
+        scheduleComposite();
+        scheduleAutosave();
+        showToast('Vector layer cleared');
+        return;
+      }
+
+      const { width, height } = canvasSizeRef.current;
+      const before = ctx.getImageData(0, 0, width, height);
+      ctx.clearRect(0, 0, width, height);
+      const after = ctx.getImageData(0, 0, width, height);
+      pushHistory({
+        type: 'patch',
+        layerId: id,
+        rect: { x: 0, y: 0, w: width, h: height },
+        before,
+        after,
+      });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Layer cleared');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleChangeLayerOpacity = useCallback(
+    (id: string, opacity: number, commit: boolean) => {
+      const current = layersRef.current.find((l) => l.id === id);
+      if (!current) return;
+      if (!opacityBaselineRef.current || opacityBaselineRef.current.layerId !== id) {
+        opacityBaselineRef.current = { layerId: id, startOpacity: current.opacity };
+      }
+
+      const nextLayers = layersRef.current.map((l) => (l.id === id ? { ...l, opacity } : l));
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      scheduleComposite();
+
+      if (commit) {
+        const start = opacityBaselineRef.current.startOpacity;
+        opacityBaselineRef.current = null;
+        if (Math.abs(start - opacity) > 0.005) {
+          pushHistory({ type: 'layer-opacity', layerId: id, before: start, after: opacity });
+        }
+        scheduleAutosave();
+      }
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite]
+  );
+
+  const handleChangeBackground = useCallback(
+    (bg: CanvasBgMode) => {
+      setBackground(bg);
+      scheduleAutosave();
+    },
+    [scheduleAutosave]
+  );
+
+  const handleChangePaperTexture = useCallback(
+    (texture: PaperTextureMode) => {
+      paperTextureRef.current = texture;
+      setPaperTexture(texture);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [scheduleAutosave, scheduleComposite]
+  );
+
+  const flipAllLayers = useCallback(
+    (axis: 'horizontal' | 'vertical') => {
+      const { width, height } = canvasSizeRef.current;
+      const temp = createOffscreenCanvas(width, height);
+      const tctx = temp.getContext('2d');
+      if (!tctx) return;
+
+      const patches: {
+        layerId: string;
+        rect: { x: number; y: number; w: number; h: number };
+        before: ImageData;
+        after: ImageData;
+      }[] = [];
+
+      for (const layer of layersRef.current) {
+        const c = layerCanvasesRef.current.get(layer.id);
+        const ctx = c?.getContext('2d', { willReadFrequently: true });
+        if (!c || !ctx) continue;
+
+        const before = ctx.getImageData(0, 0, width, height);
+        tctx.clearRect(0, 0, width, height);
+        tctx.drawImage(c, 0, 0);
+
+        ctx.save();
+        ctx.clearRect(0, 0, width, height);
+        if (axis === 'horizontal') {
+          ctx.translate(width, 0);
+          ctx.scale(-1, 1);
+        } else {
+          ctx.translate(0, height);
+          ctx.scale(1, -1);
+        }
+        ctx.drawImage(temp, 0, 0);
+        ctx.restore();
+
+        const after = ctx.getImageData(0, 0, width, height);
+        patches.push({
+          layerId: layer.id,
+          rect: { x: 0, y: 0, w: width, h: height },
+          before,
+          after,
+        });
+      }
+
+      if (patches.length > 0) {
+        pushHistory({ type: 'multi-patch', patches });
+      }
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(axis === 'horizontal' ? 'Flipped horizontally' : 'Flipped vertically');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleFlipLayer = useCallback(
+    (layerId: string, axis: 'horizontal' | 'vertical') => {
+      const { width, height } = canvasSizeRef.current;
+      const c = layerCanvasesRef.current.get(layerId);
+      const ctx = c?.getContext('2d', { willReadFrequently: true });
+      if (!c || !ctx) return;
+
+      const temp = createOffscreenCanvas(width, height);
+      const tctx = temp.getContext('2d');
+      if (!tctx) return;
+
+      const before = ctx.getImageData(0, 0, width, height);
+      tctx.drawImage(c, 0, 0);
+
+      ctx.save();
+      ctx.clearRect(0, 0, width, height);
+      if (axis === 'horizontal') {
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+      } else {
+        ctx.translate(0, height);
+        ctx.scale(1, -1);
+      }
+      ctx.drawImage(temp, 0, 0);
+      ctx.restore();
+
+      const after = ctx.getImageData(0, 0, width, height);
+      pushHistory({
+        type: 'patch',
+        layerId,
+        rect: { x: 0, y: 0, w: width, h: height },
+        before,
+        after,
+      });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(axis === 'horizontal' ? 'Layer flipped left/right' : 'Layer flipped up/down');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Render full high-res flattened PNG canvas for ExportModal (with Phase 2 GPU Adjustments, Clipping Masks & True Group Masks)
+  const renderFlattenedCanvas = useCallback((includeBg: boolean): HTMLCanvasElement => {
+    const { width, height } = canvasSizeRef.current;
+    const out = createOffscreenCanvas(width, height);
+    const ctx = out.getContext('2d');
+    if (!ctx) return out;
+
+    if (includeBg && backgroundRef.current !== 'transparent') {
+      ctx.fillStyle = backgroundRef.current;
+      ctx.fillRect(0, 0, width, height);
+      if (paperTextureRef.current !== 'smooth') {
+        drawPaperTextureOverlay(
+          ctx,
+          paperTextureRef.current,
+          backgroundRef.current,
+          width,
+          height,
+          0.58,
+          1
+        );
+      }
+    }
+
+    const composited = compositePhase2LayerStack({
+      width,
+      height,
+      layers: layersRef.current,
+      groups: layerGroupsRef.current,
+      layerCanvases: layerCanvasesRef.current,
+      groupMaskCanvases: groupMaskCanvasesRef.current,
+    });
+    ctx.drawImage(composited, 0, 0, width, height);
+
+    if (includeBg && backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
+      drawPaperTextureOverlay(
+        ctx,
+        paperTextureRef.current,
+        backgroundRef.current,
+        width,
+        height,
+        0.34,
+        1
+      );
+    }
+
+    return out;
+  }, []);
+
+  // Phase 3: Layered PSD Export, Resolution-Independent SVG Export & Open Project Package Export
+  const handleExportPsd = useCallback(
+    async (filename: string, includeBg: boolean) => {
+      try {
+        const { width, height } = canvasSizeRef.current;
+        const flattened = renderFlattenedCanvas(includeBg);
+        const psdLayers: PsdExportLayerInput[] = [];
+        for (const layer of layersRef.current) {
+          if (layer.kind === 'adjustment') continue;
+          const c = layerCanvasesRef.current.get(layer.id);
+          if (!c) continue;
+          psdLayers.push({ meta: layer, canvas: c });
+        }
+        const blob = encodePsdDocument({
+          width,
+          height,
+          layers: psdLayers,
+          flattenedCanvas: flattened,
+          includeBackgroundAlpha: !includeBg || backgroundRef.current === 'transparent',
+        });
+        releaseCanvas(flattened);
+        const clean = (filename.trim() || artworkTitleRef.current || 'atelier-artwork').replace(
+          /\.psd$/i,
+          ''
+        );
+        downloadBlobFile(blob, `${clean}.psd`);
+        showToast(`Exported Layered PSD (${psdLayers.length} layers)`);
+      } catch {
+        showToast('Failed to export PSD');
+      }
+    },
+    [renderFlattenedCanvas, showToast]
+  );
+
+  const handleExportSvg = useCallback(
+    (filename?: string, includeBg = false, singleLayerId?: string) => {
+      const { width, height } = canvasSizeRef.current;
+      const targetLayers = singleLayerId
+        ? layersRef.current.filter((l) => l.id === singleLayerId)
+        : layersRef.current;
+      const hasStrokes = targetLayers.some(
+        (l) => l.kind === 'vector' && (l.vectorStrokes?.length ?? 0) > 0
+      );
+      if (!hasStrokes) {
+        showToast('Draw on a Vector Ink layer first to export SVG');
+        return;
+      }
+      const svgText = exportVectorLayersToSvg(
+        targetLayers,
+        width,
+        height,
+        includeBg ? backgroundRef.current : undefined
+      );
+      const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+      const baseName =
+        filename?.trim() ||
+        (singleLayerId
+          ? targetLayers[0]?.name || 'vector-ink'
+          : artworkTitleRef.current || 'atelier-vector');
+      const clean = baseName.replace(/\.svg$/i, '');
+      downloadBlobFile(blob, `${clean}.svg`);
+      showToast('Exported Vector SVG');
+    },
+    [showToast]
+  );
+
+  const handleExportOpenPackage = useCallback(
+    async (filename: string) => {
+      try {
+        const thumb = buildArtworkThumbnail();
+        const pkgInput: ProjectPackageExportInput = {
+          id: artworkIdRef.current,
+          title: artworkTitleRef.current,
+          width: canvasSizeRef.current.width,
+          height: canvasSizeRef.current.height,
+          background: backgroundRef.current,
+          paperTexture: paperTextureRef.current,
+          activeLayerId: activeLayerIdRef.current,
+          layers: layersRef.current,
+          layerCanvases: layerCanvasesRef.current,
+          layerGroups: layerGroupsRef.current,
+          groupMaskCanvases: groupMaskCanvasesRef.current,
+          thumbnailDataUrl: thumb,
+        };
+        const blob = await exportOpenProjectPackageZip(pkgInput);
+        const clean = (filename.trim() || artworkTitleRef.current || 'atelier-project').replace(
+          /(\.atelier)?\.zip$/i,
+          ''
+        );
+        downloadBlobFile(blob, `${clean}.atelier.zip`);
+        showToast('Saved Open Project Package (.atelier.zip)');
+      } catch {
+        showToast('Failed to export Open Project Package');
+      }
+    },
+    [buildArtworkThumbnail, showToast]
+  );
+
+  const handleUpscaleCanvas2x = useCallback(() => {
+    const { width, height } = canvasSizeRef.current;
+    if (Math.max(width, height) > 2200) {
+      showToast('Canvas is already ultra high-res');
+      return;
+    }
+    const nextW = width * 2;
+    const nextH = height * 2;
+    const upgradedMap = new Map<string, HTMLCanvasElement>();
+    const upgradedLayers: LayerMeta[] = [];
+
+    for (const layer of layersRef.current) {
+      if (layer.kind === 'adjustment') {
+        upgradedMap.set(layer.id, createOffscreenCanvas(1, 1));
+        upgradedLayers.push(layer);
+        continue;
+      }
+      const newC = createOffscreenCanvas(nextW, nextH);
+      if (layer.kind === 'vector') {
+        const scaledStrokes = rescaleVectorStrokeCoordinates(layer.vectorStrokes ?? [], 2, 2);
+        renderVectorLayerToCanvas(scaledStrokes, newC);
+        upgradedMap.set(layer.id, newC);
+        upgradedLayers.push({ ...layer, vectorStrokes: scaledStrokes });
+      } else {
+        const oldC = layerCanvasesRef.current.get(layer.id);
+        const nctx = newC.getContext('2d');
+        if (nctx && oldC) {
+          nctx.imageSmoothingEnabled = true;
+          nctx.imageSmoothingQuality = 'high';
+          nctx.drawImage(oldC, 0, 0, nextW, nextH);
+        }
+        upgradedMap.set(layer.id, newC);
+        upgradedLayers.push(layer);
+      }
+    }
+
+    for (const oldC of layerCanvasesRef.current.values()) {
+      releaseCanvas(oldC);
+    }
+    layerCanvasesRef.current = upgradedMap;
+    layersRef.current = upgradedLayers;
+    ensureDocumentBuffers(nextW, nextH);
+    clearHistoryStacks();
+    resetSaveCache();
+    canvasSizeRef.current = { width: nextW, height: nextH };
+
+    setLayers(upgradedLayers);
+    setCanvasSize({ width: nextW, height: nextH });
+    syncHistoryMeta();
+    setThumbnailVersion((v) => v + 1);
+    fitCanvasToViewport(nextW, nextH);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast(`Upgraded to HD (${nextW}×${nextH})`);
+  }, [
+    clearHistoryStacks,
+    ensureDocumentBuffers,
+    fitCanvasToViewport,
+    resetSaveCache,
+    scheduleAutosave,
+    scheduleComposite,
+    showToast,
+    syncHistoryMeta,
+  ]);
+
+  const handleCreateNewCanvas = useCallback(
+    (preset: CanvasPreset) => {
+      const { width, height } = preset;
+      const newId = createId('layer');
+      const freshMap = new Map<string, HTMLCanvasElement>();
+      freshMap.set(newId, createOffscreenCanvas(width, height));
+
+      for (const oldC of layerCanvasesRef.current.values()) {
+        releaseCanvas(oldC);
+      }
+      for (const oldMask of groupMaskCanvasesRef.current.values()) {
+        releaseCanvas(oldMask);
+      }
+      groupMaskCanvasesRef.current.clear();
+      for (const rec of nonDestructiveTransformsRef.current.values()) {
+        releaseCanvas(rec.pristineCanvas);
+      }
+      nonDestructiveTransformsRef.current.clear();
+      layerCanvasesRef.current = freshMap;
+      layerGroupsRef.current = [];
+      ensureDocumentBuffers(width, height);
+      clearHistoryStacks();
+      resetSaveCache();
+
+      const freshLayer: LayerMeta = {
+        id: newId,
+        name: 'Layer 1',
+        visible: true,
+        opacity: 1,
+        blendMode: 'source-over',
+        alphaLock: false,
+      };
+
+      canvasSizeRef.current = { width, height };
+      layersRef.current = [freshLayer];
+      activeLayerIdRef.current = newId;
+      mirrorViewRef.current = false;
+      pageAssistEnabledRef.current = false;
+      pageAssistBgPinnedRef.current = false;
+      pageAssistFgPinnedRef.current = false;
+      pageAssistOnionSkinRef.current = false;
+      pageAssistSavedVisRef.current.clear();
+
+      setCanvasSize({ width, height });
+      setLayers([freshLayer]);
+      setLayerGroups([]);
+      setEditingGroupMaskId(null);
+      setEditingAdjustmentLayerId(null);
+      setActiveLayerId(newId);
+      setSoloLayerState(null);
+      setMirrorView(false);
+      setPageAssistEnabled(false);
+      setPageAssistBgPinned(false);
+      setPageAssistFgPinned(false);
+      setPageAssistOnionSkin(false);
+      setTransformState(null);
+      setRuler((prev) => ({
+        ...prev,
+        x1: Math.round(width * 0.2),
+        y1: Math.round(height * 0.5),
+        x2: Math.round(width * 0.8),
+        y2: Math.round(height * 0.5),
+      }));
+      syncHistoryMeta();
+      setThumbnailVersion((v) => v + 1);
+      fitCanvasToViewport(width, height);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(`New ${preset.label}`);
+    },
+    [
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      resetSaveCache,
+      scheduleAutosave,
+      scheduleComposite,
+      showToast,
+      syncHistoryMeta,
+    ]
+  );
+
+  // Reference Picture handlers (Upload, Fit, Update, Stamp to Paint Layer, Remove)
+  const handleUploadReferenceFile = useCallback(
+    (file: File, initialMode: ReferenceMode = 'compare') => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          const { width, height } = canvasSizeRef.current;
+          const nw = Math.max(1, img.naturalWidth);
+          const nh = Math.max(1, img.naturalHeight);
+          const fitScale = Math.min((width * 0.88) / nw, (height * 0.88) / nh);
+          const nextRef: ReferenceImageState = {
+            id: createId('ref'),
+            name: file.name || 'Reference Photo',
+            dataUrl,
+            naturalWidth: nw,
+            naturalHeight: nh,
+            visible: true,
+            mode: initialMode,
+            placement: 'under',
+            opacity: 0.45,
+            x: width * 0.5,
+            y: height * 0.5,
+            scale: fitScale,
+            rotation: 0,
+            flipX: false,
+            grayscale: false,
+            locked: false,
+            editingOnCanvas: false,
+          };
+          referenceImgElRef.current = img;
+          setReference(nextRef);
+          scheduleAutosave();
+          showToast(
+            initialMode === 'trace'
+              ? 'Reference placed for tracing'
+              : 'Reference opened in Compare Window'
+          );
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    },
+    [scheduleAutosave, showToast]
+  );
+
+  const handleUpdateReference = useCallback(
+    (partial: Partial<ReferenceImageState>) => {
+      setReference((prev) => {
+        if (!prev) return null;
+        return { ...prev, ...partial };
+      });
+      scheduleAutosave();
+    },
+    [scheduleAutosave]
+  );
+
+  const handleFitReferenceToCanvas = useCallback(() => {
+    setReference((prev) => {
+      if (!prev) return null;
+      const { width, height } = canvasSizeRef.current;
+      const fitScale = Math.min(
+        (width * 0.92) / Math.max(1, prev.naturalWidth),
+        (height * 0.92) / Math.max(1, prev.naturalHeight)
+      );
+      return {
+        ...prev,
+        x: width * 0.5,
+        y: height * 0.5,
+        scale: fitScale,
+        rotation: 0,
+      };
+    });
+    scheduleAutosave();
+    showToast('Reference fit to canvas');
+  }, [scheduleAutosave, showToast]);
+
+  const handleStampReferenceToLayer = useCallback(() => {
+    const refState = referenceRef.current;
+    const refImg = referenceImgElRef.current;
+    if (!refState || !refImg) return;
+    if (layersRef.current.length >= 12) {
+      showToast('Max 12 layers reached');
+      return;
+    }
+
+    const { width, height } = canvasSizeRef.current;
+    const newId = createId('layer');
+    const c = createOffscreenCanvas(width, height);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.globalAlpha = clamp(refState.opacity, 0.05, 1);
+    if (refState.grayscale) ctx.filter = 'grayscale(100%)';
+    ctx.translate(refState.x, refState.y);
+    ctx.rotate((refState.rotation * Math.PI) / 180);
+    ctx.scale(refState.flipX ? -1 : 1, 1);
+    const rw = refState.naturalWidth * refState.scale;
+    const rh = refState.naturalHeight * refState.scale;
+    ctx.drawImage(refImg, -rw / 2, -rh / 2, rw, rh);
+    ctx.restore();
+
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const newLayer: LayerMeta = {
+      id: newId,
+      name: `Ref: ${refState.name.slice(0, 14)}`,
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      alphaLock: false,
+    };
+
+    const prevActive = activeLayerIdRef.current;
+    const insertIndex = refState.placement === 'under' ? 0 : layersRef.current.length;
+    layerCanvasesRef.current.set(newId, c);
+    setLayers((prev) => {
+      const next = [...prev];
+      next.splice(insertIndex, 0, newLayer);
+      return next;
+    });
+    setActiveLayerId(newId);
+
+    pushHistory({
+      type: 'layer-add',
+      layer: newLayer,
+      index: insertIndex,
+      prevActiveId: prevActive,
+      imageData: imgData,
+    });
+    setReference((prev) => (prev ? { ...prev, visible: false, editingOnCanvas: false } : null));
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast('Reference imported as paint layer');
+  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  const handleRemoveReference = useCallback(() => {
+    referenceImgElRef.current = null;
+    setReference(null);
+    scheduleAutosave();
+    showToast('Reference removed');
+  }, [scheduleAutosave, showToast]);
+
+  const handleResetRulerCenter = useCallback(() => {
+    const { width, height } = canvasSizeRef.current;
+    setRuler((prev) => ({
+      ...prev,
+      x1: Math.round(width * 0.2),
+      y1: Math.round(height * 0.5),
+      x2: Math.round(width * 0.8),
+      y2: Math.round(height * 0.5),
+    }));
+    showToast('Ruler centered');
+  }, [showToast]);
+
+  const togglePanelsHidden = useCallback(() => {
+    setPanelsHidden((prev) => {
+      const next = !prev;
+      if (next) closeAllPopovers();
+      return next;
+    });
+  }, [closeAllPopovers]);
+
+  // Procreate Selection Tool handlers
+  const handleToggleSelectionTool = useCallback(() => {
+    if (transformStateRef.current) {
+      handleCancelTransform();
+    }
+    setSelectionToolActive((prev) => {
+      const next = !prev;
+      if (next) closeAllPopovers();
+      return next;
+    });
+  }, [closeAllPopovers, handleCancelTransform]);
+
+  const handleInvertSelection = useCallback(() => {
+    setSelectionRegion((prev) => (prev ? { ...prev, inverted: !prev.inverted } : null));
+    showToast('Selection inverted');
+  }, [showToast]);
+
+  const handleDeselect = useCallback(() => {
+    setSelectionRegion(null);
+    setSelectionToolActive(false);
+    showToast('Selection cleared');
+  }, [showToast]);
+
+  const handleFillSelection = useCallback(() => {
+    const sel = selectionRegionRef.current;
+    const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+    if (!sel || !activeLayer || !activeLayer.visible) return;
+    const canvas = layerCanvasesRef.current.get(activeLayer.id);
+    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+    if (!canvas || !ctx) return;
+
+    const { width, height } = canvasSizeRef.current;
+    const before = ctx.getImageData(0, 0, width, height);
+    ctx.save();
+    applySelectionClip(ctx, sel, width, height);
+    ctx.globalCompositeOperation = activeLayer.alphaLock ? 'source-atop' : 'source-over';
+    ctx.fillStyle = colorRef.current;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+
+    const after = ctx.getImageData(0, 0, width, height);
+    pushHistory({
+      type: 'patch',
+      layerId: activeLayer.id,
+      rect: { x: 0, y: 0, w: width, h: height },
+      before,
+      after,
+    });
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast('Filled selection');
+  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  const handleClearSelectionPixels = useCallback(() => {
+    const sel = selectionRegionRef.current;
+    const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+    if (!sel || !activeLayer) return;
+    const canvas = layerCanvasesRef.current.get(activeLayer.id);
+    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+    if (!canvas || !ctx) return;
+
+    const { width, height } = canvasSizeRef.current;
+    const before = ctx.getImageData(0, 0, width, height);
+    ctx.save();
+    applySelectionClip(ctx, sel, width, height);
+    ctx.clearRect(0, 0, width, height);
+    ctx.restore();
+
+    const after = ctx.getImageData(0, 0, width, height);
+    pushHistory({
+      type: 'patch',
+      layerId: activeLayer.id,
+      rect: { x: 0, y: 0, w: width, h: height },
+      before,
+      after,
+    });
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast('Erased inside selection');
+  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  // Procreate Clipboard: Copy, Copy Canvas, Cut, Paste, Cut & Paste, Duplicate
+  const captureToClipboard = useCallback(
+    (source: 'layer' | 'canvas'): HTMLCanvasElement | null => {
+      const { width, height } = canvasSizeRef.current;
+      const clip = createOffscreenCanvas(width, height);
+      const cctx = clip.getContext('2d');
+      if (!cctx) return null;
+
+      const sel = selectionRegionRef.current;
+      cctx.save();
+      if (sel) {
+        applySelectionClip(cctx, sel, width, height);
+      }
+
+      if (source === 'canvas') {
+        const flat = renderFlattenedCanvas(true);
+        cctx.drawImage(flat, 0, 0);
+      } else {
+        const activeCanvas = layerCanvasesRef.current.get(activeLayerIdRef.current);
+        if (activeCanvas) {
+          cctx.drawImage(activeCanvas, 0, 0);
+        }
+      }
+      cctx.restore();
+
+      clipboardCanvasRef.current = clip;
+      setHasClipboard(true);
+      return clip;
+    },
+    [renderFlattenedCanvas]
+  );
+
+  const pasteCanvasAsNewLayer = useCallback(
+    (sourceCanvas: HTMLCanvasElement, layerLabel: string) => {
+      if (layersRef.current.length >= 12) {
+        showToast('Max 12 layers reached');
+        return;
+      }
+      const { width, height } = canvasSizeRef.current;
+      const newId = createId('layer');
+      const fresh = createOffscreenCanvas(width, height);
+      const fctx = fresh.getContext('2d', { willReadFrequently: true });
+      if (!fctx) return;
+      fctx.drawImage(sourceCanvas, 0, 0, width, height);
+      const imgData = fctx.getImageData(0, 0, width, height);
+
+      const prevActive = activeLayerIdRef.current;
+      const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+      const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+      const newLayer: LayerMeta = {
+        id: newId,
+        name: layerLabel,
+        visible: true,
+        opacity: 1,
+        blendMode: 'source-over',
+        alphaLock: false,
+      };
+
+      layerCanvasesRef.current.set(newId, fresh);
+      setLayers((prev) => {
+        const next = [...prev];
+        next.splice(insertIndex, 0, newLayer);
+        return next;
+      });
+      setActiveLayerId(newId);
+
+      pushHistory({
+        type: 'layer-add',
+        layer: newLayer,
+        index: insertIndex,
+        prevActiveId: prevActive,
+        imageData: imgData,
+      });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleCopy = useCallback(() => {
+    if (captureToClipboard('layer')) {
+      showToast(selectionRegionRef.current ? 'Copied selection' : 'Copied layer');
+    }
+  }, [captureToClipboard, showToast]);
+
+  const handleCopyCanvas = useCallback(() => {
+    if (captureToClipboard('canvas')) {
+      showToast('Copied flattened canvas');
+    }
+  }, [captureToClipboard, showToast]);
+
+  const handleCut = useCallback(() => {
+    if (!captureToClipboard('layer')) return;
+    if (selectionRegionRef.current) {
+      handleClearSelectionPixels();
+      showToast('Cut selection');
+    } else {
+      handleClearLayer(activeLayerIdRef.current);
+      showToast('Cut layer');
+    }
+  }, [captureToClipboard, handleClearLayer, handleClearSelectionPixels, showToast]);
+
+  const handlePaste = useCallback(() => {
+    const clip = clipboardCanvasRef.current;
+    if (!clip) {
+      showToast('Clipboard is empty');
+      return;
+    }
+    pasteCanvasAsNewLayer(clip, 'Pasted Layer');
+    showToast('Pasted to new layer');
+  }, [pasteCanvasAsNewLayer, showToast]);
+
+  const handleCutAndPaste = useCallback(() => {
+    const clip = captureToClipboard('layer');
+    if (!clip) return;
+    if (selectionRegionRef.current) {
+      handleClearSelectionPixels();
+      setSelectionRegion(null);
+      setSelectionToolActive(false);
+    } else {
+      handleClearLayer(activeLayerIdRef.current);
+    }
+    pasteCanvasAsNewLayer(clip, 'Cut & Pasted');
+    showToast('Cut & Pasted to new layer');
+  }, [
+    captureToClipboard,
+    handleClearLayer,
+    handleClearSelectionPixels,
+    pasteCanvasAsNewLayer,
+    showToast,
+  ]);
+
+  const handleCopyPasteSelection = useCallback(() => {
+    const clip = captureToClipboard('layer');
+    if (!clip) return;
+    pasteCanvasAsNewLayer(clip, 'Selection Copy');
+    setSelectionToolActive(false);
+    setSelectionRegion(null);
+    showToast('Copied selection to new layer');
+  }, [captureToClipboard, pasteCanvasAsNewLayer, showToast]);
+
+  const handleDuplicateSelectionOrLayer = useCallback(() => {
+    if (selectionRegionRef.current) {
+      handleCopyPasteSelection();
+    } else {
+      handleDuplicateLayer(activeLayerIdRef.current);
+    }
+  }, [handleCopyPasteSelection, handleDuplicateLayer]);
+
+  const handleInsertPhotoLayer = useCallback(
+    (file: File) => {
+      if (layersRef.current.length >= 12) {
+        showToast('Max 12 layers reached');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          const { width, height } = canvasSizeRef.current;
+          const photoCanvas = createOffscreenCanvas(width, height);
+          const pctx = photoCanvas.getContext('2d');
+          if (!pctx) return;
+          const fitScale = Math.min(
+            (width * 0.9) / Math.max(1, img.naturalWidth),
+            (height * 0.9) / Math.max(1, img.naturalHeight)
+          );
+          const dw = img.naturalWidth * fitScale;
+          const dh = img.naturalHeight * fitScale;
+          pctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
+          pasteCanvasAsNewLayer(photoCanvas, file.name.replace(/\.[^.]+$/, '').slice(0, 18) || 'Inserted Photo');
+          releaseCanvas(photoCanvas);
+          showToast('Photo inserted as new layer');
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    },
+    [pasteCanvasAsNewLayer, showToast]
+  );
+
+  const handleQuickExportPng = useCallback(async () => {
+    const flat = renderFlattenedCanvas(true);
+    const fileName = `${(artworkTitleRef.current || 'artwork').toLowerCase().replace(/\s+/g, '-')}.png`;
+    const dataUrl = flat.toDataURL('image/png');
+    if (isCapacitorNative()) {
+      const res = await exportNativePng(dataUrl, fileName, false);
+      if (res?.ok) {
+        showToast(res.shared ? 'Ready to save/share PNG' : 'Saved PNG to Documents/AtelierTouch');
+      }
+      return;
+    }
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = dataUrl;
+    link.click();
+    showToast('Exported PNG');
+  }, [renderFlattenedCanvas, showToast]);
+
+  const handleShareArtworkImmediately = useCallback(async () => {
+    setTopMenuOpen(false);
+    const flat = renderFlattenedCanvas(true);
+    const title = artworkTitleRef.current || 'Atelier Touch Artwork';
+    const fileName = `${title.toLowerCase().replace(/\s+/g, '-')}.png`;
+
+    if (isCapacitorNative()) {
+      const dataUrl = flat.toDataURL('image/png');
+      const res = await exportNativePng(dataUrl, fileName, true);
+      if (res && !res.ok) {
+        showToast('Share cancelled');
+      }
+      return;
+    }
+
+    try {
+      const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, 'image/png'));
+      if (blob) {
+        const file = new File([blob], fileName, { type: 'image/png' });
+        const nav = navigator as Navigator & {
+          canShare?: (data?: ShareData) => boolean;
+        };
+        if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+          await nav.share({
+            title,
+            files: [file],
+          });
+          return;
+        }
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return;
+      }
+    }
+
+    // Desktop browsers without native file share: open Export modal
+    closeAllPopovers();
+    setExportOpen(true);
+  }, [closeAllPopovers, renderFlattenedCanvas, showToast]);
+
+  const handleUpdateInterfacePrefs = useCallback((partial: Partial<InterfacePrefs>) => {
+    setInterfacePrefs((prev) => ({ ...prev, ...partial }));
+  }, []);
+
+  const handleModifyButtonTap = useCallback(
+    (clientX: number, clientY: number) => {
+      const action = interfacePrefsRef.current.modifyAction;
+      if (action === 'eyedropper') {
+        setEyedropperMode((prev) => {
+          const next = !prev;
+          if (next) closeAllPopovers();
+          else showToast('Dropper off');
+          return next;
+        });
+      } else if (action === 'copypaste') {
+        closeAllPopovers();
+        setCopyPasteOpen(true);
+      } else {
+        // QuickMenu (also safe fallback for legacy clear-layer pref to prevent accidental wipes)
+        closeAllPopovers();
+        setQuickMenu({ open: true, anchor: { x: clientX, y: clientY } });
+      }
+    },
+    [closeAllPopovers, showToast]
+  );
+
+  const handleToggleMirrorView = useCallback(() => {
+    setMirrorView((prev) => {
+      const next = !prev;
+      mirrorViewRef.current = next;
+      showToast(next ? 'Mirror View on' : 'Mirror View off');
+      return next;
+    });
+  }, [showToast]);
+
+  // Procreate Multi-Artwork Gallery Handlers
+  const refreshGalleryList = useCallback(async () => {
+    await flushAutosave(true);
+    const list = await listGalleryArtworks();
+    setGalleryArtworks(list);
+  }, [flushAutosave]);
+
+  const handleOpenGallery = useCallback(async () => {
+    closeAllPopovers();
+    setSelectionToolActive(false);
+    await refreshGalleryList();
+    setGalleryOpen(true);
+  }, [closeAllPopovers, refreshGalleryList]);
+
+  const handleOpenArtworkFromGallery = useCallback(
+    async (targetId: string) => {
+      if (targetId === artworkIdRef.current) return;
+      await flushAutosave(true);
+      const saved = await loadProjectFromIndexedDB(targetId);
+      if (!saved || saved.layers.length === 0) return;
+
+      const { width, height } = saved;
+      const map = new Map<string, HTMLCanvasElement>();
+      const metas: LayerMeta[] = [];
+      resetSaveCache();
+
+      for (const rec of saved.layers) {
+        const c = createOffscreenCanvas(width, height);
+        try {
+          await drawBlobToCanvas(rec.blob, c);
+        } catch {
+          // Keep blank layer if decode fails
+        }
+        if (rec.blob) {
+          saveCacheRef.current.layerBlobs.set(rec.id, rec.blob);
+        }
+        if (rec.kind === 'vector' && Array.isArray(rec.vectorStrokes) && rec.vectorStrokes.length > 0) {
+          renderVectorLayerToCanvas(rec.vectorStrokes, c);
+        }
+        map.set(rec.id, c);
+        metas.push({
+          id: rec.id,
+          name: rec.name,
+          visible: rec.visible,
+          opacity: rec.opacity,
+          blendMode: rec.blendMode ?? 'source-over',
+          alphaLock: rec.alphaLock ?? false,
+          clipped: rec.clipped ?? false,
+          kind: rec.kind,
+          adjustment: rec.adjustment,
+          vectorStrokes: rec.vectorStrokes,
+          groupId: rec.groupId ?? null,
+        });
+      }
+
+      const hydratedGroups: LayerGroupMeta[] = [];
+      const hydratedMasks = new Map<string, HTMLCanvasElement>();
+      if (Array.isArray(saved.layerGroups)) {
+        for (const g of saved.layerGroups) {
+          hydratedGroups.push({
+            id: g.id,
+            name: g.name,
+            visible: g.visible,
+            opacity: g.opacity,
+            blendMode: g.blendMode ?? 'source-over',
+            collapsed: g.collapsed ?? false,
+            maskEnabled: g.maskEnabled ?? false,
+            maskInverted: g.maskInverted ?? false,
+          });
+          if (g.maskEnabled) {
+            const mc = createOffscreenCanvas(width, height);
+            const mctx = mc.getContext('2d');
+            if (g.maskBlob) {
+              try {
+                await drawBlobToCanvas(g.maskBlob, mc);
+              } catch {
+                if (mctx) {
+                  mctx.fillStyle = '#FFFFFF';
+                  mctx.fillRect(0, 0, width, height);
+                }
+              }
+            } else if (mctx) {
+              mctx.fillStyle = '#FFFFFF';
+              mctx.fillRect(0, 0, width, height);
+            }
+            hydratedMasks.set(g.id, mc);
+          }
+        }
+      }
+
+      for (const oldC of layerCanvasesRef.current.values()) {
+        releaseCanvas(oldC);
+      }
+      for (const oldMask of groupMaskCanvasesRef.current.values()) {
+        releaseCanvas(oldMask);
+      }
+      for (const rec of nonDestructiveTransformsRef.current.values()) {
+        releaseCanvas(rec.pristineCanvas);
+      }
+      nonDestructiveTransformsRef.current.clear();
+
+      setActiveArtworkId(targetId);
+      artworkIdRef.current = targetId;
+      setArtworkId(targetId);
+      setArtworkTitle(saved.title || 'Untitled Artwork');
+      layerCanvasesRef.current = map;
+      groupMaskCanvasesRef.current = hydratedMasks;
+      layerGroupsRef.current = hydratedGroups;
+      ensureDocumentBuffers(width, height);
+      clearHistoryStacks();
+      canvasSizeRef.current = { width, height };
+      layersRef.current = metas;
+      const validActive = metas.some((m) => m.id === saved.activeLayerId)
+        ? saved.activeLayerId
+        : metas[metas.length - 1].id;
+      activeLayerIdRef.current = validActive;
+      backgroundRef.current = saved.background;
+      const nextTexture: PaperTextureMode = saved.paperTexture ?? 'smooth';
+      paperTextureRef.current = nextTexture;
+      mirrorViewRef.current = false;
+      pageAssistEnabledRef.current = false;
+      pageAssistBgPinnedRef.current = false;
+      pageAssistFgPinnedRef.current = false;
+      pageAssistOnionSkinRef.current = false;
+      pageAssistSavedVisRef.current.clear();
+
+      setCanvasSize({ width, height });
+      setBackground(saved.background);
+      setPaperTexture(nextTexture);
+      setMirrorView(false);
+      setPageAssistEnabled(false);
+      setPageAssistBgPinned(false);
+      setPageAssistFgPinned(false);
+      setPageAssistOnionSkin(false);
+      setLayers(metas);
+      setLayerGroups(hydratedGroups);
+      setEditingGroupMaskId(null);
+      setEditingAdjustmentLayerId(null);
+      setActiveLayerId(validActive);
+      setSoloLayerState(null);
+      setSelectionRegion(null);
+      setSelectionToolActive(false);
+      setTransformState(null);
+      setReference(null);
+      syncHistoryMeta();
+      setThumbnailVersion((v) => v + 1);
+      fitCanvasToViewport(width, height);
+      scheduleComposite();
+      showToast(`Opened ${saved.title || 'Artwork'}`);
+    },
+    [
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      flushAutosave,
+      resetSaveCache,
+      scheduleComposite,
+      showToast,
+      syncHistoryMeta,
+    ]
+  );
+
+  // Phase 3: Import Layered Photoshop (.PSD) & Open Project Packages (.atelier.zip) + Local/Cloud Folder Auto-Sync
+  const handleImportPsdFile = useCallback(
+    async (file: File) => {
+      try {
+        await flushAutosave(true);
+        const buf = await file.arrayBuffer();
+        const doc = decodePsdDocument(buf, file.name);
+        const newArtId = createId('art');
+        const map = new Map<string, HTMLCanvasElement>();
+        const metas: LayerMeta[] = [];
+
+        const cappedLayers = doc.layers.slice(0, 12);
+        for (const l of cappedLayers) {
+          const id = createId('layer');
+          map.set(id, l.canvas);
+          metas.push({
+            id,
+            name: l.name,
+            visible: l.visible,
+            opacity: l.opacity,
+            blendMode: l.blendMode,
+            alphaLock: false,
+            clipped: l.clipped,
+          });
+        }
+        if (metas.length === 0) {
+          const fallbackId = createId('layer');
+          map.set(fallbackId, createOffscreenCanvas(doc.width, doc.height));
+          metas.push({
+            id: fallbackId,
+            name: 'Layer 1',
+            visible: true,
+            opacity: 1,
+            blendMode: 'source-over',
+            alphaLock: false,
+          });
+        }
+
+        for (const oldC of layerCanvasesRef.current.values()) releaseCanvas(oldC);
+        for (const oldMask of groupMaskCanvasesRef.current.values()) releaseCanvas(oldMask);
+        for (const rec of nonDestructiveTransformsRef.current.values()) releaseCanvas(rec.pristineCanvas);
+        nonDestructiveTransformsRef.current.clear();
+
+        const nextActiveId = metas[metas.length - 1].id;
+        setActiveArtworkId(newArtId);
+        artworkIdRef.current = newArtId;
+        artworkTitleRef.current = doc.title;
+        setArtworkId(newArtId);
+        setArtworkTitle(doc.title);
+
+        layerCanvasesRef.current = map;
+        groupMaskCanvasesRef.current = new Map();
+        layerGroupsRef.current = [];
+        ensureDocumentBuffers(doc.width, doc.height);
+        clearHistoryStacks();
+        resetSaveCache();
+        canvasSizeRef.current = { width: doc.width, height: doc.height };
+        layersRef.current = metas;
+        activeLayerIdRef.current = nextActiveId;
+        backgroundRef.current = '#FFFFFF';
+        paperTextureRef.current = 'smooth';
+
+        setCanvasSize({ width: doc.width, height: doc.height });
+        setBackground('#FFFFFF');
+        setPaperTexture('smooth');
+        setLayers(metas);
+        setLayerGroups([]);
+        setEditingGroupMaskId(null);
+        setEditingAdjustmentLayerId(null);
+        setActiveLayerId(nextActiveId);
+        setSoloLayerState(null);
+        setSelectionRegion(null);
+        setSelectionToolActive(false);
+        setTransformState(null);
+        setReference(null);
+        setGalleryOpen(false);
+        syncHistoryMeta();
+        setThumbnailVersion((v) => v + 1);
+        fitCanvasToViewport(doc.width, doc.height);
+        scheduleComposite();
+        await flushAutosave(true);
+        const list = await listGalleryArtworks();
+        setGalleryArtworks(list);
+        showToast(`Imported PSD · ${metas.length} layers`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to parse PSD file';
+        showToast(msg);
+      }
+    },
+    [
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      flushAutosave,
+      resetSaveCache,
+      scheduleComposite,
+      showToast,
+      syncHistoryMeta,
+    ]
+  );
+
+  const handleImportOpenPackageFile = useCallback(
+    async (file: File) => {
+      try {
+        await flushAutosave(true);
+        const buf = await file.arrayBuffer();
+        const { manifest, layerBlobs, maskBlobs } = await importOpenProjectPackageZip(buf);
+        const { width, height } = manifest;
+        const newArtId = createId('art');
+        const map = new Map<string, HTMLCanvasElement>();
+        const metas: LayerMeta[] = [];
+
+        for (const rec of manifest.layers.slice(0, 12)) {
+          const c =
+            rec.kind === 'adjustment'
+              ? createOffscreenCanvas(1, 1)
+              : createOffscreenCanvas(width, height);
+          if (rec.kind === 'vector' && Array.isArray(rec.vectorStrokes) && rec.vectorStrokes.length > 0) {
+            renderVectorLayerToCanvas(rec.vectorStrokes, c);
+          } else {
+            const blob = layerBlobs.get(rec.id);
+            if (blob && rec.kind !== 'adjustment') {
+              try {
+                await drawBlobToCanvas(blob, c);
+              } catch {
+                // Keep blank layer if PNG fails
+              }
+            }
+          }
+          map.set(rec.id, c);
+          metas.push({
+            id: rec.id,
+            name: rec.name,
+            visible: rec.visible,
+            opacity: rec.opacity,
+            blendMode: rec.blendMode ?? 'source-over',
+            alphaLock: rec.alphaLock ?? false,
+            clipped: rec.clipped ?? false,
+            kind: rec.kind,
+            adjustment: rec.adjustment,
+            vectorStrokes: rec.vectorStrokes,
+            groupId: rec.groupId ?? null,
+          });
+        }
+
+        const hydratedGroups: LayerGroupMeta[] = [];
+        const hydratedMasks = new Map<string, HTMLCanvasElement>();
+        for (const g of manifest.layerGroups ?? []) {
+          hydratedGroups.push({
+            id: g.id,
+            name: g.name,
+            visible: g.visible,
+            opacity: g.opacity,
+            blendMode: g.blendMode ?? 'source-over',
+            collapsed: g.collapsed ?? false,
+            maskEnabled: g.maskEnabled ?? false,
+            maskInverted: g.maskInverted ?? false,
+          });
+          if (g.maskEnabled) {
+            const mc = createOffscreenCanvas(width, height);
+            const mctx = mc.getContext('2d');
+            const mBlob = maskBlobs.get(g.id);
+            if (mBlob) {
+              try {
+                await drawBlobToCanvas(mBlob, mc);
+              } catch {
+                if (mctx) {
+                  mctx.fillStyle = '#FFFFFF';
+                  mctx.fillRect(0, 0, width, height);
+                }
+              }
+            } else if (mctx) {
+              mctx.fillStyle = '#FFFFFF';
+              mctx.fillRect(0, 0, width, height);
+            }
+            hydratedMasks.set(g.id, mc);
+          }
+        }
+
+        for (const oldC of layerCanvasesRef.current.values()) releaseCanvas(oldC);
+        for (const oldMask of groupMaskCanvasesRef.current.values()) releaseCanvas(oldMask);
+        for (const rec of nonDestructiveTransformsRef.current.values()) releaseCanvas(rec.pristineCanvas);
+        nonDestructiveTransformsRef.current.clear();
+
+        const validActive = metas.some((m) => m.id === manifest.activeLayerId)
+          ? manifest.activeLayerId
+          : metas[metas.length - 1]?.id ?? 'layer-base';
+
+        setActiveArtworkId(newArtId);
+        artworkIdRef.current = newArtId;
+        artworkTitleRef.current = manifest.title || 'Imported Project';
+        setArtworkId(newArtId);
+        setArtworkTitle(manifest.title || 'Imported Project');
+
+        layerCanvasesRef.current = map;
+        groupMaskCanvasesRef.current = hydratedMasks;
+        layerGroupsRef.current = hydratedGroups;
+        ensureDocumentBuffers(width, height);
+        clearHistoryStacks();
+        resetSaveCache();
+        canvasSizeRef.current = { width, height };
+        layersRef.current = metas;
+        activeLayerIdRef.current = validActive;
+        backgroundRef.current = manifest.background ?? '#FFFFFF';
+        paperTextureRef.current = manifest.paperTexture ?? 'smooth';
+
+        setCanvasSize({ width, height });
+        setBackground(manifest.background ?? '#FFFFFF');
+        setPaperTexture(manifest.paperTexture ?? 'smooth');
+        setLayers(metas);
+        setLayerGroups(hydratedGroups);
+        setEditingGroupMaskId(null);
+        setEditingAdjustmentLayerId(null);
+        setActiveLayerId(validActive);
+        setSoloLayerState(null);
+        setSelectionRegion(null);
+        setSelectionToolActive(false);
+        setTransformState(null);
+        setReference(null);
+        setGalleryOpen(false);
+        syncHistoryMeta();
+        setThumbnailVersion((v) => v + 1);
+        fitCanvasToViewport(width, height);
+        scheduleComposite();
+        await flushAutosave(true);
+        const list = await listGalleryArtworks();
+        setGalleryArtworks(list);
+        showToast(`Imported ${manifest.title || 'Open Package'}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to open project package';
+        showToast(msg);
+      }
+    },
+    [
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      flushAutosave,
+      resetSaveCache,
+      scheduleComposite,
+      showToast,
+      syncHistoryMeta,
+    ]
+  );
+
+  const handleSyncNowToFolder = useCallback(async () => {
+    const handle = syncDirHandleRef.current;
+    if (!handle) return;
+    const thumb = buildArtworkThumbnail();
+    const ok = await syncOpenProjectToDirectory(
+      handle,
+      {
+        id: artworkIdRef.current,
+        title: artworkTitleRef.current,
+        width: canvasSizeRef.current.width,
+        height: canvasSizeRef.current.height,
+        background: backgroundRef.current,
+        paperTexture: paperTextureRef.current,
+        activeLayerId: activeLayerIdRef.current,
+        layers: layersRef.current,
+        layerCanvases: layerCanvasesRef.current,
+        layerGroups: layerGroupsRef.current,
+        groupMaskCanvases: groupMaskCanvasesRef.current,
+        thumbnailDataUrl: thumb,
+      },
+      true
+    );
+    if (ok) {
+      setFolderSync((prev) => ({ ...prev, lastSyncedAt: Date.now() }));
+      showToast(`Synced to ${handle.name}`);
+    } else {
+      showToast('Folder write permission required — reconnect folder');
+    }
+  }, [buildArtworkThumbnail, showToast]);
+
+  const handleConnectSyncFolder = useCallback(async () => {
+    const handle = await pickLocalSyncDirectory();
+    if (!handle) return;
+    syncDirHandleRef.current = handle;
+    setFolderSync({
+      supported: true,
+      connected: true,
+      folderName: handle.name,
+      lastSyncedAt: null,
+    });
+    const thumb = buildArtworkThumbnail();
+    const ok = await syncOpenProjectToDirectory(
+      handle,
+      {
+        id: artworkIdRef.current,
+        title: artworkTitleRef.current,
+        width: canvasSizeRef.current.width,
+        height: canvasSizeRef.current.height,
+        background: backgroundRef.current,
+        paperTexture: paperTextureRef.current,
+        activeLayerId: activeLayerIdRef.current,
+        layers: layersRef.current,
+        layerCanvases: layerCanvasesRef.current,
+        layerGroups: layerGroupsRef.current,
+        groupMaskCanvases: groupMaskCanvasesRef.current,
+        thumbnailDataUrl: thumb,
+      },
+      true
+    );
+    if (ok) {
+      setFolderSync((prev) => ({ ...prev, lastSyncedAt: Date.now() }));
+      showToast(`Auto-syncing to ${handle.name}`);
+    }
+  }, [buildArtworkThumbnail, showToast]);
+
+  const handleDisconnectSyncFolder = useCallback(async () => {
+    syncDirHandleRef.current = null;
+    await saveSyncDirectoryHandle(null);
+    setFolderSync((prev) => ({
+      ...prev,
+      connected: false,
+      folderName: null,
+      lastSyncedAt: null,
+    }));
+    showToast('Folder sync disconnected');
+  }, [showToast]);
+
+  const handleCreateGalleryArtwork = useCallback(
+    async (preset: CanvasPreset) => {
+      await flushAutosave(true);
+      const nextArtId = createId('art');
+      const nextTitle = `Artwork ${galleryArtworks.length + 1}`;
+      setActiveArtworkId(nextArtId);
+      artworkIdRef.current = nextArtId;
+      artworkTitleRef.current = nextTitle;
+      setArtworkId(nextArtId);
+      setArtworkTitle(nextTitle);
+      setSelectionRegion(null);
+      setSelectionToolActive(false);
+      setReference(null);
+      handleCreateNewCanvas(preset);
+    },
+    [flushAutosave, galleryArtworks.length, handleCreateNewCanvas]
+  );
+
+  const handleDuplicateGalleryArtwork = useCallback(
+    async (sourceId: string) => {
+      if (sourceId === artworkIdRef.current) await flushAutosave(true);
+      const copyId = createId('art');
+      await duplicateProjectInIndexedDB(sourceId, copyId);
+      const list = await listGalleryArtworks();
+      setGalleryArtworks(list);
+      showToast('Artwork duplicated');
+    },
+    [flushAutosave, showToast]
+  );
+
+  const handleRenameGalleryArtwork = useCallback(
+    async (targetId: string, nextTitle: string) => {
+      const clean = nextTitle.trim() || 'Untitled Artwork';
+      if (targetId === artworkIdRef.current) {
+        setArtworkTitle(clean);
+        artworkTitleRef.current = clean;
+      }
+      await renameProjectInIndexedDB(targetId, clean);
+      const list = await listGalleryArtworks();
+      setGalleryArtworks(list);
+    },
+    []
+  );
+
+  const handleDeleteGalleryArtwork = useCallback(
+    async (targetId: string) => {
+      if (targetId === artworkIdRef.current) {
+        await flushAutosave(true);
+      }
+      await trashProjectInIndexedDB(targetId);
+      const list = await listGalleryArtworks();
+      setGalleryArtworks(list);
+      if (targetId === artworkIdRef.current) {
+        const nextActive = list.find((a) => !a.deletedAt);
+        if (nextActive) {
+          await handleOpenArtworkFromGallery(nextActive.id);
+        }
+      }
+      showToast('Moved to Recently Deleted (30 days)');
+    },
+    [flushAutosave, handleOpenArtworkFromGallery, showToast]
+  );
+
+  const handleRestoreGalleryArtwork = useCallback(
+    async (targetId: string) => {
+      await restoreProjectFromTrashInIndexedDB(targetId);
+      const list = await listGalleryArtworks();
+      setGalleryArtworks(list);
+      showToast('Artwork restored');
+    },
+    [showToast]
+  );
+
+  const handlePermanentlyDeleteGalleryArtwork = useCallback(
+    async (targetId: string) => {
+      await deleteProjectFromIndexedDB(targetId);
+      const list = await listGalleryArtworks();
+      setGalleryArtworks(list);
+      showToast('Artwork permanently deleted');
+    },
+    [showToast]
+  );
+
+  const handleEmptyGalleryTrash = useCallback(async () => {
+    await emptyTrashInIndexedDB();
+    const list = await listGalleryArtworks();
+    setGalleryArtworks(list);
+    showToast('Trash emptied');
+  }, [showToast]);
+
+  // Keep gesture/shortcut callbacks synced
+  gestureCallbacksRef.current = {
+    clearActiveLayer: () => handleClearLayer(activeLayerIdRef.current),
+    toggleFullscreen: () => {
+      togglePanelsHidden();
+      showToast(panelsHidden ? 'Interface shown' : 'Fullscreen');
+    },
+    copy: handleCopy,
+    cut: handleCut,
+    paste: handlePaste,
+    toggleSelection: handleToggleSelectionTool,
+    toggleTransform: handleToggleTransform,
+    adjustBrushSize: (delta: number) => {
+      const curr = toolSettingsRef.current[activeToolRef.current].size;
+      const step = curr >= 120 ? delta * 3 : delta;
+      handleSizeChange(clamp(Math.round(curr + step), 1, 500));
+    },
+  };
+
+  // Vanishing Point handle drag handlers
+  const handleVpPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const dragWhich = vpDragRef.current;
+      if (!dragWhich) return;
+      e.stopPropagation();
+      const pt = clientToCanvas(e.clientX, e.clientY);
+      const { width, height } = canvasSizeRef.current;
+      const nx = clamp(pt.x / width, -0.35, 1.35);
+      const ny = clamp(pt.y / height, -0.25, 1.25);
+
+      setPerspective((prev) => {
+        if (dragWhich === 'vp1') {
+          return { ...prev, horizonY: clamp(ny, 0.05, 0.95), vp1: { x: nx, y: ny } };
+        }
+        if (dragWhich === 'vp2') {
+          return { ...prev, horizonY: clamp(ny, 0.05, 0.95), vp2: { x: nx, y: ny } };
+        }
+        if (dragWhich === 'vp3') {
+          return { ...prev, vp3: { x: nx, y: ny } };
+        }
+        return { ...prev, horizonY: clamp(ny, 0.05, 0.95) };
+      });
+    },
+    [clientToCanvas]
+  );
+
+  const activeLayerObj = layers.find((l) => l.id === activeLayerId);
+  const stageRect = stageRef.current
+    ? stageRef.current.getBoundingClientRect()
+    : {
+        left: 0,
+        top: 0,
+        width: typeof window !== 'undefined' ? window.innerWidth : 0,
+        height: typeof window !== 'undefined' ? window.innerHeight : 0,
+      };
+  const zoomPercent = Math.round(viewport.scale * 100);
+  const rotationDeg = Math.round(((viewport.rotation || 0) * 180) / Math.PI);
+
+  // Compute Vanishing Point canvas coordinates for perspective rays
+  const vp1Px = { x: perspective.vp1.x * canvasSize.width, y: perspective.horizonY * canvasSize.height };
+  const vp2Px = { x: perspective.vp2.x * canvasSize.width, y: perspective.horizonY * canvasSize.height };
+  const vp3Px = { x: perspective.vp3.x * canvasSize.width, y: perspective.vp3.y * canvasSize.height };
+
+  const headerLeftTaken =
+    floatingLayout.layers.dock === 'top-left' || floatingLayout.colors.dock === 'top-left';
+  const headerRightTaken =
+    floatingLayout.layers.dock === 'top-right' || floatingLayout.colors.dock === 'top-right';
+
+  const videoDockActive =
+    isLoaded &&
+    videosOpen &&
+    !panelsHidden &&
+    !transformState &&
+    !selectionToolActive &&
+    videoDockLayout.active;
+  const videoDockLeft =
+    videoDockActive && videoDockLayout.mode === 'dock-left' ? videoDockLayout.width : 0;
+  const videoDockRight =
+    videoDockActive && videoDockLayout.mode === 'dock-right' ? videoDockLayout.width : 0;
+
+  return (
+    <MotionConfig reducedMotion={interfacePrefs.reduceMotion ? 'always' : 'user'}>
+      <div className="relative w-full h-[100dvh] overflow-hidden studio-desk-dots select-none touch-none">
+      {/* Top Floating Circles: Paired Undo/Redo · Expandable "..." Circle Row · Gallery */}
+      <TopFloatingMenu
+        visible={!panelsHidden && !floatingControlsHidden && !transformState && !selectionToolActive}
+        menuOpen={topMenuOpen}
+        headerLeftTaken={headerLeftTaken}
+        headerRightTaken={headerRightTaken}
+        canUndo={historyMeta.canUndo}
+        canRedo={historyMeta.canRedo}
+        zoomPercent={zoomPercent}
+        rotationDeg={rotationDeg}
+        referenceVisible={Boolean(reference && reference.visible)}
+        mirrorView={mirrorView}
+        pageAssistEnabled={pageAssistEnabled}
+        videosOpen={videosOpen}
+        videoStatus={videoStatus}
+        insetLeft={videoDockLeft}
+        insetRight={videoDockRight}
+        onToggleMenu={() => {
+          if (topMenuOpen) {
+            setTopMenuOpen(false);
+          } else {
+            closeAllPopovers();
+            setTopMenuOpen(true);
+          }
+        }}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onResetRotation={handleResetRotation}
+        onOpenGallery={() => {
+          setTopMenuOpen(false);
+          handleOpenGallery();
+        }}
+        onShareImmediately={() => {
+          void handleShareArtworkImmediately();
+        }}
+        onAddPhotoLayer={(file) => {
+          setTopMenuOpen(false);
+          handleInsertPhotoLayer(file);
+        }}
+        onOpenReference={() => {
+          closeAllPopovers();
+          setReferenceOpen(true);
+        }}
+        onOpenActionsTab={(tab) => {
+          closeAllPopovers();
+          setActionsInitialTab(tab);
+          setActionsOpen(true);
+        }}
+        onFitScreen={() => {
+          setTopMenuOpen(false);
+          fitCanvasToViewport(canvasSize.width, canvasSize.height);
+        }}
+        onToggleMirrorView={() => {
+          setTopMenuOpen(false);
+          handleToggleMirrorView();
+        }}
+        onTogglePageAssist={handleTogglePageAssist}
+        onToggleVideos={() => setVideosOpen((prev) => !prev)}
+        onVideoTogglePlayPause={() => videoPlayerRef.current?.togglePlayPause()}
+        onVideoRewind={() => videoPlayerRef.current?.rewindSeconds(5)}
+        onVideoPlaceTimestamp={() => videoPlayerRef.current?.placeTimestamp()}
+        onOpenQuickMenu={(anchor) => {
+          closeAllPopovers();
+          setQuickMenu({ open: true, anchor });
+        }}
+      />
+
+      {/* Full-Screen High-Resolution Pixel Drawing Stage */}
+        <main
+        ref={stageRef}
+        className={`h-full relative overflow-hidden touch-none ${
+          singleTouchPanMode
+            ? 'cursor-grab active:cursor-grabbing'
+            : eyedropperMode
+            ? 'cursor-copy'
+            : 'cursor-crosshair'
+        }`}
+        style={{
+          touchAction: 'none',
+          marginLeft: videoDockLeft > 0 ? `${videoDockLeft}px` : undefined,
+          marginRight: videoDockRight > 0 ? `${videoDockRight}px` : undefined,
+          width:
+            videoDockLeft > 0 || videoDockRight > 0
+              ? `calc(100% - ${videoDockLeft + videoDockRight}px)`
+              : '100%',
+        }}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={(e) => handleStagePointerUpOrCancel(e, false)}
+        onPointerCancel={(e) => handleStagePointerUpOrCancel(e, true)}
+        onPointerLeave={() => {
+          if (activePointersRef.current.size === 0) {
+            updatePointerCursor(null);
+          }
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <canvas
+          ref={webglDisplayCanvasRef}
+          className="absolute inset-0 block w-full h-full pointer-events-none"
+          style={{ visibility: 'hidden' }}
+        />
+        <canvas
+          ref={displayCanvasRef}
+          className="absolute inset-0 block w-full h-full pointer-events-none"
+        />
+
+        {/* Non-Destructive Guides Overlay: Symmetry, 2D Grid, and 1/2/3-Point / Isometric Perspective */}
+        {(symmetry !== 'off' || showGrid || perspective.mode !== 'off') && (
+          <div
+            className="pointer-events-none absolute top-0 left-0 will-change-transform"
+            style={{
+              width: canvasSize.width,
+              height: canvasSize.height,
+              transform: mirrorView
+                ? `${viewportToCssTransform(viewport)} translate(${canvasSize.width}px, 0px) scaleX(-1)`
+                : viewportToCssTransform(viewport),
+              transformOrigin: '0 0',
+            }}
+          >
+            <svg
+              className="w-full h-full overflow-visible"
+              viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`}
+            >
+              {/* 2D Sketch Grid */}
+              {showGrid && (
+                <>
+                  <defs>
+                    <pattern
+                      id="studio-sketch-grid"
+                      width="120"
+                      height="120"
+                      patternUnits="userSpaceOnUse"
+                    >
+                      <path
+                        d="M 120 0 L 0 0 0 120"
+                        fill="none"
+                        stroke="rgba(56, 152, 232, 0.24)"
+                        strokeWidth={Math.max(0.6, 1.2 / viewport.scale)}
+                      />
+                    </pattern>
+                  </defs>
+                  <rect
+                    width={canvasSize.width}
+                    height={canvasSize.height}
+                    fill="url(#studio-sketch-grid)"
+                  />
+                </>
+              )}
+
+              {/* Perspective Drawing Guides */}
+              {perspective.mode === 'isometric' && (
+                <g opacity="0.34" stroke="#38BDF8" strokeWidth={Math.max(0.6, 1.2 / viewport.scale)}>
+                  {Array.from({ length: 24 }).map((_, i) => {
+                    const step = 180;
+                    const x = i * step;
+                    return (
+                      <line
+                        key={`iso-v-${i}`}
+                        x1={x}
+                        y1={0}
+                        x2={x}
+                        y2={canvasSize.height}
+                      />
+                    );
+                  })}
+                  {Array.from({ length: 36 }).map((_, i) => {
+                    const offset = (i - 16) * 208;
+                    const rise = canvasSize.width * Math.tan(Math.PI / 6);
+                    return (
+                      <React.Fragment key={`iso-d-${i}`}>
+                        <line x1={0} y1={offset} x2={canvasSize.width} y2={offset + rise} />
+                        <line x1={0} y1={offset + rise} x2={canvasSize.width} y2={offset} />
+                      </React.Fragment>
+                    );
+                  })}
+                </g>
+              )}
+
+              {(perspective.mode === '1pt' ||
+                perspective.mode === '2pt' ||
+                perspective.mode === '3pt') && (
+                <g>
+                  {/* Horizon Line */}
+                  <line
+                    x1={-canvasSize.width * 0.4}
+                    y1={vp1Px.y}
+                    x2={canvasSize.width * 1.4}
+                    y2={vp1Px.y}
+                    stroke="rgba(56, 189, 248, 0.72)"
+                    strokeWidth={Math.max(1, 2 / viewport.scale)}
+                    strokeDasharray={`${10 / viewport.scale} ${6 / viewport.scale}`}
+                  />
+
+                  {/* Vanishing Point 1 Rays */}
+                  {Array.from({ length: 18 }).map((_, i) => {
+                    const angle = (i / 18) * Math.PI * 2;
+                    const r = Math.hypot(canvasSize.width, canvasSize.height) * 1.5;
+                    return (
+                      <line
+                        key={`vp1-${i}`}
+                        x1={vp1Px.x}
+                        y1={vp1Px.y}
+                        x2={vp1Px.x + Math.cos(angle) * r}
+                        y2={vp1Px.y + Math.sin(angle) * r}
+                        stroke="rgba(56, 189, 248, 0.34)"
+                        strokeWidth={Math.max(0.6, 1.1 / viewport.scale)}
+                      />
+                    );
+                  })}
+
+                  {/* Vanishing Point 2 Rays */}
+                  {(perspective.mode === '2pt' || perspective.mode === '3pt') &&
+                    Array.from({ length: 18 }).map((_, i) => {
+                      const angle = (i / 18) * Math.PI * 2;
+                      const r = Math.hypot(canvasSize.width, canvasSize.height) * 1.5;
+                      return (
+                        <line
+                          key={`vp2-${i}`}
+                          x1={vp2Px.x}
+                          y1={vp2Px.y}
+                          x2={vp2Px.x + Math.cos(angle) * r}
+                          y2={vp2Px.y + Math.sin(angle) * r}
+                          stroke="rgba(168, 85, 247, 0.34)"
+                          strokeWidth={Math.max(0.6, 1.1 / viewport.scale)}
+                        />
+                      );
+                    })}
+
+                  {/* Vanishing Point 3 Rays */}
+                  {perspective.mode === '3pt' &&
+                    Array.from({ length: 16 }).map((_, i) => {
+                      const angle = (i / 16) * Math.PI * 2;
+                      const r = Math.hypot(canvasSize.width, canvasSize.height) * 1.5;
+                      return (
+                        <line
+                          key={`vp3-${i}`}
+                          x1={vp3Px.x}
+                          y1={vp3Px.y}
+                          x2={vp3Px.x + Math.cos(angle) * r}
+                          y2={vp3Px.y + Math.sin(angle) * r}
+                          stroke="rgba(52, 211, 153, 0.34)"
+                          strokeWidth={Math.max(0.6, 1.1 / viewport.scale)}
+                        />
+                      );
+                    })}
+                </g>
+              )}
+
+              {/* Symmetry Axes */}
+              {(symmetry === 'vertical' || symmetry === 'quadrant') && (
+                <line
+                  x1={canvasSize.width / 2}
+                  y1={0}
+                  x2={canvasSize.width / 2}
+                  y2={canvasSize.height}
+                  stroke="rgba(232, 93, 63, 0.72)"
+                  strokeWidth={Math.max(0.6, 2 / viewport.scale)}
+                  strokeDasharray={`${8 / viewport.scale} ${6 / viewport.scale}`}
+                />
+              )}
+
+              {(symmetry === 'horizontal' || symmetry === 'quadrant') && (
+                <line
+                  x1={0}
+                  y1={canvasSize.height / 2}
+                  x2={canvasSize.width}
+                  y2={canvasSize.height / 2}
+                  stroke="rgba(232, 93, 63, 0.72)"
+                  strokeWidth={Math.max(0.6, 2 / viewport.scale)}
+                  strokeDasharray={`${8 / viewport.scale} ${6 / viewport.scale}`}
+                />
+              )}
+
+              {symmetry === 'radial' &&
+                [0, 1, 2, 3].map((idx) => {
+                  const angle = (idx * Math.PI) / 4;
+                  const r = Math.hypot(canvasSize.width, canvasSize.height);
+                  const cx = canvasSize.width / 2;
+                  const cy = canvasSize.height / 2;
+                  return (
+                    <line
+                      key={idx}
+                      x1={cx - Math.cos(angle) * r}
+                      y1={cy - Math.sin(angle) * r}
+                      x2={cx + Math.cos(angle) * r}
+                      y2={cy + Math.sin(angle) * r}
+                      stroke="rgba(232, 93, 63, 0.58)"
+                      strokeWidth={Math.max(0.6, 1.8 / viewport.scale)}
+                      strokeDasharray={`${8 / viewport.scale} ${6 / viewport.scale}`}
+                    />
+                  );
+                })}
+            </svg>
+          </div>
+        )}
+
+        {/* Interactive Draggable Vanishing Points Layer (when Move VPs is active) */}
+        {perspective.editingPoints &&
+          perspective.mode !== 'off' &&
+          perspective.mode !== 'isometric' && (
+            <div
+              className="fixed inset-0 z-30 touch-none"
+              onPointerMove={handleVpPointerMove}
+              onPointerUp={() => {
+                vpDragRef.current = null;
+              }}
+              onPointerCancel={() => {
+                vpDragRef.current = null;
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {(
+                [
+                  { id: 'vp1' as const, px: vp1Px, label: 'VP1', colorClass: 'bg-sky-500' },
+                  ...(perspective.mode === '2pt' || perspective.mode === '3pt'
+                    ? [{ id: 'vp2' as const, px: vp2Px, label: 'VP2', colorClass: 'bg-purple-500' }]
+                    : []),
+                  ...(perspective.mode === '3pt'
+                    ? [{ id: 'vp3' as const, px: vp3Px, label: 'VP3', colorClass: 'bg-emerald-500' }]
+                    : []),
+                ]
+              ).map((vp) => {
+                const screenPt = canvasToClientPoint(vp.px.x, vp.px.y, stageRect, viewport);
+                const sx = screenPt.x;
+                const sy = screenPt.y;
+                return (
+                  <button
+                    key={vp.id}
+                    type="button"
+                    aria-label={`Drag ${vp.label}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      vpDragRef.current = vp.id;
+                    }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 w-12 h-12 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+                    style={{ left: sx, top: sy }}
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-full ${vp.colorClass} border-2 border-white shadow-xl text-[10px] font-mono font-bold text-white flex items-center justify-center`}
+                    >
+                      {vp.label}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1C1C21]/95 border border-sky-400/50 shadow-xl">
+                <span className="text-xs text-[#F4F4F6]">Drag Vanishing Points</span>
+                <button
+                  type="button"
+                  onClick={() => setPerspective((p) => ({ ...p, editingPoints: false }))}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-[#E85D3F] text-white text-xs font-semibold flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Done</span>
+                </button>
+              </div>
+            </div>
+          )}
+      </main>
+
+      {/* Isolated Live Brush-Size Circle, S Pen Air View Hover & Finger Offset Pointer Overlay */}
+      <PointerCursorOverlay
+        ref={cursorOverlayRef}
+        disabled={Boolean(transformState || selectionToolActive || eyedropperMode || eyedropperLoupe)}
+        activeTool={activeTool}
+        color={color}
+        currentToolSetting={currentToolSetting}
+        viewportScale={viewport.scale}
+        fingerPointer={fingerPointer}
+        interfacePrefs={interfacePrefs}
+      />
+
+      {/* Procreate Selection Mask & Interactive Lasso / Rectangle / Ellipse Overlay */}
+      <SelectionOverlay
+        active={selectionToolActive}
+        mode={selectionMode}
+        selection={selectionRegion}
+        canvasSize={canvasSize}
+        viewport={viewport}
+        stageRect={{ left: stageRect.left, top: stageRect.top }}
+        onChangeMode={setSelectionMode}
+        onChangeSelection={setSelectionRegion}
+        onInvertSelection={handleInvertSelection}
+        onFillSelection={handleFillSelection}
+        onClearSelectionPixels={handleClearSelectionPixels}
+        onCopyPasteSelection={handleCopyPasteSelection}
+        onDoneEditing={() => setSelectionToolActive(false)}
+        onDeselect={handleDeselect}
+      />
+
+      {/* Active Selection Mask Banner while painting inside a Selection */}
+      {!selectionToolActive && selectionRegion && !transformState && !eyedropperMode && (
+        <div
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl bg-[#1C1C21]/95 border border-[#E85D3F]/50 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <Lasso className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+          <span>{selectionRegion.inverted ? 'Inverted Mask' : 'Selection Active'}</span>
+          <button
+            type="button"
+            onClick={() => setSelectionToolActive(true)}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={handleDeselect}
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11px] font-semibold"
+          >
+            Deselect
+          </button>
+        </div>
+      )}
+
+      {/* Scale / Stretch / 4-Corner Perspective Warp Transform Overlay */}
+      {transformState && (
+        <TransformOverlay
+          bounds={transformState.bounds}
+          quad={transformState.quad}
+          mode={transformState.mode}
+          viewport={viewport}
+          stageRect={{ left: stageRect.left, top: stageRect.top }}
+          onChangeMode={(mode) =>
+            setTransformState((prev) => (prev ? { ...prev, mode } : null))
+          }
+          onChangeQuad={handleChangeTransformQuad}
+          onReset={handleResetTransform}
+          onApply={handleApplyTransform}
+          onCancel={handleCancelTransform}
+        />
+      )}
+
+      {/* Hold-to-Shape Radial Progress Ring & Live Readout */}
+      {holdHud && (
+        <div className="pointer-events-none fixed inset-0 z-40">
+          {(holdHud.phase === 'charging-line' ||
+            holdHud.phase === 'line-ready' ||
+            holdHud.phase === 'circle-ready') && (
+            <div
+              className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+              style={{ left: holdHud.screenX, top: holdHud.screenY }}
+            >
+              <svg
+                width="74"
+                height="74"
+                viewBox="0 0 74 74"
+                className="-rotate-90 drop-shadow-lg"
+              >
+                <circle
+                  cx="37"
+                  cy="37"
+                  r="30"
+                  fill="none"
+                  stroke="rgba(18, 18, 21, 0.7)"
+                  strokeWidth="5"
+                />
+                <circle
+                  cx="37"
+                  cy="37"
+                  r="30"
+                  fill="none"
+                  stroke={
+                    holdHud.phase === 'circle-ready' || holdHud.phase === 'line-ready'
+                      ? '#3898E8'
+                      : '#E85D3F'
+                  }
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={2 * Math.PI * 30}
+                  strokeDashoffset={2 * Math.PI * 30 * (1 - holdHud.progress)}
+                />
+                {holdHud.phase === 'line-ready' && (
+                  <circle
+                    cx="37"
+                    cy="37"
+                    r="23"
+                    fill="none"
+                    stroke="#E85D3F"
+                    strokeWidth="2.5"
+                  />
+                )}
+              </svg>
+              <div className="mt-1 px-2.5 py-1 rounded-lg bg-[#1C1C21]/95 border border-white/15 text-[11px] font-mono tabular-nums text-[#F4F4F6] whitespace-nowrap shadow-xl">
+                {holdHud.phase === 'charging-line' && `Line · ${holdHud.elapsedSec.toFixed(1)}s`}
+                {holdHud.phase === 'line-ready' && 'Line ready · drag or hold for Circle'}
+                {holdHud.phase === 'circle-ready' && 'Circle ready · drag radius'}
+              </div>
+            </div>
+          )}
+
+          {(holdHud.phase === 'drawing-line' || holdHud.phase === 'drawing-circle') &&
+            holdHud.metricLabel && (
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-[#1C1C21]/95 border border-white/15 backdrop-blur-md text-xs font-mono tabular-nums text-[#F4F4F6] shadow-xl">
+                {holdHud.metricLabel}
+              </div>
+            )}
+        </div>
+      )}
+
+      {/* Sketches-Style Eyedropper Teardrop + Precision Crosshair Reticle */}
+      {eyedropperLoupe && (
+        <EyedropperLoupe
+          screenX={eyedropperLoupe.screenX}
+          screenY={eyedropperLoupe.screenY}
+          sampledHex={eyedropperLoupe.sampledHex}
+          interactive={eyedropperMode}
+          showColorName={interfacePrefs.colorNotifications}
+          onPointerDownTeardrop={(e) => {
+            e.stopPropagation();
+            beginEyedropperSession(
+              e.pointerId,
+              e.clientX,
+              e.clientY,
+              false,
+              {
+                dx: eyedropperLoupe.screenX - e.clientX,
+                dy: eyedropperLoupe.screenY - e.clientY,
+              },
+              e.pointerType
+            );
+          }}
+        />
+      )}
+
+      {eyedropperMode && (
+        <div
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 pl-3 pr-1 py-1 rounded-xl bg-[#1C1C21]/95 border border-[#E85D3F]/50 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span
+            className="w-4 h-4 rounded-full border border-white/70 shrink-0"
+            style={{ backgroundColor: eyedropperLoupe?.sampledHex ?? color }}
+          />
+          <span>Drag &amp; release to pick color</span>
+          <button
+            type="button"
+            onClick={() => {
+              setEyedropperMode(false);
+              showToast('Dropper off');
+            }}
+            className="min-h-[38px] px-3 rounded-lg bg-white/10 hover:bg-white/18 text-[#F4F4F6] text-xs font-semibold transition active:scale-95"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {mirrorView && !eyedropperMode && !transformState && !selectionToolActive && (
+        <div
+          data-studio-toolbar=""
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-[#1C1C21]/92 border border-[#E85D3F]/50 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <FlipHorizontal2 className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+          <span>Mirrored View</span>
+          <button
+            type="button"
+            onClick={() => {
+              mirrorViewRef.current = false;
+              setMirrorView(false);
+              showToast('Mirror View off');
+            }}
+            className="min-h-[30px] px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold text-[#F4F4F6] transition active:scale-95"
+          >
+            Reset
+          </button>
+        </div>
+      )}
+
+      {soloLayerState && !eyedropperMode && !transformState && !selectionToolActive && (
+        <div
+          data-studio-toolbar=""
+          className={`fixed left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-[#1C1C21]/92 border border-amber-400/55 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap ${
+            mirrorView ? 'top-[106px]' : 'top-16'
+          }`}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <Eye className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span className="max-w-[160px] truncate">
+            Solo · {layers.find((l) => l.id === soloLayerState.layerId)?.name ?? 'Layer'}
+          </span>
+          <button
+            type="button"
+            onClick={() => handleToggleSoloLayer(soloLayerState.layerId)}
+            className="min-h-[30px] px-2.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-[11px] font-semibold text-amber-200 transition active:scale-95"
+          >
+            Exit Solo
+          </button>
+        </div>
+      )}
+
+      {/* Procreate Accessibility: Color Description Notification Banner */}
+      {colorNotification && interfacePrefs.colorNotifications && !eyedropperLoupe && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#1C1C21]/96 border border-white/18 backdrop-blur-xl shadow-2xl whitespace-nowrap"
+        >
+          <span
+            className="w-7 h-7 rounded-lg border border-white/25 shrink-0"
+            style={{ backgroundColor: colorNotification.hex }}
+          />
+          <div className="text-left">
+            <div className="text-xs font-semibold text-[#F4F4F6] leading-tight">
+              {colorNotification.desc.name}
+            </div>
+            <div className="text-[10.5px] text-[#9898A6] leading-tight">
+              {colorNotification.desc.toneSummary} ·{' '}
+              <span className="font-mono">{colorNotification.hex}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toastMessage &&
+        !colorNotification &&
+        !holdHud &&
+        !eyedropperMode &&
+        !perspective.editingPoints && (
+          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-3.5 py-1.5 rounded-xl bg-[#1C1C21]/92 border border-white/12 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg">
+            {toastMessage}
+          </div>
+        )}
+
+      {/* Screen Reader / VoiceOver ARIA Live Announcer */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {ariaAnnouncement}
+      </div>
+
+      <OfflineIndicator />
+
+      {/* Slim Brush Sidebar: Size, Quick Action & Opacity (Left or Right-Hand Interface) */}
+      {isLoaded && !transformState && !selectionToolActive && (
+        <StudioRailSliders
+          tool={activeTool}
+          size={currentToolSetting.size}
+          opacity={currentToolSetting.opacity}
+          color={color}
+          viewportScale={viewport.scale}
+          visible={!panelsHidden && !floatingControlsHidden}
+          side={interfacePrefs.rightHandInterface ? 'right' : 'left'}
+          dockOffsetPx={interfacePrefs.rightHandInterface ? videoDockRight : videoDockLeft}
+          yOffset={interfacePrefs.sidebarYOffset}
+          modifyAction={interfacePrefs.modifyAction}
+          eyedropperActive={eyedropperMode}
+          onChangeSize={handleSizeChange}
+          onChangeOpacity={handleOpacityChange}
+          onChangeYOffset={(sidebarYOffset) =>
+            handleUpdateInterfacePrefs({ sidebarYOffset })
+          }
+          onTapModify={handleModifyButtonTap}
+          onDragModifyEyedropper={(pointerId, clientX, clientY) =>
+            beginEyedropperSession(pointerId, clientX, clientY, false)
+          }
+        />
+      )}
+
+      {/* Phase 4: Adaptive Widescreen Desktop PWA Quick-Access Studio Rail */}
+      {isLoaded && !transformState && !selectionToolActive && (
+        <DesktopStudioRail
+          visible={
+            adaptiveProfile.showDesktopSideRail &&
+            !panelsHidden &&
+            !floatingControlsHidden &&
+            !layoutEditMode
+          }
+          side={interfacePrefs.rightHandInterface ? 'left' : 'right'}
+          dockOffsetPx={interfacePrefs.rightHandInterface ? videoDockLeft : videoDockRight}
+          activeColor={color}
+          layerCount={layers.length}
+          zoomPercent={Math.round(viewport.scale * 100)}
+          canUndo={historyMeta.canUndo}
+          canRedo={historyMeta.canRedo}
+          brushStudioOpen={brushStudioOpen}
+          brushLibraryOpen={brushLibraryOpen}
+          layersOpen={layersOpen}
+          colorOpen={colorOpen}
+          symmetryActive={symmetry !== 'off'}
+          videosOpen={videosOpen}
+          onOpenBrushStudio={() => {
+            closeAllPopovers();
+            if (!isBrushTool(activeTool)) {
+              replaceActiveSlotTool(activeBrush);
+            }
+            setBrushStudioOpen(true);
+          }}
+          onOpenBrushLibrary={() => {
+            const next = !brushLibraryOpen;
+            closeAllPopovers();
+            setBrushLibraryOpen(next);
+          }}
+          onToggleLayers={() => {
+            const next = !layersOpen;
+            closeAllPopovers();
+            setLayersOpen(next);
+          }}
+          onToggleColor={() => {
+            const next = !colorOpen;
+            closeAllPopovers();
+            setColorOpen(next);
+          }}
+          onStartTransform={() => {
+            closeAllPopovers();
+            startTransformForLayer(activeLayerIdRef.current);
+          }}
+          onToggleSymmetry={() => {
+            setSymmetry((prev) => {
+              const next: SymmetryMode = prev === 'off' ? 'vertical' : 'off';
+              showToast(next === 'vertical' ? 'Symmetry · Vertical' : 'Symmetry Off');
+              return next;
+            });
+          }}
+          onToggleVideos={() => setVideosOpen((prev) => !prev)}
+          onOpenExport={() => {
+            closeAllPopovers();
+            setExportOpen(true);
+          }}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onFitCanvas={() => fitCanvasToViewport(canvasSize.width, canvasSize.height)}
+        />
+      )}
+
+      {/* Calibrated Edge Rulers & Interactive Proportion Scale Caliper */}
+      {isLoaded && !transformState && (
+        <ProportionRulerOverlay
+          ruler={ruler}
+          canvasSize={canvasSize}
+          viewport={viewport}
+          stageRect={{
+            left: stageRect.left,
+            top: stageRect.top,
+            width: stageRect.width,
+            height: stageRect.height,
+          }}
+          liveTipScreen={rulerLiveTip}
+          panelsHidden={panelsHidden}
+          onUpdateRuler={(partial) => setRuler((prev) => ({ ...prev, ...partial }))}
+        />
+      )}
+
+      {/* Floating Side-by-Side Reference Compare Window */}
+      {reference && reference.visible && reference.mode === 'compare' && (
+        <ReferenceCompareWindow
+          reference={reference}
+          onUpdateReference={handleUpdateReference}
+          onSampleColor={(hex) => {
+            handleSelectColor(hex);
+            showToast(`Picked ${hex}`);
+          }}
+        />
+      )}
+
+      {/* Floating / Dockable Art Inspiration Video Player */}
+      {isLoaded && !transformState && !selectionToolActive && !panelsHidden && (
+        <VideoInspirationWindow
+          ref={videoPlayerRef}
+          open={videosOpen}
+          onClose={() => setVideosOpen(false)}
+          onNotify={showToast}
+          onStatusChange={setVideoStatus}
+          onDockLayoutChange={setVideoDockLayout}
+        />
+      )}
+
+      {/* Interactive Trace Reference On-Canvas Reposition / Pinch-Scale Overlay */}
+      {reference &&
+        reference.visible &&
+        reference.mode === 'trace' &&
+        reference.editingOnCanvas && (
+          <div
+            className="fixed inset-0 z-30 touch-none cursor-grab active:cursor-grabbing"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              refEditPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+              const pts = Array.from(refEditPointersRef.current.values());
+              const r = referenceRef.current;
+              if (!r) return;
+              if (pts.length === 1) {
+                refEditStartRef.current = {
+                  x: r.x,
+                  y: r.y,
+                  scale: r.scale,
+                  rotation: r.rotation,
+                  midX: pts[0].x,
+                  midY: pts[0].y,
+                  dist: 1,
+                  angle: 0,
+                };
+              } else if (pts.length >= 2) {
+                const midX = (pts[0].x + pts[1].x) * 0.5;
+                const midY = (pts[0].y + pts[1].y) * 0.5;
+                const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+                refEditStartRef.current = {
+                  x: r.x,
+                  y: r.y,
+                  scale: r.scale,
+                  rotation: r.rotation,
+                  midX,
+                  midY,
+                  dist,
+                  angle,
+                };
+              }
+            }}
+            onPointerMove={(e) => {
+              if (!refEditPointersRef.current.has(e.pointerId) || !refEditStartRef.current) return;
+              e.stopPropagation();
+              refEditPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+              const pts = Array.from(refEditPointersRef.current.values());
+              const start = refEditStartRef.current;
+
+              const flipSign = mirrorViewRef.current ? -1 : 1;
+
+              if (pts.length === 1) {
+                const d = screenDeltaToCanvasDelta(
+                  pts[0].x - start.midX,
+                  pts[0].y - start.midY,
+                  viewportRef.current
+                );
+                setReference((prev) =>
+                  prev ? { ...prev, x: start.x + d.x * flipSign, y: start.y + d.y } : null
+                );
+              } else if (pts.length >= 2) {
+                const midX = (pts[0].x + pts[1].x) * 0.5;
+                const midY = (pts[0].y + pts[1].y) * 0.5;
+                const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+                const d = screenDeltaToCanvasDelta(
+                  midX - start.midX,
+                  midY - start.midY,
+                  viewportRef.current
+                );
+                const nextScale = clamp(start.scale * (dist / start.dist), 0.1, 4);
+                const nextRot = start.rotation + (((angle - start.angle) * 180) / Math.PI) * flipSign;
+                setReference((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        x: start.x + d.x * flipSign,
+                        y: start.y + d.y,
+                        scale: nextScale,
+                        rotation: nextRot,
+                      }
+                    : null
+                );
+              }
+            }}
+            onPointerUp={(e) => {
+              refEditPointersRef.current.delete(e.pointerId);
+              if (refEditPointersRef.current.size === 0) {
+                refEditStartRef.current = null;
+                scheduleAutosave();
+              }
+            }}
+            onPointerCancel={(e) => {
+              refEditPointersRef.current.delete(e.pointerId);
+              if (refEditPointersRef.current.size === 0) {
+                refEditStartRef.current = null;
+              }
+            }}
+          >
+            <div
+              className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#1C1C21]/95 border border-sky-400/50 shadow-xl"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <span className="text-xs text-[#F4F4F6] whitespace-nowrap">
+                Drag or pinch trace photo
+              </span>
+              <button
+                type="button"
+                onClick={handleFitReferenceToCanvas}
+                className="min-h-[32px] px-2 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-medium text-[#F4F4F6]"
+              >
+                Fit
+              </button>
+              <button
+                type="button"
+                onClick={() => handleUpdateReference({ editingOnCanvas: false })}
+                className="min-h-[32px] px-2.5 rounded-lg bg-[#E85D3F] text-white text-xs font-semibold flex items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Done</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* Right-edge assist rail retired: Ref is in Add, Guides are in Layers, Mirror is in Top Menu & Canvas */}
+
+      {/* Floating Layers (+ Hide/Show Toggle Below), Colors & 5-Slot Tool Memory Dock */}
+      {!transformState && !selectionToolActive && (
+        <FloatingToolbar
+          dockSlots={dockSlots}
+          activeSlotIndex={activeSlotIndex}
+          blendModeType={toolSettings.blend.blendModeType ?? 'smudge'}
+          eraserStyle={toolSettings.eraser.eraserStyle ?? 'hard'}
+          color={color}
+          previousColor={previousColor}
+          panelsHidden={panelsHidden}
+          floatingControlsHidden={floatingControlsHidden}
+          floatingLayout={floatingLayout}
+          layoutEditMode={layoutEditMode}
+          selectedLayoutWidget={selectedLayoutWidget}
+          snapDockEnabled={snapDockEnabled}
+          brushLibraryOpen={brushLibraryOpen}
+          colorOpen={colorOpen}
+          layersOpen={layersOpen}
+          layersCount={layers.length}
+          eyedropperActive={eyedropperMode}
+          insetLeft={videoDockLeft}
+          insetRight={videoDockRight}
+          onTapDockSlot={(slotIdx) => {
+            const targetTool = dockSlotsRef.current[slotIdx];
+            if (!targetTool) return;
+            const wasEyedropper = eyedropperModeRef.current;
+            eyedropperModeRef.current = false;
+            setEyedropperMode(false);
+            setEyedropperLoupe(null);
+
+            const isSameActiveSlot = slotIdx === activeSlotIndexRef.current && !wasEyedropper;
+            activeSlotIndexRef.current = slotIdx;
+            setActiveSlotIndex(slotIdx);
+            if (isBrushTool(targetTool)) setActiveBrush(targetTool);
+            setActiveTool(targetTool);
+
+            if (isSameActiveSlot) {
+              const next = !brushLibraryOpen;
+              closeAllPopovers();
+              setBrushLibraryOpen(next);
+            } else if (brushLibraryOpen) {
+              // Keep toolbox open and jump right to the newly tapped slot's tool
+              setBrushLibraryOpen(true);
+            } else {
+              closeAllPopovers();
+            }
+          }}
+          onToggleEyedropper={() => {
+            setEyedropperMode((prev) => {
+              const next = !prev;
+              if (next) {
+                closeAllPopovers();
+              } else {
+                showToast('Dropper off');
+              }
+              return next;
+            });
+          }}
+          onStartEyedropperDrag={(pointerId, clientX, clientY) =>
+            beginEyedropperSession(pointerId, clientX, clientY, false)
+          }
+          onToggleLayers={() => {
+            const next = !layersOpen;
+            closeAllPopovers();
+            setLayersOpen(next);
+          }}
+          onToggleFloatingControlsHidden={() => {
+            setFloatingControlsHidden((prev) => {
+              const next = !prev;
+              if (next) {
+                setBrushLibraryOpen(false);
+                setDynamicsOpen(false);
+                setStabilizerOpen(false);
+                setEffectsOpen(false);
+                setReferenceOpen(false);
+                setOffsetOpen(false);
+                setAssistOpen(false);
+                setActionsOpen(false);
+                setCopyPasteOpen(false);
+                setQuickMenu({ open: false, anchor: null });
+              }
+              return next;
+            });
+          }}
+          onToggleColor={() => {
+            const next = !colorOpen;
+            closeAllPopovers();
+            setColorOpen(next);
+          }}
+          onTogglePanelsHidden={togglePanelsHidden}
+          onSelectLayoutWidget={setSelectedLayoutWidget}
+          onUpdateWidgetLayout={handleUpdateWidgetLayout}
+          onEnterLayoutEditMode={handleEnterLayoutEditMode}
+        />
+      )}
+
+      {/* Bottom-Right Floating Action Stack: Stroke Stabilizer + Dry Paint */}
+      {isLoaded &&
+        !panelsHidden &&
+        !floatingControlsHidden &&
+        !transformState &&
+        !selectionToolActive &&
+        !layoutEditMode && (
+          <div
+            data-studio-toolbar=""
+            className="fixed right-[calc(10px+env(safe-area-inset-right,0px))] bottom-[calc(70px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(12px+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-center gap-2 touch-none"
+            style={
+              videoDockRight > 0
+                ? { right: `calc(10px + ${videoDockRight}px + env(safe-area-inset-right, 0px))` }
+                : undefined
+            }
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {activeTool !== 'fill' && activeTool !== 'blend' && activeTool !== 'speechBubble' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !stabilizerOpen;
+                  closeAllPopovers();
+                  setStabilizerOpen(next);
+                }}
+                aria-label="Stroke Stabilizer — StreamLine and Rope Stabilization"
+                aria-expanded={stabilizerOpen}
+                title={`Stroke Stabilizer · StreamLine ${Math.round(
+                  currentToolSetting.streamline * 100
+                )}% · Rope ${Math.round((currentToolSetting.ropeStabilization ?? 0) * 100)}%`}
+                className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-xl border shadow-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
+                  stabilizerOpen
+                    ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                    : (currentToolSetting.ropeStabilization ?? 0) > 0.01
+                    ? 'bg-[#1C1C21]/95 border-[#E85D3F]/75 text-[#F4F4F6] ring-2 ring-[#E85D3F]/30 hover:bg-[#282830]'
+                    : 'bg-[#1C1C21]/86 border-white/14 text-[#C6C6D4] hover:text-[#F4F4F6] hover:bg-[#282830]'
+                }`}
+              >
+                {(currentToolSetting.ropeStabilization ?? 0) > 0.01 && !stabilizerOpen && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E85D3F] ring-2 ring-[#121215]"
+                  />
+                )}
+                <RopeStabilizerIcon className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
+                <span className="text-[8px] font-semibold leading-none tracking-wide uppercase">
+                  {(currentToolSetting.ropeStabilization ?? 0) > 0.01
+                    ? `R${Math.round((currentToolSetting.ropeStabilization ?? 0) * 100)}`
+                    : 'Steady'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleDryPaint}
+              aria-label={
+                hasWetPaint
+                  ? 'Wet paint active — tap to dry paint on canvas'
+                  : 'Canvas paint is dry'
+              }
+              title={
+                hasWetPaint
+                  ? 'Wet Paint Active — tap to instantly cure wet strokes on canvas'
+                  : 'Dry Paint — canvas paint is already dry'
+              }
+              className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-xl border shadow-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
+                hasWetPaint
+                  ? 'bg-[#1C1C21]/95 border-sky-400/75 text-sky-200 ring-2 ring-sky-400/30 hover:bg-[#242834]'
+                  : 'bg-[#1C1C21]/82 border-white/14 text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-[#282830]'
+              }`}
+            >
+              {hasWetPaint && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-sky-400 ring-2 ring-[#121215]"
+                />
+              )}
+              <Wind className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
+              <span className="text-[8.5px] font-semibold leading-none tracking-wide uppercase">
+                {hasWetPaint ? 'Dry!' : 'Dry'}
+              </span>
+            </button>
+          </div>
+        )}
+
+      {/* Interactive Arrange, Dock & Size Editor for Floating Controls */}
+      {!transformState && !selectionToolActive && !panelsHidden && (
+        <FloatingLayoutEditor
+          open={layoutEditMode}
+          layout={floatingLayout}
+          selectedWidget={selectedLayoutWidget}
+          snapEnabled={snapDockEnabled}
+          workspaceLayoutMode={interfacePrefs.workspaceLayoutMode ?? 'auto'}
+          detectedFormFactorLabel={adaptiveProfile.label}
+          desktopStudioRail={interfacePrefs.desktopStudioRail ?? true}
+          onSelectWidget={setSelectedLayoutWidget}
+          onUpdateWidget={handleUpdateWidgetLayout}
+          onApplyScaleToAll={handleApplyScaleToAllWidgets}
+          onToggleSnap={() => setSnapDockEnabled((v) => !v)}
+          onChangeWorkspaceMode={handleChangeWorkspaceMode}
+          onToggleDesktopStudioRail={handleToggleDesktopStudioRail}
+          onResetLayout={handleResetFloatingLayout}
+          onDone={() => setLayoutEditMode(false)}
+        />
+      )}
+
+      {/* Procreate-Style Brush Library (Libraries, Sets, Custom Brushes, Pin/Recent, Import/Export) */}
+      <BrushLibraryPopover
+        open={brushLibraryOpen}
+        onClose={() => setBrushLibraryOpen(false)}
+        activeTool={activeTool}
+        activeBrush={activeBrush}
+        activeCustomBrushId={activeCustomBrushId}
+        activeSlotIndex={activeSlotIndex}
+        isBrushActive={isBrushTool(activeTool)}
+        selectionActive={selectionToolActive}
+        hasSelection={Boolean(selectionRegion)}
+        toolSettings={toolSettings}
+        color={color}
+        libraries={brushLibraries}
+        activeLibraryId={activeLibraryId}
+        onChangeLibraries={handleChangeBrushLibraries}
+        onChangeActiveLibraryId={handleChangeActiveLibraryId}
+        onSelectBrush={(brush, stampStyle) => {
+          setEyedropperMode(false);
+          setActiveCustomBrushId(null);
+          replaceActiveSlotTool(brush);
+          if (stampStyle) {
+            setToolSettings((prev) => ({
+              ...prev,
+              [brush]: {
+                ...prev[brush],
+                stampStyle,
+                ...(brush === 'airbrush'
+                  ? {
+                      nozzleMode:
+                        stampStyle === 'flat'
+                          ? 'mist'
+                          : stampStyle === 'textured'
+                          ? 'spatter'
+                          : 'cone',
+                    }
+                  : {}),
+              },
+            }));
+          }
+        }}
+        onSelectCustomBrush={(preset) => {
+          setEyedropperMode(false);
+          if (preset.settings.shaderParams?.tipImageDataUrl) {
+            preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
+          }
+          setActiveCustomBrushId(preset.id);
+          replaceActiveSlotTool(preset.baseTool);
+        }}
+        onResetBuiltInBrush={handleResetBuiltInBrush}
+        onSelectUtilityTool={(tool, options) => {
+          setEyedropperMode(false);
+          setActiveCustomBrushId(null);
+          replaceActiveSlotTool(tool);
+          if (tool === 'blend' && options?.blendModeType) {
+            const nextMode = options.blendModeType;
+            setToolSettings((prev) => ({
+              ...prev,
+              blend: {
+                ...prev.blend,
+                blendModeType: nextMode,
+              },
+            }));
+            showToast(
+              nextMode === 'watercolor'
+                ? 'Blend · Water Blend'
+                : nextMode === 'soften'
+                ? 'Blend · Blur'
+                : 'Blend · Smudge'
+            );
+          } else if (tool === 'eraser' && options?.eraserStyle) {
+            const nextStyle = options.eraserStyle;
+            setToolSettings((prev) => ({
+              ...prev,
+              eraser: {
+                ...prev.eraser,
+                eraserStyle: nextStyle,
+              },
+            }));
+            const preset = ERASER_STYLE_PRESETS.find((p) => p.id === nextStyle);
+            showToast(`Eraser · ${preset ? preset.label : nextStyle}`);
+          }
+        }}
+        onSelectSelectionTool={() => {
+          setEyedropperMode(false);
+          handleToggleSelectionTool();
+        }}
+        onOpenAdvanced={(tool, customBrush) => {
+          setEyedropperMode(false);
+          if (customBrush) {
+            setActiveCustomBrushId(customBrush.id);
+            replaceActiveSlotTool(customBrush.baseTool);
+          } else {
+            setActiveCustomBrushId(null);
+            replaceActiveSlotTool(tool);
+          }
+          closeAllPopovers();
+          setDynamicsOpen(true);
+        }}
+        onOpenBrushStudio={(brush, customBrush) => {
+          setEyedropperMode(false);
+          if (customBrush) {
+            if (customBrush.settings.shaderParams?.tipImageDataUrl) {
+              preloadCustomBrushTip(customBrush.settings.shaderParams.tipImageDataUrl);
+            }
+            setActiveCustomBrushId(customBrush.id);
+            replaceActiveSlotTool(customBrush.baseTool);
+          } else {
+            setActiveCustomBrushId(null);
+            replaceActiveSlotTool(brush);
+          }
+          closeAllPopovers();
+          setBrushStudioOpen(true);
+        }}
+        onShowToast={showToast}
+      />
+
+      {/* Color Wheel, Recent Colors, Color Naming & Accessible Color Cards */}
+      <ColorPickerPopover
+        open={colorOpen}
+        onClose={() => setColorOpen(false)}
+        color={color}
+        previousColor={previousColor}
+        recentColors={recentColors}
+        swatches={swatches}
+        colorCardsView={interfacePrefs.colorCardsView}
+        spokenFeedback={interfacePrefs.spokenFeedback}
+        onToggleColorCardsView={() =>
+          handleUpdateInterfacePrefs({ colorCardsView: !interfacePrefs.colorCardsView })
+        }
+        onChangeColor={handleSelectColor}
+        onSwapColors={handleSwapColors}
+        onAddSwatch={handleAddSwatch}
+        onRemoveSwatch={handleRemoveSwatch}
+      />
+
+      {/* Drawing Settings (Brush Studio) */}
+      <ToolDynamicsPopover
+        open={dynamicsOpen}
+        onClose={() => setDynamicsOpen(false)}
+        activeTool={activeTool}
+        customBrushName={activeCustomBrush?.name ?? null}
+        settings={currentToolSetting}
+        color={color}
+        onSelectTool={(t) => {
+          setEyedropperMode(false);
+          setActiveCustomBrushId(null);
+          replaceActiveSlotTool(t);
+        }}
+        onOpenBrushLibrary={() => {
+          closeAllPopovers();
+          setBrushLibraryOpen(true);
+        }}
+        onOpenBrushStudio={() => {
+          closeAllPopovers();
+          setBrushStudioOpen(true);
+        }}
+        onUpdateSettings={handleUpdateToolDynamics}
+        onResetTool={handleResetActiveTool}
+        onResetAllTools={handleResetAllTools}
+      />
+
+      {/* Phase 4: Interactive Brush Shader Studio (Live Test Pad, Tip Shapes, Grain/Pigment & .ABR) */}
+      <BrushStudioModal
+        open={brushStudioOpen}
+        brushTool={isBrushTool(activeTool) ? activeTool : activeBrush}
+        customBrush={activeCustomBrush}
+        settings={effectiveToolSettings[isBrushTool(activeTool) ? activeTool : activeBrush]}
+        activeColor={color}
+        onClose={() => setBrushStudioOpen(false)}
+        onUpdateSettings={handleUpdateToolDynamics}
+        onSaveAsPreset={handleSaveBrushStudioPreset}
+        onImportAbrPresets={handleImportAbrPresets}
+        onShowToast={showToast}
+      />
+
+      {/* Dedicated StreamLine & Rope Stabilization Quick-Access Popover */}
+      <StabilizerPopover
+        open={stabilizerOpen}
+        onClose={() => setStabilizerOpen(false)}
+        activeTool={activeTool}
+        streamline={currentToolSetting.streamline ?? 0}
+        ropeStabilization={currentToolSetting.ropeStabilization ?? 0}
+        stabilizerMode={currentToolSetting.stabilizerMode ?? 'constant'}
+        onChangeStreamline={(streamline) => handleUpdateToolDynamics({ streamline })}
+        onChangeRope={(ropeStabilization) => handleUpdateToolDynamics({ ropeStabilization })}
+        onChangeMode={(stabilizerMode) => {
+          handleUpdateToolDynamics({ stabilizerMode });
+          showToast(
+            stabilizerMode === 'fast-strokes'
+              ? 'Stabilizer · Fast Strokes'
+              : 'Stabilizer · Constant'
+          );
+        }}
+        onApplyPreset={(streamline, ropeStabilization, label) => {
+          handleUpdateToolDynamics({ streamline, ropeStabilization });
+          showToast(`Stabilizer · ${label}`);
+        }}
+        onApplyToAllTools={() => {
+          const nextStreamline = currentToolSetting.streamline ?? 0;
+          const nextRope = currentToolSetting.ropeStabilization ?? 0;
+          const nextMode = currentToolSetting.stabilizerMode ?? 'constant';
+          setToolSettings((prev) => {
+            const updated = { ...prev };
+            (Object.keys(updated) as ToolType[]).forEach((key) => {
+              if (key !== 'fill' && key !== 'blend') {
+                updated[key] = {
+                  ...updated[key],
+                  streamline: nextStreamline,
+                  ropeStabilization: nextRope,
+                  stabilizerMode: nextMode,
+                };
+              }
+            });
+            return updated;
+          });
+          showToast('Stabilizer applied to all brushes');
+        }}
+        onResetCurrent={() => {
+          const def = DEFAULT_TOOL_SETTINGS[activeTool];
+          handleUpdateToolDynamics({
+            streamline: def.streamline,
+            ropeStabilization: def.ropeStabilization ?? 0,
+            stabilizerMode: def.stabilizerMode ?? 'constant',
+          });
+          showToast('Stabilizer reset for current brush');
+        }}
+      />
+
+      {/* Finger Offset Pointer Settings Popover */}
+      <FingerOffsetPopover
+        open={offsetOpen}
+        onClose={() => setOffsetOpen(false)}
+        fingerPointer={fingerPointer}
+        brushDiameterPx={currentToolSetting.size * viewport.scale}
+        onUpdateFingerPointer={(partial) =>
+          setFingerPointer((prev) => ({ ...prev, ...partial }))
+        }
+      />
+
+      {/* Reference Picture Popover (Trace on Top or Compare Window) */}
+      <ReferencePopover
+        open={referenceOpen}
+        onClose={() => setReferenceOpen(false)}
+        reference={reference}
+        onUploadFile={handleUploadReferenceFile}
+        onUpdateReference={handleUpdateReference}
+        onFitReferenceToCanvas={handleFitReferenceToCanvas}
+        onStampReferenceToLayer={handleStampReferenceToLayer}
+        onRemoveReference={handleRemoveReference}
+      />
+
+      {/* Canvas & Layer Effects */}
+      <EffectsPopover
+        open={effectsOpen}
+        onClose={() => {
+          handlePreviewPixelEffect(null, 'active');
+          setEffectsOpen(false);
+        }}
+        activeLayer={activeLayerObj}
+        canUndo={historyMeta.canUndo}
+        onUndo={handleUndo}
+        onApplyEffect={handleApplyPixelEffect}
+        onPreviewEffect={handlePreviewPixelEffect}
+        onShowLayer={(layerId) => {
+          const target = layersRef.current.find((l) => l.id === layerId);
+          if (target && !target.visible) {
+            handleToggleLayerVisibility(layerId);
+          }
+        }}
+        onChangeLayerOpacity={handleChangeLayerOpacity}
+        onChangeBlendMode={handleChangeBlendMode}
+      />
+
+      {/* Guides, Proportion Ruler & Perspective */}
+      <CanvasActionsPopover
+        open={assistOpen}
+        onClose={() => setAssistOpen(false)}
+        ruler={ruler}
+        symmetry={symmetry}
+        perspective={perspective}
+        showGrid={showGrid}
+        quickShapeEnabled={quickShapeEnabled}
+        onUpdateRuler={(partial) => setRuler((prev) => ({ ...prev, ...partial }))}
+        onResetRulerCenter={handleResetRulerCenter}
+        onChangeSymmetry={(mode) => {
+          setSymmetry(mode);
+          showToast(mode === 'off' ? 'Symmetry off' : `Symmetry · ${mode}`);
+        }}
+        onUpdatePerspective={(partial) => {
+          setPerspective((prev) => {
+            const next = { ...prev, ...partial };
+            if (partial.mode && partial.mode !== prev.mode) {
+              if (partial.mode === '1pt') {
+                next.vp1 = { x: 0.5, y: prev.horizonY };
+              } else if (partial.mode === '2pt' || partial.mode === '3pt') {
+                next.vp1 = { x: 0.14, y: prev.horizonY };
+                next.vp2 = { x: 0.86, y: prev.horizonY };
+                next.vp3 = { x: 0.5, y: 0.96 };
+              }
+              showToast(
+                partial.mode === 'off'
+                  ? 'Perspective guides off'
+                  : `Perspective · ${partial.mode.toUpperCase()}`
+              );
+            }
+            return next;
+          });
+        }}
+        onResetPerspectivePoints={() => {
+          setPerspective((prev) => ({
+            ...prev,
+            horizonY: 0.48,
+            vp1: prev.mode === '1pt' ? { x: 0.5, y: 0.48 } : { x: 0.14, y: 0.48 },
+            vp2: { x: 0.86, y: 0.48 },
+            vp3: { x: 0.5, y: 0.96 },
+          }));
+          showToast('Vanishing points reset');
+        }}
+        onToggleGrid={() => setShowGrid((v) => !v)}
+        onToggleQuickShape={() => {
+          setQuickShapeEnabled((prev) => {
+            const next = !prev;
+            showToast(next ? 'Shape Complete on' : 'Shape Complete off');
+            return next;
+          });
+        }}
+      />
+
+      {/* Layers Panel */}
+      <LayersPanel
+        open={layersOpen}
+        onClose={() => setLayersOpen(false)}
+        layers={layers}
+        activeLayerId={activeLayerId}
+        background={background}
+        paperTexture={paperTexture}
+        activeColor={color}
+        layerCanvases={layerCanvasesRef}
+        thumbnailVersion={thumbnailVersion}
+        onSelectLayer={setActiveLayerId}
+        onAddLayer={handleAddLayer}
+        onDuplicateLayer={handleDuplicateLayer}
+        onTransformLayer={startTransformForLayer}
+        onFlipLayer={handleFlipLayer}
+        onMergeDownLayer={handleMergeDownLayer}
+        onMergeLayers={handleMergeLayers}
+        onMergeVisibleLayers={handleMergeVisibleLayers}
+        onToggleVisibility={handleToggleLayerVisibility}
+        soloLayerId={soloLayerState?.layerId ?? null}
+        onToggleSoloLayer={handleToggleSoloLayer}
+        onToggleAlphaLock={handleToggleAlphaLock}
+        onToggleClippingMask={handleToggleClippingMask}
+        onChangeBlendMode={handleChangeBlendMode}
+        onReorderLayer={handleReorderLayer}
+        onDeleteLayer={handleDeleteLayer}
+        onClearLayer={handleClearLayer}
+        onRenameLayer={handleRenameLayer}
+        onChangeLayerOpacity={handleChangeLayerOpacity}
+        showGrid={showGrid}
+        guidesActive={
+          symmetry !== 'off' ||
+          perspective.mode !== 'off' ||
+          showGrid ||
+          ruler.showEdgeRulers ||
+          ruler.showProportionBar
+        }
+        onChangeBackground={handleChangeBackground}
+        onChangePaperTexture={handleChangePaperTexture}
+        onOpenEffects={(layerId) => {
+          if (layerId) setActiveLayerId(layerId);
+          closeAllPopovers();
+          setEffectsOpen(true);
+        }}
+        onToggleGrid={() => setShowGrid((v) => !v)}
+        onOpenGuides={() => {
+          closeAllPopovers();
+          setAssistOpen(true);
+        }}
+        layerGroups={layerGroups}
+        editingGroupMaskId={editingGroupMaskId}
+        onAddAdjustmentLayer={handleAddAdjustmentLayer}
+        onEditAdjustmentLayer={(id) => {
+          setLayersOpen(false);
+          setEditingAdjustmentLayerId(id);
+        }}
+        onCreateGroupFromLayer={handleCreateGroupFromLayer}
+        onToggleGroupCollapsed={handleToggleGroupCollapsed}
+        onToggleGroupVisibility={handleToggleGroupVisibility}
+        onToggleGroupMask={handleToggleGroupMask}
+        onInvertGroupMask={handleInvertGroupMask}
+        onEditGroupMask={handleEditGroupMask}
+        onUngroup={handleUngroup}
+        onAssignLayerGroup={handleAssignLayerGroup}
+        onAddVectorLayer={handleAddVectorLayer}
+        onScaleVectorStrokeWidth={handleScaleVectorStrokeWidth}
+        onRecolorVectorLayer={handleRecolorVectorLayer}
+        onRasterizeVectorLayer={handleRasterizeVectorLayer}
+        onExportVectorSvg={(layerId) => handleExportSvg(undefined, false, layerId)}
+      />
+
+      {/* Phase 2: Live GPU-Shader Adjustment Layer Editor */}
+      <AdjustmentLayerEditor
+        open={editingAdjustmentLayerId !== null}
+        layer={layers.find((l) => l.id === editingAdjustmentLayerId) ?? null}
+        onClose={() => setEditingAdjustmentLayerId(null)}
+        onUpdateAdjustment={handleUpdateAdjustmentLayer}
+        onChangeOpacity={handleChangeLayerOpacity}
+        onToggleClip={handleToggleClippingMask}
+        canClip={
+          editingAdjustmentLayerId !== null &&
+          layers.findIndex((l) => l.id === editingAdjustmentLayerId) > 0
+        }
+      />
+
+      {/* Phase 2: Floating True Group Mask Painting Mode Banner */}
+      <AnimatePresence>
+        {editingGroupMaskId && (
+          <motion.div
+            key="group-mask-edit-bar"
+            {...getPanelMotionProps('top')}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed top-[max(14px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-[#E85D3F]/45 shadow-2xl"
+          >
+            <span className="text-[11.5px] font-semibold text-[#F4F4F6] pl-1.5 pr-1 whitespace-nowrap">
+              {layerGroups.find((g) => g.id === editingGroupMaskId)?.name ?? 'Group'} Mask
+            </span>
+            <div className="flex items-center p-0.5 rounded-xl bg-white/[0.06] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setGroupMaskPaintMode('hide')}
+                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold transition ${
+                  groupMaskPaintMode === 'hide'
+                    ? 'bg-[#E85D3F] text-white'
+                    : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                }`}
+              >
+                Hide
+              </button>
+              <button
+                type="button"
+                onClick={() => setGroupMaskPaintMode('reveal')}
+                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold transition ${
+                  groupMaskPaintMode === 'reveal'
+                    ? 'bg-[#E85D3F] text-white'
+                    : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                }`}
+              >
+                Reveal
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleInvertGroupMask(editingGroupMaskId)}
+              title="Invert group mask"
+              aria-label="Invert group mask"
+              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6] flex items-center justify-center transition"
+            >
+              <Contrast className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleResetGroupMask(editingGroupMaskId)}
+              title="Reset group mask to full reveal"
+              aria-label="Reset group mask"
+              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6] flex items-center justify-center transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleEditGroupMask(null)}
+              className="min-h-[36px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center gap-1 transition active:scale-95"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Done</span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Streamlined 4-Tab Studio Settings (Canvas, Prefs, S Pen, Access) */}
+      <ActionsPopover
+        open={actionsOpen}
+        initialTab={actionsInitialTab}
+        onClose={() => setActionsOpen(false)}
+        canvasSize={canvasSize}
+        layersCount={layers.length}
+        hasClipboard={hasClipboard}
+        hasSelection={Boolean(selectionRegion)}
+        mirrorView={mirrorView}
+        pageAssistEnabled={pageAssistEnabled}
+        fingerPointerEnabled={fingerPointer.enabled}
+        prefs={interfacePrefs}
+        onCut={handleCut}
+        onCopy={handleCopy}
+        onCopyCanvas={handleCopyCanvas}
+        onPaste={handlePaste}
+        onOpenFingerOffset={() => setOffsetOpen(true)}
+        onOpenLayoutEditor={() => handleEnterLayoutEditMode('layers')}
+        onFlipHorizontal={() => flipAllLayers('horizontal')}
+        onFlipVertical={() => flipAllLayers('vertical')}
+        onToggleMirrorView={handleToggleMirrorView}
+        onTogglePageAssist={handleTogglePageAssist}
+        onQuickExportPng={handleQuickExportPng}
+        onOpenExportModal={() => setExportOpen(true)}
+        onUpscaleCanvas2x={handleUpscaleCanvas2x}
+        onUpdatePrefs={handleUpdateInterfacePrefs}
+      />
+
+      {/* Procreate Pocket Page Assist Multi-Page Sketchbook & Storyboard Bar */}
+      <PageAssistBar
+        open={
+          pageAssistEnabled &&
+          !panelsHidden &&
+          !floatingControlsHidden &&
+          !transformState &&
+          !selectionToolActive
+        }
+        layers={layers}
+        activeLayerId={activeLayerId}
+        background={background}
+        layerCanvases={layerCanvasesRef}
+        thumbnailVersion={thumbnailVersion}
+        bgPinned={pageAssistBgPinned}
+        fgPinned={pageAssistFgPinned}
+        onionSkin={pageAssistOnionSkin}
+        onSelectPage={handleSelectPageAssistPage}
+        onAddPage={handleAddPageAssistPage}
+        onDuplicatePage={handleDuplicatePageAssistPage}
+        onDeletePage={handleDeletePageAssistPage}
+        onToggleBgPin={handleTogglePageAssistBgPin}
+        onToggleFgPin={handleTogglePageAssistFgPin}
+        onToggleOnionSkin={handleTogglePageAssistOnionSkin}
+        onClose={handleTogglePageAssist}
+      />
+
+      {/* Procreate Radial QuickMenu */}
+      <QuickMenuOverlay
+        open={quickMenu.open}
+        anchor={quickMenu.anchor}
+        hasClipboard={hasClipboard}
+        onClose={() => setQuickMenu({ open: false, anchor: null })}
+        onFlipHorizontal={() => flipAllLayers('horizontal')}
+        onCopy={handleCopy}
+        onPaste={handlePaste}
+        onNewLayer={handleAddLayer}
+        onClearLayer={() => handleClearLayer(activeLayerIdRef.current)}
+        onFitCanvas={() => fitCanvasToViewport(canvasSize.width, canvasSize.height)}
+      />
+
+      {/* Procreate Three-Finger Swipe Down Copy & Paste Menu */}
+      <CopyPasteMenuOverlay
+        open={copyPasteOpen}
+        hasClipboard={hasClipboard}
+        hasSelection={Boolean(selectionRegion)}
+        onClose={() => setCopyPasteOpen(false)}
+        onCut={handleCut}
+        onCopy={handleCopy}
+        onCopyAll={handleCopyCanvas}
+        onDuplicate={handleDuplicateSelectionOrLayer}
+        onCutAndPaste={handleCutAndPaste}
+        onPaste={handlePaste}
+      />
+
+      {/* Procreate Multi-Artwork Gallery */}
+      <GalleryModal
+        open={galleryOpen}
+        artworks={galleryArtworks}
+        activeArtworkId={artworkId}
+        folderSync={folderSync}
+        onClose={() => setGalleryOpen(false)}
+        onOpenArtwork={handleOpenArtworkFromGallery}
+        onCreateArtwork={handleCreateGalleryArtwork}
+        onDuplicateArtwork={handleDuplicateGalleryArtwork}
+        onRenameArtwork={handleRenameGalleryArtwork}
+        onDeleteArtwork={handleDeleteGalleryArtwork}
+        onRestoreArtwork={handleRestoreGalleryArtwork}
+        onPermanentlyDeleteArtwork={handlePermanentlyDeleteGalleryArtwork}
+        onEmptyTrash={handleEmptyGalleryTrash}
+        onImportPsdFile={handleImportPsdFile}
+        onImportOpenPackageFile={handleImportOpenPackageFile}
+        onConnectSyncFolder={handleConnectSyncFolder}
+        onSyncNowToFolder={handleSyncNowToFolder}
+        onDisconnectSyncFolder={handleDisconnectSyncFolder}
+      />
+
+      {/* Procreate Single Touch Gestures Companion (Accessibility Floating Window) */}
+      <SingleTouchCompanion
+        open={interfacePrefs.singleTouchCompanion}
+        panModeActive={singleTouchPanMode}
+        eyedropperActive={eyedropperMode}
+        panelsHidden={panelsHidden}
+        zoomPercent={zoomPercent}
+        rotationDeg={rotationDeg}
+        canUndo={historyMeta.canUndo}
+        canRedo={historyMeta.canRedo}
+        onTogglePanMode={() => {
+          setSingleTouchPanMode((prev) => {
+            const next = !prev;
+            if (next) setEyedropperMode(false);
+            showToast(next ? 'Single-finger Move Canvas On' : 'Drawing Mode');
+            return next;
+          });
+        }}
+        onZoomStep={handleZoomStep}
+        onRotateStep={handleRotateStep}
+        onResetRotation={handleResetRotation}
+        onFitScreen={() => {
+          fitCanvasToViewport(canvasSize.width, canvasSize.height);
+          showToast('Fit to Screen');
+        }}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onToggleEyedropper={() => {
+          setSingleTouchPanMode(false);
+          setEyedropperMode((prev) => !prev);
+        }}
+        onOpenCopyPaste={() => {
+          closeAllPopovers();
+          setCopyPasteOpen(true);
+        }}
+        onOpenQuickMenu={() => {
+          closeAllPopovers();
+          setQuickMenu({ open: true, anchor: null });
+        }}
+        onToggleFullscreen={togglePanelsHidden}
+        onClose={() => {
+          setSingleTouchPanMode(false);
+          handleUpdateInterfacePrefs({ singleTouchCompanion: false });
+        }}
+      />
+
+      {/* Export PNG, 2x HD Upscale & New Canvas Modal */}
+      <ExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        canvasWidth={canvasSize.width}
+        canvasHeight={canvasSize.height}
+        hasVectorLayers={layers.some((l) => l.kind === 'vector' && (l.vectorStrokes?.length ?? 0) > 0)}
+        renderFlattenedCanvas={renderFlattenedCanvas}
+        onExportPsd={handleExportPsd}
+        onExportSvg={(filename, includeBg) => handleExportSvg(filename, includeBg)}
+        onExportOpenPackage={handleExportOpenPackage}
+        onCreateNewCanvas={handleCreateNewCanvas}
+        onUpscaleCanvas2x={handleUpscaleCanvas2x}
+      />
+      </div>
+    </MotionConfig>
+  );
+}
