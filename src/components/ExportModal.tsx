@@ -188,31 +188,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4 bg-black/35 backdrop-blur-sm"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <motion.div
         {...getPanelMotionProps('bottom')}
-        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-[#1C1C21] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white border border-black/12 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
+          <div className="w-10 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Header with Segmented Tabs */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/8">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.05]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-black/10">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EEF0F4]">
             <button
               type="button"
               onClick={() => setTab('export')}
               className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                 tab === 'export'
                   ? 'bg-[#E85D3F] text-white'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                  : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               Export
@@ -223,7 +223,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                 tab === 'new'
                   ? 'bg-[#E85D3F] text-white'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                  : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               New Canvas
@@ -234,7 +234,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -243,7 +243,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         {tab === 'export' ? (
           <div className="p-4 space-y-3.5 overflow-y-auto" style={{ touchAction: 'pan-y' }}>
             {/* Live Preview */}
-            <div className="w-full h-40 rounded-xl border border-white/10 bg-[#121215] flex items-center justify-center p-2.5 overflow-hidden">
+            <div className="w-full h-40 rounded-xl border border-black/10 bg-[#F3F4F6] flex items-center justify-center p-2.5 overflow-hidden">
               {previewUrl && (
                 <img
                   src={previewUrl}
@@ -254,7 +254,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             {/* Format Segmented Picker: PNG · PSD · SVG · Open Package */}
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#121215] border border-white/8">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
               {(
                 [
                   { id: 'png', label: 'PNG', icon: Download },
@@ -274,7 +274,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     className={`min-h-[40px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition whitespace-nowrap disabled:opacity-35 ${
                       active
                         ? 'bg-[#E85D3F] text-white'
-                        : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                        : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.05]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -284,26 +284,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               })}
             </div>
 
-            <p className="text-[11.5px] leading-relaxed text-[#9898A6]">{currentFmt.desc}</p>
+            <p className="text-[11.5px] leading-relaxed text-[#52525E]">{currentFmt.desc}</p>
 
-            <div className="flex items-center justify-between text-xs text-[#9898A6]">
+            <div className="flex items-center justify-between text-xs text-[#52525E]">
               <span>Document</span>
-              <span className="font-mono tabular-nums text-[#F4F4F6]">
+              <span className="font-mono tabular-nums text-[#141418]">
                 {canvasWidth} × {canvasHeight} px · {currentFmt.label}
               </span>
             </div>
 
             {/* Filename input */}
             <div>
-              <label className="block text-xs font-medium text-[#9898A6] mb-1.5">File name</label>
-              <div className="flex items-center rounded-xl bg-white/[0.05] border border-white/10 px-3 h-11">
+              <label className="block text-xs font-medium text-[#52525E] mb-1.5">File name</label>
+              <div className="flex items-center rounded-xl bg-[#F6F7F9] border border-black/12 px-3 h-11">
                 <input
                   type="text"
                   value={filename}
                   onChange={(e) => setFilename(e.target.value)}
-                  className="flex-1 min-w-0 bg-transparent text-sm text-[#F4F4F6] focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-sm text-[#141418] focus:outline-none"
                 />
-                <span className="text-xs font-mono text-[#9898A6] shrink-0">{currentFmt.ext}</span>
+                <span className="text-xs font-mono text-[#646472] shrink-0">{currentFmt.ext}</span>
               </div>
             </div>
 
@@ -312,11 +312,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={() => setIncludeBg((v) => !v)}
-                className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl bg-white/[0.04] border border-white/8 text-left"
+                className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl bg-[#F6F7F9] border border-black/10 text-left"
               >
                 <div>
-                  <div className="text-sm font-medium text-[#F4F4F6]">Include canvas paper</div>
-                  <div className="text-xs text-[#9898A6]">
+                  <div className="text-sm font-medium text-[#141418]">Include canvas paper</div>
+                  <div className="text-xs text-[#52525E]">
                     {format === 'psd'
                       ? 'Keep paper backdrop in merged preview'
                       : 'Turn off for transparent background'}
@@ -324,11 +324,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
                 <div
                   className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
-                    includeBg ? 'bg-[#E85D3F]' : 'bg-white/15'
+                    includeBg ? 'bg-[#E85D3F]' : 'bg-black/15'
                   }`}
                 >
                   <div
-                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                    className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
                       includeBg ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
@@ -363,7 +363,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <button
                   type="button"
                   onClick={handleSharePNG}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/15 active:scale-[0.98] text-[#F4F4F6] text-sm font-semibold flex items-center justify-center gap-2 transition whitespace-nowrap"
+                  className="h-12 px-4 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] active:scale-[0.98] text-[#141418] text-sm font-semibold flex items-center justify-center gap-2 transition whitespace-nowrap"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>Share</span>
@@ -380,13 +380,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onUpscaleCanvas2x();
                   onClose();
                 }}
-                className="w-full min-h-[56px] px-4 py-3 rounded-xl bg-[#E85D3F]/15 hover:bg-[#E85D3F]/25 border border-[#E85D3F]/45 flex items-center justify-between text-left transition active:scale-[0.99]"
+                className="w-full min-h-[56px] px-4 py-3 rounded-xl bg-[#E85D3F]/12 hover:bg-[#E85D3F]/20 border border-[#E85D3F]/45 flex items-center justify-between text-left transition active:scale-[0.99]"
               >
                 <div>
-                  <div className="text-sm font-semibold text-[#F4F4F6]">
+                  <div className="text-sm font-semibold text-[#141418]">
                     Upgrade Current Canvas to HD (2×)
                   </div>
-                  <div className="text-xs text-[#C6C6D2] font-mono tabular-nums mt-0.5">
+                  <div className="text-xs text-[#52525E] font-mono tabular-nums mt-0.5">
                     {canvasWidth}×{canvasHeight} → {canvasWidth * 2}×{canvasHeight * 2} px
                   </div>
                 </div>
@@ -394,7 +394,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </button>
             )}
 
-            <p className="text-xs text-[#9898A6]">
+            <p className="text-xs text-[#52525E]">
               Start a fresh canvas. Current artwork stays safely saved in your Gallery.
             </p>
             <div className="grid grid-cols-1 gap-2">
@@ -406,11 +406,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     onCreateNewCanvas(preset);
                     onClose();
                   }}
-                  className="w-full min-h-[56px] px-4 py-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/8 flex items-center justify-between text-left transition active:scale-[0.99]"
+                  className="w-full min-h-[56px] px-4 py-3 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-between text-left transition active:scale-[0.99]"
                 >
                   <div>
-                    <div className="text-sm font-semibold text-[#F4F4F6]">{preset.label}</div>
-                    <div className="text-xs font-mono tabular-nums text-[#9898A6] mt-0.5">
+                    <div className="text-sm font-semibold text-[#141418]">{preset.label}</div>
+                    <div className="text-xs font-mono tabular-nums text-[#52525E] mt-0.5">
                       {preset.ratio ? `${preset.ratio} · ` : ''}
                       {preset.width} × {preset.height} px
                     </div>

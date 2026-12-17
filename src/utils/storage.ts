@@ -995,7 +995,8 @@ export async function saveProjectToIndexedDB(
   paperTexture?: import('../types/studio').PaperTextureMode,
   saveCache?: IncrementalSaveCache,
   layerGroups?: LayerGroupMeta[],
-  groupMaskCanvases?: Map<string, HTMLCanvasElement>
+  groupMaskCanvases?: Map<string, HTMLCanvasElement>,
+  paperTextureStrength?: number
 ): Promise<number> {
   const targetId = projectId || getActiveArtworkId();
   const layerRecords: SavedLayerRecord[] = [];
@@ -1131,6 +1132,7 @@ export async function saveProjectToIndexedDB(
     height,
     background,
     paperTexture: paperTexture ?? 'smooth',
+    paperTextureStrength: paperTextureStrength ?? 0.75,
     activeLayerId,
     layers: layerRecords,
     layerGroups: savedGroups.length > 0 ? savedGroups : undefined,

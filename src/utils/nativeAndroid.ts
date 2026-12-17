@@ -28,8 +28,8 @@ export async function initNativeAndroidChrome(): Promise<void> {
   if (!isCapacitorNative()) return;
   try {
     await StatusBar.setOverlaysWebView({ overlay: false });
-    await StatusBar.setStyle({ style: Style.Dark });
-    await StatusBar.setBackgroundColor({ color: '#121215' });
+    await StatusBar.setStyle({ style: Style.Light });
+    await StatusBar.setBackgroundColor({ color: '#ECEEF2' });
   } catch {
     // Ignore on platforms where StatusBar plugin is unavailable
   }

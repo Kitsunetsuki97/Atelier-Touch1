@@ -11,11 +11,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { CanvasBgMode, LayerMeta } from '../types/studio';
+import { CanvasBgMode, LayerMeta, MAX_TOTAL_LAYERS, countRasterLayers } from '../types/studio';
 
 interface PageAssistBarProps {
   open: boolean;
   layers: LayerMeta[];
+  maxPages?: number;
   activeLayerId: string;
   background: CanvasBgMode;
   layerCanvases: React.RefObject<Map<string, HTMLCanvasElement>>;
@@ -30,6 +31,8 @@ interface PageAssistBarProps {
   onToggleBgPin: () => void;
   onToggleFgPin: () => void;
   onToggleOnionSkin: () => void;
+  insetLeft?: number;
+  insetRight?: number;
   onClose: () => void;
 }
 
@@ -55,7 +58,7 @@ const PageThumbCanvas: React.FC<{
       const sq = 6;
       for (let y = 0; y < h; y += sq) {
         for (let x = 0; x < w; x += sq) {
-          ctx.fillStyle = ((x / sq + y / sq) & 1) === 0 ? '#32323A' : '#24242B';
+          ctx.fillStyle = ((x / sq + y / sq) & 1) === 0 ? '#EAECEF' : '#FFFFFF';
           ctx.fillRect(x, y, sq, sq);
         }
       }
@@ -79,6 +82,7 @@ const PageThumbCanvas: React.FC<{
 export const PageAssistBar: React.FC<PageAssistBarProps> = ({
   open,
   layers,
+  maxPages = 24,
   activeLayerId,
   background,
   layerCanvases,
@@ -93,6 +97,8 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
   onToggleBgPin,
   onToggleFgPin,
   onToggleOnionSkin,
+  insetLeft = 0,
+  insetRight = 0,
   onClose,
 }) => {
   const [minimized, setMinimized] = useState(false);
@@ -104,7 +110,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
   );
   const canGoPrev = activeIndex > 0;
   const canGoNext = activeIndex < layers.length - 1;
-  const canAddMore = layers.length < 12;
+  const canAddMore = countRasterLayers(layers) < maxPages && layers.length < MAX_TOTAL_LAYERS;
 
   const handlePrev = () => {
     if (canGoPrev) onSelectPage(layers[activeIndex - 1].id);
@@ -119,7 +125,15 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
       {open && (
         <div
           data-studio-toolbar=""
-          className="fixed left-1/2 -translate-x-1/2 bottom-[92px] sm:bottom-[98px] z-30 w-[calc(100vw-24px)] max-w-[460px] pointer-events-none flex justify-center"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-30 w-[calc(100vw-20px)] max-w-[460px] pointer-events-none flex justify-center"
+          style={
+            insetLeft > 0 || insetRight > 0
+              ? {
+                  left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)`,
+                  maxWidth: `calc(100vw - ${insetLeft + insetRight + 24}px)`,
+                }
+              : undefined
+          }
           onPointerDown={(e) => e.stopPropagation()}
         >
           <motion.div
@@ -127,13 +141,13 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
             className="w-full flex justify-center"
           >
             {minimized ? (
-        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-full bg-[#1C1C21]/94 backdrop-blur-xl border border-white/14 shadow-2xl">
+        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-full bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl">
           <button
             type="button"
             onClick={handlePrev}
             disabled={!canGoPrev}
             aria-label="Previous page"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#E4E4EE] hover:bg-white/10 disabled:opacity-30 transition"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.06] disabled:opacity-30 transition"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -142,7 +156,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
             type="button"
             onClick={() => setMinimized(false)}
             aria-label="Expand Page Assist bar"
-            className="px-2.5 h-8 rounded-full hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-[#F4F4F6] transition"
+            className="px-2.5 h-8 rounded-full hover:bg-black/[0.06] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#E85D3F]" />
             <span className="font-mono tabular-nums">
@@ -155,7 +169,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
             onClick={handleNext}
             disabled={!canGoNext}
             aria-label="Next page"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#E4E4EE] hover:bg-white/10 disabled:opacity-30 transition"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.06] disabled:opacity-30 transition"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -173,7 +187,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
           )}
         </div>
       ) : (
-        <div className="pointer-events-auto w-full rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/14 shadow-2xl overflow-hidden">
+        <div className="pointer-events-auto w-full rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden">
           {/* Pocket-style Grey Swipe Handle to minimize/maximize */}
           <div
             role="button"
@@ -192,16 +206,19 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
               }
               handleStartYRef.current = null;
             }}
-            className="pt-1.5 pb-1 flex justify-center cursor-pointer hover:bg-white/[0.04] transition"
+            className="pt-1.5 pb-1 flex justify-center cursor-pointer hover:bg-black/[0.04] transition"
           >
-            <div className="w-10 h-1 rounded-full bg-white/25" />
+            <div className="w-10 h-1 rounded-full bg-black/20" />
           </div>
 
           {/* Header Controls Row */}
-          <div className="px-3 pb-1.5 flex items-center justify-between gap-2">
+          <div className="px-3 pb-1.5 flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <BookOpen className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-              <span className="text-[11.5px] font-semibold text-[#F4F4F6] truncate">
+              <span className="min-[400px]:hidden text-[11.5px] font-semibold font-mono tabular-nums text-[#141418]">
+                P{activeIndex + 1}/{layers.length}
+              </span>
+              <span className="hidden min-[400px]:inline text-[11.5px] font-semibold text-[#141418] truncate">
                 Page {activeIndex + 1} of {layers.length}
               </span>
             </div>
@@ -215,7 +232,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                 className={`h-6 px-2 rounded-md text-[10px] font-semibold transition ${
                   bgPinned
                     ? 'bg-[#E85D3F] text-white'
-                    : 'bg-white/[0.07] text-[#A8A8B6] hover:text-white'
+                    : 'bg-black/[0.06] text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 BG
@@ -228,7 +245,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                 className={`h-6 px-2 rounded-md text-[10px] font-semibold transition ${
                   fgPinned
                     ? 'bg-[#E85D3F] text-white'
-                    : 'bg-white/[0.07] text-[#A8A8B6] hover:text-white'
+                    : 'bg-black/[0.06] text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 FG
@@ -241,18 +258,18 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                 className={`h-6 px-2 rounded-md text-[10px] font-semibold flex items-center gap-1 transition ${
                   onionSkin
                     ? 'bg-sky-500 text-white'
-                    : 'bg-white/[0.07] text-[#A8A8B6] hover:text-white'
+                    : 'bg-black/[0.06] text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 <Eye className="w-3 h-3" />
-                <span>Ghost</span>
+                <span className="hidden min-[360px]:inline">Ghost</span>
               </button>
               <button
                 type="button"
                 onClick={() => onDuplicatePage(activeLayerId)}
                 disabled={!canAddMore}
                 title="Duplicate current page"
-                className="w-6 h-6 rounded-md bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-30 text-[#D4D4E0] flex items-center justify-center transition"
+                className="w-6 h-6 rounded-md bg-black/[0.06] hover:bg-black/[0.12] disabled:opacity-30 text-[#3C3C46] flex items-center justify-center transition"
               >
                 <Copy className="w-3 h-3" />
               </button>
@@ -261,7 +278,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                   type="button"
                   onClick={() => onDeletePage(activeLayerId)}
                   title="Delete current page"
-                  className="w-6 h-6 rounded-md bg-white/[0.07] hover:bg-rose-500/25 text-[#D4D4E0] hover:text-rose-300 flex items-center justify-center transition"
+                  className="w-6 h-6 rounded-md bg-black/[0.06] hover:bg-rose-500/15 text-[#3C3C46] hover:text-rose-600 flex items-center justify-center transition"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -271,7 +288,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                 onClick={onClose}
                 aria-label="Turn off Page Assist"
                 title="Exit Page Assist"
-                className="w-6 h-6 rounded-md text-[#8E8E9E] hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+                className="w-6 h-6 rounded-md text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -285,7 +302,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
               onClick={handlePrev}
               disabled={!canGoPrev}
               aria-label="Previous page"
-              className="w-7 h-11 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-30 text-[#E4E4EE] flex items-center justify-center shrink-0 transition"
+              className="w-7 h-11 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] disabled:opacity-30 text-[#141418] flex items-center justify-center shrink-0 transition"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -305,8 +322,8 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                     onClick={() => onSelectPage(layer.id)}
                     className={`relative shrink-0 p-1 rounded-xl border transition active:scale-95 ${
                       isActive
-                        ? 'bg-[#E85D3F]/22 border-[#E85D3F] shadow-sm'
-                        : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F] shadow-sm'
+                        : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.06]'
                     }`}
                   >
                     <PageThumbCanvas
@@ -317,7 +334,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                     />
                     <span
                       className={`block text-[9px] font-mono text-center mt-0.5 leading-none ${
-                        isActive ? 'text-[#E85D3F] font-bold' : 'text-[#9898A6]'
+                        isActive ? 'text-[#C84023] font-bold' : 'text-[#52525E]'
                       }`}
                     >
                       {isBg ? 'BG' : isFg ? 'FG' : `P${idx + 1}`}
@@ -331,7 +348,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
                   type="button"
                   onClick={onAddPage}
                   aria-label="Add new page"
-                  className="shrink-0 w-[52px] h-[54px] rounded-xl border border-dashed border-white/20 hover:border-[#E85D3F]/70 bg-white/[0.03] hover:bg-[#E85D3F]/12 text-[#B4B4C2] hover:text-[#F4F4F6] flex flex-col items-center justify-center gap-0.5 transition active:scale-95"
+                  className="shrink-0 w-[52px] h-[54px] rounded-xl border border-dashed border-black/20 hover:border-[#E85D3F]/70 bg-[#F6F7F9] hover:bg-[#E85D3F]/10 text-[#52525E] hover:text-[#141418] flex flex-col items-center justify-center gap-0.5 transition active:scale-95"
                 >
                   <Plus className="w-4 h-4 text-[#E85D3F]" />
                   <span className="text-[9px] font-medium">New</span>
@@ -344,7 +361,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
               onClick={handleNext}
               disabled={!canGoNext}
               aria-label="Next page"
-              className="w-7 h-11 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-30 text-[#E4E4EE] flex items-center justify-center shrink-0 transition"
+              className="w-7 h-11 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] disabled:opacity-30 text-[#141418] flex items-center justify-center shrink-0 transition"
             >
               <ChevronRight className="w-4 h-4" />
             </button>

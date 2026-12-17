@@ -1,0 +1,311 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExistsAndOwned(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentArtworkExistsAndOwned(userId, artworkId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/artworks/$(artworkId)) &&
+        get(/databases/$(database)/documents/users/$(userId)/artworks/$(artworkId)).data.ownerId == request.auth.uid;
+    }
+
+    // Pillar 2: Validation Blueprints (Anti-Update-Gap)
+    function isValidUserStudioProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'preferredBrush',
+          'swatches',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'preferredBrush',
+          'swatches',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 100 &&
+        data.preferredBrush is string &&
+        data.preferredBrush.size() >= 1 &&
+        data.preferredBrush.size() <= 64 &&
+        data.swatches is list &&
+        data.swatches.size() <= 48 &&
+        (data.swatches.size() == 0 || (data.swatches[0] is string && data.swatches[0].size() >= 4 && data.swatches[0].size() <= 16)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCloudArtwork(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'width',
+          'height',
+          'bgMode',
+          'layerCount',
+          'frameCount',
+          'previewDataUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'width',
+          'height',
+          'bgMode',
+          'layerCount',
+          'frameCount',
+          'previewDataUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        data.width is number &&
+        data.width >= 64 &&
+        data.width <= 4096 &&
+        data.height is number &&
+        data.height >= 64 &&
+        data.height <= 4096 &&
+        data.bgMode is string &&
+        data.bgMode.size() >= 4 &&
+        data.bgMode.size() <= 24 &&
+        (data.bgMode == 'transparent' || data.bgMode.matches('^#[0-9a-fA-F]{3,8}$')) &&
+        data.layerCount is number &&
+        data.layerCount >= 1 &&
+        data.layerCount <= 64 &&
+        data.frameCount is number &&
+        data.frameCount >= 1 &&
+        data.frameCount <= 120 &&
+        data.previewDataUrl is string &&
+        data.previewDataUrl.size() <= 120000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCloudArtworkLayer(data, userId, artworkId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'artworkId',
+          'name',
+          'orderIndex',
+          'visible',
+          'opacity',
+          'blendMode',
+          'imageDataUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'artworkId',
+          'name',
+          'orderIndex',
+          'visible',
+          'opacity',
+          'blendMode',
+          'imageDataUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.artworkId is string &&
+        isValidId(data.artworkId) &&
+        data.artworkId == artworkId &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 80 &&
+        data.orderIndex is number &&
+        data.orderIndex >= 0 &&
+        data.orderIndex <= 128 &&
+        data.visible is bool &&
+        data.opacity is number &&
+        data.opacity >= 0 &&
+        data.opacity <= 1 &&
+        data.blendMode is string &&
+        data.blendMode.size() >= 1 &&
+        data.blendMode.size() <= 40 &&
+        data.imageDataUrl is string &&
+        data.imageDataUrl.size() <= 750000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Private User Studio Profile
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserStudioProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserStudioProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'preferredBrush',
+          'swatches',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Collection 2: Cloud-Synced Artworks
+      match /artworks/{artworkId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(artworkId) &&
+          existing().ownerId == request.auth.uid &&
+          parentUserExistsAndOwned(userId);
+
+        allow list: if isOwner(userId) &&
+          isValidId(userId) &&
+          resource.data.ownerId == request.auth.uid &&
+          parentUserExistsAndOwned(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(artworkId) &&
+          isValidCloudArtwork(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExistsAndOwned(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(artworkId) &&
+          isValidCloudArtwork(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'width',
+            'height',
+            'bgMode',
+            'layerCount',
+            'frameCount',
+            'previewDataUrl',
+            'updatedAt'
+          ]) &&
+          parentUserExistsAndOwned(userId);
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(artworkId) &&
+          existing().ownerId == request.auth.uid &&
+          parentUserExistsAndOwned(userId);
+
+        // Collection 3: Individual Compressed Layers under a Cloud Artwork
+        match /layers/{layerId} {
+          allow get: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(artworkId) &&
+            isValidId(layerId) &&
+            existing().ownerId == request.auth.uid &&
+            parentArtworkExistsAndOwned(userId, artworkId);
+
+          allow list: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(artworkId) &&
+            resource.data.ownerId == request.auth.uid &&
+            parentArtworkExistsAndOwned(userId, artworkId);
+
+          allow create: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(artworkId) &&
+            isValidId(layerId) &&
+            isValidCloudArtworkLayer(incoming(), userId, artworkId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            parentArtworkExistsAndOwned(userId, artworkId);
+
+          allow update: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(artworkId) &&
+            isValidId(layerId) &&
+            isValidCloudArtworkLayer(incoming(), userId, artworkId) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().artworkId == existing().artworkId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'orderIndex',
+              'visible',
+              'opacity',
+              'blendMode',
+              'imageDataUrl',
+              'updatedAt'
+            ]) &&
+            parentArtworkExistsAndOwned(userId, artworkId);
+
+          allow delete: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(artworkId) &&
+            isValidId(layerId) &&
+            existing().ownerId == request.auth.uid &&
+            parentArtworkExistsAndOwned(userId, artworkId);
+        }
+      }
+    }
+  }
+}

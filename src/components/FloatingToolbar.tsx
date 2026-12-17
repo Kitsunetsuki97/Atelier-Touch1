@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronUp, Eye, EyeOff, Layers as LayersIcon, Pipette } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Check, ChevronUp, Eye, EyeOff, Layers as LayersIcon, Pipette, Plus } from 'lucide-react';
 import {
   BlendToolMode,
   BrushToolType,
@@ -18,6 +19,57 @@ import {
   getFloatingWidgetStyle,
 } from '../utils/floatingLayout';
 import { ToolSilhouetteIcon, UtilitySilhouetteIcon } from './BrushLibraryPopover';
+
+interface QuickPopColor {
+  hex: string;
+  label: string;
+}
+
+// Single scrollable vertical column matching the studio reference palette:
+// Deep Red -> Browns/Warm Golds -> Yellows/Greens -> Teals/Blues/Indigos -> Purples/Pinks -> Crimson -> Neutrals
+const QUICK_POP_COLORS: QuickPopColor[] = [
+  { hex: '#D8120A', label: 'Red' },
+  { hex: '#EB4A0C', label: 'Orange Red' },
+  { hex: '#59311A', label: 'Dark Brown' },
+  { hex: '#C87A40', label: 'Warm Brown' },
+  { hex: '#F3C9A8', label: 'Peach' },
+  { hex: '#F4A018', label: 'Amber Orange' },
+  { hex: '#F6C31A', label: 'Golden Yellow' },
+  { hex: '#F0E658', label: 'Lemon Yellow' },
+  { hex: '#C8D91B', label: 'Chartreuse' },
+  { hex: '#A5CE39', label: 'Lime Green' },
+  { hex: '#4F9A32', label: 'Leaf Green' },
+  { hex: '#0E5B13', label: 'Forest Green' },
+  { hex: '#8EC8C7', label: 'Seafoam Teal' },
+  { hex: '#78B2DC', label: 'Sky Blue' },
+  { hex: '#3784C8', label: 'Cerulean Blue' },
+  { hex: '#2B56B8', label: 'Cobalt Blue' },
+  { hex: '#142D88', label: 'Deep Indigo' },
+  { hex: '#5E12B8', label: 'Royal Violet' },
+  { hex: '#A538E6', label: 'Bright Purple' },
+  { hex: '#BF6BE0', label: 'Orchid' },
+  { hex: '#B53992', label: 'Plum Magenta' },
+  { hex: '#DA4E78', label: 'Rose Pink' },
+  { hex: '#EB7994', label: 'Coral Pink' },
+  { hex: '#F6BDC8', label: 'Light Pink' },
+  { hex: '#C20014', label: 'Crimson' },
+  { hex: '#FFFFFF', label: 'White' },
+  { hex: '#EFECE3', label: 'Warm White' },
+  { hex: '#C4C4C4', label: 'Light Grey' },
+  { hex: '#7D7D7D', label: 'Grey' },
+  { hex: '#000000', label: 'Black' },
+];
+
+const QUICK_POP_COUNT = QUICK_POP_COLORS.length;
+
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 165;
+}
 
 interface FloatingToolbarProps {
   dockSlots: ToolType[];
@@ -45,6 +97,7 @@ interface FloatingToolbarProps {
   onToggleLayers: () => void;
   onToggleFloatingControlsHidden: () => void;
   onToggleColor: () => void;
+  onSelectColor?: (hex: string) => void;
   onTogglePanelsHidden: () => void;
   onSelectLayoutWidget: (id: FloatingWidgetId) => void;
   onUpdateWidgetLayout: (id: FloatingWidgetId, partial: Partial<FloatingWidgetLayout>) => void;
@@ -82,11 +135,17 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onToggleLayers,
   onToggleFloatingControlsHidden,
   onToggleColor,
+  onSelectColor,
   onTogglePanelsHidden,
   onSelectLayoutWidget,
   onUpdateWidgetLayout,
   onEnterLayoutEditMode,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+  const [quickColorsOpen, setQuickColorsOpen] = useState(false);
+  const colorsWidgetRef = useRef<HTMLDivElement | null>(null);
+  const quickColorsScrollRef = useRef<HTMLDivElement | null>(null);
+
   const dropperDownRef = useRef<{
     pointerId: number;
     x: number;
@@ -116,6 +175,32 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     id: FloatingWidgetId;
     anchor: FloatingDockAnchor;
   } | null>(null);
+
+  useEffect(() => {
+    if (colorOpen || layoutEditMode || panelsHidden) {
+      setQuickColorsOpen(false);
+    }
+  }, [colorOpen, layoutEditMode, panelsHidden]);
+
+  useEffect(() => {
+    if (!quickColorsOpen) return;
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      if (colorsWidgetRef.current && !colorsWidgetRef.current.contains(e.target as Node)) {
+        setQuickColorsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQuickColorsOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [quickColorsOpen]);
 
   useEffect(() => {
     return () => {
@@ -254,14 +339,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           type="button"
           onClick={onTogglePanelsHidden}
           aria-label="Show studio panels"
-          className="h-12 px-3.5 rounded-2xl bg-[#1C1C21]/88 backdrop-blur-xl border border-white/14 shadow-2xl flex items-center gap-2 text-[#F4F4F6] hover:bg-[#26262D] active:scale-95 transition"
+          className="h-11 px-2 flex items-center gap-1.5 text-[#141418] active:scale-95 transition drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(20,20,24,0.2)]"
         >
-          <span
-            className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
-            style={{ backgroundColor: color }}
-          />
-          <Eye className="w-4 h-4 text-[#E85D3F]" />
-          <span className="text-xs font-semibold">Show Panels</span>
+          <Eye className="w-5 h-5" />
+          <span className="text-xs font-semibold">Show</span>
         </button>
       </div>
     );
@@ -272,12 +353,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const dockStyle = getFloatingWidgetStyle(floatingLayout.dock, insetLeft, insetRight);
   const isDockVertical =
     floatingLayout.dock.dock === 'left-center' || floatingLayout.dock.dock === 'right-center';
+  const dockAtBottom = floatingLayout.dock.dock === 'bottom-center';
+  const liftColorsOnNarrow =
+    dockAtBottom &&
+    (floatingLayout.colors.dock === 'bottom-left' || floatingLayout.colors.dock === 'bottom-right');
+  const liftLayersOnNarrow =
+    dockAtBottom &&
+    (floatingLayout.layers.dock === 'bottom-left' || floatingLayout.layers.dock === 'bottom-right');
 
   const editHighlightClass = (id: FloatingWidgetId) => {
     if (!layoutEditMode) return '';
     return selectedLayoutWidget === id
-      ? 'ring-2 ring-[#E85D3F] ring-offset-2 ring-offset-transparent rounded-2xl cursor-grab active:cursor-grabbing z-50'
-      : 'ring-1 ring-dashed ring-white/40 rounded-2xl cursor-grab active:cursor-grabbing z-50';
+      ? 'ring-2 ring-[#141418] ring-offset-2 ring-offset-transparent rounded-2xl cursor-grab active:cursor-grabbing z-50'
+      : 'ring-1 ring-dashed ring-[#141418]/45 rounded-2xl cursor-grab active:cursor-grabbing z-50';
   };
 
   const renderEditBadge = (id: FloatingWidgetId, label: string) => {
@@ -287,7 +375,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         ? `Snap · ${DOCK_ANCHOR_LABELS[dragSnapPreview.anchor]}`
         : label;
     return (
-      <span className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#18181D]/95 border border-[#E85D3F]/70 text-[9.5px] font-semibold text-[#F4F4F6] whitespace-nowrap shadow-lg">
+      <span className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-white/95 border border-black/20 text-[9.5px] font-semibold text-[#141418] whitespace-nowrap shadow-lg">
         {snapText}
       </span>
     );
@@ -298,11 +386,13 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
   return (
     <>
-      {/* Floating Layers Button + Hide/Show Other Controls Toggle Directly Underneath */}
+      {/* Borderless Floating Layers + Hide/Show Eye (Pure Black & White) */}
       <div
         data-studio-toolbar=""
         style={layersStyle}
-        className={`z-30 flex flex-col items-center gap-2 touch-none ${editHighlightClass('layers')}`}
+        className={`z-30 flex flex-col items-center gap-2 touch-none ${
+          liftLayersOnNarrow ? 'max-[479px]:!bottom-[calc(76px+env(safe-area-inset-bottom,0px))]' : ''
+        } ${editHighlightClass('layers')}`}
         onPointerDown={(e) => {
           e.stopPropagation();
           layersLongPress.onPointerDown(e);
@@ -320,16 +410,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-label={`Layers panel (${layersCount} layers)`}
           aria-expanded={layersOpen}
           title={`Layers (${layersCount}) — hold to arrange`}
-          className={`relative w-12 h-12 rounded-full backdrop-blur-xl border shadow-2xl flex items-center justify-center transition active:scale-95 ${
-            layersOpen
-              ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-              : 'bg-[#1C1C21]/92 border-white/14 text-[#F4F4F6] hover:bg-[#282830]'
+          className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
+            layersOpen ? 'scale-110 text-[#141418]' : 'text-[#141418]/90 hover:text-[#141418] hover:scale-105'
           }`}
         >
-          <LayersIcon className="w-[21px] h-[21px]" />
+          <LayersIcon className="w-[23px] h-[23px] sm:w-[25px] sm:h-[25px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
           <span
-            className={`absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-semibold tabular-nums flex items-center justify-center border border-[#121215] shadow ${
-              layersOpen ? 'bg-white text-[#E85D3F]' : 'bg-[#E85D3F] text-white'
+            className={`absolute bottom-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9.5px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
+              layersOpen
+                ? 'bg-white text-[#141418] ring-1 ring-[#141418]'
+                : 'bg-[#141418] text-white ring-1 ring-white/90'
             }`}
           >
             {layersCount}
@@ -351,74 +441,218 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               ? 'Show floating controls'
               : 'Hide other floating buttons (keep Layers & Colors)'
           }
-          className={`w-11 h-11 rounded-full backdrop-blur-xl border shadow-xl flex items-center justify-center transition active:scale-95 ${
+          className={`w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center transition-transform active:scale-90 ${
             floatingControlsHidden
-              ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-              : 'bg-[#1C1C21]/90 border-white/14 text-[#D0D0DC] hover:text-[#F4F4F6] hover:bg-[#282830]'
+              ? 'scale-110 text-[#141418]'
+              : 'text-[#141418]/85 hover:text-[#141418] hover:scale-105'
           }`}
         >
           {floatingControlsHidden ? (
-            <Eye className="w-[18px] h-[18px]" />
+            <Eye className="w-[20px] h-[20px] sm:w-[21px] sm:h-[21px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
           ) : (
-            <EyeOff className="w-[18px] h-[18px]" />
+            <EyeOff className="w-[20px] h-[20px] sm:w-[21px] sm:h-[21px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
           )}
         </button>
       </div>
 
-      {/* Floating Colors Button (opposite corner by default; draggable, dockable & resizable) */}
-      <div
-        data-studio-toolbar=""
-        style={colorsStyle}
-        className={`z-30 flex flex-col items-center gap-0.5 touch-none ${editHighlightClass('colors')}`}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          colorsLongPress.onPointerDown(e);
-        }}
-        onPointerMove={colorsLongPress.onPointerMove}
-        onPointerUp={colorsLongPress.onPointerUp}
-        onPointerCancel={colorsLongPress.onPointerCancel}
-        {...makeEditDragHandlers('colors')}
-      >
-        {renderEditBadge('colors', 'Colors')}
+      {/* Borderless Floating Color Swatches Button (No Outer Box) */}
+      {(() => {
+        const colorsDock = floatingLayout.colors.dock;
+        const quickColorsOpenDownward =
+          colorsDock.startsWith('top-') ||
+          (colorsDock === 'free' && floatingLayout.colors.y < 0.36);
 
-        <ChevronUp
-          className={`w-3.5 h-3.5 text-[#D6D6E0]/80 pointer-events-none transition-transform ${
-            colorOpen ? 'rotate-180 text-[#E85D3F]' : ''
-          }`}
-        />
-        <button
-          type="button"
-          onClick={onToggleColor}
-          aria-label="Open Color Picker"
-          aria-expanded={colorOpen}
-          title="Colors — Quick Tones, Color Wheel & Swatches (hold to arrange)"
-          className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-xl border shadow-2xl flex items-center justify-center transition active:scale-95 ${
-            colorOpen
-              ? 'bg-[#2C2C36] border-[#E85D3F] ring-2 ring-[#E85D3F]/45'
-              : 'bg-[#1C1C21]/92 border-white/14 hover:bg-[#282830]'
-          }`}
-        >
-          <span className="relative flex items-center justify-center w-8 h-8 pointer-events-none">
-            <span
-              className="absolute right-0.5 bottom-0.5 w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full border border-white/70 shadow"
-              style={{ backgroundColor: previousColor }}
-            />
-            <span
-              className="relative -translate-x-0.5 -translate-y-0.5 w-6 h-6 sm:w-6.5 sm:h-6.5 rounded-full border-2 border-white/95 shadow-md"
-              style={{ backgroundColor: color }}
-            />
-          </span>
-        </button>
-      </div>
+        return (
+          <div
+            ref={colorsWidgetRef}
+            data-studio-toolbar=""
+            style={colorsStyle}
+            className={`${quickColorsOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none ${
+              liftColorsOnNarrow ? 'max-[479px]:!bottom-[calc(76px+env(safe-area-inset-bottom,0px))]' : ''
+            } ${editHighlightClass('colors')}`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              colorsLongPress.onPointerDown(e);
+            }}
+            onPointerMove={colorsLongPress.onPointerMove}
+            onPointerUp={colorsLongPress.onPointerUp}
+            onPointerCancel={colorsLongPress.onPointerCancel}
+            {...makeEditDragHandlers('colors')}
+          >
+            {renderEditBadge('colors', 'Colors')}
 
-      {/* 5-Slot Tool Memory Dock + Dropper (hidden when floatingControlsHidden is active, except in Layout Edit Mode) */}
+            <AnimatePresence>
+              {quickColorsOpen && !layoutEditMode && (
+                <motion.div
+                  ref={(el) => {
+                    quickColorsScrollRef.current = el;
+                    if (el && !quickColorsOpenDownward && el.dataset.scrolledInit !== '1') {
+                      el.dataset.scrolledInit = '1';
+                      el.scrollTop = el.scrollHeight;
+                    }
+                  }}
+                  role="listbox"
+                  aria-label="Quick color circles"
+                  initial={{ opacity: 0, y: quickColorsOpenDownward ? -10 : 12 }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    transition: prefersReducedMotion
+                      ? { duration: 0.08 }
+                      : { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                  }}
+                  exit={{
+                    opacity: 0,
+                    y: quickColorsOpenDownward ? -8 : 10,
+                    transition: { duration: 0.1 },
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onWheel={(e) => e.stopPropagation()}
+                  className={`absolute left-1/2 -translate-x-1/2 ${
+                    quickColorsOpenDownward ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                  } ${
+                    liftColorsOnNarrow
+                      ? 'max-h-[calc(100dvh-216px)] sm:max-h-[calc(100dvh-168px)]'
+                      : 'max-h-[calc(100dvh-168px)]'
+                  } flex flex-col items-center gap-1.5 p-1.5 overflow-y-auto overscroll-contain touch-pan-y pointer-events-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden`}
+                >
+                  {QUICK_POP_COLORS.map((item, idx) => {
+                    const cascadeOrder = quickColorsOpenDownward
+                      ? Math.min(idx, 12)
+                      : Math.min(QUICK_POP_COUNT - 1 - idx, 12);
+                    const upperColor = color.toUpperCase();
+                    const isSelected =
+                      upperColor === item.hex.toUpperCase() ||
+                      (item.hex === '#000000' && upperColor === '#141418');
+                    const lightSwatch = isLightHexColor(item.hex);
+
+                    return (
+                      <motion.button
+                        key={item.hex}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        aria-label={item.label}
+                        title={item.label}
+                        initial={
+                          prefersReducedMotion
+                            ? { opacity: 0 }
+                            : {
+                                opacity: 0,
+                                scale: 0.72,
+                              }
+                        }
+                        animate={{
+                          opacity: 1,
+                          scale: isSelected ? 1.06 : 1,
+                          transition: prefersReducedMotion
+                            ? { duration: 0.06 }
+                            : {
+                                duration: 0.14,
+                                delay: cascadeOrder * 0.008,
+                                ease: [0.22, 1, 0.36, 1],
+                              },
+                        }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectColor?.(item.hex);
+                        }}
+                        style={{ backgroundColor: item.hex }}
+                        className={`relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full border-2 border-white flex items-center justify-center transition-transform active:scale-90 focus:outline-none ${
+                          isSelected
+                            ? 'ring-2 ring-[#141418]/75 shadow-[0_3px_10px_rgba(20,20,24,0.28)]'
+                            : 'ring-1 ring-black/15 shadow-[0_2px_7px_rgba(20,20,24,0.18)] hover:scale-105'
+                        }`}
+                      >
+                        {isSelected && (
+                          <Check
+                            className={`w-4 h-4 stroke-[2.5] ${
+                              lightSwatch ? 'text-[#141418]' : 'text-white'
+                            }`}
+                          />
+                        )}
+                      </motion.button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQuickColorsOpen(false);
+                      onToggleColor();
+                    }}
+                    aria-label="Open full color picker"
+                    title="More colors & color wheel"
+                    className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full bg-white/95 border border-black/15 shadow-[0_2px_8px_rgba(20,20,24,0.18)] flex items-center justify-center text-[#141418] hover:scale-105 active:scale-90 transition"
+                  >
+                    <Plus className="w-4 h-4 stroke-[2]" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (layoutEditMode) return;
+                setQuickColorsOpen((prev) => !prev);
+              }}
+              aria-label={
+                quickColorsOpen ? 'Close quick color circles' : 'Pop out quick color circles'
+              }
+              aria-expanded={quickColorsOpen}
+              title="Quick Colors"
+              className="w-11 h-7 -mb-1 flex items-center justify-center rounded-full text-[#141418]/85 hover:text-[#141418] hover:bg-black/5 active:scale-90 transition"
+            >
+              <ChevronUp
+                className={`w-3.5 h-3.5 pointer-events-none transition-transform duration-150 drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] ${
+                  quickColorsOpen || colorOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuickColorsOpen(false);
+                onToggleColor();
+              }}
+              aria-label="Open Color Picker"
+              aria-expanded={colorOpen}
+              title="Colors — Quick Tones, Color Wheel & Swatches (hold to arrange)"
+              className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
+                colorOpen ? 'scale-110' : 'hover:scale-105'
+              }`}
+            >
+              <span className="relative flex items-center justify-center w-9 h-9 pointer-events-none">
+                <span
+                  className="absolute right-0.5 bottom-0.5 w-3.5 h-3.5 rounded-full border border-white ring-1 ring-black/25 shadow"
+                  style={{ backgroundColor: previousColor }}
+                />
+                <span
+                  className="relative -translate-x-0.5 -translate-y-0.5 w-7 h-7 rounded-full border-2 border-white ring-1 ring-black/30 shadow-[0_3px_10px_rgba(20,20,24,0.28)]"
+                  style={{ backgroundColor: color }}
+                />
+              </span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Borderless Bottom-Emerging Pens & Tools (No Bounding Box; Current Color on Brush/Pen Tips Only) */}
       {(!floatingControlsHidden || layoutEditMode) && (
         <nav
           data-studio-toolbar=""
           aria-label="5-slot tool memory dock and dropper"
           style={dockStyle}
-          className={`z-30 flex justify-center touch-none ${
-            isDockVertical ? 'max-h-[82dvh]' : 'max-w-[calc(100vw-20px)]'
+          className={`z-30 flex justify-center touch-none overflow-visible ${
+            isDockVertical ? 'max-h-[82dvh]' : 'max-w-[calc(100vw-16px)]'
           } ${editHighlightClass('dock')}`}
           onPointerDown={(e) => e.stopPropagation()}
           {...makeEditDragHandlers('dock')}
@@ -426,13 +660,13 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           {renderEditBadge('dock', 'Tool Bar')}
 
           <div
-            className={`flex items-center gap-0.5 sm:gap-1 p-1 sm:px-1.5 rounded-2xl bg-[#1C1C21]/94 backdrop-blur-xl border border-white/12 shadow-2xl ${
+            className={`flex items-end overflow-visible ${
               isDockVertical
-                ? 'flex-col max-h-[82dvh] overflow-y-auto no-scrollbar'
-                : 'flex-row max-w-full overflow-x-auto no-scrollbar'
+                ? 'flex-col items-center gap-2 py-1'
+                : 'flex-row gap-2 sm:gap-3 px-1'
             }`}
           >
-            {/* 5 Remembered Tool Slots */}
+            {/* 5 Remembered Pens & Tools Emerging from the Bottom Edge */}
             {dockSlots.map((toolId, idx) => {
               const isSlotActive = !eyedropperActive && idx === activeSlotIndex;
               const info = TOOL_DESCRIPTIONS[toolId];
@@ -448,14 +682,14 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   : toolId === 'eraser'
                   ? `Eraser (${eraserPreset.label})`
                   : info.label;
-              const shortLabel =
-                toolId === 'blend'
-                  ? blendModeType === 'watercolor'
-                    ? 'Water'
-                    : blendModeType === 'soften'
-                    ? 'Blur'
-                    : 'Smudge'
-                  : info.label.split(' ')[0];
+
+              const verticalShiftClass = dockAtBottom
+                ? isSlotActive
+                  ? 'translate-y-[2px] scale-[1.06]'
+                  : 'translate-y-[16px] sm:translate-y-[18px] hover:translate-y-[10px]'
+                : isSlotActive
+                ? '-translate-y-2 scale-[1.06]'
+                : 'hover:-translate-y-1';
 
               return (
                 <button
@@ -469,65 +703,47 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   aria-expanded={isSlotActive && brushLibraryOpen}
                   title={
                     isSlotActive
-                      ? `${displayLabel} — tap to adjust or swap this slot`
-                      : `${displayLabel} — tap to switch (tap again to adjust or swap)`
+                      ? `${displayLabel} — tap to adjust or swap`
+                      : `${displayLabel} — tap to switch`
                   }
-                  className={`relative min-w-[38px] sm:min-w-[48px] h-[50px] px-1 rounded-xl flex flex-col items-center justify-end pb-1 transition active:scale-95 shrink-0 ${
-                    isSlotActive
-                      ? 'bg-[#E85D3F]/18 ring-1 ring-[#E85D3F]/75 -translate-y-0.5'
-                      : 'hover:bg-white/[0.07]'
-                  }`}
+                  className={`relative w-[42px] sm:w-[48px] h-[58px] sm:h-[64px] flex items-end justify-center transition-transform duration-200 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
                 >
-                  {isSlotActive && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0.5 left-1/2 -translate-x-1/2 w-3.5 h-[2.5px] rounded-full bg-[#E85D3F]"
-                    />
-                  )}
-                  <div className="h-[30px] flex items-center justify-center pointer-events-none">
+                  <div
+                    className={`flex items-end justify-center pointer-events-none transition-[filter] duration-200 ${
+                      isSlotActive
+                        ? 'drop-shadow-[0_6px_12px_rgba(20,20,24,0.28)]'
+                        : 'opacity-90 drop-shadow-[0_3px_6px_rgba(20,20,24,0.18)]'
+                    }`}
+                  >
                     {isUtilityTool(toolId) ? (
                       <UtilitySilhouetteIcon
                         tool={toolId}
                         active={isSlotActive}
-                        className="w-[20px] sm:w-[21px] h-[30px] shrink-0"
+                        className="w-[34px] sm:w-[38px] h-[54px] sm:h-[60px] shrink-0"
                       />
                     ) : (
                       <ToolSilhouetteIcon
                         brush={toolId as BrushToolType}
                         active={isSlotActive}
-                        className="w-[20px] sm:w-[21px] h-[30px] shrink-0"
+                        tipColor={color}
+                        className="w-[34px] sm:w-[38px] h-[54px] sm:h-[60px] shrink-0"
                       />
                     )}
                   </div>
-                  <span
-                    className={`text-[9px] leading-none font-medium truncate max-w-[38px] sm:max-w-[44px] pointer-events-none ${
-                      isSlotActive ? 'text-[#F4F4F6]' : 'text-[#A8A8B6]'
-                    }`}
-                  >
-                    {shortLabel}
-                  </span>
                 </button>
               );
             })}
 
-            <div
-              className={
-                isDockVertical
-                  ? 'h-px w-8 bg-white/10 my-0.5 shrink-0'
-                  : 'w-px h-8 bg-white/10 mx-0.5 shrink-0'
-              }
-            />
-
-            {/* Eyedropper / Color Sampler */}
+            {/* Borderless Eyedropper (Pure Black & White, Pops Up Slightly When Active) */}
             <button
               type="button"
               aria-label={eyedropperActive ? 'Turn dropper off' : 'Pick color from canvas'}
               aria-pressed={eyedropperActive}
-              title="Dropper — drag to sample color and release to pick"
-              className={`min-w-[40px] sm:min-w-[46px] h-[50px] px-1 sm:px-1.5 rounded-xl flex flex-col items-center justify-center gap-1 transition active:scale-95 shrink-0 touch-none ${
+              title="Dropper — tap or drag to sample color"
+              className={`w-[38px] sm:w-[42px] h-[48px] sm:h-[52px] flex items-center justify-center transition-transform duration-200 ease-out active:scale-90 shrink-0 touch-none focus:outline-none ${
                 eyedropperActive
-                  ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/8'
+                  ? '-translate-y-2.5 scale-110 text-[#141418]'
+                  : 'translate-y-0.5 text-[#141418]/85 hover:text-[#141418] hover:-translate-y-1'
               }`}
               onPointerDown={(e) => {
                 if (layoutEditMode) return;
@@ -583,8 +799,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 }
               }}
             >
-              <Pipette className="w-[18px] h-[18px] shrink-0 pointer-events-none" />
-              <span className="text-[9px] font-medium leading-none pointer-events-none">Pick</span>
+              <Pipette className="w-[22px] h-[22px] shrink-0 pointer-events-none drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
             </button>
           </div>
         </nav>

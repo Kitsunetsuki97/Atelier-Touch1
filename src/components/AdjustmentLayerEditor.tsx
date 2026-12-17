@@ -40,10 +40,10 @@ function toSvgY(ny: number): number {
 }
 
 const CHANNEL_COLORS: Record<'rgb' | 'r' | 'g' | 'b', string> = {
-  rgb: '#F4F4F6',
-  r: '#F87171',
-  g: '#4ADE80',
-  b: '#60A5FA',
+  rgb: '#141418',
+  r: '#DC2626',
+  g: '#16A34A',
+  b: '#2563EB',
 };
 
 const ADJUSTMENT_TABS: AdjustmentType[] = ['curves', 'hsl', 'levels', 'gradient-map'];
@@ -140,15 +140,15 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
         role="dialog"
         aria-label="Live GPU Adjustment Layer"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-[min(88vw,312px)] max-h-[82dvh] rounded-[22px] bg-[#1A1A20]/96 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-[min(88vw,312px)] max-h-[82dvh] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/8 shrink-0">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-black/10 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Sliders className="w-4 h-4 text-[#E85D3F] shrink-0" />
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-[#F4F4F6] truncate">{layer.name}</div>
-              <div className="text-[10.5px] text-[#9898A6]">Live Non-Destructive GPU Shader</div>
+              <div className="text-sm font-semibold text-[#141418] truncate">{layer.name}</div>
+              <div className="text-[10.5px] text-[#646472]">Live Non-Destructive GPU Shader</div>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -157,7 +157,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
               onClick={() => update(createDefaultAdjustment(adj.type), true)}
               title="Reset adjustment"
               aria-label="Reset adjustment"
-              className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-white/10 text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition"
+              className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-black/[0.06] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -165,7 +165,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close adjustment editor"
-              className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-white/10 text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition"
+              className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-black/[0.06] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -173,7 +173,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
         </div>
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-4 gap-1 p-2.5 border-b border-white/8 bg-[#151519] shrink-0">
+        <div className="grid grid-cols-4 gap-1 p-2.5 border-b border-black/10 bg-[#F3F4F6] shrink-0">
           {ADJUSTMENT_TABS.map((t) => {
             const active = adj.type === t;
             return (
@@ -183,8 +183,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                 onClick={() => update({ ...adj, type: t }, true)}
                 className={`min-h-[36px] px-1 rounded-xl text-[11px] font-semibold transition border whitespace-nowrap ${
                   active
-                    ? 'bg-[#E85D3F]/20 border-[#E85D3F]/70 text-[#F4F4F6]'
-                    : 'bg-white/[0.03] border-white/6 text-[#9898A6] hover:text-[#F4F4F6]'
+                    ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70 text-[#141418]'
+                    : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 {ADJUSTMENT_TYPE_LABELS[t]}
@@ -210,8 +210,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                       }
                       className={`min-h-[32px] rounded-lg border text-[11px] font-mono uppercase font-semibold transition ${
                         active
-                          ? 'bg-white/12 border-white/35 text-[#F4F4F6]'
-                          : 'bg-[#121215] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                          ? 'bg-[#141418]/10 border-black/35 text-[#141418]'
+                          : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
                       {ch === 'rgb' ? 'Master' : ch.toUpperCase()}
@@ -221,7 +221,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
               </div>
 
               {/* Interactive Spline Canvas */}
-              <div className="rounded-xl bg-[#111114] border border-white/10 p-1">
+              <div className="rounded-xl bg-[#F6F7F9] border border-black/12 p-1">
                 <svg
                   ref={svgRef}
                   viewBox={`0 0 ${SVG_W} ${SVG_H}`}
@@ -249,7 +249,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                         y1={PAD}
                         x2={toSvgX(g)}
                         y2={PAD + PLOT_H}
-                        stroke="rgba(255,255,255,0.08)"
+                        stroke="rgba(20,20,24,0.08)"
                         strokeWidth="1"
                       />
                       <line
@@ -257,7 +257,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                         y1={toSvgY(g)}
                         x2={PAD + PLOT_W}
                         y2={toSvgY(g)}
-                        stroke="rgba(255,255,255,0.08)"
+                        stroke="rgba(20,20,24,0.08)"
                         strokeWidth="1"
                       />
                     </React.Fragment>
@@ -267,7 +267,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                     y1={toSvgY(0)}
                     x2={toSvgX(1)}
                     y2={toSvgY(1)}
-                    stroke="rgba(255,255,255,0.18)"
+                    stroke="rgba(20,20,24,0.2)"
                     strokeDasharray="3 3"
                     strokeWidth="1"
                   />
@@ -285,7 +285,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                       cy={toSvgY(pt.y)}
                       r={draggingIdx === i ? 7.5 : 5.8}
                       fill={draggingIdx === i ? '#E85D3F' : curveStroke}
-                      stroke="#111114"
+                      stroke="#FFFFFF"
                       strokeWidth="2"
                     />
                   ))}
@@ -310,7 +310,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                         true
                       )
                     }
-                    className="min-h-[34px] px-1.5 rounded-lg bg-[#121215] hover:bg-white/10 border border-white/8 text-[10.5px] font-medium text-[#D6D6E0] transition whitespace-nowrap"
+                    className="min-h-[34px] px-1.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[10.5px] font-medium text-[#282832] transition whitespace-nowrap"
                   >
                     {preset.label}
                   </button>
@@ -323,8 +323,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
             <div className="space-y-3.5">
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Hue</span>
-                  <span className="font-mono tabular-nums text-[#E85D3F]">
+                  <span className="font-semibold text-[#141418]">Hue</span>
+                  <span className="font-mono tabular-nums text-[#C84023]">
                     {adj.hsl.hue > 0 ? `+${adj.hsl.hue}°` : `${adj.hsl.hue}°`}
                   </span>
                 </div>
@@ -344,8 +344,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Saturation</span>
-                  <span className="font-mono tabular-nums text-[#F4F4F6]">
+                  <span className="font-semibold text-[#141418]">Saturation</span>
+                  <span className="font-mono tabular-nums text-[#141418]">
                     {adj.hsl.saturation > 0 ? `+${adj.hsl.saturation}%` : `${adj.hsl.saturation}%`}
                   </span>
                 </div>
@@ -368,8 +368,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Lightness</span>
-                  <span className="font-mono tabular-nums text-[#F4F4F6]">
+                  <span className="font-semibold text-[#141418]">Lightness</span>
+                  <span className="font-mono tabular-nums text-[#141418]">
                     {adj.hsl.lightness > 0 ? `+${adj.hsl.lightness}%` : `${adj.hsl.lightness}%`}
                   </span>
                 </div>
@@ -396,7 +396,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
             <div className="space-y-3">
               {/* Visual Levels Ramp */}
               <div
-                className="h-4 rounded-lg border border-white/15"
+                className="h-4 rounded-lg border border-black/15"
                 style={{
                   background: `linear-gradient(90deg, #000 ${Math.round(
                     adj.levels.blackPoint * 100
@@ -408,8 +408,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Shadows (Black Point)</span>
-                  <span className="font-mono tabular-nums text-[#F4F4F6]">
+                  <span className="font-semibold text-[#141418]">Shadows (Black Point)</span>
+                  <span className="font-mono tabular-nums text-[#141418]">
                     {Math.round(adj.levels.blackPoint * 255)}
                   </span>
                 </div>
@@ -430,8 +430,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Midtones (Gamma)</span>
-                  <span className="font-mono tabular-nums text-[#E85D3F]">
+                  <span className="font-semibold text-[#141418]">Midtones (Gamma)</span>
+                  <span className="font-mono tabular-nums text-[#C84023]">
                     {adj.levels.midtones.toFixed(2)}
                   </span>
                 </div>
@@ -454,8 +454,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Highlights (White Point)</span>
-                  <span className="font-mono tabular-nums text-[#F4F4F6]">
+                  <span className="font-semibold text-[#141418]">Highlights (White Point)</span>
+                  <span className="font-mono tabular-nums text-[#141418]">
                     {Math.round(adj.levels.whitePoint * 255)}
                   </span>
                 </div>
@@ -504,15 +504,15 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                       }
                       className={`p-2 rounded-xl border text-left transition ${
                         active
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/70'
-                          : 'bg-[#121215] border-white/8 hover:border-white/20'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70'
+                          : 'bg-[#F6F7F9] border-black/10 hover:border-black/25'
                       }`}
                     >
                       <div
-                        className="h-3.5 w-full rounded-md mb-1.5 border border-white/15"
+                        className="h-3.5 w-full rounded-md mb-1.5 border border-black/15"
                         style={{ background: `linear-gradient(90deg, ${stopsCss})` }}
                       />
-                      <div className="text-[11px] font-medium text-[#F4F4F6] truncate">
+                      <div className="text-[11px] font-medium text-[#141418] truncate">
                         {preset.label}
                       </div>
                     </button>
@@ -522,8 +522,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#F4F4F6]">Map Intensity</span>
-                  <span className="font-mono tabular-nums text-[#E85D3F]">
+                  <span className="font-semibold text-[#141418]">Map Intensity</span>
+                  <span className="font-mono tabular-nums text-[#C84023]">
                     {Math.round(adj.gradientMap.intensity * 100)}%
                   </span>
                 </div>
@@ -564,7 +564,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                     true
                   )
                 }
-                className="w-full min-h-[38px] px-3 rounded-xl bg-[#121215] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-2 transition"
+                className="w-full min-h-[38px] px-3 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-2 transition"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5 text-[#E85D3F]" />
                 <span>{adj.gradientMap.reverse ? 'Reversed Gradient' : 'Reverse Gradient'}</span>
@@ -573,11 +573,11 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
           )}
 
           {/* Layer Strength + Clipping Mask Scope */}
-          <div className="pt-3 border-t border-white/8 space-y-2.5">
+          <div className="pt-3 border-t border-black/10 space-y-2.5">
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-[#F4F4F6]">Layer Opacity</span>
-                <span className="font-mono tabular-nums text-[#F4F4F6]">
+                <span className="font-semibold text-[#141418]">Layer Opacity</span>
+                <span className="font-mono tabular-nums text-[#141418]">
                   {Math.round(layer.opacity * 100)}%
                 </span>
               </div>
@@ -602,8 +602,8 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
                 aria-pressed={Boolean(layer.clipped)}
                 className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-between transition ${
                   layer.clipped
-                    ? 'bg-[#E85D3F]/18 border-[#E85D3F]/65 text-[#F4F4F6]'
-                    : 'bg-[#121215] border-white/8 text-[#C6C6D2] hover:text-[#F4F4F6]'
+                    ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                    : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 <span>Clip to Layer Below</span>

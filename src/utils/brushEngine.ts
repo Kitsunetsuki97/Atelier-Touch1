@@ -38,6 +38,7 @@ import {
   isPathGeometricTool,
 } from './geometricPatterns';
 import { mixKubelkaMunkHex, sampleKubelkaMunkPalette } from './kubelkaMunk';
+import { HISTORY_TILE_SIZE } from './tiledHistory';
 
 export type VectorToolType = Exclude<ToolType, 'fill' | 'blend'>;
 
@@ -92,6 +93,8 @@ export interface ActiveStrokeSession {
   colorRandomness: number; // 0 - 1
   bristleSpread: number; // 0 - 1 pressure-responsive bristle fanning/splay
   wetness: number; // 0 - 1 dry brush (0) to wet paint mixing & pooling (1)
+  mixSpeed: number; // 0 - 1 how quickly colors mix together on canvas
+  mixDryPaint: boolean; // whether brush can also pick up and blend dried paint on the active layer
   pigmentMixing: boolean; // Kubelka-Munk physically-based spectral pigment mixing
   multiColorEnabled: boolean;
   multiColorMode: MultiColorMode;
@@ -115,6 +118,13 @@ export interface ActiveStrokeSession {
   minY: number;
   maxX: number;
   maxY: number;
+  frameMinX: number;
+  frameMinY: number;
+  frameMaxX: number;
+  frameMaxY: number;
+  tileCols: number;
+  tileRows: number;
+  dirtyTileMask: Uint8Array;
   initialSeed: number;
   rngState: number;
   recordedPoints: VectorPoint[];
@@ -209,18 +219,22 @@ function paperTooth(x: number, y: number, freq = 0.28): number {
 // ---------------------------------------------------------------------------
 // Authentic Cold-Press Cotton-Rag Watercolor Pigment Granulation Cache
 // Precomputes a seamless 256×256 multi-octave cotton paper heightfield once,
-// then caches world-space tinted pigment CanvasPatterns for 120fps wet washes.
+// caches color-independent wet granulation masks (max 11 buckets) plus
+// soft radial dab envelope sprites so color mixing never triggers CPU rebuilds.
 // ---------------------------------------------------------------------------
 const WATERCOLOR_TILE_SIZE = 256;
+const WATERCOLOR_SPRITE_SIZE = 96;
 let coldPressHeightField: Float32Array | null = null;
 let coldPressReliefField: Float32Array | null = null;
-const watercolorTileCache = new Map<string, HTMLCanvasElement>();
-const watercolorPatternCache = new WeakMap<
+const watercolorWetMaskTileCache = new Map<number, HTMLCanvasElement>();
+const watercolorWetMaskPatternCache = new WeakMap<
   CanvasRenderingContext2D,
-  Map<string, CanvasPattern>
+  Map<number, CanvasPattern>
 >();
+const watercolorEnvelopeCache = new Map<string, HTMLCanvasElement>();
 let watercolorDabScratch: HTMLCanvasElement | null = null;
 let watercolorDabCtx: CanvasRenderingContext2D | null = null;
+let watercolorGrainMatrix: DOMMatrix | null = null;
 
 function wcHash2d(x: number, y: number): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
@@ -286,45 +300,103 @@ function getWatercolorDabBuffer(bufSize: number): {
 } | null {
   if (!watercolorDabScratch) {
     watercolorDabScratch = document.createElement('canvas');
-    watercolorDabScratch.width = 160;
-    watercolorDabScratch.height = 160;
+    watercolorDabScratch.width = 112;
+    watercolorDabScratch.height = 112;
     watercolorDabCtx = watercolorDabScratch.getContext('2d');
   }
   if (!watercolorDabCtx) return null;
   if (watercolorDabScratch.width < bufSize || watercolorDabScratch.height < bufSize) {
-    watercolorDabScratch.width = Math.max(160, bufSize);
-    watercolorDabScratch.height = Math.max(160, bufSize);
+    watercolorDabScratch.width = Math.max(112, bufSize);
+    watercolorDabScratch.height = Math.max(112, bufSize);
   }
   return { canvas: watercolorDabScratch, ctx: watercolorDabCtx };
 }
 
-function getWatercolorPigmentPattern(
+/**
+ * Returns a pre-rendered 96×96 soft radial alpha sprite for watercolor dabs,
+ * eliminating per-dab createRadialGradient allocations and vector fill calls.
+ */
+function getWatercolorEnvelopeSprite(
+  kind: 'coarse' | 'flat' | 'bloom' | 'classic' | 'lobe',
+  wetBucket = 8
+): HTMLCanvasElement | null {
+  const key = kind === 'classic' ? `classic:${wetBucket}` : kind;
+  const cached = watercolorEnvelopeCache.get(key);
+  if (cached) return cached;
+
+  const size = WATERCOLOR_SPRITE_SIZE;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext('2d');
+  if (!gctx) return null;
+
+  const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+  if (kind === 'coarse') {
+    grad.addColorStop(0, 'rgba(0,0,0,0.78)');
+    grad.addColorStop(0.38, 'rgba(0,0,0,0.62)');
+    grad.addColorStop(0.68, 'rgba(0,0,0,0.28)');
+    grad.addColorStop(0.88, 'rgba(0,0,0,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+  } else if (kind === 'flat') {
+    grad.addColorStop(0, 'rgba(0,0,0,0.92)');
+    grad.addColorStop(0.56, 'rgba(0,0,0,0.82)');
+    grad.addColorStop(0.78, 'rgba(0,0,0,0.38)');
+    grad.addColorStop(0.92, 'rgba(0,0,0,0.1)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+  } else if (kind === 'bloom') {
+    grad.addColorStop(0, 'rgba(0,0,0,0.52)');
+    grad.addColorStop(0.46, 'rgba(0,0,0,0.62)');
+    grad.addColorStop(0.68, 'rgba(0,0,0,0.86)');
+    grad.addColorStop(0.8, 'rgba(0,0,0,0.56)');
+    grad.addColorStop(0.92, 'rgba(0,0,0,0.14)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+  } else if (kind === 'lobe') {
+    grad.addColorStop(0, 'rgba(0,0,0,0.26)');
+    grad.addColorStop(0.55, 'rgba(0,0,0,0.12)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+  } else {
+    const wNorm = wetBucket / 10;
+    const bleedFrac = clamp(0.32 + wNorm * 0.28, 0.24, 0.6);
+    const coreFrac = 1 - bleedFrac;
+    grad.addColorStop(0, 'rgba(0,0,0,0.94)');
+    grad.addColorStop(coreFrac * 0.62, 'rgba(0,0,0,0.88)');
+    grad.addColorStop(coreFrac, 'rgba(0,0,0,0.68)');
+    grad.addColorStop(coreFrac + bleedFrac * 0.36, 'rgba(0,0,0,0.32)');
+    grad.addColorStop(coreFrac + bleedFrac * 0.72, 'rgba(0,0,0,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+  }
+
+  gctx.fillStyle = grad;
+  gctx.beginPath();
+  gctx.arc(half, half, half, 0, Math.PI * 2);
+  gctx.fill();
+
+  watercolorEnvelopeCache.set(key, c);
+  return c;
+}
+
+/**
+ * Color-independent cold-press cotton-rag granulation mask pattern (at most 11 tiles total),
+ * preventing expensive 256×256 CPU tile rebuilds when Kubelka-Munk mixes pigment colors.
+ */
+function getWatercolorWetGrainPattern(
   targetCtx: CanvasRenderingContext2D,
-  rgb: { r: number; g: number; b: number },
   wet: number
 ): CanvasPattern | null {
-  const qr = rgb.r & 254;
-  const qg = rgb.g & 254;
-  const qb = rgb.b & 254;
   const wetBucket = Math.round(clamp(wet, 0, 1) * 10);
-  const key = `${qr},${qg},${qb}:${wetBucket}`;
 
-  let ctxMap = watercolorPatternCache.get(targetCtx);
+  let ctxMap = watercolorWetMaskPatternCache.get(targetCtx);
   if (!ctxMap) {
-    ctxMap = new Map<string, CanvasPattern>();
-    watercolorPatternCache.set(targetCtx, ctxMap);
+    ctxMap = new Map<number, CanvasPattern>();
+    watercolorWetMaskPatternCache.set(targetCtx, ctxMap);
   }
-  const existingPattern = ctxMap.get(key);
+  const existingPattern = ctxMap.get(wetBucket);
   if (existingPattern) return existingPattern;
 
-  let tile = watercolorTileCache.get(key);
+  let tile = watercolorWetMaskTileCache.get(wetBucket);
   if (!tile) {
-    if (watercolorTileCache.size >= 24) {
-      const oldestKey = watercolorTileCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        watercolorTileCache.delete(oldestKey);
-      }
-    }
     const size = WATERCOLOR_TILE_SIZE;
     tile = document.createElement('canvas');
     tile.width = size;
@@ -339,41 +411,32 @@ function getWatercolorPigmentPattern(
     const dry = clamp(1 - wNorm / 0.34, 0, 1);
 
     for (let i = 0; i < size * size; i++) {
-      // Paper valleys (low height) trap concentrated pigment; raised peaks stay airier
       const valley = 1 - height[i];
       const rel = relief[i];
-      const toneMul = clamp(1.06 - valley * 0.22 + rel * 0.15, 0.78, 1.15);
-
       let alpha: number;
       if (dry > 0.01) {
         const thresh = dry * 0.56;
         const t = clamp((valley - thresh) / Math.max(0.16, 1 - thresh), 0, 1);
         alpha = Math.round(t * t * (3 - 2 * t) * 255);
       } else {
-        const aNorm = clamp(0.58 + valley * 0.44 + rel * 0.14, 0.46, 1.0);
+        const aNorm = clamp(0.56 + valley * 0.44 + rel * 0.12, 0.44, 1.0);
         alpha = Math.round(aNorm * 255);
       }
 
       const idx = i * 4;
-      data[idx] = clamp(Math.round(rgb.r * toneMul), 0, 255);
-      data[idx + 1] = clamp(Math.round(rgb.g * toneMul), 0, 255);
-      data[idx + 2] = clamp(Math.round(rgb.b * toneMul), 0, 255);
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
       data[idx + 3] = alpha;
     }
 
     tctx.putImageData(img, 0, 0);
-    watercolorTileCache.set(key, tile);
+    watercolorWetMaskTileCache.set(wetBucket, tile);
   }
 
   const pattern = targetCtx.createPattern(tile, 'repeat');
   if (!pattern) return null;
-  if (ctxMap.size >= 24) {
-    const oldestKey = ctxMap.keys().next().value;
-    if (oldestKey !== undefined) {
-      ctxMap.delete(oldestKey);
-    }
-  }
-  ctxMap.set(key, pattern);
+  ctxMap.set(wetBucket, pattern);
   return pattern;
 }
 
@@ -397,12 +460,19 @@ function getPaperPermeabilityField(mode: PaperTextureMode): Float32Array {
   const field = new Float32Array(size * size);
   const { height } = ensureColdPressField();
 
-  if (mode === 'cold-press' || mode === 'smooth') {
+  if (mode === 'cold-press' || mode === 'hot-press' || mode === 'rough-watercolor' || mode === 'smooth') {
     // Deep cotton-rag valleys wick water rapidly; raised peaks resist flow
-    const contrast = mode === 'cold-press' ? 1.0 : 0.62;
+    const contrast =
+      mode === 'rough-watercolor'
+        ? 1.28
+        : mode === 'cold-press'
+        ? 1.0
+        : mode === 'hot-press'
+        ? 0.78
+        : 0.62;
     for (let i = 0; i < size * size; i++) {
       const valley = 1 - height[i];
-      field[i] = clamp(0.24 + (0.18 + valley * 0.82 - 0.5) * contrast + 0.5 * (1 - contrast), 0.14, 1.0);
+      field[i] = clamp(0.24 + (0.18 + valley * 0.82 - 0.5) * contrast + 0.5 * (1 - contrast), 0.1, 1.0);
     }
   } else if (mode === 'sketch') {
     // Laid fibrous drawing pad: subtle horizontal cellulose wicking channels
@@ -690,9 +760,39 @@ function stampWorldTexturedDab(
   ctx.restore();
 }
 
-// Reusable scratch canvases for fast downscaled watercolor diffusion on very large washes
+// Reusable scratch canvases & typed-array buffers for fast watercolor diffusion
 let wcDiffWorkCanvas: HTMLCanvasElement | null = null;
 let wcDiffStrokeCanvas: HTMLCanvasElement | null = null;
+let wcDiffCap = 0;
+let wcBufPrA = new Float32Array(0);
+let wcBufPgA = new Float32Array(0);
+let wcBufPbA = new Float32Array(0);
+let wcBufPaA = new Float32Array(0);
+let wcBufPrB = new Float32Array(0);
+let wcBufPgB = new Float32Array(0);
+let wcBufPbB = new Float32Array(0);
+let wcBufPaB = new Float32Array(0);
+let wcBufOrigAlpha = new Float32Array(0);
+let wcBufWetMap = new Float32Array(0);
+let wcBufWetDilated = new Float32Array(0);
+let wcBufPermMap = new Float32Array(0);
+
+function ensureWcDiffCapacity(count: number): void {
+  if (count <= wcDiffCap) return;
+  wcDiffCap = count;
+  wcBufPrA = new Float32Array(count);
+  wcBufPgA = new Float32Array(count);
+  wcBufPbA = new Float32Array(count);
+  wcBufPaA = new Float32Array(count);
+  wcBufPrB = new Float32Array(count);
+  wcBufPgB = new Float32Array(count);
+  wcBufPbB = new Float32Array(count);
+  wcBufPaB = new Float32Array(count);
+  wcBufOrigAlpha = new Float32Array(count);
+  wcBufWetMap = new Float32Array(count);
+  wcBufWetDilated = new Float32Array(count);
+  wcBufPermMap = new Float32Array(count);
+}
 
 /**
  * Paper-Guided Anisotropic Watercolor Wet-on-Wet Diffusion & Pigment Feathering.
@@ -717,7 +817,7 @@ export function applyWatercolorDiffusion(
 ): void {
   if (wetness <= 0.16 || dirty.w < 3 || dirty.h < 3) return;
 
-  const maxGrid = 300;
+  const maxGrid = 160;
   const maxDim = Math.max(dirty.w, dirty.h);
   const scale = maxDim > maxGrid ? maxGrid / maxDim : 1;
   const gw = Math.max(3, Math.round(dirty.w * scale));
@@ -730,9 +830,16 @@ export function applyWatercolorDiffusion(
   if (scale >= 0.999) {
     imgData = targetCtx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h);
     if (liveStrokeCanvas) {
-      const lctx = liveStrokeCanvas.getContext('2d', { willReadFrequently: true });
-      if (lctx) {
-        strokeMaskData = lctx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h).data;
+      if (!wcDiffStrokeCanvas) wcDiffStrokeCanvas = document.createElement('canvas');
+      if (wcDiffStrokeCanvas.width !== gw || wcDiffStrokeCanvas.height !== gh) {
+        wcDiffStrokeCanvas.width = gw;
+        wcDiffStrokeCanvas.height = gh;
+      }
+      const sctx = wcDiffStrokeCanvas.getContext('2d', { willReadFrequently: true });
+      if (sctx) {
+        sctx.clearRect(0, 0, gw, gh);
+        sctx.drawImage(liveStrokeCanvas, dirty.x, dirty.y, dirty.w, dirty.h, 0, 0, gw, gh);
+        strokeMaskData = sctx.getImageData(0, 0, gw, gh).data;
       }
     }
   } else {
@@ -768,19 +875,19 @@ export function applyWatercolorDiffusion(
   const src = imgData.data;
   const permField = getPaperPermeabilityField(paperTexture);
 
-  // Premultiplied pigment buffers (double-buffered for Jacobi capillary diffusion)
-  let prA = new Float32Array(count);
-  let pgA = new Float32Array(count);
-  let pbA = new Float32Array(count);
-  let paA = new Float32Array(count);
-  let prB = new Float32Array(count);
-  let pgB = new Float32Array(count);
-  let pbB = new Float32Array(count);
-  let paB = new Float32Array(count);
+  ensureWcDiffCapacity(count);
+  let prA = wcBufPrA;
+  let pgA = wcBufPgA;
+  let pbA = wcBufPbA;
+  let paA = wcBufPaA;
+  let prB = wcBufPrB;
+  let pgB = wcBufPgB;
+  let pbB = wcBufPbB;
+  let paB = wcBufPaB;
 
-  const origAlpha = new Float32Array(count);
-  const wetMap = new Float32Array(count);
-  const permMap = new Float32Array(count);
+  const origAlpha = wcBufOrigAlpha;
+  const wetMap = wcBufWetMap;
+  const permMap = wcBufPermMap;
 
   const invScale = 1 / scale;
   const wbPixels = wetBuffer?.pixels ?? null;
@@ -819,10 +926,16 @@ export function applyWatercolorDiffusion(
     }
   }
 
-  // Dilate wet frontier by 2 cells so wet pigment can feather smoothly onto adjacent paper fibers
-  const wetDilated = new Float32Array(count);
+  // Dilate wet frontier so wet pigment feathers smoothly onto adjacent paper fibers
+  const wetDilated = wcBufWetDilated;
+  for (let x = 0; x < gw; x++) {
+    wetDilated[x] = 0;
+    wetDilated[(gh - 1) * gw + x] = 0;
+  }
   for (let y = 1; y < gh - 1; y++) {
     const row = y * gw;
+    wetDilated[row] = 0;
+    wetDilated[row + gw - 1] = 0;
     for (let x = 1; x < gw - 1; x++) {
       const i = row + x;
       const m = Math.max(
@@ -836,10 +949,10 @@ export function applyWatercolorDiffusion(
     }
   }
 
-  // Mass-conserving anisotropic paper-guided capillary diffusion (4..8 passes scaled by wetness)
-  const iterations = Math.round(3 + clamp(wetness, 0.16, 1) * 5);
+  // Mass-conserving anisotropic paper-guided capillary diffusion (3..5 fast passes)
+  const iterations = Math.round(2.5 + clamp(wetness, 0.16, 1) * 2.5);
   // Clamped <= 0.175 so 4-neighbor sum kSum <= 0.70 and selfW = 1 - kSum >= 0.30 (strict mass conservation)
-  const baseDiffRate = clamp(0.1 + wetness * 0.075, 0.09, 0.175);
+  const baseDiffRate = clamp(0.115 + wetness * 0.06, 0.11, 0.175);
 
   for (let iter = 0; iter < iterations; iter++) {
     // Copy border unchanged
@@ -897,8 +1010,22 @@ export function applyWatercolorDiffusion(
   }
 
   // Un-premultiply back into RGBA with paper-valley granulation & subtle Curtis coffee-ring edge settling
-  const granBoost = paperTexture === 'smooth' ? 0.04 : 0.08;
-  const edgeRingStrength = paperTexture === 'smooth' ? 0.07 : 0.12;
+  const granBoost =
+    paperTexture === 'rough-watercolor'
+      ? 0.13
+      : paperTexture === 'cold-press'
+      ? 0.09
+      : paperTexture === 'smooth'
+      ? 0.04
+      : 0.07;
+  const edgeRingStrength =
+    paperTexture === 'rough-watercolor'
+      ? 0.16
+      : paperTexture === 'cold-press'
+      ? 0.13
+      : paperTexture === 'smooth'
+      ? 0.07
+      : 0.11;
   for (let y = 0; y < gh; y++) {
     const row = y * gw;
     const interiorY = y > 0 && y < gh - 1;
@@ -1168,10 +1295,33 @@ function expandBoundsForPoint(
   radius: number
 ): void {
   const pad = Math.ceil(radius + 8);
-  if (x - pad < session.minX) session.minX = x - pad;
-  if (y - pad < session.minY) session.minY = y - pad;
-  if (x + pad > session.maxX) session.maxX = x + pad;
-  if (y + pad > session.maxY) session.maxY = y + pad;
+  const cx0 = Math.max(0, Math.floor(x - pad));
+  const cy0 = Math.max(0, Math.floor(y - pad));
+  const cx1 = Math.min(session.canvasWidth, Math.ceil(x + pad));
+  const cy1 = Math.min(session.canvasHeight, Math.ceil(y + pad));
+  if (cx1 <= cx0 || cy1 <= cy0) return;
+
+  if (cx0 < session.minX) session.minX = cx0;
+  if (cy0 < session.minY) session.minY = cy0;
+  if (cx1 > session.maxX) session.maxX = cx1;
+  if (cy1 > session.maxY) session.maxY = cy1;
+  if (cx0 < session.frameMinX) session.frameMinX = cx0;
+  if (cy0 < session.frameMinY) session.frameMinY = cy0;
+  if (cx1 > session.frameMaxX) session.frameMaxX = cx1;
+  if (cy1 > session.frameMaxY) session.frameMaxY = cy1;
+
+  const cols = session.tileCols;
+  const rows = session.tileRows;
+  const tx0 = Math.max(0, Math.floor(cx0 / HISTORY_TILE_SIZE));
+  const tx1 = Math.min(cols - 1, Math.floor((cx1 - 1) / HISTORY_TILE_SIZE));
+  const ty0 = Math.max(0, Math.floor(cy0 / HISTORY_TILE_SIZE));
+  const ty1 = Math.min(rows - 1, Math.floor((cy1 - 1) / HISTORY_TILE_SIZE));
+  for (let ty = ty0; ty <= ty1; ty++) {
+    const rowOff = ty * cols;
+    for (let tx = tx0; tx <= tx1; tx++) {
+      session.dirtyTileMask[rowOff + tx] = 1;
+    }
+  }
 }
 
 /** Maps normalized rope stabilization (0..1) to a physical screen-space pull-string length in CSS px (0..72px). */
@@ -1239,6 +1389,12 @@ export function createStrokeSession(
   const colorRandomness = clamp(settings.colorRandomness ?? 0.1, 0, 1);
   const bristleSpread = clamp(settings.bristleSpread ?? 0, 0, 1);
   const wetness = clamp(settings.wetness ?? 0, 0, 1);
+  const mixSpeed = clamp(
+    typeof settings.mixSpeed === 'number' ? settings.mixSpeed : wetness,
+    0,
+    1
+  );
+  const mixDryPaint = Boolean(settings.mixDryPaint);
   const multiColorEnabled = Boolean(settings.multiColorEnabled);
   const multiColorMode: MultiColorMode = settings.multiColorMode ?? 'gradient';
   const multiColorOrientation: MultiColorOrientation =
@@ -1287,7 +1443,7 @@ export function createStrokeSession(
     (((Math.floor(x * 73856093) ^ Math.floor(y * 19349663) ^ (Math.floor(timestamp) & 0xffff)) | 1) ||
       1337);
 
-  return {
+  const session: ActiveStrokeSession = {
     tool,
     stampStyle,
     brushFlavor: settings.brushFlavor,
@@ -1320,6 +1476,8 @@ export function createStrokeSession(
     colorRandomness,
     bristleSpread,
     wetness,
+    mixSpeed,
+    mixDryPaint,
     pigmentMixing: settings.pigmentMixing ?? true,
     multiColorEnabled,
     multiColorMode,
@@ -1347,10 +1505,20 @@ export function createStrokeSession(
         velocity: 0,
       },
     ],
-    minX: x - settings.size * 2.6 - 24,
-    minY: y - settings.size * 2.6 - 24,
-    maxX: x + settings.size * 2.6 + 24,
-    maxY: y + settings.size * 2.6 + 24,
+    minX: Infinity,
+    minY: Infinity,
+    maxX: -Infinity,
+    maxY: -Infinity,
+    frameMinX: Infinity,
+    frameMinY: Infinity,
+    frameMaxX: -Infinity,
+    frameMaxY: -Infinity,
+    tileCols: Math.max(1, Math.ceil(canvasWidth / HISTORY_TILE_SIZE)),
+    tileRows: Math.max(1, Math.ceil(canvasHeight / HISTORY_TILE_SIZE)),
+    dirtyTileMask: new Uint8Array(
+      Math.max(1, Math.ceil(canvasWidth / HISTORY_TILE_SIZE)) *
+        Math.max(1, Math.ceil(canvasHeight / HISTORY_TILE_SIZE))
+    ),
     initialSeed: seed,
     rngState: seed,
     recordedPoints: [
@@ -1387,6 +1555,8 @@ export function createStrokeSession(
     flowSmoothedAngle: null,
     lastFlowEdges: null,
   };
+  expandBoundsForPoint(session, x, y, settings.size * 2.6 + 16);
+  return session;
 }
 
 function computeTaperedRadius(
@@ -3444,20 +3614,20 @@ function stampSinglePoint(
     const jx = (nextRand(session) - 0.5) * jitter;
     const jy = (nextRand(session) - 0.5) * jitter;
 
-    // Gentle organic fiber-wicking bleed lobes so soft perimeter breathes organically
     const lobeAngleA = nextRand(session) * Math.PI * 2;
     const lobeAngleB = lobeAngleA + 1.85 + nextRand(session) * 1.4;
     const lobeAngleC = lobeAngleB + 1.9 + nextRand(session) * 1.2;
     const lobeDistFactor = (isCoarseWc ? 0.14 : 0.08) + wet * 0.09 + scatterRandomness * 0.06;
 
-    const bufHalf = Math.max(16, Math.min(72, Math.ceil(outerR)));
+    // Soft feathered washes upscale seamlessly from 96×96, cutting scratch pixel fill by >55%
+    const bufHalf = Math.max(16, Math.min(48, Math.ceil(outerR)));
     const bufSize = bufHalf * 2;
     const worldScale = outerR / bufHalf;
     const dab = getWatercolorDabBuffer(bufSize);
 
-    // Smooth pressure-responsive per-dab flow: light touch builds airy pastel glazes,
-    // firm strokes build rich luminous pigment cores with soft bleeding borders
+    // Smooth pressure-responsive per-dab flow with gentle density compensation at large brush spacing
     const tapBoost = distanceAlongStroke <= 0.5 ? 1.45 : 1;
+    const largeSpacingComp = baseR > 32 ? clamp(1 + ((baseR - 32) / 90) * 0.14, 1, 1.14) : 1;
     const dabFlow = clamp(
       (isCoarseWc
         ? 0.13 + pressure * 0.21 + (1 - wet) * 0.04
@@ -3465,10 +3635,24 @@ function stampSinglePoint(
         ? 0.14 + pressure * 0.19 + (1 - wet) * 0.06
         : isWetBloom
         ? 0.13 + pressure * 0.2 + (1 - wet) * 0.05
-        : 0.15 + pressure * 0.24 + (1 - wet) * 0.06) * tapBoost,
+        : 0.15 + pressure * 0.24 + (1 - wet) * 0.06) *
+        tapBoost *
+        largeSpacingComp,
       0.11,
-      0.56
+      0.58
     );
+
+    const wetBucket = Math.round(clamp(wet, 0, 1) * 10);
+    const coreSprite = dab
+      ? getWatercolorEnvelopeSprite(
+          isCoarseWc ? 'coarse' : isFlatGlaze ? 'flat' : isWetBloom ? 'bloom' : 'classic',
+          wetBucket
+        )
+      : null;
+    const lobeSprite =
+      dab && !isFlatGlaze ? getWatercolorEnvelopeSprite('lobe', wetBucket) : null;
+    const grainPattern = dab ? getWatercolorWetGrainPattern(dab.ctx, wet) : null;
+    const rgbStr = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
 
     for (let idx = 0; idx < symPts.length; idx++) {
       const p = symPts[idx];
@@ -3476,7 +3660,7 @@ function stampSinglePoint(
       const cy = p.y + jy;
       expandBoundsForPoint(session, cx, cy, outerR * 1.18 + 8);
 
-      if (!dab) {
+      if (!dab || !coreSprite) {
         const fallback = ctx.createRadialGradient(cx, cy, 0, cx, cy, outerR);
         fallback.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${dabFlow})`);
         fallback.addColorStop(0.55, `rgba(${rgb.r},${rgb.g},${rgb.b},${dabFlow * 0.6})`);
@@ -3494,131 +3678,60 @@ function stampSinglePoint(
       dctx.globalAlpha = 1;
       dctx.clearRect(0, 0, bufSize, bufSize);
 
-      // Pass 1: Soft organic wet-diffusion alpha envelope
-      if (isCoarseWc) {
-        // Coarse Watercolor: misty-granular fluffy cloud core + 3 irregular feathered damp bleed lobes
-        const grad = dctx.createRadialGradient(bufHalf, bufHalf, 0, bufHalf, bufHalf, bufHalf);
-        grad.addColorStop(0, 'rgba(0,0,0,0.78)');
-        grad.addColorStop(0.38, 'rgba(0,0,0,0.62)');
-        grad.addColorStop(0.68, 'rgba(0,0,0,0.28)');
-        grad.addColorStop(0.88, 'rgba(0,0,0,0.08)');
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        dctx.fillStyle = grad;
-        dctx.beginPath();
-        dctx.arc(bufHalf, bufHalf, bufHalf, 0, Math.PI * 2);
-        dctx.fill();
-
-        const offR = bufHalf * lobeDistFactor;
-        const lobeR = bufHalf * 0.78;
-        const lobeAngles = [lobeAngleA, lobeAngleB, lobeAngleC];
-        for (let k = 0; k < 3; k++) {
-          const ang = lobeAngles[k];
-          const lx = bufHalf + Math.cos(ang) * offR;
-          const ly = bufHalf + Math.sin(ang) * offR;
-          const lg = dctx.createRadialGradient(lx, ly, 0, lx, ly, lobeR);
-          lg.addColorStop(0, 'rgba(0,0,0,0.3)');
-          lg.addColorStop(0.55, 'rgba(0,0,0,0.14)');
-          lg.addColorStop(1, 'rgba(0,0,0,0)');
-          dctx.fillStyle = lg;
-          dctx.beginPath();
-          dctx.arc(lx, ly, lobeR, 0, Math.PI * 2);
-          dctx.fill();
-        }
-      } else if (isFlatGlaze) {
+      // Pass 1: Stamp cached soft organic wet-diffusion alpha envelope & fiber lobes
+      if (isFlatGlaze) {
         dctx.save();
         dctx.translate(bufHalf, bufHalf);
         dctx.rotate(symAngles[idx]);
         dctx.scale(1, 0.44 + fanFactor * 0.16);
-        const grad = dctx.createRadialGradient(0, 0, 0, 0, 0, bufHalf);
-        grad.addColorStop(0, 'rgba(0,0,0,0.92)');
-        grad.addColorStop(0.56, 'rgba(0,0,0,0.82)');
-        grad.addColorStop(0.78, 'rgba(0,0,0,0.38)');
-        grad.addColorStop(0.92, 'rgba(0,0,0,0.1)');
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        dctx.fillStyle = grad;
-        dctx.beginPath();
-        dctx.arc(0, 0, bufHalf, 0, Math.PI * 2);
-        dctx.fill();
+        dctx.drawImage(coreSprite, -bufHalf, -bufHalf, bufSize, bufSize);
         dctx.restore();
-      } else if (isWetBloom) {
-        // Translucent diluted center with gentle, softly feathered capillary edge pooling
-        const grad = dctx.createRadialGradient(bufHalf, bufHalf, 0, bufHalf, bufHalf, bufHalf);
-        grad.addColorStop(0, 'rgba(0,0,0,0.52)');
-        grad.addColorStop(0.46, 'rgba(0,0,0,0.62)');
-        grad.addColorStop(0.68, 'rgba(0,0,0,0.86)');
-        grad.addColorStop(0.8, 'rgba(0,0,0,0.56)');
-        grad.addColorStop(0.92, 'rgba(0,0,0,0.14)');
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        dctx.fillStyle = grad;
-        dctx.beginPath();
-        dctx.arc(bufHalf, bufHalf, bufHalf, 0, Math.PI * 2);
-        dctx.fill();
-
-        // Soft organic bleeding wisps along paper fibers
-        const offR = bufHalf * lobeDistFactor;
-        const lobeR = bufHalf * 0.78;
-        const lx1 = bufHalf + Math.cos(lobeAngleA) * offR;
-        const ly1 = bufHalf + Math.sin(lobeAngleA) * offR;
-        const g1 = dctx.createRadialGradient(lx1, ly1, 0, lx1, ly1, lobeR);
-        g1.addColorStop(0, 'rgba(0,0,0,0.22)');
-        g1.addColorStop(0.62, 'rgba(0,0,0,0.14)');
-        g1.addColorStop(1, 'rgba(0,0,0,0)');
-        dctx.fillStyle = g1;
-        dctx.beginPath();
-        dctx.arc(lx1, ly1, lobeR, 0, Math.PI * 2);
-        dctx.fill();
       } else {
-        // Classic Wet Wash: rich luminous core + velvety wide wet-bleed diffusion skirt
-        const bleedFrac = clamp(0.32 + wet * 0.28, 0.24, 0.6);
-        const coreFrac = 1 - bleedFrac;
-        const grad = dctx.createRadialGradient(bufHalf, bufHalf, 0, bufHalf, bufHalf, bufHalf);
-        grad.addColorStop(0, 'rgba(0,0,0,0.94)');
-        grad.addColorStop(coreFrac * 0.62, 'rgba(0,0,0,0.88)');
-        grad.addColorStop(coreFrac, 'rgba(0,0,0,0.68)');
-        grad.addColorStop(coreFrac + bleedFrac * 0.36, 'rgba(0,0,0,0.32)');
-        grad.addColorStop(coreFrac + bleedFrac * 0.72, 'rgba(0,0,0,0.08)');
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        dctx.fillStyle = grad;
-        dctx.beginPath();
-        dctx.arc(bufHalf, bufHalf, bufHalf, 0, Math.PI * 2);
-        dctx.fill();
-
-        // Two subtle organic feathered bleed lobes so edges bloom naturally into damp cotton fibers
-        const offR = bufHalf * lobeDistFactor;
-        const lobeR = bufHalf * 0.84;
-        for (let k = 0; k < 2; k++) {
-          const ang = k === 0 ? lobeAngleA : lobeAngleB;
-          const lx = bufHalf + Math.cos(ang) * offR;
-          const ly = bufHalf + Math.sin(ang) * offR;
-          const lg = dctx.createRadialGradient(lx, ly, 0, lx, ly, lobeR);
-          lg.addColorStop(0, 'rgba(0,0,0,0.26)');
-          lg.addColorStop(0.55, 'rgba(0,0,0,0.12)');
-          lg.addColorStop(1, 'rgba(0,0,0,0)');
-          dctx.fillStyle = lg;
-          dctx.beginPath();
-          dctx.arc(lx, ly, lobeR, 0, Math.PI * 2);
-          dctx.fill();
+        dctx.drawImage(coreSprite, 0, 0, bufSize, bufSize);
+        if (lobeSprite) {
+          const offR = bufHalf * lobeDistFactor;
+          const lobeR = bufHalf * (isCoarseWc || isWetBloom ? 0.78 : 0.84);
+          const lobeD = lobeR * 2;
+          const lobeCount = isCoarseWc ? 3 : isWetBloom ? 1 : 2;
+          if (isCoarseWc || !isWetBloom) {
+            for (let k = 0; k < lobeCount; k++) {
+              const ang = k === 0 ? lobeAngleA : k === 1 ? lobeAngleB : lobeAngleC;
+              const lx = bufHalf + Math.cos(ang) * offR;
+              const ly = bufHalf + Math.sin(ang) * offR;
+              dctx.drawImage(lobeSprite, lx - lobeR, ly - lobeR, lobeD, lobeD);
+            }
+          } else {
+            const lx = bufHalf + Math.cos(lobeAngleA) * offR;
+            const ly = bufHalf + Math.sin(lobeAngleA) * offR;
+            dctx.drawImage(lobeSprite, lx - lobeR, ly - lobeR, lobeD, lobeD);
+          }
         }
       }
 
-      // Pass 2: Modulate dab with world-locked cold-press cotton-rag pigment granulation
-      const pigmentPattern = getWatercolorPigmentPattern(dctx, rgb, wet);
+      // Pass 2: Modulate alpha with cached world-locked cold-press cotton-rag grain
+      if (grainPattern) {
+        dctx.globalCompositeOperation = 'destination-in';
+        if (typeof DOMMatrix !== 'undefined' && grainPattern.setTransform) {
+          if (!watercolorGrainMatrix) watercolorGrainMatrix = new DOMMatrix();
+          const invWorldScale = 1 / worldScale;
+          watercolorGrainMatrix.a = invWorldScale;
+          watercolorGrainMatrix.b = 0;
+          watercolorGrainMatrix.c = 0;
+          watercolorGrainMatrix.d = invWorldScale;
+          watercolorGrainMatrix.e = bufHalf - cx * invWorldScale;
+          watercolorGrainMatrix.f = bufHalf - cy * invWorldScale;
+          grainPattern.setTransform(watercolorGrainMatrix);
+        }
+        dctx.fillStyle = grainPattern;
+        dctx.fillRect(0, 0, bufSize, bufSize);
+      }
+
+      // Pass 3: Apply current watercolor pigment hue cleanly without rebuilding grain tiles
       dctx.globalCompositeOperation = 'source-in';
-      if (pigmentPattern) {
-        if (typeof DOMMatrix !== 'undefined' && pigmentPattern.setTransform) {
-          pigmentPattern.setTransform(
-            new DOMMatrix()
-              .translate(bufHalf - cx / worldScale, bufHalf - cy / worldScale)
-              .scale(1 / worldScale, 1 / worldScale)
-          );
-        }
-        dctx.fillStyle = pigmentPattern;
-      } else {
-        dctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
-      }
+      dctx.fillStyle = rgbStr;
       dctx.fillRect(0, 0, bufSize, bufSize);
 
-      // Pass 3: Blit textured soft wet wash dab onto live stroke canvas
+      // Pass 4: Blit textured soft wet wash dab onto live stroke canvas
       ctx.save();
       ctx.globalAlpha *= dabFlow;
       ctx.drawImage(
@@ -7763,9 +7876,14 @@ function rasterizeQuadraticSpan(
       : session.tool === 'sand' || session.tool === 'skin'
       ? Math.max(7.5, minLocalR * 0.74)
       : session.tool === 'water'
-      ? session.stampStyle === 'textured'
-        ? Math.max(3, minLocalR * 0.26)
-        : Math.max(2.4, minLocalR * 0.22)
+      ? Math.max(
+          session.stampStyle === 'textured' ? 3 : 2.4,
+          minLocalR *
+            ((minLocalR > 32
+              ? clamp(0.26 + ((minLocalR - 32) / 90) * 0.12, 0.26, 0.38)
+              : 0.24) +
+              (session.stampStyle === 'textured' ? 0.04 : 0))
+        )
       : session.tool === 'grass'
       ? Math.max(7.5, minLocalR * 0.96)
       : session.tool === 'fur'
@@ -7802,7 +7920,8 @@ function rasterizeQuadraticSpan(
     session.tool === 'splatter' ||
     session.tool === 'skin' ||
     session.tool === 'rain' ||
-    session.tool === 'flowers';
+    session.tool === 'flowers' ||
+    (session.tool === 'water' && minLocalR > 32);
   const maxSteps = isHeavyStampTool ? 42 : 96;
   const steps = Math.max(1, Math.min(maxSteps, Math.ceil(approxLen / spacing)));
   let prevX = p0.x;
@@ -7867,25 +7986,31 @@ export function renderStrokeSegment(
     }
   }
 
-  // Wet-on-wet pigment pickup when painting over still-wet canvas strokes (Oil, Watercolor, Acrylic, Brush, etc.)
+  // On-canvas pigment pickup & color mixing when painting over wet (or dry, when mixDryPaint is enabled) strokes
   // Uses physically-based 7-band Kubelka-Munk spectral mixing when pigmentMixing is active (Blue + Yellow = Green)
-  if (session.wetness > 0.05 && !session.multiColorEnabled && wetSampleHex) {
+  if (session.mixSpeed > 0.05 && !session.multiColorEnabled && wetSampleHex) {
     const isWatercolor = session.tool === 'water';
-    const toolPickupScale = isWatercolor ? 0.56 : 1;
+    const toolPickupScale = isWatercolor ? 0.65 : 1;
+    const curvedMix = Math.pow(session.mixSpeed, 1.15);
     const pickupStrength = clamp(
-      session.wetness * (0.14 + session.smoothedPressure * 0.22) * toolPickupScale,
+      (0.04 + curvedMix * (0.38 + session.smoothedPressure * 0.34)) * toolPickupScale,
       0.03,
-      0.34
+      0.74
     );
     const reloadStrength = isWatercolor
-      ? 0.16
-      : clamp(0.14 - session.wetness * 0.07, 0.05, 0.14);
+      ? clamp(0.18 - curvedMix * 0.08, 0.06, 0.18)
+      : clamp(0.18 - curvedMix * 0.14, 0.03, 0.18);
     const mixer =
       session.pigmentMixing || isWatercolor ? mixKubelkaMunkHex : mixHexColors;
     session.activeColor = mixer(session.activeColor, wetSampleHex, pickupStrength);
     session.activeColor = mixer(session.activeColor, session.color, reloadStrength);
-  } else if (session.wetness > 0.05 && !session.multiColorEnabled && !wetSampleHex && session.activeColor !== session.color) {
-    // Cleanly replenish back toward loaded brush color when moving off wet paint onto dry canvas
+  } else if (
+    session.mixSpeed > 0.05 &&
+    !session.multiColorEnabled &&
+    !wetSampleHex &&
+    session.activeColor !== session.color
+  ) {
+    // Cleanly replenish back toward loaded brush color when moving onto unpainted canvas
     const mixer =
       session.pigmentMixing || session.tool === 'water' ? mixKubelkaMunkHex : mixHexColors;
     session.activeColor = mixer(session.activeColor, session.color, 0.22);
@@ -8264,6 +8389,33 @@ export function getStrokeDirtyRect(
   const y = clamp(Math.floor(session.minY), 0, canvasHeight);
   const maxX = clamp(Math.ceil(session.maxX), 0, canvasWidth);
   const maxY = clamp(Math.ceil(session.maxY), 0, canvasHeight);
+  const w = maxX - x;
+  const h = maxY - y;
+  if (w <= 0 || h <= 0) return null;
+  return { x, y, w, h };
+}
+
+export function consumeStrokeFrameDirtyRect(
+  session: ActiveStrokeSession,
+  canvasWidth: number,
+  canvasHeight: number
+): DirtyRect | null {
+  if (
+    !Number.isFinite(session.frameMinX) ||
+    !Number.isFinite(session.frameMinY) ||
+    !Number.isFinite(session.frameMaxX) ||
+    !Number.isFinite(session.frameMaxY)
+  ) {
+    return null;
+  }
+  const x = clamp(Math.floor(session.frameMinX), 0, canvasWidth);
+  const y = clamp(Math.floor(session.frameMinY), 0, canvasHeight);
+  const maxX = clamp(Math.ceil(session.frameMaxX), 0, canvasWidth);
+  const maxY = clamp(Math.ceil(session.frameMaxY), 0, canvasHeight);
+  session.frameMinX = Infinity;
+  session.frameMinY = Infinity;
+  session.frameMaxX = -Infinity;
+  session.frameMaxY = -Infinity;
   const w = maxX - x;
   const h = maxY - y;
   if (w <= 0 || h <= 0) return null;
@@ -8759,6 +8911,10 @@ export function renderVectorStrokeOp(
   );
 }
 
+let blendPoolCarryCanvas: HTMLCanvasElement | null = null;
+let blendPoolSampleCanvas: HTMLCanvasElement | null = null;
+let blendPoolBlurCanvas: HTMLCanvasElement | null = null;
+
 /**
  * Pressure-Sensitive Wet-Carry Smudge & Soft-Blur Blend Engine:
  * - Light stylus touches create delicate, airy blending with smaller active spread and gentle feathering.
@@ -8783,18 +8939,28 @@ export function createBlendSession(
 ): BlendSession {
   const diameter = Math.max(10, Math.ceil(settings.size));
   const r = diameter * 0.5;
+  const blurDim = Math.max(6, Math.round(diameter * 0.28));
 
-  const carryCanvas = document.createElement('canvas');
-  carryCanvas.width = diameter;
-  carryCanvas.height = diameter;
+  if (!blendPoolCarryCanvas) blendPoolCarryCanvas = document.createElement('canvas');
+  const carryCanvas = blendPoolCarryCanvas;
+  if (carryCanvas.width !== diameter || carryCanvas.height !== diameter) {
+    carryCanvas.width = diameter;
+    carryCanvas.height = diameter;
+  }
 
-  const sampleCanvas = document.createElement('canvas');
-  sampleCanvas.width = diameter;
-  sampleCanvas.height = diameter;
+  if (!blendPoolSampleCanvas) blendPoolSampleCanvas = document.createElement('canvas');
+  const sampleCanvas = blendPoolSampleCanvas;
+  if (sampleCanvas.width !== diameter || sampleCanvas.height !== diameter) {
+    sampleCanvas.width = diameter;
+    sampleCanvas.height = diameter;
+  }
 
-  const blurCanvas = document.createElement('canvas');
-  blurCanvas.width = Math.max(6, Math.round(diameter * 0.28));
-  blurCanvas.height = Math.max(6, Math.round(diameter * 0.28));
+  if (!blendPoolBlurCanvas) blendPoolBlurCanvas = document.createElement('canvas');
+  const blurCanvas = blendPoolBlurCanvas;
+  if (blurCanvas.width !== blurDim || blurCanvas.height !== blurDim) {
+    blurCanvas.width = blurDim;
+    blurCanvas.height = blurDim;
+  }
 
   // Prime carry tip with initial pigment right under the pointer
   const cctx = carryCanvas.getContext('2d');
@@ -8917,8 +9083,12 @@ export function applyBlendSegment(
 
   const d = session.size;
   const r = d * 0.5;
-  const spacing = Math.max(2.0, r * 0.22);
-  const steps = Math.max(1, Math.min(32, Math.ceil(dist / spacing)));
+  const spacing =
+    session.mode === 'watercolor'
+      ? Math.max(2.0, r * clamp(0.24 + (Math.max(0, r - 32) / 140) * 0.1, 0.24, 0.34))
+      : Math.max(2.0, r * 0.22);
+  const maxSteps = session.mode === 'watercolor' && r > 32 ? 16 : 32;
+  const steps = Math.max(1, Math.min(maxSteps, Math.ceil(dist / spacing)));
 
   const cctx = session.carryCanvas.getContext('2d');
   const sctx = session.sampleCanvas.getContext('2d');

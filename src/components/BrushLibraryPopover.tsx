@@ -97,6 +97,9 @@ import {
   TOOL_DESCRIPTIONS,
   ToolSettings,
   ToolType,
+  getEffectiveMixSpeed,
+  getMixSpeedLabel,
+  isColorMixingBrush,
 } from '../types/studio';
 import { decodeAbrFile, encodeAbrBrushPack } from '../utils/abrCodec';
 import {
@@ -108,6 +111,12 @@ import {
   stampInitialPoint,
 } from '../utils/brushEngine';
 import { isGeometricTileTool, isPathGeometricTool } from '../utils/geometricPatterns';
+import {
+  ARTIST_MODE_PROFILES,
+  ArtistMode,
+  ArtistModeProfile,
+  isToolAllowedInMode,
+} from '../utils/artistModes';
 
 type UtilityToolType = 'blend' | 'eraser' | 'fill';
 const UTILITY_TOOLS: UtilityToolType[] = ['blend', 'eraser', 'fill'];
@@ -139,6 +148,8 @@ interface BrushLibraryPopoverProps {
   onOpenAdvanced: (tool: ToolType, customBrush?: CustomBrushPreset | null) => void;
   onOpenBrushStudio?: (brush: BrushToolType, customBrush?: CustomBrushPreset | null) => void;
   onShowToast?: (message: string) => void;
+  artistMode?: ArtistMode;
+  modeProfile?: ArtistModeProfile;
 }
 
 export const BRUSH_CATEGORY_SECTIONS: {
@@ -262,17 +273,22 @@ export const BRUSH_ICONS: Record<
 };
 
 /**
- * Custom vertical artist-tool silhouette icons (inspired by Tayasui Sketches)
- * with highlighted vermilion ferrule when active.
+ * Custom vertical artist-tool silhouette icons (inspired by Tayasui Sketches):
+ * sleek black-and-white barrel & ferrule with the current paint color on the
+ * pen/brush tip (when tipColor is provided).
  */
 export const ToolSilhouetteIcon: React.FC<{
   brush: BrushToolType;
   active: boolean;
+  tipColor?: string;
   className?: string;
-}> = ({ brush, active, className }) => {
-  const body = active ? '#F4F4F6' : '#D6D6E0';
-  const accent = active ? '#E85D3F' : '#8E8E9E';
-  const cutout = '#1C1C21';
+}> = ({ brush, active, tipColor, className }) => {
+  const tip = tipColor ?? (active ? '#E85D3F' : '#262630');
+  const tipStroke = 'rgba(20,20,24,0.55)';
+  const body = '#FFFFFF';
+  const accent = active ? '#141418' : '#24242B';
+  const barrelRim = 'rgba(20,20,24,0.55)';
+  const cutout = '#141418';
 
   return (
     <svg
@@ -285,580 +301,506 @@ export const ToolSilhouetteIcon: React.FC<{
     >
       {brush === 'pencil' && (
         <>
-          <rect x="12" y="2" width="2" height="6" rx="0.8" fill={body} />
-          <path d="M10 8h6l1 5H9l1-5z" fill={body} />
-          <rect x="7" y="14" width="12" height="21" rx="1.5" fill={accent} />
+          <rect x="11.8" y="1.8" width="2.4" height="6.2" rx="1" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M10 8h6l1.2 5.2H8.8L10 8z" fill={body} stroke={cutout} strokeWidth="0.8" strokeLinejoin="round" />
+          <rect x="7" y="13.5" width="12" height="23.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
           <path
-            d="M8 17l10 10M8 23l10 10M18 17L8 27M18 23L8 33"
-            stroke={cutout}
-            strokeWidth="1.2"
+            d="M8.2 17.5l9.6 9.6M8.2 23.5l9.6 9.6M17.8 17.5L8.2 27.1M17.8 23.5L8.2 33.1"
+            stroke={barrelRim}
+            strokeOpacity="0.35"
+            strokeWidth="1"
           />
         </>
       )}
       {brush === 'pen' && (
         <>
-          <rect x="12.2" y="2" width="1.6" height="5" rx="0.8" fill={body} />
-          <path d="M10.5 7h5l1.2 4.5H9.3L10.5 7z" fill={body} />
-          <path d="M8 12.5h10l1.5 14H6.5l1.5-14z" fill={body} />
-          <path d="M10 14v11M13 14v11M16 14v11" stroke={cutout} strokeWidth="1.2" />
-          <rect x="6" y="27.5" width="14" height="7.5" rx="1.2" fill={accent} />
+          <rect x="12" y="1.8" width="2" height="5.4" rx="0.9" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M10.4 7h5.2l1.2 4.6H9.2L10.4 7z" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <path d="M8 12h10l1.5 14.5H6.5L8 12z" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <path d="M10 14v11M13 14v11M16 14v11" stroke={cutout} strokeWidth="1.1" />
+          <rect x="6" y="27" width="14" height="10" rx="1.2" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'brush' && (
         <>
-          <path d="M13 2C11.5 8 10 15 9.5 22h7C16 15 14.5 8 13 2z" fill={body} />
-          <path d="M9 23h8l1.2 12H7.8L9 23z" fill={accent} />
+          <path d="M13 1.8C11.3 8 9.8 15 9.3 22h7.4C16.2 15 14.7 8 13 1.8z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <rect x="9" y="21.5" width="8" height="3.2" rx="0.8" fill={body} stroke={cutout} strokeWidth="0.7" />
+          <path d="M9 24.8h8l1.2 12.2H7.8L9 24.8z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'crayon' && (
         <>
-          <path d="M11.2 4h3.6L18 13H8l3.2-9z" fill={body} />
-          <path d="M8 14h10v21H8V14z" fill={accent} />
-          <rect x="8" y="18" width="10" height="2" fill={cutout} />
-          <rect x="8" y="28" width="10" height="2" fill={cutout} />
+          <path d="M11 3.5h4L18 13H8l3-9.5z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <path d="M8 13.5h10V37H8V13.5z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
+          <rect x="8.5" y="17.5" width="9" height="2.4" fill={body} />
+          <rect x="8.5" y="28" width="9" height="2.4" fill={body} />
         </>
       )}
       {brush === 'charcoal' && (
         <>
-          <path d="M8.5 5h9l1 6h-11l1-6z" fill={body} />
-          <path d="M7.5 12.5h11l-1.2 22.5H8.7L7.5 12.5z" fill={accent} />
+          <path d="M8.5 4.5h9l1 6.5h-11l1-6.5z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <path d="M7.5 12h11l-1.2 25H8.7L7.5 12z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'water' && (
         <>
           <path
-            d="M13 2.5C10.2 7.2 8.6 11.2 9.4 15.2c.6 2.8 1.6 3.8 1.6 4.8h4c0-1 1-2 1.6-4.8.8-4-.8-8-3.6-12.7z"
-            fill={body}
+            d="M13 2C10 6.8 8.4 11 9.2 15.2c.6 2.8 1.6 3.8 1.8 4.8h4c.2-1 1.2-2 1.8-4.8.8-4.2-.8-8.4-3.8-13.2z"
+            fill={tip}
+            stroke={tipStroke}
+            strokeWidth="0.7"
           />
-          <path d="M9.6 21h6.8l.9 14H8.7l.9-14z" fill={accent} />
+          <rect x="9.6" y="20" width="6.8" height="3" rx="0.8" fill={body} stroke={cutout} strokeWidth="0.7" />
+          <path d="M9.6 23h6.8l.9 14H8.7l.9-14z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'acrylic' && (
         <>
-          <rect x="6.5" y="4" width="13" height="12" rx="1.5" fill={body} />
-          <path d="M9.5 5v10M13 5v10M16.5 5v10" stroke={cutout} strokeWidth="1.1" />
-          <rect x="8" y="17.5" width="10" height="4" rx="1" fill={accent} />
-          <path d="M9.2 22.5h7.6l-.8 12.5H10l-.8-12.5z" fill={body} />
+          <rect x="6.5" y="3.5" width="13" height="12.5" rx="1.5" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <path d="M9.5 4.8v10M13 4.8v10M16.5 4.8v10" stroke={tipStroke} strokeWidth="1" />
+          <rect x="8" y="16.8" width="10" height="4.2" rx="1" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <path d="M9.2 21.5h7.6l-.8 15.5H10l-.8-15.5z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'oil' && (
         <>
-          <path d="M7.5 10c0-4 2.5-7 5.5-7s5.5 3 5.5 7v6h-11v-6z" fill={body} />
-          <path d="M10.5 6v9M13 4.5V15M15.5 6v9" stroke={cutout} strokeWidth="1.1" />
-          <rect x="8.5" y="17.5" width="9" height="4.5" rx="1" fill={accent} />
-          <path d="M9.5 23h7l-.7 12h-5.6l-.7-12z" fill={body} />
+          <path d="M7.5 9.8c0-4 2.5-7.2 5.5-7.2s5.5 3.2 5.5 7.2v6.2h-11V9.8z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <path d="M10.5 5.8v9.2M13 4.2v10.8M15.5 5.8v9.2" stroke={tipStroke} strokeWidth="1" />
+          <rect x="8.5" y="16.8" width="9" height="4.4" rx="1" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <path d="M9.5 21.8h7l-.7 15.2h-5.6l-.7-15.2z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'airbrush' && (
         <>
-          <circle cx="13" cy="4.5" r="1.1" fill={accent} />
-          <circle cx="9.8" cy="6.2" r="0.9" fill={accent} opacity="0.7" />
-          <circle cx="16.2" cy="6.2" r="0.9" fill={accent} opacity="0.7" />
-          <path d="M11.5 8.5h3l2.5 8H9l2.5-8z" fill={body} />
-          <rect x="8.5" y="18" width="9" height="17" rx="2" fill={accent} />
-          <circle cx="13" cy="24" r="2.2" fill={cutout} />
+          <circle cx="13" cy="4.2" r="1.4" fill={tip} stroke={tipStroke} strokeWidth="0.5" />
+          <circle cx="9.6" cy="6.2" r="1.1" fill={tip} opacity="0.85" />
+          <circle cx="16.4" cy="6.2" r="1.1" fill={tip} opacity="0.85" />
+          <path d="M11.4 8.5h3.2l2.4 8.2H9l2.4-8.2z" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <rect x="8.5" y="17.5" width="9" height="19.5" rx="2" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
+          <circle cx="13" cy="24" r="2.2" fill={body} />
         </>
       )}
       {brush === 'hair' && (
         <>
           <path
             d="M8 16c0-5 2-10 5-13M11.5 16c0-4.5 1.2-9 2.5-12M15 16c.5-4.5 1.5-8 3-11"
-            stroke={body}
-            strokeWidth="2"
+            stroke={tip}
+            strokeWidth="2.2"
             strokeLinecap="round"
           />
-          <rect x="7" y="17.5" width="12" height="4" rx="1" fill={accent} />
-          <path d="M8.5 22.5h9l-.9 12.5H9.4l-.9-12.5z" fill={body} />
+          <rect x="7" y="17" width="12" height="4" rx="1" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <path d="M8.5 21.8h9l-.9 15.2H9.4l-.9-15.2z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'fur' && (
         <>
-          <path
-            d="M7 16l2-10 2.2 6.5L13 4l1.8 8.5L17 6l2 10H7z"
-            fill={body}
-          />
-          <rect x="7.5" y="17.5" width="11" height="4" rx="1" fill={accent} />
-          <path d="M9 22.5h8l-.8 12.5H9.8L9 22.5z" fill={body} />
+          <path d="M7 16l2-10 2.2 6.5L13 4l1.8 8.5L17 6l2 10H7z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="7.5" y="17" width="11" height="4" rx="1" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <path d="M9 21.8h8l-.8 15.2H9.8L9 21.8z" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'grass' && (
         <>
           <path
             d="M9.5 20C8.5 13 6.8 9 5.8 6c2.6 2.5 4.2 7 5 14H9.5zM12.2 20c.2-7.5 1-13 2-17 .8 5 1 10.5.6 17h-2.6zM15.8 20c.8-5.5 2.4-9.5 4.6-12.2-1.2 4.2-2.2 8.2-2.6 12.2h-2z"
-            fill={body}
+            fill={tip}
+            stroke={tipStroke}
+            strokeWidth="0.5"
           />
-          <rect x="8" y="21.5" width="10" height="13.5" rx="1.8" fill={accent} />
+          <rect x="8" y="21" width="10" height="16" rx="1.8" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'leaves' && (
         <>
-          <path d="M13 3c4.6 3.5 6 8.5 4 13.5-1.4 2-2.6 3-4 3.5-1.4-.5-2.6-1.5-4-3.5-2-5-.6-10 4-13.5z" fill={body} />
-          <path d="M13 6v13" stroke={cutout} strokeWidth="1.3" strokeLinecap="round" />
-          <rect x="9.5" y="21" width="7" height="14" rx="1.5" fill={accent} />
+          <path d="M13 3c4.6 3.5 6 8.5 4 13.5-1.4 2-2.6 3-4 3.5-1.4-.5-2.6-1.5-4-3.5-2-5-.6-10 4-13.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M13 6v13" stroke={cutout} strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="9.5" y="20.5" width="7" height="16.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'clouds' && (
         <>
           <path
             d="M7.5 18a3.8 3.8 0 01.6-7.5A4.8 4.8 0 0117 9.8a3.5 3.5 0 011.2 6.8c-.4 1-.9 1.4-1.7 1.4h-9z"
-            fill={body}
+            fill={tip}
+            stroke={tipStroke}
+            strokeWidth="0.7"
           />
-          <rect x="9" y="20" width="8" height="15" rx="1.8" fill={accent} />
+          <rect x="9" y="19.5" width="8" height="17.5" rx="1.8" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'light' && (
         <>
-          <circle cx="13" cy="10" r="5" fill={body} />
+          <circle cx="13" cy="10" r="5" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path
             d="M13 2v2M13 16v2M5 10h2M19 10h2M7.3 4.3l1.4 1.4M17.3 14.3l1.4 1.4M18.7 4.3l-1.4 1.4M8.7 14.3l-1.4 1.4"
-            stroke={body}
+            stroke={tip}
             strokeWidth="1.5"
             strokeLinecap="round"
           />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.6" fill={accent} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.6" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'bubbles' && (
         <>
-          <circle cx="13" cy="10.5" r="6.5" stroke={body} strokeWidth="2.2" />
-          <path d="M10.2 8.2a3.4 3.4 0 013.2-1.4" stroke={body} strokeWidth="1.4" strokeLinecap="round" />
-          <rect x="10.5" y="18.5" width="5" height="16.5" rx="1.5" fill={accent} />
+          <circle cx="13" cy="10.5" r="6.5" stroke={tip} strokeWidth="2.2" />
+          <path d="M10.2 8.2a3.4 3.4 0 013.2-1.4" stroke={tip} strokeWidth="1.4" strokeLinecap="round" />
+          <rect x="10.5" y="18.5" width="5" height="18.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'sparkles' && (
         <>
-          <path
-            d="M13 2.5l2 6.5 6.5 2-6.5 2-2 6.5-2-6.5-6.5-2 6.5-2 2-6.5z"
-            fill={body}
-          />
-          <rect x="10.2" y="21" width="5.6" height="14" rx="1.5" fill={accent} />
+          <path d="M13 2.5l2 6.5 6.5 2-6.5 2-2 6.5-2-6.5-6.5-2 6.5-2 2-6.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="10.2" y="20.5" width="5.6" height="16.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'stars' && (
         <>
-          <path
-            d="M13 2.8l2.2 5.2 5.6.5-4.3 3.7 1.3 5.5L13 14.8l-4.8 2.9 1.3-5.5-4.3-3.7 5.6-.5L13 2.8z"
-            fill={body}
-          />
-          <rect x="10" y="20.5" width="6" height="14.5" rx="1.5" fill={accent} />
+          <path d="M13 2.8l2.2 5.2 5.6.5-4.3 3.7 1.3 5.5L13 14.8l-4.8 2.9 1.3-5.5-4.3-3.7 5.6-.5L13 2.8z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="10" y="20" width="6" height="17" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'foliage' && (
         <>
-          <circle cx="13" cy="8.5" r="4.8" fill={body} />
-          <circle cx="8.8" cy="13" r="3.8" fill={body} />
-          <circle cx="17.2" cy="13" r="3.8" fill={body} />
-          <rect x="10.2" y="18.5" width="5.6" height="16.5" rx="1.5" fill={accent} />
+          <circle cx="13" cy="8.5" r="4.8" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <circle cx="8.8" cy="13" r="3.8" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <circle cx="17.2" cy="13" r="3.8" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="10.2" y="18.5" width="5.6" height="18.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'bark' && (
         <>
-          <rect x="7.5" y="4" width="11" height="15" rx="2" fill={body} />
-          <path d="M10.5 6v11M13 5v12M15.5 7v10" stroke={cutout} strokeWidth="1.3" strokeLinecap="round" />
-          <rect x="9" y="20.5" width="8" height="14.5" rx="1.5" fill={accent} />
+          <rect x="7.5" y="4" width="11" height="15" rx="2" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M10.5 6v11M13 5v12M15.5 7v10" stroke={cutout} strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="9" y="20" width="8" height="17" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'sand' && (
         <>
-          <path d="M5.5 17.5c2.2-5.5 5.2-8.5 7.5-8.5s5.3 3 7.5 8.5H5.5z" fill={body} />
+          <path d="M5.5 17.5c2.2-5.5 5.2-8.5 7.5-8.5s5.3 3 7.5 8.5H5.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <circle cx="10.5" cy="14" r="1" fill={cutout} />
           <circle cx="14.5" cy="12.5" r="1.1" fill={cutout} />
           <circle cx="15.8" cy="15.4" r="0.9" fill={cutout} />
-          <rect x="9" y="19.5" width="8" height="15.5" rx="1.5" fill={accent} />
+          <rect x="9" y="19" width="8" height="18" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'snow' && (
         <>
-          <path
-            d="M13 3v14M7 6.5l12 7M19 6.5l-12 7"
-            stroke={body}
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="13" cy="10" r="2.2" fill={body} />
-          <rect x="10" y="19.5" width="6" height="15.5" rx="1.5" fill={accent} />
+          <path d="M13 3v14M7 6.5l12 7M19 6.5l-12 7" stroke={tip} strokeWidth="2" strokeLinecap="round" />
+          <circle cx="13" cy="10" r="2.2" fill={tip} />
+          <rect x="10" y="19" width="6" height="18" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'scales' && (
         <>
-          <path d="M7.5 7c0 3.2 2.5 5 5.5 5s5.5-1.8 5.5-5H7.5z" fill={body} />
-          <path d="M6.5 12.5c0 3.2 2.8 5.2 6.5 5.2s6.5-2 6.5-5.2h-13z" fill={body} />
+          <path d="M7.5 7c0 3.2 2.5 5 5.5 5s5.5-1.8 5.5-5H7.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M6.5 12.5c0 3.2 2.8 5.2 6.5 5.2s6.5-2 6.5-5.2h-13z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M8 12.5h10" stroke={cutout} strokeWidth="1.2" />
-          <rect x="9.5" y="19.5" width="7" height="15.5" rx="1.5" fill={accent} />
+          <rect x="9.5" y="19" width="7" height="18" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'feathers' && (
         <>
-          <path d="M13 2.5c4.5 3.5 5.5 9.5 3 15.5H10C7.5 12 8.5 6 13 2.5z" fill={body} />
+          <path d="M13 2.5c4.5 3.5 5.5 9.5 3 15.5H10C7.5 12 8.5 6 13 2.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M13 5v15M13 9l3-1.8M13 12l-3-1.8M13 14.5l2.8-1.5" stroke={cutout} strokeWidth="1.2" strokeLinecap="round" />
-          <rect x="10.2" y="19.5" width="5.6" height="15.5" rx="1.5" fill={accent} />
+          <rect x="10.2" y="19" width="5.6" height="18" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'spots' && (
         <>
-          <circle cx="10" cy="8.5" r="3.4" stroke={body} strokeWidth="2.1" />
-          <circle cx="16.5" cy="13.5" r="3.1" stroke={body} strokeWidth="2" />
-          <circle cx="9.2" cy="15.8" r="1.9" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="10" cy="8.5" r="3.4" stroke={tip} strokeWidth="2.1" />
+          <circle cx="16.5" cy="13.5" r="3.1" stroke={tip} strokeWidth="2" />
+          <circle cx="9.2" cy="15.8" r="1.9" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'wood' && (
         <>
-          <rect x="7" y="4.5" width="12" height="14.5" rx="1.8" fill={body} />
+          <rect x="7" y="4.5" width="12" height="14.5" rx="1.8" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M9.5 6.5c1.5 3.5 1.5 7 0 10.5M13 6c1.8 4 1.8 7.5 0 11.5M16.2 6.5c1 3.5 1 7 0 10.5" stroke={cutout} strokeWidth="1.2" strokeLinecap="round" />
-          <rect x="9" y="20.5" width="8" height="14.5" rx="1.5" fill={accent} />
+          <rect x="9" y="20" width="8" height="17" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'stone' && (
         <>
-          <path d="M12.5 3.5L19 7.8l-1.5 9.2-8.2 1.5L6.5 11l6-7.5z" fill={body} />
+          <path d="M12.5 3.5L19 7.8l-1.5 9.2-8.2 1.5L6.5 11l6-7.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M12.5 4v7.5L18.5 8M12.5 11.5L7.5 11" stroke={cutout} strokeWidth="1.2" />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'fabric' && (
         <>
-          <rect x="7" y="4.5" width="12" height="14" rx="1.8" fill={body} />
+          <rect x="7" y="4.5" width="12" height="14" rx="1.8" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M7.5 8.5h11M7.5 13h11M11 5v13M15 5v13" stroke={cutout} strokeWidth="1.2" />
-          <rect x="9" y="20" width="8" height="15" rx="1.5" fill={accent} />
+          <rect x="9" y="19.5" width="8" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'brick' && (
         <>
-          <rect x="6.5" y="5" width="13" height="13.5" rx="1.5" fill={body} />
+          <rect x="6.5" y="5" width="13" height="13.5" rx="1.5" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M6.5 9.5h13M6.5 14h13M13 5v4.5M10 9.5V14M16 9.5V14M13 14v4.5" stroke={cutout} strokeWidth="1.2" />
-          <rect x="9" y="20" width="8" height="15" rx="1.5" fill={accent} />
+          <rect x="9" y="19.5" width="8" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'metal' && (
         <>
-          <rect x="7" y="4.5" width="12" height="14" rx="2" fill={body} />
+          <rect x="7" y="4.5" width="12" height="14" rx="2" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <path d="M8.5 15.5l8.5-8.5M11.5 16.5l5.5-5.5" stroke={cutout} strokeWidth="1.5" strokeLinecap="round" />
-          <rect x="9" y="20" width="8" height="15" rx="1.5" fill={accent} />
+          <rect x="9" y="19.5" width="8" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'leather' && (
         <>
-          <rect x="7" y="4.5" width="12" height="14" rx="2.5" fill={body} />
+          <rect x="7" y="4.5" width="12" height="14" rx="2.5" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <circle cx="10.2" cy="8.5" r="1.4" fill={cutout} />
           <circle cx="15.2" cy="9.2" r="1.3" fill={cutout} />
           <circle cx="12.6" cy="12.5" r="1.5" fill={cutout} />
           <circle cx="10" cy="15.2" r="1.2" fill={cutout} />
           <circle cx="15.8" cy="14.8" r="1.3" fill={cutout} />
-          <rect x="9" y="20" width="8" height="15" rx="1.5" fill={accent} />
+          <rect x="9" y="19.5" width="8" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'smoke' && (
         <>
-          <path
-            d="M11 17.5c-2.5-1.5-2.5-4.5.5-6s3.2-4.5 1-7.5c2.8 1.8 4.2 5 2.4 8s-.8 4 1.6 5.5H11z"
-            fill={body}
-          />
-          <rect x="9.5" y="19.5" width="7" height="15.5" rx="1.5" fill={accent} />
+          <path d="M11 17.5c-2.5-1.5-2.5-4.5.5-6s3.2-4.5 1-7.5c2.8 1.8 4.2 5 2.4 8s-.8 4 1.6 5.5H11z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="9.5" y="19" width="7" height="18" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'geoShapes' && (
         <>
-          <circle cx="9.8" cy="8.5" r="4.2" fill={body} />
-          <path d="M15.8 6l4.4 7.6h-8.8L15.8 6z" fill={body} />
-          <rect x="6.8" y="13" width="6.2" height="5.5" rx="1" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="9.8" cy="8.5" r="4.2" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M15.8 6l4.4 7.6h-8.8L15.8 6z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="6.8" y="13" width="6.2" height="5.5" rx="1" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'outlineShapes' && (
         <>
-          <circle cx="10.2" cy="9" r="4.2" stroke={body} strokeWidth="2" />
-          <rect x="13" y="10.5" width="7" height="7" rx="1" stroke={body} strokeWidth="2" />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="10.2" cy="9" r="4.2" stroke={tip} strokeWidth="2" />
+          <rect x="13" y="10.5" width="7" height="7" rx="1" stroke={tip} strokeWidth="2" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'hearts' && (
         <>
-          <path
-            d="M13 18.2c-.4-.3-6.5-4.4-6.5-8.7a3.8 3.8 0 016.5-2.6 3.8 3.8 0 016.5 2.6c0 4.3-6.1 8.4-6.5 8.7z"
-            fill={body}
-          />
-          <rect x="9.8" y="20" width="6.4" height="15" rx="1.5" fill={accent} />
+          <path d="M13 18.2c-.4-.3-6.5-4.4-6.5-8.7a3.8 3.8 0 016.5-2.6 3.8 3.8 0 016.5 2.6c0 4.3-6.1 8.4-6.5 8.7z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="9.8" y="19.5" width="6.4" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'arrows' && (
         <>
-          <path
-            d="M13 3.5l6.5 6.5-6.5 6.5v-4H6.5v-5H13v-4z"
-            fill={body}
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M13 3.5l6.5 6.5-6.5 6.5v-4H6.5v-5H13v-4z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'halftone' && (
         <>
-          <circle cx="8.5" cy="7" r="2.3" fill={body} />
-          <circle cx="16.5" cy="7" r="1.8" fill={body} />
-          <circle cx="12.5" cy="11.5" r="2.6" fill={body} />
-          <circle cx="8.2" cy="15.8" r="1.6" fill={body} />
-          <circle cx="16.8" cy="15.8" r="2.2" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="8.5" cy="7" r="2.3" fill={tip} />
+          <circle cx="16.5" cy="7" r="1.8" fill={tip} />
+          <circle cx="12.5" cy="11.5" r="2.6" fill={tip} />
+          <circle cx="8.2" cy="15.8" r="1.6" fill={tip} />
+          <circle cx="16.8" cy="15.8" r="2.2" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'stripes' && (
         <>
           <path
             d="M6.5 7.5l3.2-2.8 3.3 2.8 3.3-2.8 3.2 2.8M6.5 12.2l3.2-2.8 3.3 2.8 3.3-2.8 3.2 2.8M6.5 16.8l3.2-2.8 3.3 2.8 3.3-2.8 3.2 2.8"
-            stroke={body}
+            stroke={tip}
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'gridPattern' && (
         <>
-          <rect x="7" y="4.5" width="5.5" height="5.5" rx="0.8" fill={body} />
-          <rect x="13.5" y="10.5" width="5.5" height="5.5" rx="0.8" fill={body} />
-          <rect x="13.5" y="4.5" width="5.5" height="5.5" rx="0.8" stroke={body} strokeWidth="1.5" />
-          <rect x="7" y="10.5" width="5.5" height="5.5" rx="0.8" stroke={body} strokeWidth="1.5" />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="7" y="4.5" width="5.5" height="5.5" rx="0.8" fill={tip} />
+          <rect x="13.5" y="10.5" width="5.5" height="5.5" rx="0.8" fill={tip} />
+          <rect x="13.5" y="4.5" width="5.5" height="5.5" rx="0.8" stroke={tip} strokeWidth="1.5" />
+          <rect x="7" y="10.5" width="5.5" height="5.5" rx="0.8" stroke={tip} strokeWidth="1.5" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'hatch' && (
         <>
-          <path
-            d="M7 15.5L15.5 7M10.5 17L19 8.5M7 8.5L15.5 17M10.5 7L19 15.5"
-            stroke={body}
-            strokeWidth="1.9"
-            strokeLinecap="round"
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M7 15.5L15.5 7M10.5 17L19 8.5M7 8.5L15.5 17M10.5 7L19 15.5" stroke={tip} strokeWidth="1.9" strokeLinecap="round" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'chains' && (
         <>
-          <rect x="9" y="3.5" width="8" height="5.8" rx="2.9" stroke={body} strokeWidth="2.1" />
-          <line x1="13" y1="8.2" x2="13" y2="12.8" stroke={body} strokeWidth="2.2" strokeLinecap="round" />
-          <rect x="9" y="11.8" width="8" height="5.8" rx="2.9" stroke={body} strokeWidth="2.1" />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="9" y="3.5" width="8" height="5.8" rx="2.9" stroke={tip} strokeWidth="2.1" />
+          <line x1="13" y1="8.2" x2="13" y2="12.8" stroke={tip} strokeWidth="2.2" strokeLinecap="round" />
+          <rect x="9" y="11.8" width="8" height="5.8" rx="2.9" stroke={tip} strokeWidth="2.1" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'fencing' && (
         <>
           <path
             d="M7 5.5l6 6 6-6M7 11.5l6 6 6-6M13 5.5l-6 6M13 5.5l6 6M13 11.5l-6 6M13 11.5l6 6"
-            stroke={body}
+            stroke={tip}
             strokeWidth="1.7"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'rope' && (
         <>
-          <path
-            d="M10.2 4.5l5.6 2.8M10.2 8.2l5.6 2.8M10.2 11.9l5.6 2.8M10.2 15.6l5.6 2.5"
-            stroke={body}
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M10.2 4.5l5.6 2.8M10.2 8.2l5.6 2.8M10.2 11.9l5.6 2.8M10.2 15.6l5.6 2.5" stroke={tip} strokeWidth="2.4" strokeLinecap="round" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'lace' && (
         <>
-          <path
-            d="M13 4l6 6.5-6 6.5-6-6.5L13 4z"
-            stroke={body}
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          <circle cx="13" cy="10.5" r="2.2" stroke={body} strokeWidth="1.5" />
-          <circle cx="13" cy="4" r="1.4" fill={body} />
-          <circle cx="19" cy="10.5" r="1.4" fill={body} />
-          <circle cx="7" cy="10.5" r="1.4" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M13 4l6 6.5-6 6.5-6-6.5L13 4z" stroke={tip} strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="13" cy="10.5" r="2.2" stroke={tip} strokeWidth="1.5" />
+          <circle cx="13" cy="4" r="1.4" fill={tip} />
+          <circle cx="19" cy="10.5" r="1.4" fill={tip} />
+          <circle cx="7" cy="10.5" r="1.4" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'tileWork' && (
         <>
-          <path
-            d="M13 3.5l6 3.5v7l-6 3.5-6-3.5V7l6-3.5z"
-            fill={body}
-          />
-          <path
-            d="M13 10.5V17.5M13 10.5L7 7M13 10.5L19 7"
-            stroke={cutout}
-            strokeWidth="1.35"
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M13 3.5l6 3.5v7l-6 3.5-6-3.5V7l6-3.5z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M13 10.5V17.5M13 10.5L7 7M13 10.5L19 7" stroke={cutout} strokeWidth="1.35" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'metalPlate' && (
         <>
-          <rect x="6.5" y="4.5" width="13" height="14" rx="2" fill={body} />
-          <path
-            d="M8.8 7.5l2.5 2.5M14.7 13l2.5 2.5M17.2 7.5l-2.5 2.5M11.3 13l-2.5 2.5"
-            stroke={cutout}
-            strokeWidth="1.7"
-            strokeLinecap="round"
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="6.5" y="4.5" width="13" height="14" rx="2" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M8.8 7.5l2.5 2.5M14.7 13l2.5 2.5M17.2 7.5l-2.5 2.5M11.3 13l-2.5 2.5" stroke={cutout} strokeWidth="1.7" strokeLinecap="round" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'quilt' && (
         <>
-          <rect x="6.5" y="4.5" width="13" height="14" rx="2" fill={body} />
-          <path
-            d="M13 4.5l6.5 7-6.5 7-6.5-7 6.5-7z"
-            stroke={cutout}
-            strokeWidth="1.3"
-          />
+          <rect x="6.5" y="4.5" width="13" height="14" rx="2" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M13 4.5l6.5 7-6.5 7-6.5-7 6.5-7z" stroke={cutout} strokeWidth="1.3" />
           <circle cx="13" cy="11.5" r="1.5" fill={cutout} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'ink' && (
         <>
-          <path d="M13 2L7.5 13.5 10 19h6l2.5-5.5L13 2z" fill={body} />
+          <path d="M13 2L7.5 13.5 10 19h6l2.5-5.5L13 2z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
           <line x1="13" y1="2.5" x2="13" y2="11.5" stroke={cutout} strokeWidth="1.2" />
           <circle cx="13" cy="12" r="1.6" fill={cutout} />
-          <rect x="9.2" y="20" width="7.6" height="15" rx="1.6" fill={accent} />
+          <rect x="9.2" y="19.5" width="7.6" height="17.5" rx="1.6" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'marker' && (
         <>
-          <path d="M9 5.5L17 2.5v7.5H9V5.5z" fill={body} />
-          <rect x="7" y="11" width="12" height="24" rx="2" fill={accent} />
-          <rect x="7" y="15" width="12" height="3" fill={cutout} />
+          <path d="M9 5.5L17 2.2v8H9V5.5z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <rect x="7" y="10.8" width="12" height="26.2" rx="2" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
+          <rect x="7.5" y="14.8" width="11" height="3.2" fill={body} />
         </>
       )}
       {brush === 'pastel' && (
         <>
-          <path d="M7.5 4.5h11v9.5h-11V4.5z" fill={body} />
-          <path d="M9.5 6.5h2M14.5 8.5h2M10.5 11h3" stroke={cutout} strokeWidth="1.1" strokeLinecap="round" />
-          <rect x="7.5" y="15" width="11" height="20" rx="1.2" fill={accent} />
-          <rect x="7.5" y="21" width="11" height="3.2" fill={cutout} />
+          <path d="M7.5 4.2h11v9.8h-11V4.2z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <path d="M9.5 6.5h2M14.5 8.5h2M10.5 11h3" stroke={tipStroke} strokeWidth="1" strokeLinecap="round" />
+          <rect x="7.5" y="14.5" width="11" height="22.5" rx="1.2" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
+          <rect x="8" y="21" width="10" height="3.2" fill={body} />
         </>
       )}
       {brush === 'gouache' && (
         <>
-          <rect x="6.5" y="3.5" width="13" height="10" rx="1.5" fill={body} />
-          <path d="M9.5 4v6M13 4v6M16.5 4v6" stroke={cutout} strokeWidth="1.1" />
-          <rect x="7.5" y="14.5" width="11" height="4.5" fill={body} opacity="0.72" />
-          <rect x="9" y="20" width="8" height="15" rx="1.5" fill={accent} />
+          <rect x="6.5" y="3.2" width="13" height="10.5" rx="1.5" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <path d="M9.5 4v6M13 4v6M16.5 4v6" stroke={tipStroke} strokeWidth="1" />
+          <rect x="7.5" y="14.2" width="11" height="4.8" fill={body} stroke={cutout} strokeWidth="0.8" />
+          <rect x="9" y="19.5" width="8" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'paletteKnife' && (
         <>
-          <path d="M13 2l5.5 9.5L15 17.5h-4l-3.5-6L13 2z" fill={body} />
-          <line x1="13" y1="3.5" x2="13" y2="16" stroke={cutout} strokeWidth="1.1" />
-          <rect x="11.5" y="17.5" width="3" height="4" fill={body} />
-          <rect x="9.2" y="21.5" width="7.6" height="13.5" rx="2" fill={accent} />
+          <path d="M13 2l5.5 9.5L15 17.5h-4l-3.5-6L13 2z" fill={tip} stroke={tipStroke} strokeWidth="0.7" />
+          <line x1="13" y1="3.5" x2="13" y2="16" stroke={tipStroke} strokeWidth="1" />
+          <rect x="11.5" y="17.5" width="3" height="4" fill={body} stroke={cutout} strokeWidth="0.6" />
+          <rect x="9.2" y="21.5" width="7.6" height="15.5" rx="2" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'waterSurface' && (
         <>
-          <path
-            d="M5.5 8.5c2-2 4-2 6 0s4 2 6 0 2.5-1.5 3 0M5.5 13.5c2-2 4-2 6 0s4 2 6 0 2.5-1.5 3 0"
-            stroke={body}
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          <circle cx="16.5" cy="5.5" r="1.6" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M5.5 8.5c2-2 4-2 6 0s4 2 6 0 2.5-1.5 3 0M5.5 13.5c2-2 4-2 6 0s4 2 6 0 2.5-1.5 3 0" stroke={tip} strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="16.5" cy="5.5" r="1.6" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'flowers' && (
         <>
-          <circle cx="13" cy="6.2" r="2.8" fill={body} />
-          <circle cx="17.5" cy="9.6" r="2.8" fill={body} />
-          <circle cx="15.8" cy="14.8" r="2.8" fill={body} />
-          <circle cx="10.2" cy="14.8" r="2.8" fill={body} />
-          <circle cx="8.5" cy="9.6" r="2.8" fill={body} />
-          <circle cx="13" cy="11" r="2.4" fill={cutout} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="13" cy="6.2" r="2.8" fill={tip} />
+          <circle cx="17.5" cy="9.6" r="2.8" fill={tip} />
+          <circle cx="15.8" cy="14.8" r="2.8" fill={tip} />
+          <circle cx="10.2" cy="14.8" r="2.8" fill={tip} />
+          <circle cx="8.5" cy="9.6" r="2.8" fill={tip} />
+          <circle cx="13" cy="11" r="2.4" fill={body} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'rain' && (
         <>
-          <path
-            d="M9.5 4.5l-2 6M14.5 3.5l-2.2 7.5M19 6l-2 6.5M12.5 13l-1.5 4.5"
-            stroke={body}
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M9.5 4.5l-2 6M14.5 3.5l-2.2 7.5M19 6l-2 6.5M12.5 13l-1.5 4.5" stroke={tip} strokeWidth="2.1" strokeLinecap="round" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'skin' && (
         <>
-          <circle cx="10" cy="7" r="1.5" fill={body} />
-          <circle cx="15.5" cy="6.2" r="1.2" fill={body} />
-          <circle cx="13" cy="11" r="1.7" fill={body} />
-          <circle cx="8.5" cy="13" r="1.2" fill={body} />
-          <circle cx="17.2" cy="12.5" r="1.5" fill={body} />
-          <circle cx="12.5" cy="16" r="1.2" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="10" cy="7" r="1.5" fill={tip} />
+          <circle cx="15.5" cy="6.2" r="1.2" fill={tip} />
+          <circle cx="13" cy="11" r="1.7" fill={tip} />
+          <circle cx="8.5" cy="13" r="1.2" fill={tip} />
+          <circle cx="17.2" cy="12.5" r="1.5" fill={tip} />
+          <circle cx="12.5" cy="16" r="1.2" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'ribbons' && (
         <>
-          <path
-            d="M7 16C7 9.5 19 12.5 19 6.5"
-            stroke={body}
-            strokeWidth="4.2"
-            strokeLinecap="round"
-          />
-          <path
-            d="M7 16C7 9.5 19 12.5 19 6.5"
-            stroke={cutout}
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <path d="M7 16C7 9.5 19 12.5 19 6.5" stroke={tip} strokeWidth="4.2" strokeLinecap="round" />
+          <path d="M7 16C7 9.5 19 12.5 19 6.5" stroke={cutout} strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'speechBubble' && (
         <>
-          <path
-            d="M13 4C8.6 4 5.5 6.8 5.5 10.2c0 2 1.2 3.8 3 4.9L7.6 18.2l3.4-1.6c.6.1 1.3.2 2 .2 4.4 0 7.5-2.8 7.5-6.6S17.4 4 13 4z"
-            fill={body}
-          />
+          <path d="M13 4C8.6 4 5.5 6.8 5.5 10.2c0 2 1.2 3.8 3 4.9L7.6 18.2l3.4-1.6c.6.1 1.3.2 2 .2 4.4 0 7.5-2.8 7.5-6.6S17.4 4 13 4z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
           <circle cx="10.2" cy="10.2" r="1" fill={cutout} />
           <circle cx="13" cy="10.2" r="1" fill={cutout} />
           <circle cx="15.8" cy="10.2" r="1" fill={cutout} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'fire' && (
         <>
-          <path
-            d="M13 2.5c2.2 3.4 6 5.8 6 10.2 0 3.3-2.6 5.8-6 5.8s-6-2.5-6-5.8c0-2.6 1.5-4.7 2.8-6.4.1 1.8.8 2.8 1.6 3.2-.4-2.5.4-5 1.6-7z"
-            fill={body}
-          />
-          <path
-            d="M13 10.5c1.2 1.6 2.5 2.8 2.5 4.4a2.5 2.5 0 0 1-5 0c0-1.6 1.3-2.8 2.5-4.4z"
-            fill={cutout}
-          />
-          <rect x="9.5" y="20.5" width="7" height="14.5" rx="1.5" fill={accent} />
+          <path d="M13 2.5c2.2 3.4 6 5.8 6 10.2 0 3.3-2.6 5.8-6 5.8s-6-2.5-6-5.8c0-2.6 1.5-4.7 2.8-6.4.1 1.8.8 2.8 1.6 3.2-.4-2.5.4-5 1.6-7z" fill={tip} stroke={tipStroke} strokeWidth="0.6" />
+          <path d="M13 10.5c1.2 1.6 2.5 2.8 2.5 4.4a2.5 2.5 0 0 1-5 0c0-1.6 1.3-2.8 2.5-4.4z" fill={body} />
+          <rect x="9.5" y="20" width="7" height="17" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'bokeh' && (
         <>
-          <circle cx="10.5" cy="9" r="4.2" stroke={body} strokeWidth="1.8" fill={body} fillOpacity="0.28" />
-          <circle cx="16.2" cy="13.5" r="3.4" stroke={body} strokeWidth="1.6" fill={body} fillOpacity="0.22" />
-          <circle cx="15.5" cy="5.8" r="1.6" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="10.5" cy="9" r="4.2" stroke={tip} strokeWidth="1.8" fill={tip} fillOpacity="0.28" />
+          <circle cx="16.2" cy="13.5" r="3.4" stroke={tip} strokeWidth="1.6" fill={tip} fillOpacity="0.22" />
+          <circle cx="15.5" cy="5.8" r="1.6" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {brush === 'splatter' && (
         <>
-          <circle cx="13" cy="11" r="3.4" fill={body} />
-          <circle cx="8" cy="6.5" r="1.5" fill={body} />
-          <circle cx="18.2" cy="7.5" r="1.3" fill={body} />
-          <circle cx="18" cy="15.2" r="1.6" fill={body} />
-          <circle cx="7.8" cy="15" r="1.2" fill={body} />
-          <circle cx="13" cy="4.5" r="1.2" fill={body} />
-          <rect x="9.5" y="20" width="7" height="15" rx="1.5" fill={accent} />
+          <circle cx="13" cy="11" r="3.4" fill={tip} />
+          <circle cx="8" cy="6.5" r="1.5" fill={tip} />
+          <circle cx="18.2" cy="7.5" r="1.3" fill={tip} />
+          <circle cx="18" cy="15.2" r="1.6" fill={tip} />
+          <circle cx="7.8" cy="15" r="1.2" fill={tip} />
+          <circle cx="13" cy="4.5" r="1.2" fill={tip} />
+          <rect x="9.5" y="19.5" width="7" height="17.5" rx="1.5" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
     </svg>
@@ -870,9 +812,10 @@ export const UtilitySilhouetteIcon: React.FC<{
   active: boolean;
   className?: string;
 }> = ({ tool, active, className }) => {
-  const body = active ? '#F4F4F6' : '#D6D6E0';
-  const accent = active ? '#E85D3F' : '#8E8E9E';
-  const cutout = '#1C1C21';
+  const body = '#FFFFFF';
+  const accent = active ? '#141418' : '#24242B';
+  const barrelRim = 'rgba(20,20,24,0.55)';
+  const cutout = '#141418';
 
   return (
     <svg
@@ -888,16 +831,18 @@ export const UtilitySilhouetteIcon: React.FC<{
           <path
             d="M13 3C10.2 7.8 7.5 11.8 7.5 15.6a5.5 5.5 0 0 0 11 0C18.5 11.8 15.8 7.8 13 3Z"
             fill={body}
+            stroke={cutout}
+            strokeWidth="0.9"
           />
           <path d="M10.5 15.8a2.5 2.5 0 0 0 2.5 2.4" stroke={cutout} strokeWidth="1.4" strokeLinecap="round" />
-          <rect x="9.2" y="22.5" width="7.6" height="12.5" rx="1.6" fill={accent} />
+          <rect x="9.2" y="22" width="7.6" height="15" rx="1.6" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
       {tool === 'eraser' && (
         <>
-          <rect x="6" y="7" width="14" height="9" rx="2" fill={body} />
-          <rect x="6" y="17.5" width="14" height="17" rx="1.8" fill={accent} />
-          <line x1="6" y1="22" x2="20" y2="22" stroke={cutout} strokeWidth="1.5" />
+          <rect x="6" y="7" width="14" height="9" rx="2" fill={body} stroke={cutout} strokeWidth="0.9" />
+          <rect x="6" y="17" width="14" height="20" rx="1.8" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
+          <line x1="6.5" y1="22" x2="19.5" y2="22" stroke={barrelRim} strokeWidth="1.3" />
         </>
       )}
       {tool === 'fill' && (
@@ -905,12 +850,16 @@ export const UtilitySilhouetteIcon: React.FC<{
           <path
             d="M7.5 12.5l6.8-6.8a1.5 1.5 0 0 1 2.1 0l4.6 4.6a1.5 1.5 0 0 1 0 2.1l-6.8 6.8a2 2 0 0 1-2.8 0l-3.9-3.9a2 2 0 0 1 0-2.8Z"
             fill={body}
+            stroke={cutout}
+            strokeWidth="0.9"
           />
           <path
             d="M19.5 17.2c-1.1 1.6-2 3-2 4.1a2 2 0 0 0 4 0c0-1.1-.9-2.5-2-4.1Z"
-            fill={accent}
+            fill={body}
+            stroke={cutout}
+            strokeWidth="0.8"
           />
-          <rect x="8.5" y="23.5" width="7.5" height="11.5" rx="1.6" fill={accent} />
+          <rect x="8.5" y="23" width="7.5" height="14" rx="1.6" fill={accent} stroke={barrelRim} strokeWidth="0.9" />
         </>
       )}
     </svg>
@@ -1038,7 +987,7 @@ const EraserStrokeSample: React.FC<{
       for (let cy = barY; cy < barY + barH; cy += cell) {
         for (let cx = padX; cx < padX + barW; cx += cell) {
           const even = (Math.floor((cx - padX) / cell) + Math.floor((cy - barY) / cell)) % 2 === 0;
-          octx.fillStyle = even ? '#2B2B33' : '#1E1E24';
+          octx.fillStyle = even ? '#E5E7EB' : '#D4D6DE';
           octx.fillRect(cx, cy, cell, cell);
         }
       }
@@ -1113,7 +1062,7 @@ const EraserStrokeSample: React.FC<{
       octx.restore();
 
       // Subtle crisp pill border
-      octx.strokeStyle = 'rgba(255,255,255,0.12)';
+      octx.strokeStyle = 'rgba(20,20,24,0.16)';
       octx.lineWidth = 1;
       octx.beginPath();
       octx.roundRect(padX + 0.5, barY + 0.5, barW - 1, barH - 1, radius);
@@ -1142,8 +1091,8 @@ const EraserStrokeSample: React.FC<{
 
 const BlendModeBadge: React.FC<{ mode: BlendToolMode; active: boolean }> = ({ mode, active }) => (
   <div
-    className={`w-[42px] h-[34px] rounded-lg bg-[#121215] border shrink-0 flex items-center justify-center overflow-hidden ${
-      active ? 'border-[#E85D3F]/80' : 'border-white/10'
+    className={`w-[42px] h-[34px] rounded-lg bg-[#F3F4F6] border shrink-0 flex items-center justify-center overflow-hidden ${
+      active ? 'border-[#E85D3F]/80' : 'border-black/10'
     }`}
   >
     {mode === 'smudge' ? (
@@ -1151,45 +1100,45 @@ const BlendModeBadge: React.FC<{ mode: BlendToolMode; active: boolean }> = ({ mo
         <defs>
           <linearGradient id="smudgeBadgeGrad" x1="0%" y1="50%" x2="100%" y2="50%">
             <stop offset="0%" stopColor="#E85D3F" stopOpacity="0.95" />
-            <stop offset="52%" stopColor="#D69E7E" stopOpacity="0.82" />
-            <stop offset="100%" stopColor="#818CF8" stopOpacity="0.18" />
+            <stop offset="52%" stopColor="#D97757" stopOpacity="0.82" />
+            <stop offset="100%" stopColor="#6366F1" stopOpacity="0.24" />
           </linearGradient>
         </defs>
         <path
           d="M7 22 C13 12, 22 10, 35 16 C28 21, 18 25, 7 22 Z"
           fill="url(#smudgeBadgeGrad)"
         />
-        <circle cx="11" cy="19" r="3.4" fill="#F4F4F6" opacity="0.85" />
+        <circle cx="11" cy="19" r="3.4" fill="#141418" opacity="0.82" />
       </svg>
     ) : mode === 'watercolor' ? (
       <svg viewBox="0 0 42 34" className="w-full h-full">
         <defs>
           <radialGradient id="wcBlendRose" cx="38%" cy="52%" r="48%">
-            <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.92" />
-            <stop offset="60%" stopColor="#FB7185" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#FB7185" stopOpacity="0" />
+            <stop offset="0%" stopColor="#E11D48" stopOpacity="0.9" />
+            <stop offset="60%" stopColor="#F43F5E" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#F43F5E" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="wcBlendAqua" cx="65%" cy="48%" r="50%">
-            <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.9" />
-            <stop offset="58%" stopColor="#7DD3FC" stopOpacity="0.42" />
-            <stop offset="100%" stopColor="#7DD3FC" stopOpacity="0" />
+            <stop offset="0%" stopColor="#0284C7" stopOpacity="0.9" />
+            <stop offset="58%" stopColor="#38BDF8" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
           </radialGradient>
         </defs>
         <circle cx="15" cy="18" r="12" fill="url(#wcBlendRose)" />
         <circle cx="27" cy="16" r="12" fill="url(#wcBlendAqua)" />
-        <circle cx="21" cy="17" r="4.5" fill="#E0F2FE" opacity="0.35" />
+        <circle cx="21" cy="17" r="4.5" fill="#0369A1" opacity="0.25" />
       </svg>
     ) : (
       <svg viewBox="0 0 42 34" className="w-full h-full">
         <defs>
           <radialGradient id="blurBadgeGrad" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#93C5FD" stopOpacity="0.95" />
-            <stop offset="48%" stopColor="#93C5FD" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#93C5FD" stopOpacity="0" />
+            <stop offset="0%" stopColor="#2563EB" stopOpacity="0.9" />
+            <stop offset="48%" stopColor="#60A5FA" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#60A5FA" stopOpacity="0" />
           </radialGradient>
         </defs>
         <circle cx="21" cy="17" r="13" fill="url(#blurBadgeGrad)" />
-        <circle cx="21" cy="17" r="5" fill="#E0F2FE" opacity="0.5" />
+        <circle cx="21" cy="17" r="5" fill="#1D4ED8" opacity="0.45" />
       </svg>
     )}
   </div>
@@ -1200,22 +1149,22 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
   active,
 }) => (
   <div
-    className={`w-[42px] h-[34px] rounded-lg bg-[#121215] border shrink-0 flex items-center justify-center overflow-hidden ${
-      active ? 'border-[#E85D3F]/80' : 'border-white/10'
+    className={`w-[42px] h-[34px] rounded-lg bg-[#F3F4F6] border shrink-0 flex items-center justify-center overflow-hidden ${
+      active ? 'border-[#E85D3F]/80' : 'border-black/10'
     }`}
   >
     {styleId === 'hard' && (
       <svg viewBox="0 0 42 34" className="w-full h-full">
-        <circle cx="21" cy="17" r="9.5" fill="#F4F4F6" />
+        <circle cx="21" cy="17" r="9.5" fill="#141418" />
       </svg>
     )}
     {styleId === 'soft' && (
       <svg viewBox="0 0 42 34" className="w-full h-full">
         <defs>
           <radialGradient id="softEraserBadge" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#F4F4F6" stopOpacity="0.95" />
-            <stop offset="50%" stopColor="#F4F4F6" stopOpacity="0.42" />
-            <stop offset="100%" stopColor="#F4F4F6" stopOpacity="0" />
+            <stop offset="0%" stopColor="#141418" stopOpacity="0.92" />
+            <stop offset="50%" stopColor="#141418" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#141418" stopOpacity="0" />
           </radialGradient>
         </defs>
         <circle cx="21" cy="17" r="12.5" fill="url(#softEraserBadge)" />
@@ -1225,9 +1174,9 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
       <svg viewBox="0 0 42 34" className="w-full h-full">
         <defs>
           <radialGradient id="kneadedEraserBadge" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#E4E4EE" stopOpacity="0.58" />
-            <stop offset="72%" stopColor="#E4E4EE" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#E4E4EE" stopOpacity="0" />
+            <stop offset="0%" stopColor="#141418" stopOpacity="0.52" />
+            <stop offset="72%" stopColor="#141418" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#141418" stopOpacity="0" />
           </radialGradient>
         </defs>
         <ellipse
@@ -1237,7 +1186,7 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
           ry="8"
           transform="rotate(-18 21 17)"
           fill="url(#kneadedEraserBadge)"
-          stroke="rgba(244,244,246,0.28)"
+          stroke="rgba(20,20,24,0.38)"
           strokeWidth="0.9"
           strokeDasharray="2.5 2"
         />
@@ -1245,12 +1194,12 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
     )}
     {styleId === 'textured' && (
       <svg viewBox="0 0 42 34" className="w-full h-full">
-        <g fill="#F4F4F6">
-          <circle cx="21" cy="17" r="3.4" opacity="0.92" />
-          <circle cx="16" cy="14" r="2.1" opacity="0.78" />
-          <circle cx="26" cy="15" r="2.2" opacity="0.82" />
-          <circle cx="17" cy="21" r="2.3" opacity="0.75" />
-          <circle cx="25" cy="21" r="1.9" opacity="0.72" />
+        <g fill="#141418">
+          <circle cx="21" cy="17" r="3.4" opacity="0.9" />
+          <circle cx="16" cy="14" r="2.1" opacity="0.76" />
+          <circle cx="26" cy="15" r="2.2" opacity="0.8" />
+          <circle cx="17" cy="21" r="2.3" opacity="0.72" />
+          <circle cx="25" cy="21" r="1.9" opacity="0.7" />
           <circle cx="12.5" cy="18" r="1.3" opacity="0.48" />
           <circle cx="29.5" cy="18.5" r="1.4" opacity="0.5" />
           <circle cx="21" cy="10.5" r="1.5" opacity="0.55" />
@@ -1265,60 +1214,66 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
 
 
 function getStrokePreviewColor(brush: BrushToolType, userColor: string): string {
-  if (brush === 'grass') return '#58B368';
-  if (brush === 'water') return '#38BDF8';
-  if (brush === 'light') return '#FACC15';
-  if (brush === 'bubbles') return '#7DD3FC';
-  if (brush === 'sparkles') return '#FDE047';
-  if (brush === 'stars') return '#FBBF24';
-  if (brush === 'clouds') return '#E2E8F0';
-  if (brush === 'leaves') return '#4ADE80';
-  if (brush === 'foliage') return '#34D399';
-  if (brush === 'bark') return '#A17452';
-  if (brush === 'sand') return '#E5C07B';
-  if (brush === 'snow') return '#E0F2FE';
-  if (brush === 'scales') return '#2DD4BF';
-  if (brush === 'feathers') return '#F1F5F9';
-  if (brush === 'spots') return '#D99B52';
-  if (brush === 'wood') return '#B87A4B';
-  if (brush === 'stone') return '#9CA3AF';
-  if (brush === 'fabric') return '#93C5FD';
-  if (brush === 'brick') return '#D96B52';
-  if (brush === 'metal') return '#CBD5E1';
-  if (brush === 'leather') return '#A86743';
-  if (brush === 'smoke') return '#CBD5E1';
-  if (brush === 'geoShapes') return '#F472B6';
-  if (brush === 'outlineShapes') return '#60A5FA';
-  if (brush === 'hearts') return '#FB7185';
-  if (brush === 'arrows') return '#FBBF24';
-  if (brush === 'halftone') return '#C084FC';
-  if (brush === 'stripes') return '#34D399';
-  if (brush === 'gridPattern') return '#38BDF8';
-  if (brush === 'hatch') return '#FDBA74';
-  if (brush === 'chains') return '#CBD5E1';
-  if (brush === 'fencing') return '#94A3B8';
-  if (brush === 'rope') return '#E0B078';
-  if (brush === 'lace') return '#F9A8D4';
-  if (brush === 'tileWork') return '#5EEAD4';
-  if (brush === 'metalPlate') return '#94A3B8';
-  if (brush === 'quilt') return '#F472B6';
-  if (brush === 'ink') return '#EAEAF2';
-  if (brush === 'marker') return '#38BDF8';
-  if (brush === 'pastel') return '#F9A8D4';
-  if (brush === 'gouache') return '#FB923C';
-  if (brush === 'paletteKnife') return '#F87171';
-  if (brush === 'waterSurface') return '#0EA5E9';
-  if (brush === 'flowers') return '#FB7185';
-  if (brush === 'rain') return '#93C5FD';
-  if (brush === 'skin') return '#E8A88A';
-  if (brush === 'ribbons') return '#C084FC';
-  if (brush === 'speechBubble') return '#E2E8F0';
-  if (brush === 'fire') return '#F97316';
-  if (brush === 'bokeh') return '#FDE047';
-  if (brush === 'splatter') return '#A78BFA';
+  if (brush === 'grass') return '#2E8B45';
+  if (brush === 'water') return '#0284C7';
+  if (brush === 'light') return '#D97706';
+  if (brush === 'bubbles') return '#0284C7';
+  if (brush === 'sparkles') return '#D97706';
+  if (brush === 'stars') return '#D97706';
+  if (brush === 'clouds') return '#64748B';
+  if (brush === 'leaves') return '#16A34A';
+  if (brush === 'foliage') return '#059669';
+  if (brush === 'bark') return '#7C5438';
+  if (brush === 'sand') return '#B4833E';
+  if (brush === 'snow') return '#0284C7';
+  if (brush === 'scales') return '#0F766E';
+  if (brush === 'feathers') return '#475569';
+  if (brush === 'spots') return '#B4691E';
+  if (brush === 'wood') return '#8D562E';
+  if (brush === 'stone') return '#4B5563';
+  if (brush === 'fabric') return '#2563EB';
+  if (brush === 'brick') return '#B94730';
+  if (brush === 'metal') return '#475569';
+  if (brush === 'leather') return '#854D2E';
+  if (brush === 'smoke') return '#475569';
+  if (brush === 'geoShapes') return '#DB2777';
+  if (brush === 'outlineShapes') return '#2563EB';
+  if (brush === 'hearts') return '#E11D48';
+  if (brush === 'arrows') return '#D97706';
+  if (brush === 'halftone') return '#9333EA';
+  if (brush === 'stripes') return '#059669';
+  if (brush === 'gridPattern') return '#0284C7';
+  if (brush === 'hatch') return '#EA580C';
+  if (brush === 'chains') return '#475569';
+  if (brush === 'fencing') return '#475569';
+  if (brush === 'rope') return '#A16227';
+  if (brush === 'lace') return '#DB2777';
+  if (brush === 'tileWork') return '#0D9488';
+  if (brush === 'metalPlate') return '#475569';
+  if (brush === 'quilt') return '#DB2777';
+  if (brush === 'ink') return '#141418';
+  if (brush === 'marker') return '#0284C7';
+  if (brush === 'pastel') return '#DB2777';
+  if (brush === 'gouache') return '#EA580C';
+  if (brush === 'paletteKnife') return '#DC2626';
+  if (brush === 'waterSurface') return '#0284C7';
+  if (brush === 'flowers') return '#E11D48';
+  if (brush === 'rain') return '#2563EB';
+  if (brush === 'skin') return '#B86E4E';
+  if (brush === 'ribbons') return '#9333EA';
+  if (brush === 'speechBubble') return '#334155';
+  if (brush === 'fire') return '#EA580C';
+  if (brush === 'bokeh') return '#D97706';
+  if (brush === 'splatter') return '#7C3AED';
   const upper = userColor.toUpperCase();
-  if (upper === '#141418' || upper === '#000000' || upper === '#121215' || upper === '#1C1C21') {
-    return '#EAEAF2';
+  if (
+    upper === '#FFFFFF' ||
+    upper === '#F4F4F6' ||
+    upper === '#ECEEF2' ||
+    upper === '#F8F9FB' ||
+    upper === '#FAFAFA'
+  ) {
+    return '#141418';
   }
   return userColor;
 }
@@ -1627,8 +1582,8 @@ const FootprintStampBadge: React.FC<{
       ref={ref}
       width={56}
       height={44}
-      className={`w-[42px] h-[34px] rounded-lg bg-[#121215] border shrink-0 block ${
-        active ? 'border-[#E85D3F]/80' : 'border-white/10'
+      className={`w-[42px] h-[34px] rounded-lg bg-[#F3F4F6] border shrink-0 block ${
+        active ? 'border-[#E85D3F]/80' : 'border-black/10'
       }`}
     />
   );
@@ -1715,15 +1670,18 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   onOpenAdvanced,
   onOpenBrushStudio,
   onShowToast,
+  artistMode = 'pro',
+  modeProfile,
 }) => {
+  const profile = modeProfile ?? ARTIST_MODE_PROFILES[artistMode];
   const activeLibrary: BrushLibraryCollection =
     libraries.find((l) => l.id === activeLibraryId) ?? libraries[0] ?? createDefaultBrushLibrary();
 
   const [activePane, setActivePane] = useState<ToolboxPaneId>(
     () => activeLibrary.sets[0]?.id ?? 'recent'
   );
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [blendOnlyFilter, setBlendOnlyFilter] = useState(false);
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadFavoriteBrushes());
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentBrushes().slice(0, 8));
   const [expandedBrush, setExpandedBrush] = useState<string | null>(null);
@@ -1756,7 +1714,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   const highlightTimerRef = useRef<number | null>(null);
   const handleDragStartYRef = useRef<number | null>(null);
   const handleDidDragRef = useRef(false);
-  const pullSearchStartRef = useRef<{ x: number; y: number } | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchTriggeredRef = useRef(false);
 
@@ -1764,9 +1721,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     if (onShowToast) onShowToast(msg);
   };
 
-  // Resolve a brush ID (built-in or custom in active library)
+  // Resolve a brush ID (built-in or custom in active library), filtered by artist mode
   const resolveBrush = (id: string): ResolvedBrushEntry | null => {
     if (isBuiltInBrushId(id)) {
+      if (!isToolAllowedInMode(id, artistMode)) return null;
       const settings = toolSettings[id] ?? DEFAULT_TOOL_SETTINGS[id];
       return {
         id,
@@ -1779,6 +1737,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     }
     const custom = activeLibrary.customBrushes[id];
     if (custom) {
+      if (!isToolAllowedInMode(custom.baseTool, artistMode)) return null;
       return {
         id: custom.id,
         isCustom: true,
@@ -1791,6 +1750,11 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     }
     return null;
   };
+
+  const visibleSets = activeLibrary.sets.filter((set) => {
+    if (!set.isDefault && profile.showCustomBrushCreation) return true;
+    return set.brushIds.some((id) => resolveBrush(id) !== null);
+  });
 
   const updateActiveLibrary = (
     updater: (lib: BrushLibraryCollection) => BrushLibraryCollection
@@ -1836,15 +1800,17 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         setExpandedBrush(null);
       } else if (isBrushActive) {
         const currentId = activeCustomBrushId ?? activeBrush;
-        const homeSet = activeLibrary.sets.find((s) => s.brushIds.includes(currentId));
+        const homeSet = visibleSets.find((s) => s.brushIds.includes(currentId));
         if (homeSet) {
           setActivePane(homeSet.id);
         } else {
-          setActivePane(activeLibrary.sets[0]?.id ?? 'recent');
+          setActivePane(visibleSets[0]?.id ?? 'recent');
         }
-        setExpandedBrush(activeCustomBrushId ? null : activeBrush);
+        setExpandedBrush(
+          activeCustomBrushId || !profile.showTipVariations ? null : activeBrush
+        );
       } else {
-        setActivePane(activeLibrary.sets[0]?.id ?? 'recent');
+        setActivePane(visibleSets[0]?.id ?? 'recent');
         setExpandedBrush(null);
       }
 
@@ -1867,23 +1833,19 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       return () => window.removeEventListener('keydown', handleKeyDown);
     } else {
       setQuery('');
-      setSearchOpen(false);
     }
   }, [open]);
 
-  // Ensure activePane stays valid if libraries/sets change
+  // Ensure activePane & filters stay valid if libraries/sets/mode change
   useEffect(() => {
+    if (!profile.showMixTab && blendOnlyFilter) {
+      setBlendOnlyFilter(false);
+    }
     if (activePane === 'recent' || activePane === 'pinned' || activePane === 'tools') return;
-    if (!activeLibrary.sets.some((s) => s.id === activePane)) {
-      setActivePane(activeLibrary.sets[0]?.id ?? 'recent');
+    if (!visibleSets.some((s) => s.id === activePane)) {
+      setActivePane(visibleSets[0]?.id ?? 'recent');
     }
-  }, [activeLibrary, activePane]);
-
-  useEffect(() => {
-    if (searchOpen && searchInputRef.current) {
-      searchInputRef.current.focus();
-    }
-  }, [searchOpen]);
+  }, [activeLibrary, activePane, artistMode, blendOnlyFilter, profile.showMixTab]);
 
   useEffect(() => {
     if (rightPaneRef.current) {
@@ -1931,7 +1893,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       return;
     }
     setQuery('');
-    setSearchOpen(false);
+    setBlendOnlyFilter(false);
     setActiveBrushMenuId(null);
     setSwipedBrushId(null);
     setActivePane(homeSet.id);
@@ -2574,6 +2536,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
   const normalizedQuery = query.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
+  const showFilteredResults = isSearching || blendOnlyFilter;
 
   const allLibraryBrushEntries: ResolvedBrushEntry[] = (() => {
     const seen = new Set<string>();
@@ -2602,7 +2565,18 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   })();
 
   const matchesBrushQuery = (entry: ResolvedBrushEntry) => {
+    const blends = isColorMixingBrush(entry.settings);
+    if (blendOnlyFilter && !blends) return false;
     if (!normalizedQuery) return true;
+    if (
+      blends &&
+      (normalizedQuery === 'blend' ||
+        normalizedQuery === 'blends' ||
+        normalizedQuery === 'mix' ||
+        normalizedQuery === 'wet')
+    ) {
+      return true;
+    }
     const baseInfo = TOOL_DESCRIPTIONS[entry.baseTool];
     const stamps = BRUSH_STAMP_PRESETS[entry.baseTool] ?? [];
     const setNames = activeLibrary.sets
@@ -2678,15 +2652,15 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         ? activeCustomBrushId === entry.id
         : !activeCustomBrushId && activeBrush === entry.baseTool);
     const stamps = BRUSH_STAMP_PRESETS[entry.baseTool] ?? [];
-    const hasMultipleStamps = !entry.isCustom && stamps.length > 1;
+    const hasMultipleStamps =
+      !entry.isCustom && stamps.length > 1 && profile.showTipVariations;
     const expanded = hasMultipleStamps && expandedBrush === entry.id;
     const currentStamp: BrushStampStyle = stamps.some((s) => s.id === entry.settings.stampStyle)
       ? (entry.settings.stampStyle as BrushStampStyle)
       : stamps[0]?.id ?? 'classic';
-    const currentStampLabel = stamps.find((s) => s.id === currentStamp)?.label ?? '';
     const isPinned = pinnedIds.includes(entry.id);
-    const isMenuOpen = activeBrushMenuId === entry.id;
-    const isSwiped = swipedBrushId === entry.id;
+    const isMenuOpen = profile.showCustomBrushCreation && activeBrushMenuId === entry.id;
+    const isSwiped = profile.showCustomBrushCreation && swipedBrushId === entry.id;
     const isHighlighted = highlightedBrushId === entry.id;
     const isMoveOpen = moveBrushTargetId === entry.id;
 
@@ -2701,18 +2675,20 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         key={`${context.setId ?? 'list'}-${entry.id}`}
         className={`relative overflow-hidden transition-colors ${
           isHighlighted
-            ? 'bg-[#E85D3F]/22 ring-1 ring-inset ring-[#E85D3F]/70'
+            ? 'bg-[#E85D3F]/14 ring-1 ring-inset ring-[#E85D3F]/70'
             : expanded || isMenuOpen
-            ? 'bg-white/[0.03]'
+            ? 'bg-[#F8F9FB]'
             : 'bg-transparent'
         }`}
       >
         {/* Main Row with Swipe-Left gesture */}
         <div
           onPointerDown={(e) => {
+            if (!profile.showCustomBrushCreation) return;
             swipeStartRef.current = { x: e.clientX, y: e.clientY, id: entry.id };
           }}
           onPointerMove={(e) => {
+            if (!profile.showCustomBrushCreation) return;
             const start = swipeStartRef.current;
             if (!start || start.id !== entry.id) return;
             const dx = e.clientX - start.x;
@@ -2733,7 +2709,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
             swipeStartRef.current = null;
           }}
           className={`w-full min-h-[54px] pl-3 pr-1.5 py-1.5 flex items-center gap-1 transition ${
-            selected ? 'bg-[#E85D3F]/[0.14]' : 'hover:bg-white/[0.04]'
+            selected ? 'bg-[#E85D3F]/[0.12]' : 'hover:bg-black/[0.03]'
           }`}
         >
           <button
@@ -2756,30 +2732,32 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <div className="flex items-center gap-1.5 px-0.5 min-w-0">
                 <span
                   className={`text-[12px] font-semibold leading-none truncate ${
-                    selected ? 'text-[#E85D3F]' : 'text-[#ECECF2]'
+                    selected ? 'text-[#C84023]' : 'text-[#141418]'
                   }`}
                 >
                   {entry.label}
                 </span>
-                {entry.isCustom ? (
-                  <span className="text-[9.5px] font-medium text-[#8A8AA0] leading-none shrink-0">
-                    · {TOOL_DESCRIPTIONS[entry.baseTool].label}
-                  </span>
-                ) : (
-                  currentStampLabel && (
-                    <span className="text-[10px] text-[#7E7E8E] leading-none truncate">
-                      · {currentStampLabel}
+                {(() => {
+                  const mixSpeed = getEffectiveMixSpeed(entry.settings);
+                  if (mixSpeed <= 0.05) return null;
+                  const speedLabel = getMixSpeedLabel(mixSpeed);
+                  return (
+                    <span
+                      title={`Blends on canvas · ${speedLabel} (${Math.round(mixSpeed * 100)}%)${
+                        entry.settings.mixDryPaint ? ' · Wet & Dry' : ' · Wet Paint'
+                      }`}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-[2px] rounded-full bg-sky-500/12 border border-sky-600/35 text-[9px] font-semibold text-sky-700 shrink-0 leading-none"
+                    >
+                      <Droplets className="w-2.5 h-2.5 shrink-0" />
+                      <span>Blends</span>
                     </span>
-                  )
-                )}
+                  );
+                })()}
                 {entry.isModified && (
                   <span
                     title="Modified from default"
-                    className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                    className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
                   />
-                )}
-                {entry.settings.multiColorEnabled && (
-                  <span className="text-[9.5px] font-mono text-[#F4A236] shrink-0">Multi</span>
                 )}
               </div>
               <HorizontalStrokeSample
@@ -2798,7 +2776,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => handleFindBrush(entry.id)}
-                  className="h-9 px-2 rounded-lg bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 text-[10.5px] font-semibold flex items-center gap-1"
+                  className="h-9 px-2 rounded-lg bg-sky-500/15 text-sky-700 hover:bg-sky-500/25 text-[10.5px] font-semibold flex items-center gap-1"
                 >
                   <ArrowRight className="w-3 h-3" />
                   <span>Find</span>
@@ -2807,14 +2785,14 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <button
                 type="button"
                 onClick={() => handleDuplicateBrush(entry, context.setId)}
-                className="h-9 px-2 rounded-lg bg-white/10 text-[#F4F4F6] hover:bg-white/15 text-[10.5px] font-semibold"
+                className="h-9 px-2 rounded-lg bg-black/[0.06] text-[#141418] hover:bg-black/10 text-[10.5px] font-semibold"
               >
                 Dup
               </button>
               <button
                 type="button"
                 onClick={() => handleShareBrush(entry)}
-                className="h-9 px-2 rounded-lg bg-white/10 text-[#F4F4F6] hover:bg-white/15 text-[10.5px] font-semibold"
+                className="h-9 px-2 rounded-lg bg-black/[0.06] text-[#141418] hover:bg-black/10 text-[10.5px] font-semibold"
               >
                 Share
               </button>
@@ -2822,7 +2800,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDeleteCustomBrush(entry.id, entry.label)}
-                  className="h-9 px-2 rounded-lg bg-rose-500/25 text-rose-300 hover:bg-rose-500/35 text-[10.5px] font-semibold"
+                  className="h-9 px-2 rounded-lg bg-rose-500/15 text-rose-700 hover:bg-rose-500/25 text-[10.5px] font-semibold"
                 >
                   Del
                 </button>
@@ -2834,7 +2812,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     setSwipedBrushId(null);
                     notify(`Reset "${entry.label}"`);
                   }}
-                  className="h-9 px-2 rounded-lg bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 text-[10.5px] font-semibold"
+                  className="h-9 px-2 rounded-lg bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 text-[10.5px] font-semibold"
                 >
                   Reset
                 </button>
@@ -2851,32 +2829,34 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 title={isPinned ? 'Unpin brush' : 'Pin brush'}
                 className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
                   isPinned
-                    ? 'text-amber-400 hover:bg-amber-400/12'
-                    : 'text-[#5C5C6A] hover:text-[#B4B4C2] hover:bg-white/[0.06]'
+                    ? 'text-amber-600 hover:bg-amber-500/12'
+                    : 'text-[#8E8E9E] hover:text-[#141418] hover:bg-black/[0.06]'
                 }`}
               >
                 <Pin className={`w-3.5 h-3.5 ${isPinned ? 'fill-current' : ''}`} />
               </button>
 
               {/* More Actions (Procreate Brush Options: Share, Duplicate, Reset/Delete, Move/Copy, Studio, Reorder, Find) */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMoveBrushTargetId(null);
-                  setActiveBrushMenuId((prev) => (prev === entry.id ? null : entry.id));
-                }}
-                aria-expanded={isMenuOpen}
-                aria-label={`More actions for ${entry.label}`}
-                title="Brush actions"
-                className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
-                  isMenuOpen
-                    ? 'bg-white/12 text-[#F4F4F6]'
-                    : 'text-[#7A7A8B] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
-                }`}
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
+              {profile.showCustomBrushCreation && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMoveBrushTargetId(null);
+                    setActiveBrushMenuId((prev) => (prev === entry.id ? null : entry.id));
+                  }}
+                  aria-expanded={isMenuOpen}
+                  aria-label={`More actions for ${entry.label}`}
+                  title="Brush actions"
+                  className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
+                    isMenuOpen
+                      ? 'bg-black/10 text-[#141418]'
+                      : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
+                  }`}
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+              )}
 
               {/* Expand Built-in Tip Styles */}
               {hasMultipleStamps && (
@@ -2893,8 +2873,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   title="Tip styles"
                   className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
                     expanded
-                      ? 'bg-white/10 text-[#F4F4F6]'
-                      : 'text-[#8E8E9E] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                      ? 'bg-black/10 text-[#141418]'
+                      : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
                   }`}
                 >
                   {expanded ? (
@@ -2910,49 +2890,51 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
         {/* Inline Brush Actions Panel */}
         {isMenuOpen && (
-          <div className="px-3 py-2 bg-[#141419] border-t border-white/[0.07] space-y-2">
+          <div className="px-3 py-2 bg-[#F3F4F6] border-t border-black/[0.08] space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {context.showFind && (
                 <button
                   type="button"
                   onClick={() => handleFindBrush(entry.id)}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <ArrowRight className="w-3 h-3" />
                   <span>Find</span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveBrushMenuId(null);
-                  if (entry.isCustom && entry.customBrush) {
-                    onSelectCustomBrush(entry.customBrush);
-                    if (onOpenBrushStudio) {
-                      onOpenBrushStudio(entry.baseTool, entry.customBrush);
+              {profile.showBrushStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveBrushMenuId(null);
+                    if (entry.isCustom && entry.customBrush) {
+                      onSelectCustomBrush(entry.customBrush);
+                      if (onOpenBrushStudio) {
+                        onOpenBrushStudio(entry.baseTool, entry.customBrush);
+                      } else {
+                        onOpenAdvanced(entry.baseTool, entry.customBrush);
+                      }
                     } else {
-                      onOpenAdvanced(entry.baseTool, entry.customBrush);
+                      onSelectBrush(entry.baseTool);
+                      if (onOpenBrushStudio) {
+                        onOpenBrushStudio(entry.baseTool, null);
+                      } else {
+                        onOpenAdvanced(entry.baseTool, null);
+                      }
                     }
-                  } else {
-                    onSelectBrush(entry.baseTool);
-                    if (onOpenBrushStudio) {
-                      onOpenBrushStudio(entry.baseTool, null);
-                    } else {
-                      onOpenAdvanced(entry.baseTool, null);
-                    }
-                  }
-                }}
-                className="min-h-[30px] px-2.5 rounded-lg bg-[#E85D3F]/18 hover:bg-[#E85D3F]/28 text-[#F4F4F6] text-[11px] font-medium flex items-center gap-1 transition"
-              >
-                <SlidersHorizontal className="w-3 h-3 text-[#E85D3F]" />
-                <span>Studio</span>
-              </button>
+                  }}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F]/22 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                >
+                  <SlidersHorizontal className="w-3 h-3 text-[#E85D3F]" />
+                  <span>Studio</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => handleDuplicateBrush(entry, context.setId)}
-                className="min-h-[30px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[#E4E4EC] text-[11px] font-medium flex items-center gap-1 transition"
+                className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
               >
                 <Copy className="w-3 h-3" />
                 <span>Duplicate</span>
@@ -2961,30 +2943,32 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <button
                 type="button"
                 onClick={() => handleShareBrush(entry)}
-                className="min-h-[30px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[#E4E4EC] text-[11px] font-medium flex items-center gap-1 transition"
+                className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
               >
                 <Share2 className="w-3 h-3" />
                 <span>JSON</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  void handleExportBrushAbr(entry);
-                }}
-                className="min-h-[30px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[#E4E4EC] text-[11px] font-medium flex items-center gap-1 transition"
-              >
-                <Download className="w-3 h-3 text-sky-400" />
-                <span>.ABR</span>
-              </button>
+              {profile.showAbrImportExport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleExportBrushAbr(entry);
+                  }}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                >
+                  <Download className="w-3 h-3 text-sky-600" />
+                  <span>.ABR</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => setMoveBrushTargetId((prev) => (prev === entry.id ? null : entry.id))}
                 className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition ${
                   isMoveOpen
-                    ? 'bg-white/15 text-white'
-                    : 'bg-white/[0.06] hover:bg-white/[0.11] text-[#E4E4EC]'
+                    ? 'bg-[#141418] text-white'
+                    : 'bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418]'
                 }`}
               >
                 <FolderInput className="w-3 h-3" />
@@ -2997,7 +2981,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   onClick={() =>
                     setInlinePrompt({ mode: 'rename-brush', brushId: entry.id, value: entry.label })
                   }
-                  className="min-h-[30px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[#E4E4EC] text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <Edit3 className="w-3 h-3" />
                   <span>Rename</span>
@@ -3012,7 +2996,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     onClick={() => handleReorderBrushInSet(context.setId!, entry.id, -1)}
                     aria-label="Move brush up"
                     title="Move up"
-                    className="w-7 h-[30px] rounded-lg bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-35 text-[#E4E4EC] flex items-center justify-center transition"
+                    className="w-7 h-[30px] rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-[#141418] flex items-center justify-center transition"
                   >
                     <ArrowUp className="w-3 h-3" />
                   </button>
@@ -3022,7 +3006,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     onClick={() => handleReorderBrushInSet(context.setId!, entry.id, 1)}
                     aria-label="Move brush down"
                     title="Move down"
-                    className="w-7 h-[30px] rounded-lg bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-35 text-[#E4E4EC] flex items-center justify-center transition"
+                    className="w-7 h-[30px] rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-[#141418] flex items-center justify-center transition"
                   >
                     <ArrowDown className="w-3 h-3" />
                   </button>
@@ -3037,7 +3021,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     setActiveBrushMenuId(null);
                     notify(`Reset "${entry.label}" to defaults`);
                   }}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-amber-500/14 hover:bg-amber-500/24 text-amber-300 text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-amber-500/14 hover:bg-amber-500/24 text-amber-700 text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
@@ -3050,7 +3034,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   <button
                     type="button"
                     onClick={() => handleRemoveBrushFromSet(entry.id, context.setId!, entry.label)}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-300 text-[11px] font-medium flex items-center gap-1 transition"
+                    className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-700 text-[11px] font-medium flex items-center gap-1 transition"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Remove</span>
@@ -3061,7 +3045,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDeleteCustomBrush(entry.id, entry.label)}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/16 hover:bg-rose-500/26 text-rose-300 text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-700 text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Delete</span>
@@ -3071,8 +3055,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
             {/* Inline Move / Copy to Set Picker */}
             {isMoveOpen && (
-              <div className="pt-1.5 border-t border-white/[0.06] space-y-1">
-                <div className="text-[10px] font-medium text-[#8E8E9E]">
+              <div className="pt-1.5 border-t border-black/[0.08] space-y-1">
+                <div className="text-[10px] font-medium text-[#646472]">
                   Choose destination set:
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -3081,9 +3065,9 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     return (
                       <div
                         key={s.id}
-                        className="inline-flex items-center rounded-lg bg-white/[0.05] border border-white/[0.08] overflow-hidden"
+                        className="inline-flex items-center rounded-lg bg-white border border-black/10 overflow-hidden"
                       >
-                        <span className="px-2 py-1 text-[10.5px] text-[#D8D8E4]">{s.name}</span>
+                        <span className="px-2 py-1 text-[10.5px] text-[#282832]">{s.name}</span>
                         {!isCurrent && (
                           <>
                             {context.setId && (
@@ -3092,7 +3076,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                                 onClick={() =>
                                   handleMoveOrCopyBrushToSet(entry.id, context.setId!, s.id, 'move')
                                 }
-                                className="px-1.5 py-1 text-[10px] font-semibold text-[#E85D3F] hover:bg-white/10 border-l border-white/[0.08]"
+                                className="px-1.5 py-1 text-[10px] font-semibold text-[#C84023] hover:bg-black/[0.06] border-l border-black/10"
                               >
                                 Move
                               </button>
@@ -3107,7 +3091,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                                   'copy'
                                 )
                               }
-                              className="px-1.5 py-1 text-[10px] font-semibold text-sky-300 hover:bg-white/10 border-l border-white/[0.08]"
+                              className="px-1.5 py-1 text-[10px] font-semibold text-sky-700 hover:bg-black/[0.06] border-l border-black/10"
                             >
                               Copy
                             </button>
@@ -3124,7 +3108,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
         {/* Expanded Built-in Tip Picker */}
         {expanded && hasMultipleStamps && (
-          <div className="pb-2 pt-0.5 space-y-0.5 border-t border-white/[0.05]">
+          <div className="pb-2 pt-0.5 space-y-0.5 border-t border-black/[0.06]">
             {stamps.map((stamp) => {
               const isEquippedStamp = selected && currentStamp === stamp.id;
               return (
@@ -3133,7 +3117,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   type="button"
                   onClick={() => handleEquipResolvedBrush(entry, stamp.id)}
                   className={`w-full min-h-[48px] px-3 py-1 flex items-center gap-2.5 text-left transition active:scale-[0.99] ${
-                    isEquippedStamp ? 'bg-[#E85D3F]/18' : 'hover:bg-white/[0.05]'
+                    isEquippedStamp ? 'bg-[#E85D3F]/14' : 'hover:bg-black/[0.04]'
                   }`}
                 >
                   <FootprintStampBadge
@@ -3154,7 +3138,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     />
                     <span
                       className={`block text-[10.5px] font-medium truncate px-0.5 ${
-                        isEquippedStamp ? 'text-[#E85D3F]' : 'text-[#9898A6]'
+                        isEquippedStamp ? 'text-[#C84023]' : 'text-[#646472]'
                       }`}
                     >
                       {stamp.label}
@@ -3176,242 +3160,218 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   // --- Right Panes ---
 
   const renderToolsPane = () => (
-    <div className="p-3 space-y-4">
-      {/* Blend: Smudge, Blur & Water Blend */}
-      <section aria-label="Blend modes">
-        <div className="flex items-center justify-between mb-1.5 px-0.5">
-          <span className="text-[11px] font-semibold text-[#A8A8B6]">Blend</span>
-          <button
-            type="button"
-            onClick={() => onOpenAdvanced('blend', null)}
-            className="text-[11px] font-medium text-[#8E8E9E] hover:text-[#F4F4F6] flex items-center gap-1 transition"
-          >
-            <SlidersHorizontal className="w-3 h-3 text-[#E85D3F]" />
-            <span>Studio</span>
-          </button>
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {BLEND_TOOL_PRESETS.map((preset) => {
-            const isEquipped = activeTool === 'blend' && activeBlendMode === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => {
-                  onSelectUtilityTool('blend', { blendModeType: preset.id });
-                  onClose();
-                }}
-                className={`p-2.5 rounded-xl border text-left transition active:scale-[0.98] flex flex-col gap-2 ${
-                  isEquipped
-                    ? 'bg-[#E85D3F]/16 border-[#E85D3F]/70'
-                    : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.06]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
+    <div className="p-2.5 space-y-3">
+      {/* Blend: Smudge, Blur & Water */}
+      {profile.allowedUtilities.includes('blend') && (
+        <section aria-label="Blend modes">
+          <div className="flex items-center justify-between mb-1.5 px-0.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#52525E]">Blend</span>
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-[2px] rounded-full bg-sky-500/12 border border-sky-600/35 text-[9px] font-semibold text-sky-700 leading-none">
+                <Droplets className="w-2.5 h-2.5 shrink-0" />
+                <span>Instant</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAdvanced('blend', null)}
+              aria-label="Blend settings"
+              title="Blend settings"
+              className="w-6 h-6 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center transition"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {BLEND_TOOL_PRESETS.map((preset) => {
+              const isEquipped = activeTool === 'blend' && activeBlendMode === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectUtilityTool('blend', { blendModeType: preset.id });
+                    onClose();
+                  }}
+                  className={`p-2 rounded-xl border text-center transition active:scale-[0.98] flex flex-col items-center gap-1.5 ${
+                    isEquipped
+                      ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
+                      : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
+                  }`}
+                >
                   <BlendModeBadge mode={preset.id} active={isEquipped} />
-                  {isEquipped && <Check className="w-4 h-4 text-[#E85D3F] shrink-0" />}
-                </div>
-                <div className="min-w-0">
-                  <div
-                    className={`text-xs font-semibold leading-tight ${
-                      isEquipped ? 'text-[#E85D3F]' : 'text-[#F4F4F6]'
-                    }`}
-                  >
-                    {preset.label}
-                  </div>
-                  <div className="text-[10px] text-[#8E8E9E] leading-snug mt-0.5 line-clamp-2">
-                    {preset.desc}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Eraser: 4 Styles */}
-      <section aria-label="Eraser types">
-        <div className="flex items-center justify-between mb-1.5 px-0.5">
-          <span className="text-[11px] font-semibold text-[#A8A8B6]">Eraser</span>
-          <button
-            type="button"
-            onClick={() => onOpenAdvanced('eraser', null)}
-            className="text-[11px] font-medium text-[#8E8E9E] hover:text-[#F4F4F6] flex items-center gap-1 transition"
-          >
-            <SlidersHorizontal className="w-3 h-3 text-[#E85D3F]" />
-            <span>Studio</span>
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {ERASER_STYLE_PRESETS.map((preset) => {
-            const isEquipped = activeTool === 'eraser' && activeEraserStyle === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => {
-                  onSelectUtilityTool('eraser', { eraserStyle: preset.id });
-                  onClose();
-                }}
-                className={`p-2 rounded-xl border text-left transition active:scale-[0.98] flex flex-col gap-1.5 ${
-                  isEquipped
-                    ? 'bg-[#E85D3F]/16 border-[#E85D3F]/70'
-                    : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.06]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
                   <span
-                    className={`text-[11.5px] font-semibold truncate ${
-                      isEquipped ? 'text-[#E85D3F]' : 'text-[#F4F4F6]'
+                    className={`text-[11px] font-semibold leading-tight truncate max-w-full ${
+                      isEquipped ? 'text-[#C84023]' : 'text-[#141418]'
                     }`}
                   >
                     {preset.label}
                   </span>
-                  {isEquipped && <Check className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />}
-                </div>
-                <EraserStrokeSample
-                  eraserStyle={preset.id}
-                  settings={toolSettings.eraser}
-                  compact
-                />
-                <div className="text-[10px] text-[#8E8E9E] leading-tight truncate">
-                  {preset.desc}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Eraser: 4 Visual Stroke Styles */}
+      {profile.allowedUtilities.includes('eraser') && (
+        <section aria-label="Eraser types">
+          <div className="flex items-center justify-between mb-1.5 px-0.5">
+            <span className="text-[11px] font-semibold text-[#52525E]">Eraser</span>
+            <button
+              type="button"
+              onClick={() => onOpenAdvanced('eraser', null)}
+              aria-label="Eraser settings"
+              title="Eraser settings"
+              className="w-6 h-6 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center transition"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {ERASER_STYLE_PRESETS.map((preset) => {
+              const isEquipped = activeTool === 'eraser' && activeEraserStyle === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectUtilityTool('eraser', { eraserStyle: preset.id });
+                    onClose();
+                  }}
+                  className={`p-2 rounded-xl border text-left transition active:scale-[0.98] flex flex-col gap-1 ${
+                    isEquipped
+                      ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
+                      : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`text-[11px] font-semibold truncate ${
+                        isEquipped ? 'text-[#C84023]' : 'text-[#141418]'
+                      }`}
+                    >
+                      {preset.label}
+                    </span>
+                    {isEquipped && <Check className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />}
+                  </div>
+                  <EraserStrokeSample
+                    eraserStyle={preset.id}
+                    settings={toolSettings.eraser}
+                    compact
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Fill & Select */}
-      <section aria-label="Fill and Selection tools">
-        <div className="mb-1.5 px-0.5">
-          <span className="text-[11px] font-semibold text-[#A8A8B6]">Fill &amp; Select</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              onSelectUtilityTool('fill');
-              onClose();
-            }}
-            className={`min-h-[58px] p-2.5 rounded-xl border text-left transition active:scale-[0.98] flex items-center gap-2.5 ${
-              activeTool === 'fill'
-                ? 'bg-[#E85D3F]/16 border-[#E85D3F]/70'
-                : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.06]'
+      {(profile.allowedUtilities.includes('fill') || profile.canUseSelection) && (
+        <section aria-label="Fill and Selection tools">
+          <div
+            className={`grid gap-1.5 ${
+              profile.allowedUtilities.includes('fill') && profile.canUseSelection
+                ? 'grid-cols-2'
+                : 'grid-cols-1'
             }`}
           >
-            <UtilitySilhouetteIcon
-              tool="fill"
-              active={activeTool === 'fill'}
-              className="w-6 h-8 shrink-0"
-            />
-            <div className="min-w-0 flex-1">
-              <div
-                className={`text-xs font-semibold leading-tight ${
-                  activeTool === 'fill' ? 'text-[#E85D3F]' : 'text-[#F4F4F6]'
+            {profile.allowedUtilities.includes('fill') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectUtilityTool('fill');
+                  onClose();
+                }}
+                className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition active:scale-[0.98] flex items-center gap-2 ${
+                  activeTool === 'fill'
+                    ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
+                    : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
                 }`}
               >
-                Fill Bucket
-              </div>
-              <div className="text-[10px] font-mono tabular-nums text-[#8E8E9E] mt-0.5">
-                Tol {Math.round(toolSettings.fill.fillTolerance ?? 28)}
-              </div>
-            </div>
-          </button>
+                <UtilitySilhouetteIcon
+                  tool="fill"
+                  active={activeTool === 'fill'}
+                  className="w-5 h-6 shrink-0"
+                />
+                <span
+                  className={`text-xs font-semibold leading-tight ${
+                    activeTool === 'fill' ? 'text-[#C84023]' : 'text-[#141418]'
+                  }`}
+                >
+                  Fill
+                </span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onSelectSelectionTool();
-            }}
-            className={`min-h-[58px] p-2.5 rounded-xl border text-left transition active:scale-[0.98] flex items-center gap-2.5 ${
-              selectionActive || hasSelection
-                ? 'bg-[#E85D3F]/16 border-[#E85D3F]/70'
-                : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.06]'
-            }`}
-          >
-            <Lasso
-              className={`w-5 h-5 shrink-0 ${
-                selectionActive || hasSelection ? 'text-[#E85D3F]' : 'text-[#E4E4EE]'
-              }`}
-            />
-            <div className="min-w-0 flex-1">
-              <div
-                className={`text-xs font-semibold leading-tight ${
-                  selectionActive || hasSelection ? 'text-[#E85D3F]' : 'text-[#F4F4F6]'
+            {profile.canUseSelection && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onSelectSelectionTool();
+                }}
+                className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition active:scale-[0.98] flex items-center gap-2 ${
+                  selectionActive || hasSelection
+                    ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
+                    : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
                 }`}
               >
-                Select
-              </div>
-              <div className="text-[10px] text-[#8E8E9E] mt-0.5 truncate">
-                {selectionActive ? 'Editing' : hasSelection ? 'Active mask' : 'Lasso & Shapes'}
-              </div>
-            </div>
-          </button>
-        </div>
-      </section>
+                <Lasso
+                  className={`w-4 h-4 shrink-0 ${
+                    selectionActive || hasSelection ? 'text-[#E85D3F]' : 'text-[#282832]'
+                  }`}
+                />
+                <span
+                  className={`text-xs font-semibold leading-tight ${
+                    selectionActive || hasSelection ? 'text-[#C84023]' : 'text-[#141418]'
+                  }`}
+                >
+                  Select
+                </span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 
   const renderRecentPane = () => (
     <div>
-      <div className="sticky top-0 z-10 px-3 py-2 bg-[#1A1A20]/95 backdrop-blur-md border-b border-white/[0.07] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Clock className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-          <span className="text-xs font-semibold text-[#F4F4F6]">Recent Brushes</span>
-          <span className="text-[10px] font-mono tabular-nums text-[#70707E]">
-            {validRecentEntries.length}/8
-          </span>
-        </div>
-        {validRecentEntries.length > 0 && (
-          <button
-            type="button"
-            onClick={handleClearRecent}
-            className="text-[11px] font-medium text-[#8E8E9E] hover:text-rose-300 transition"
-          >
-            Clear
-          </button>
-        )}
-      </div>
-
       {validRecentEntries.length === 0 ? (
-        <div className="px-5 py-10 text-center space-y-1.5">
-          <p className="text-xs font-medium text-[#C8C8D4]">No recent brushes yet</p>
-          <p className="text-[11px] text-[#7E7E8E]">
-            Your last 8 used brushes appear here automatically. Swipe left on any brush to pin or find its home set.
-          </p>
+        <div className="px-5 py-12 text-center">
+          <p className="text-xs font-medium text-[#646472]">No recent brushes</p>
         </div>
       ) : (
-        <div className="divide-y divide-white/[0.05]">
-          {validRecentEntries.map((entry) => renderBrushRow(entry, { showFind: true }))}
-        </div>
+        <>
+          <div className="divide-y divide-black/[0.06]">
+            {validRecentEntries.map((entry) => renderBrushRow(entry, { showFind: true }))}
+          </div>
+          <div className="px-3 py-2 flex justify-end">
+            <button
+              type="button"
+              onClick={handleClearRecent}
+              className="text-[10.5px] font-medium text-[#646472] hover:text-rose-600 transition"
+            >
+              Clear
+            </button>
+          </div>
+        </>
       )}
     </div>
   );
 
   const renderPinnedPane = () => (
     <div>
-      <div className="sticky top-0 z-10 px-3 py-2 bg-[#1A1A20]/95 backdrop-blur-md border-b border-white/[0.07] flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <Pin className="w-3.5 h-3.5 text-amber-400 fill-current" />
-          <span className="text-xs font-semibold text-amber-400">Pinned Brushes</span>
-        </div>
-        <span className="text-[10px] font-mono tabular-nums text-[#70707E]">
-          {validPinnedEntries.length}
-        </span>
-      </div>
-
       {validPinnedEntries.length === 0 ? (
-        <div className="px-5 py-10 text-center space-y-1.5">
-          <p className="text-xs font-medium text-[#C8C8D4]">No pinned brushes yet</p>
-          <p className="text-[11px] text-[#7E7E8E]">
-            Tap the pin icon on any brush to keep your go-to tools one tap away.
-          </p>
+        <div className="px-5 py-12 text-center">
+          <p className="text-xs font-medium text-[#646472]">No pinned brushes</p>
         </div>
       ) : (
-        <div className="divide-y divide-white/[0.05]">
+        <div className="divide-y divide-black/[0.06]">
           {validPinnedEntries.map((entry) => renderBrushRow(entry, { showFind: true }))}
         </div>
       )}
@@ -3423,132 +3383,96 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       .map(resolveBrush)
       .filter((b): b is ResolvedBrushEntry => Boolean(b));
     const setIndex = activeLibrary.sets.findIndex((s) => s.id === set.id);
-    const setActionsOpen = activeSetMenuId === set.id;
+    const setActionsOpen = profile.showCustomBrushCreation && activeSetMenuId === set.id;
 
     return (
       <div>
-        <div className="sticky top-0 z-10 px-3 py-2 bg-[#1A1A20]/95 backdrop-blur-md border-b border-white/[0.07] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-xs font-semibold text-[#F4F4F6] truncate">{set.name}</span>
-                <span className="text-[10px] font-mono tabular-nums text-[#70707E] shrink-0">
-                  {entries.length}
-                </span>
-              </div>
-              {set.subtitle && (
-                <p className="text-[10.5px] text-[#8E8E9E] leading-snug mt-0.5 line-clamp-2">
-                  {set.subtitle}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  setInlinePrompt({ mode: 'new-brush', name: '', baseTool: 'brush' })
-                }
-                title="Add new brush to this set"
-                className="h-7 px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#D8D8E4] text-[10.5px] font-medium flex items-center gap-1 transition"
-              >
-                <Plus className="w-3 h-3 text-[#E85D3F]" />
-                <span>Brush</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSetMenuId((prev) => (prev === set.id ? null : set.id))}
-                aria-label={`Set options for ${set.name}`}
-                aria-expanded={setActionsOpen}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
-                  setActionsOpen
-                    ? 'bg-white/15 text-white'
-                    : 'text-[#8E8E9E] hover:text-white hover:bg-white/[0.08]'
-                }`}
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Procreate Brush Set Actions Bar (Rename, Duplicate, Share, Reorder, Delete) */}
-          {setActionsOpen && (
-            <div className="pt-1.5 border-t border-white/[0.07] flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  setInlinePrompt({ mode: 'rename-set', setId: set.id, value: set.name })
-                }
-                className="min-h-[28px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#E4E4EC] text-[10.5px] font-medium flex items-center gap-1"
-              >
-                <Edit3 className="w-3 h-3" />
-                <span>Rename</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDuplicateSet(set)}
-                className="min-h-[28px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#E4E4EC] text-[10.5px] font-medium flex items-center gap-1"
-              >
-                <Copy className="w-3 h-3" />
-                <span>Duplicate</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleShareSet(set)}
-                className="min-h-[28px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#E4E4EC] text-[10.5px] font-medium flex items-center gap-1"
-              >
-                <Share2 className="w-3 h-3" />
-                <span>JSON</span>
-              </button>
+        {/* Compact Set Actions Bar (only visible when tapping active set again in rail) */}
+        {setActionsOpen && (
+          <div className="sticky top-0 z-10 px-2.5 py-2 bg-[#F3F4F6]/96 backdrop-blur-md border-b border-black/10 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setInlinePrompt({ mode: 'new-brush', name: '', baseTool: 'brush' })
+              }
+              className="min-h-[28px] px-2 rounded-lg bg-[#E85D3F]/15 hover:bg-[#E85D3F]/25 text-[#C84023] text-[10.5px] font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3 text-[#E85D3F]" />
+              <span>Brush</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setInlinePrompt({ mode: 'rename-set', setId: set.id, value: set.name })
+              }
+              className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
+            >
+              <Edit3 className="w-3 h-3" />
+              <span>Rename</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDuplicateSet(set)}
+              className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Duplicate</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShareSet(set)}
+              className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
+            >
+              <Share2 className="w-3 h-3" />
+              <span>JSON</span>
+            </button>
+            {profile.showAbrImportExport && (
               <button
                 type="button"
                 onClick={() => {
                   void handleExportSetAbr(set);
                 }}
-                className="min-h-[28px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#E4E4EC] text-[10.5px] font-medium flex items-center gap-1"
+                className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
               >
-                <Download className="w-3 h-3 text-sky-400" />
-                <span>Export .ABR</span>
+                <Download className="w-3 h-3 text-sky-600" />
+                <span>.ABR</span>
               </button>
+            )}
+            <button
+              type="button"
+              disabled={setIndex <= 0}
+              onClick={() => handleMoveSet(set.id, -1)}
+              title="Move set up"
+              className="w-7 h-[28px] rounded-lg bg-black/[0.05] hover:bg-black/[0.1] disabled:opacity-35 text-[#282832] flex items-center justify-center"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              disabled={setIndex >= activeLibrary.sets.length - 1}
+              onClick={() => handleMoveSet(set.id, 1)}
+              title="Move set down"
+              className="w-7 h-[28px] rounded-lg bg-black/[0.05] hover:bg-black/[0.1] disabled:opacity-35 text-[#282832] flex items-center justify-center"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+            {activeLibrary.sets.length > 1 && (
               <button
                 type="button"
-                disabled={setIndex <= 0}
-                onClick={() => handleMoveSet(set.id, -1)}
-                title="Move set up"
-                className="w-7 h-[28px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-[#E4E4EC] flex items-center justify-center"
+                onClick={() => handleDeleteSet(set)}
+                className="min-h-[28px] px-2 rounded-lg bg-rose-500/14 hover:bg-rose-500/22 text-rose-700 text-[10.5px] font-medium flex items-center gap-1"
               >
-                <ArrowUp className="w-3 h-3" />
+                <Trash2 className="w-3 h-3" />
+                <span>Delete</span>
               </button>
-              <button
-                type="button"
-                disabled={setIndex >= activeLibrary.sets.length - 1}
-                onClick={() => handleMoveSet(set.id, 1)}
-                title="Move set down"
-                className="w-7 h-[28px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-[#E4E4EC] flex items-center justify-center"
-              >
-                <ArrowDown className="w-3 h-3" />
-              </button>
-              {activeLibrary.sets.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSet(set)}
-                  className="min-h-[28px] px-2 rounded-lg bg-rose-500/16 hover:bg-rose-500/26 text-rose-300 text-[10.5px] font-medium flex items-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Delete</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         {entries.length === 0 ? (
           <div className="px-5 py-10 text-center space-y-2.5">
-            <p className="text-xs font-medium text-[#C8C8D4]">This brush set is empty</p>
-            <p className="text-[11px] text-[#7E7E8E]">
-              Create a new brush, import a brush file, or move brushes here from another set.
-            </p>
-            <div className="flex items-center justify-center gap-2 pt-1">
+            <p className="text-xs font-medium text-[#646472]">Empty set</p>
+            <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() =>
@@ -3562,7 +3486,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="min-h-[34px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-[#F4F4F6] text-xs font-medium flex items-center gap-1.5"
+                className="min-h-[34px] px-3 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] text-xs font-medium flex items-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Import</span>
@@ -3570,7 +3494,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-white/[0.05]">
+          <div className="divide-y divide-black/[0.06]">
             {entries.map((entry, idx) =>
               renderBrushRow(entry, {
                 setId: set.id,
@@ -3585,14 +3509,21 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   };
 
   const renderSearchResults = () => {
-    const matchingUtilities = UTILITY_TOOLS.filter(matchesUtilityQuery);
-    const showSelect = matchesSelectionQuery();
+    const allowedUtilities = UTILITY_TOOLS.filter((u) => profile.allowedUtilities.includes(u));
+    const matchingUtilities = blendOnlyFilter
+      ? allowedUtilities.includes('blend') && (!isSearching || matchesUtilityQuery('blend'))
+        ? (['blend'] as UtilityToolType[])
+        : []
+      : allowedUtilities.filter(matchesUtilityQuery);
+    const showSelect = profile.canUseSelection && !blendOnlyFilter && matchesSelectionQuery();
     const matchingBrushes = allLibraryBrushEntries.filter(matchesBrushQuery);
 
     if (matchingUtilities.length === 0 && !showSelect && matchingBrushes.length === 0) {
       return (
-        <div className="px-6 py-10 text-center text-xs text-[#9898A6]">
-          No brushes, sets, or tools match &ldquo;{query.trim()}&rdquo;.
+        <div className="px-6 py-10 text-center text-xs text-[#646472]">
+          {blendOnlyFilter && !isSearching
+            ? 'No blending brushes found.'
+            : `No brushes or tools match “${query.trim()}”.`}
         </div>
       );
     }
@@ -3600,7 +3531,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     return (
       <div>
         {(matchingUtilities.length > 0 || showSelect) && (
-          <div className="p-3 border-b border-white/[0.08] space-y-2">
+          <div className="p-3 border-b border-black/10 space-y-2">
             {matchingUtilities.includes('blend') && (
               <div className="grid grid-cols-3 gap-1.5">
                 {BLEND_TOOL_PRESETS.map((preset) => (
@@ -3611,13 +3542,13 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       onSelectUtilityTool('blend', { blendModeType: preset.id });
                       onClose();
                     }}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/8 flex items-center gap-2 text-left transition"
+                    className="min-h-[44px] px-2.5 py-2 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center gap-2 text-left transition"
                   >
                     <BlendModeBadge
                       mode={preset.id}
                       active={activeTool === 'blend' && activeBlendMode === preset.id}
                     />
-                    <span className="text-xs font-semibold text-[#F4F4F6] truncate">
+                    <span className="text-xs font-semibold text-[#141418] truncate">
                       {preset.label}
                     </span>
                   </button>
@@ -3634,13 +3565,13 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       onSelectUtilityTool('eraser', { eraserStyle: preset.id });
                       onClose();
                     }}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/8 flex items-center gap-2 text-left transition"
+                    className="min-h-[44px] px-2.5 py-2 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center gap-2 text-left transition"
                   >
                     <EraserStyleBadge
                       styleId={preset.id}
                       active={activeTool === 'eraser' && activeEraserStyle === preset.id}
                     />
-                    <span className="text-xs font-semibold text-[#F4F4F6] truncate">
+                    <span className="text-xs font-semibold text-[#141418] truncate">
                       {preset.label}
                     </span>
                   </button>
@@ -3656,14 +3587,14 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       onSelectUtilityTool('fill');
                       onClose();
                     }}
-                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/8 flex items-center gap-2 text-left transition"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center gap-2 text-left transition"
                   >
                     <UtilitySilhouetteIcon
                       tool="fill"
                       active={activeTool === 'fill'}
                       className="w-5 h-6"
                     />
-                    <span className="text-xs font-semibold text-[#F4F4F6]">Fill Bucket</span>
+                    <span className="text-xs font-semibold text-[#141418]">Fill Bucket</span>
                   </button>
                 )}
                 {showSelect && (
@@ -3673,10 +3604,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       onClose();
                       onSelectSelectionTool();
                     }}
-                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/8 flex items-center gap-2 text-left transition"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center gap-2 text-left transition"
                   >
-                    <Lasso className="w-4 h-4 text-[#E4E4EE]" />
-                    <span className="text-xs font-semibold text-[#F4F4F6]">Select</span>
+                    <Lasso className="w-4 h-4 text-[#282832]" />
+                    <span className="text-xs font-semibold text-[#141418]">Select</span>
                   </button>
                 )}
               </div>
@@ -3684,7 +3615,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           </div>
         )}
 
-        <div className="divide-y divide-white/[0.05]">
+        <div className="divide-y divide-black/[0.06]">
           {matchingBrushes.map((entry) => renderBrushRow(entry, { showFind: true }))}
         </div>
       </div>
@@ -3715,7 +3646,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Brush Library"
-        className={`relative w-full max-w-[440px] rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
+        className={`relative w-full max-w-[440px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
           sheetCompact ? 'h-[50dvh] max-h-[390px]' : 'h-[72dvh] max-h-[560px]'
         }`}
         onPointerDown={(e) => e.stopPropagation()}
@@ -3797,111 +3728,65 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           onPointerCancel={() => {
             handleDragStartYRef.current = null;
           }}
-          className="pt-2 pb-1 flex justify-center shrink-0 cursor-pointer hover:bg-white/[0.04] transition"
+          className="pt-2 pb-1 flex justify-center shrink-0 cursor-pointer hover:bg-black/[0.04] transition"
         >
-          <div className="w-11 h-1 rounded-full bg-white/25" />
+          <div className="w-11 h-1 rounded-full bg-black/20" />
         </div>
 
-        {/* Header: Library Switcher, + Create/Import, Search, Studio, Close */}
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/10 shrink-0">
+        {/* Minimal Search + Blends Filter Top Bar */}
+        <div className="flex items-center gap-1.5 px-3 pb-2 pt-1 border-b border-black/10 shrink-0">
+          <div className="relative flex-1 flex items-center">
+            <Search className="w-3.5 h-3.5 text-[#787886] absolute left-3 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search brushes..."
+              aria-label="Search brushes and tools"
+              className="w-full h-9 pl-8.5 pr-8 rounded-xl bg-[#F3F4F6] border border-black/10 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-1.5 w-7 h-7 rounded-lg flex items-center justify-center text-[#646472] hover:text-[#141418]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {profile.showMixTab && (
+            <button
+              type="button"
+              onClick={() => setBlendOnlyFilter((prev) => !prev)}
+              aria-pressed={blendOnlyFilter}
+              aria-label="Filter to brushes that blend colors on canvas"
+              title={blendOnlyFilter ? 'Showing blending brushes only' : 'Show only brushes that blend'}
+              className={`h-9 px-2.5 shrink-0 flex items-center gap-1 rounded-xl border text-[11px] font-semibold transition active:scale-95 ${
+                blendOnlyFilter
+                  ? 'bg-sky-500/15 border-sky-600/50 text-sky-800'
+                  : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+              }`}
+            >
+              <Droplets className={`w-3.5 h-3.5 ${blendOnlyFilter ? 'text-sky-600' : ''}`} />
+              <span>Blends</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => {
-              setPlusMenuOpen(false);
-              setLibraryMenuOpen((prev) => !prev);
-            }}
-            aria-expanded={libraryMenuOpen}
-            className="min-w-0 flex flex-col items-start text-left px-2 py-1 -ml-1 rounded-xl hover:bg-white/[0.06] transition"
+            onClick={onClose}
+            aria-label="Close brush library"
+            className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition active:scale-95"
           >
-            <div className="flex items-center gap-1.5 max-w-full">
-              <Library className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-              <span className="text-[14.5px] font-bold tracking-tight text-[#F4F4F6] truncate">
-                {activeLibrary.name}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[#8E8E9E] shrink-0 transition-transform ${
-                  libraryMenuOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </div>
-            <span className="text-[10.5px] text-[#8E8E9E] truncate max-w-[180px] sm:max-w-[230px]">
-              {activeToolDisplayTitle} · Slot {activeSlotIndex + 1}
-            </span>
+            <X className="w-4 h-4" />
           </button>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {/* + New Brush / New Set / Import */}
-            <button
-              type="button"
-              onClick={() => {
-                setLibraryMenuOpen(false);
-                setPlusMenuOpen((prev) => !prev);
-              }}
-              aria-label="Create or import brushes"
-              aria-expanded={plusMenuOpen}
-              className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center transition active:scale-95 ${
-                plusMenuOpen
-                  ? 'bg-[#E85D3F] text-white'
-                  : 'bg-white/[0.06] text-[#F4F4F6] hover:bg-white/[0.12]'
-              }`}
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-
-            {/* Instant Search */}
-            <button
-              type="button"
-              onClick={() => {
-                setLibraryMenuOpen(false);
-                setPlusMenuOpen(false);
-                setSearchOpen((prev) => {
-                  const next = !prev;
-                  if (!next) setQuery('');
-                  return next;
-                });
-              }}
-              aria-label={searchOpen ? 'Hide brush search' : 'Search brushes and tools'}
-              aria-pressed={searchOpen}
-              className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center transition active:scale-95 ${
-                searchOpen || isSearching
-                  ? 'bg-[#E85D3F]/20 text-[#E85D3F] border border-[#E85D3F]/45'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
-              }`}
-            >
-              <Search className="w-4 h-4" />
-            </button>
-
-            {/* Open Brush Shader Studio (or Dynamics for utility tools) */}
-            <button
-              type="button"
-              onClick={() => {
-                if (isBrushActive && onOpenBrushStudio) {
-                  onOpenBrushStudio(activeBrush, activeCustomPreset);
-                } else {
-                  onOpenAdvanced(activeTool, activeCustomPreset);
-                }
-              }}
-              aria-label={`Open Brush Studio for ${activeToolDisplayTitle}`}
-              className="min-h-[38px] px-2.5 rounded-xl bg-[#E85D3F]/16 hover:bg-[#E85D3F]/26 border border-[#E85D3F]/45 text-[#F4F4F6] text-xs font-semibold flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
-              <span className="hidden xs:inline sm:inline">Studio</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close brush library"
-              className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
         </div>
 
         {/* + Create / Import Dropdown */}
-        {plusMenuOpen && (
-          <div className="px-3.5 py-2.5 bg-[#15151A] border-b border-white/10 flex flex-wrap items-center gap-2 shrink-0">
+        {plusMenuOpen && profile.showCustomBrushCreation && (
+          <div className="px-3.5 py-2.5 bg-[#F6F7F9] border-b border-black/10 flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -3920,7 +3805,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 setPlusMenuOpen(false);
                 setInlinePrompt({ mode: 'new-set', value: '' });
               }}
-              className="min-h-[36px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-[#F4F4F6] text-xs font-medium flex items-center gap-1.5 transition"
+              className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
             >
               <FolderPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
               <span>New Set</span>
@@ -3932,19 +3817,19 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 setPlusMenuOpen(false);
                 fileInputRef.current?.click();
               }}
-              className="min-h-[36px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-[#F4F4F6] text-xs font-medium flex items-center gap-1.5 transition"
+              className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
             >
-              <Upload className="w-3.5 h-3.5 text-sky-400" />
-              <span>Import .ABR / JSON</span>
+              <Upload className="w-3.5 h-3.5 text-sky-600" />
+              <span>{profile.showAbrImportExport ? 'Import .ABR / JSON' : 'Import JSON'}</span>
             </button>
           </div>
         )}
 
         {/* Libraries Switcher Panel (Procreate 5.4 Multiple Libraries) */}
         {libraryMenuOpen && (
-          <div className="px-3.5 py-3 bg-[#141419] border-b border-white/10 space-y-2.5 shrink-0 max-h-[260px] overflow-y-auto">
+          <div className="px-3.5 py-3 bg-[#F6F7F9] border-b border-black/10 space-y-2.5 shrink-0 max-h-[260px] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8E8E9E]">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#646472]">
                 Brush Libraries ({libraries.length})
               </span>
               <div className="flex items-center gap-1.5">
@@ -3971,8 +3856,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     key={lib.id}
                     className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 ${
                       isActive
-                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/50'
-                        : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'
+                        ? 'bg-[#E85D3F]/12 border-[#E85D3F]/55'
+                        : 'bg-white border-black/10 hover:bg-black/[0.03]'
                     }`}
                   >
                     <button
@@ -3987,18 +3872,18 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       <div className="flex items-center gap-1.5">
                         <span
                           className={`text-xs font-semibold truncate ${
-                            isActive ? 'text-[#E85D3F]' : 'text-[#F4F4F6]'
+                            isActive ? 'text-[#C84023]' : 'text-[#141418]'
                           }`}
                         >
                           {lib.name}
                         </span>
                         {lib.isDefault && (
-                          <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#9E9EAE]">
+                          <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-black/[0.06] text-[#52525E]">
                             Default
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-[#7E7E8E]">
+                      <div className="text-[10px] text-[#646472]">
                         {lib.sets.length} {lib.sets.length === 1 ? 'set' : 'sets'} · {totalBrushes}{' '}
                         brushes
                       </div>
@@ -4015,7 +3900,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                           })
                         }
                         title="Rename library"
-                        className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-white hover:bg-white/10 flex items-center justify-center"
+                        className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
@@ -4023,7 +3908,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                         type="button"
                         onClick={() => handleDuplicateLibrary(lib)}
                         title="Duplicate library"
-                        className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-white hover:bg-white/10 flex items-center justify-center"
+                        className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center"
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
@@ -4031,7 +3916,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                         type="button"
                         onClick={() => handleShareLibrary(lib)}
                         title="Export library"
-                        className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-white hover:bg-white/10 flex items-center justify-center"
+                        className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center"
                       >
                         <Share2 className="w-3.5 h-3.5" />
                       </button>
@@ -4040,7 +3925,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                           type="button"
                           onClick={() => handleDeleteLibrary(lib)}
                           title="Delete library"
-                          className="w-7 h-7 rounded-lg text-rose-400/80 hover:text-rose-300 hover:bg-rose-500/15 flex items-center justify-center"
+                          className="w-7 h-7 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-500/12 flex items-center justify-center"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -4051,14 +3936,14 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               })}
             </div>
 
-            <div className="pt-1 border-t border-white/[0.07] flex items-center justify-between gap-2">
+            <div className="pt-1 border-t border-black/10 flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setLibraryMenuOpen(false);
                   fileInputRef.current?.click();
                 }}
-                className="text-[11px] font-medium text-sky-300 hover:text-sky-200 flex items-center gap-1"
+                className="text-[11px] font-medium text-sky-700 hover:text-sky-800 flex items-center gap-1"
               >
                 <Upload className="w-3 h-3" />
                 <span>Import Library / Set</span>
@@ -4066,7 +3951,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <button
                 type="button"
                 onClick={handleRestoreDefaultLibrary}
-                className="text-[11px] font-medium text-[#8E8E9E] hover:text-amber-300 flex items-center gap-1"
+                className="text-[11px] font-medium text-[#646472] hover:text-amber-700 flex items-center gap-1"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Restore Default Sets</span>
@@ -4077,7 +3962,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
         {/* Inline Modal-Free Forms (New Brush, New Set, New Library, Rename) */}
         {inlinePrompt && (
-          <div className="px-3.5 py-2.5 bg-[#15151B] border-b border-[#E85D3F]/35 shrink-0">
+          <div className="px-3.5 py-2.5 bg-[#F6F7F9] border-b border-[#E85D3F]/35 shrink-0">
             {inlinePrompt.mode === 'new-brush' ? (
               <form
                 onSubmit={(e) => {
@@ -4087,13 +3972,13 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 className="space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#F4F4F6]">
+                  <span className="text-[11px] font-semibold text-[#141418]">
                     Create New Custom Brush
                   </span>
                   <button
                     type="button"
                     onClick={() => setInlinePrompt(null)}
-                    className="text-[11px] text-[#8E8E9E] hover:text-white"
+                    className="text-[11px] text-[#646472] hover:text-[#141418]"
                   >
                     Cancel
                   </button>
@@ -4107,7 +3992,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       setInlinePrompt({ ...inlinePrompt, name: e.target.value })
                     }
                     placeholder={`${TOOL_DESCRIPTIONS[inlinePrompt.baseTool].label} Custom`}
-                    className="flex-1 h-9 px-3 rounded-xl bg-[#101014] border border-white/12 text-xs text-[#F4F4F6] placeholder:text-[#686876] focus:outline-none focus:border-[#E85D3F]"
+                    className="flex-1 h-9 px-3 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
                   />
                   <button
                     type="submit"
@@ -4117,9 +4002,11 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   </button>
                 </div>
                 <div className="space-y-1">
-                  <div className="text-[10px] text-[#8E8E9E]">Base natural engine:</div>
+                  <div className="text-[10px] text-[#646472]">Base natural engine:</div>
                   <div className="flex flex-wrap gap-1 max-h-[82px] overflow-y-auto">
-                    {NEW_BRUSH_BASE_OPTIONS.map((toolId) => {
+                    {NEW_BRUSH_BASE_OPTIONS.filter((toolId) =>
+                      isToolAllowedInMode(toolId, artistMode)
+                    ).map((toolId) => {
                       const active = inlinePrompt.baseTool === toolId;
                       return (
                         <button
@@ -4131,7 +4018,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                           className={`px-2 py-1 rounded-lg text-[10.5px] font-medium transition ${
                             active
                               ? 'bg-[#E85D3F] text-white'
-                              : 'bg-white/[0.06] text-[#C4C4D2] hover:bg-white/[0.12]'
+                              : 'bg-black/[0.06] text-[#282832] hover:bg-black/[0.12]'
                           }`}
                         >
                           {TOOL_DESCRIPTIONS[toolId].label}
@@ -4173,7 +4060,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       ? 'Brush set name...'
                       : 'Enter new name...'
                   }
-                  className="flex-1 h-9 px-3 rounded-xl bg-[#101014] border border-white/12 text-xs text-[#F4F4F6] placeholder:text-[#686876] focus:outline-none focus:border-[#E85D3F]"
+                  className="flex-1 h-9 px-3 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
                 />
                 <button
                   type="submit"
@@ -4184,7 +4071,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => setInlinePrompt(null)}
-                  className="h-9 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-[#B8B8C6] text-xs font-medium shrink-0"
+                  className="h-9 px-2.5 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#52525E] text-xs font-medium shrink-0"
                 >
                   Cancel
                 </button>
@@ -4193,40 +4080,12 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           </div>
         )}
 
-        {/* Collapsible Instant Search Bar */}
-        {(searchOpen || isSearching) && (
-          <div className="px-3.5 py-2 border-b border-white/8 bg-[#16161B] shrink-0">
-            <div className="relative flex items-center">
-              <Search className="w-3.5 h-3.5 text-[#7E7E8E] absolute left-3 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search brushes, custom presets, sets, water blend..."
-                aria-label="Search brushes and tools"
-                className="w-full h-9 pl-8.5 pr-8 rounded-xl bg-[#121215] border border-white/12 text-xs text-[#F4F4F6] placeholder:text-[#6E6E7D] focus:outline-none focus:border-[#E85D3F]"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-1.5 w-7 h-7 rounded-lg flex items-center justify-center text-[#8E8E9E] hover:text-[#F4F4F6]"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* 2-Pane Procreate Split Body: Brush Sets (Left) + Brushes (Right) */}
+        {/* 2-Pane Split Body: Brush Sets (Left) + Visual Strokes (Right) */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
-          {!isSearching && (
+          {!showFilteredResults && (
             <nav
               aria-label="Brush sets"
-              className="w-[106px] sm:w-[132px] shrink-0 bg-[#141418] border-r border-white/8 flex flex-col min-h-0"
+              className="w-[98px] sm:w-[116px] shrink-0 bg-[#F3F4F6] border-r border-black/10 flex flex-col min-h-0"
             >
               <div
                 className="flex-1 overflow-y-auto py-1.5 px-1.5 flex flex-col gap-0.5 no-scrollbar"
@@ -4235,41 +4094,27 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => setActivePane('recent')}
-                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center justify-between gap-1 text-[11.5px] font-medium whitespace-nowrap transition ${
+                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
                     activePane === 'recent'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <Clock className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Recent</span>
-                  </span>
-                  {validRecentEntries.length > 0 && (
-                    <span className="text-[9.5px] font-mono opacity-75">
-                      {validRecentEntries.length}
-                    </span>
-                  )}
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Recent</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActivePane('pinned')}
-                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center justify-between gap-1 text-[11.5px] font-medium whitespace-nowrap transition ${
+                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
                     activePane === 'pinned'
                       ? 'bg-amber-500 text-white shadow-sm'
-                      : 'text-amber-300/90 hover:text-amber-200 hover:bg-white/[0.06]'
+                      : 'text-amber-700 hover:text-amber-800 hover:bg-black/[0.06]'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <Pin className="w-3.5 h-3.5 fill-current shrink-0" />
-                    <span className="truncate">Pinned</span>
-                  </span>
-                  {validPinnedEntries.length > 0 && (
-                    <span className="text-[9.5px] font-mono opacity-80">
-                      {validPinnedEntries.length}
-                    </span>
-                  )}
+                  <Pin className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span className="truncate">Pinned</span>
                 </button>
 
                 <button
@@ -4278,16 +4123,16 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
                     activePane === 'tools'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
                   }`}
                 >
                   <Droplets className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Tools</span>
                 </button>
 
-                <div className="my-1 border-t border-white/[0.08]" />
+                <div className="my-1 border-t border-black/10" />
 
-                {activeLibrary.sets.map((set) => {
+                {visibleSets.map((set) => {
                   const Icon =
                     (set.icon && SET_ICON_MAP[set.icon]) ||
                     (set.defaultCategory ? CATEGORY_RAIL_ICONS[set.defaultCategory] : Layers);
@@ -4298,7 +4143,9 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       type="button"
                       onClick={() => {
                         if (active) {
-                          setActiveSetMenuId((prev) => (prev === set.id ? null : set.id));
+                          if (profile.showCustomBrushCreation) {
+                            setActiveSetMenuId((prev) => (prev === set.id ? null : set.id));
+                          }
                         } else {
                           setActiveSetMenuId(null);
                           setActivePane(set.id);
@@ -4307,7 +4154,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
                         active
                           ? 'bg-[#E85D3F] text-white shadow-sm'
-                          : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                          : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -4317,54 +4164,84 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 })}
               </div>
 
-              {/* Sticky + New Set button at bottom of left rail */}
-              <div className="p-1.5 border-t border-white/[0.08] shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setInlinePrompt({ mode: 'new-set', value: '' })}
-                  className="w-full min-h-[34px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-[#D4D4E0] text-[11px] font-medium flex items-center justify-center gap-1 transition"
+              {/* Compact Icon-Only Footer Controls (Add/Import · Libraries · Brush Studio) */}
+              {(profile.showCustomBrushCreation ||
+                profile.showBrushStudio ||
+                profile.showStrokeSmoothing) && (
+                <div
+                  className={`p-1.5 border-t border-black/10 grid gap-1 shrink-0 ${
+                    profile.showCustomBrushCreation ? 'grid-cols-3' : 'grid-cols-1'
+                  }`}
                 >
-                  <Plus className="w-3.5 h-3.5 text-[#E85D3F]" />
-                  <span className="truncate">New Set</span>
-                </button>
-              </div>
+                  {profile.showCustomBrushCreation && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLibraryMenuOpen(false);
+                          setPlusMenuOpen((prev) => !prev);
+                        }}
+                        aria-label="Create or import brushes"
+                        aria-expanded={plusMenuOpen}
+                        title="New brush, set, or import"
+                        className={`h-8 rounded-lg flex items-center justify-center transition active:scale-95 ${
+                          plusMenuOpen
+                            ? 'bg-[#E85D3F] text-white'
+                            : 'bg-black/[0.06] hover:bg-black/[0.12] text-[#282832]'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlusMenuOpen(false);
+                          setLibraryMenuOpen((prev) => !prev);
+                        }}
+                        aria-label="Switch brush library"
+                        aria-expanded={libraryMenuOpen}
+                        title={`Libraries (${activeLibrary.name})`}
+                        className={`h-8 rounded-lg flex items-center justify-center transition active:scale-95 ${
+                          libraryMenuOpen
+                            ? 'bg-[#E85D3F] text-white'
+                            : 'bg-black/[0.06] hover:bg-black/[0.12] text-[#282832]'
+                        }`}
+                      >
+                        <Library className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  {(profile.showBrushStudio || profile.showStrokeSmoothing) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isBrushActive && onOpenBrushStudio && profile.showBrushStudio) {
+                          onOpenBrushStudio(activeBrush, activeCustomPreset);
+                        } else {
+                          onOpenAdvanced(activeTool, activeCustomPreset);
+                        }
+                      }}
+                      aria-label={`Open ${
+                        profile.showBrushStudio ? 'Brush Studio' : 'Brush Settings'
+                      } for ${activeToolDisplayTitle}`}
+                      title={`Edit ${activeToolDisplayTitle}`}
+                      className="h-8 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F]/24 text-[#C84023] flex items-center justify-center transition active:scale-95"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
             </nav>
           )}
 
-          {/* Right Pane: Brushes or Tools (swipe down at top to reveal Search) */}
+          {/* Right Pane: Brushes or Tools */}
           <div
             ref={rightPaneRef}
             className="flex-1 min-w-0 overflow-y-auto"
             style={{ touchAction: 'pan-y' }}
-            onPointerDown={(e) => {
-              if (!searchOpen && rightPaneRef.current && rightPaneRef.current.scrollTop <= 2) {
-                pullSearchStartRef.current = { x: e.clientX, y: e.clientY };
-              } else {
-                pullSearchStartRef.current = null;
-              }
-            }}
-            onPointerMove={(e) => {
-              const start = pullSearchStartRef.current;
-              if (!start) return;
-              const dx = e.clientX - start.x;
-              const dy = e.clientY - start.y;
-              if (dy > 38 && dy > Math.abs(dx) * 1.35) {
-                pullSearchStartRef.current = null;
-                setLibraryMenuOpen(false);
-                setPlusMenuOpen(false);
-                setSearchOpen(true);
-              } else if (dy < -12) {
-                pullSearchStartRef.current = null;
-              }
-            }}
-            onPointerUp={() => {
-              pullSearchStartRef.current = null;
-            }}
-            onPointerCancel={() => {
-              pullSearchStartRef.current = null;
-            }}
           >
-            {isSearching
+            {showFilteredResults
               ? renderSearchResults()
               : activePane === 'tools'
               ? renderToolsPane()

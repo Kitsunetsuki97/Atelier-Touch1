@@ -20,21 +20,23 @@ import { RGB, clamp, hexToRgb, rgbToHex } from './color';
  */
 
 // 7 visible spectral bands (approx 420nm, 465nm, 500nm, 540nm, 580nm, 620nm, 665nm)
-// Basis reflectance curves for subtractive pigment primaries (C, M, Y) + residual white
-// Carefully calibrated so:
+// Basis reflectance curves normalized so B_R + B_G + B_B <= 0.992 on every band
+// (prevents highlight clipping and ensures exact pseudoinverse round-trip across [0, 1]^3):
 //   - Blue reflects strongly in bands 0..2 and modestly in band 3 (green tail)
 //   - Yellow reflects strongly in bands 3..6 (green..red) and absorbs bands 0..2
-//   - Multiplying/mixing K/S of Blue + Yellow leaves band 3 (540nm Green) dominant!
-const BASIS_R = [0.025, 0.032, 0.055, 0.085, 0.42, 0.92, 0.96];
-const BASIS_G = [0.035, 0.095, 0.44, 0.94, 0.72, 0.14, 0.045];
-const BASIS_B = [0.94, 0.95, 0.56, 0.24, 0.045, 0.032, 0.028];
+//   - Mixing K/S of Blue + Yellow leaves band 3 (540nm Green) dominant!
+const BASIS_R = [0.012, 0.017286, 0.038902, 0.060243, 0.353085, 0.843475, 0.935481];
+const BASIS_G = [0.016, 0.06242, 0.408471, 0.755045, 0.605288, 0.128355, 0.038978];
+const BASIS_B = [0.95, 0.912294, 0.544627, 0.176713, 0.033627, 0.02017, 0.01754];
 
-// Normalized tristimulus integration matrix (7 bands -> linear R, G, B)
-// Constructed as the exact pseudo-inverse of [BASIS_R, BASIS_G, BASIS_B] so pure R/G/B and
-// neutral grays round-trip cleanly with minimal drift before exact endpoint anchoring.
-const INT_R = [-0.048, -0.042, -0.025, -0.012, 0.165, 0.482, 0.516];
-const INT_G = [-0.045, -0.035, 0.148, 0.648, 0.345, -0.042, -0.038];
-const INT_B = [0.525, 0.528, 0.185, -0.088, -0.046, -0.022, -0.015];
+// Exact Moore-Penrose pseudo-inverse (B^T B)^-1 B^T of [BASIS_R, BASIS_G, BASIS_B]
+// Guarantees INT * BASIS === I_3 to 1e-6 so no false negative residuals distort dark mixes.
+const INT_R = [0.02468, 0.015677, -0.06477, -0.145529, 0.0767, 0.510178, 0.591477];
+const INT_G = [-0.196435, -0.139692, 0.306935, 0.754246, 0.552657, -0.077192, -0.195228];
+const INT_B = [0.501895, 0.471672, 0.199931, -0.072064, -0.108496, 0.000884, 0.021326];
+
+const KM_MIN_REFLECTANCE = 0.014;
+const KM_MAX_REFLECTANCE = 0.996;
 
 // Precomputed 256-entry sRGB -> linear LUT for zero-allocation hot-loop performance
 const SRGB_TO_LIN = new Float32Array(256);
@@ -51,14 +53,14 @@ function linearToSrgbByte(c: number): number {
 
 function linearRgbToSpectrum(lr: number, lg: number, lb: number, out: Float32Array): void {
   // Smooth pigment-realistic spectral lifting using additive primary reflectance basis
-  // plus a soft black/white floor so K/S never divides by zero.
+  // plus a realistic dark pigment reflectance floor so K/S never blows up on pure black.
   for (let i = 0; i < 7; i++) {
     const r = lr * BASIS_R[i] + lg * BASIS_G[i] + lb * BASIS_B[i];
-    out[i] = r < 0.003 ? 0.003 : r > 0.997 ? 0.997 : r;
+    out[i] = r < KM_MIN_REFLECTANCE ? KM_MIN_REFLECTANCE : r > KM_MAX_REFLECTANCE ? KM_MAX_REFLECTANCE : r;
   }
 }
 
-function spectrumToLinearRgb(spec: Float32Array): [number, number, number] {
+function spectrumToLinearRgbUnclamped(spec: Float32Array): [number, number, number] {
   let r = 0;
   let g = 0;
   let b = 0;
@@ -68,11 +70,7 @@ function spectrumToLinearRgb(spec: Float32Array): [number, number, number] {
     g += v * INT_G[i];
     b += v * INT_B[i];
   }
-  return [
-    r < 0 ? 0 : r > 1 ? 1 : r,
-    g < 0 ? 0 : g > 1 ? 1 : g,
-    b < 0 ? 0 : b > 1 ? 1 : b,
-  ];
+  return [r, g, b];
 }
 
 // Reusable scratch buffers to keep hot-path mixing completely allocation-free (0 GC pressure)
@@ -102,9 +100,9 @@ export function mixKubelkaMunkRgb(a: RGB, b: RGB, t: number): RGB {
   linearRgbToSpectrum(ar, ag, ab, scratchSpecA);
   linearRgbToSpectrum(br, bg, bb, scratchSpecB);
 
-  // Measure round-trip residual at endpoints so pure white/saturated endpoints stay exact
-  const [rtAr, rtAg, rtAb] = spectrumToLinearRgb(scratchSpecA);
-  const [rtBr, rtBg, rtBb] = spectrumToLinearRgb(scratchSpecB);
+  // Measure round-trip residual at endpoints so pure black/saturated endpoints stay exact
+  const [rtAr, rtAg, rtAb] = spectrumToLinearRgbUnclamped(scratchSpecA);
+  const [rtBr, rtBg, rtBb] = spectrumToLinearRgbUnclamped(scratchSpecB);
   const resR = (ar - rtAr) * (1 - k) + (br - rtBr) * k;
   const resG = (ag - rtAg) * (1 - k) + (bg - rtBg) * k;
   const resB = (ab - rtAb) * (1 - k) + (bb - rtBb) * k;
@@ -120,9 +118,8 @@ export function mixKubelkaMunkRgb(a: RGB, b: RGB, t: number): RGB {
     scratchSpecMix[i] = 1 + ksMix - Math.sqrt(ksMix * ksMix + 2 * ksMix);
   }
 
-  const [mr, mg, mb] = spectrumToLinearRgb(scratchSpecMix);
+  const [mr, mg, mb] = spectrumToLinearRgbUnclamped(scratchSpecMix);
 
-  // Gentle mid-mix chroma preservation (accounts for physical pigment scattering brightness)
   const outR = clamp(mr + resR, 0, 1);
   const outG = clamp(mg + resG, 0, 1);
   const outB = clamp(mb + resB, 0, 1);
@@ -177,7 +174,7 @@ vec3 kmLinearToSrgb(vec3 c) {
 }
 
 float kmReflectanceToKS(float r) {
-  float rc = clamp(r, 0.003, 0.997);
+  float rc = clamp(r, 0.014, 0.996);
   float d = 1.0 - rc;
   return (d * d) / (2.0 * rc);
 }
@@ -194,21 +191,21 @@ vec3 kmMixPigment(vec3 srgbA, vec3 srgbB, float t) {
   vec3 la = kmSrgbToLinear(clamp(srgbA, 0.0, 1.0));
   vec3 lb = kmSrgbToLinear(clamp(srgbB, 0.0, 1.0));
 
-  const float bR[7] = float[7](0.025, 0.032, 0.055, 0.085, 0.42, 0.92, 0.96);
-  const float bG[7] = float[7](0.035, 0.095, 0.44, 0.94, 0.72, 0.14, 0.045);
-  const float bB[7] = float[7](0.94, 0.95, 0.56, 0.24, 0.045, 0.032, 0.028);
+  const float bR[7] = float[7](0.012, 0.017286, 0.038902, 0.060243, 0.353085, 0.843475, 0.935481);
+  const float bG[7] = float[7](0.016, 0.06242, 0.408471, 0.755045, 0.605288, 0.128355, 0.038978);
+  const float bB[7] = float[7](0.95, 0.912294, 0.544627, 0.176713, 0.033627, 0.02017, 0.01754);
 
-  const float iR[7] = float[7](-0.048, -0.042, -0.025, -0.012, 0.165, 0.482, 0.516);
-  const float iG[7] = float[7](-0.045, -0.035, 0.148, 0.648, 0.345, -0.042, -0.038);
-  const float iB[7] = float[7](0.525, 0.528, 0.185, -0.088, -0.046, -0.022, -0.015);
+  const float iR[7] = float[7](0.02468, 0.015677, -0.06477, -0.145529, 0.0767, 0.510178, 0.591477);
+  const float iG[7] = float[7](-0.196435, -0.139692, 0.306935, 0.754246, 0.552657, -0.077192, -0.195228);
+  const float iB[7] = float[7](0.501895, 0.471672, 0.199931, -0.072064, -0.108496, 0.000884, 0.021326);
 
   vec3 rtA = vec3(0.0);
   vec3 rtB = vec3(0.0);
   vec3 mixLin = vec3(0.0);
 
   for (int i = 0; i < 7; i++) {
-    float ra = clamp(la.r * bR[i] + la.g * bG[i] + la.b * bB[i], 0.003, 0.997);
-    float rb = clamp(lb.r * bR[i] + lb.g * bG[i] + lb.b * bB[i], 0.003, 0.997);
+    float ra = clamp(la.r * bR[i] + la.g * bG[i] + la.b * bB[i], 0.014, 0.996);
+    float rb = clamp(lb.r * bR[i] + lb.g * bG[i] + lb.b * bB[i], 0.014, 0.996);
     vec3 w = vec3(iR[i], iG[i], iB[i]);
     rtA += ra * w;
     rtB += rb * w;
@@ -218,7 +215,7 @@ vec3 kmMixPigment(vec3 srgbA, vec3 srgbB, float t) {
     mixLin += rMix * w;
   }
 
-  vec3 res = mix(la - clamp(rtA, 0.0, 1.0), lb - clamp(rtB, 0.0, 1.0), k);
+  vec3 res = mix(la - rtA, lb - rtB, k);
   return kmLinearToSrgb(clamp(mixLin + res, 0.0, 1.0));
 }
 `;

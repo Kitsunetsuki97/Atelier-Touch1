@@ -12,7 +12,6 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
-  Compass,
   Contrast,
   Copy,
   CornerDownRight,
@@ -20,7 +19,6 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  Grid3X3,
   Layers,
   Merge,
   Move,
@@ -38,23 +36,22 @@ import {
   AdjustmentType,
   BLEND_MODE_LABELS,
   BlendMode,
-  CANVAS_BG_PRESETS,
   CanvasBgMode,
   LayerGroupMeta,
   LayerMeta,
-  PAPER_TEXTURE_PRESETS,
-  PaperTextureMode,
+  MAX_TOTAL_LAYERS,
+  countRasterLayers,
 } from '../types/studio';
-import { drawPaperTextureOverlay } from '../utils/paperTexture';
+import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 
 interface LayersPanelProps {
   open: boolean;
   onClose: () => void;
   layers: LayerMeta[]; // bottom-to-top order (index 0 = bottom)
+  maxRasterLayers?: number;
   activeLayerId: string;
   soloLayerId?: string | null;
   background: CanvasBgMode;
-  paperTexture: PaperTextureMode;
   activeColor: string;
   layerCanvases: React.MutableRefObject<Map<string, HTMLCanvasElement>>;
   thumbnailVersion: number;
@@ -76,13 +73,7 @@ interface LayersPanelProps {
   onClearLayer: (id: string) => void;
   onRenameLayer: (id: string, name: string) => void;
   onChangeLayerOpacity: (id: string, opacity: number, commit: boolean) => void;
-  showGrid: boolean;
-  guidesActive: boolean;
-  onChangeBackground: (bg: CanvasBgMode) => void;
-  onChangePaperTexture: (texture: PaperTextureMode) => void;
   onOpenEffects: (layerId?: string) => void;
-  onToggleGrid: () => void;
-  onOpenGuides: () => void;
   // Phase 2: GPU Adjustment Layers & True Group Masking
   layerGroups: LayerGroupMeta[];
   editingGroupMaskId: string | null;
@@ -102,12 +93,15 @@ interface LayersPanelProps {
   onRecolorVectorLayer: (layerId: string, color: string) => void;
   onRasterizeVectorLayer: (layerId: string) => void;
   onExportVectorSvg: (layerId?: string) => void;
+  modeProfile?: ArtistModeProfile;
 }
 
 const EXTRA_BLEND_MODES: BlendMode[] = [
   'multiply',
+  'color-burn',
   'screen',
   'overlay',
+  'soft-light',
   'color-dodge',
   'difference',
 ];
@@ -143,13 +137,13 @@ const OpacityBlendIcon: React.FC<{ active: boolean; modified: boolean }> = ({
   modified,
 }) => (
   <svg viewBox="0 0 28 28" className="w-[26px] h-[26px]" fill="none" aria-hidden="true">
-    <circle cx="11.2" cy="11.8" r="6.2" fill={active ? '#E85D3F' : '#F4F4F6'} />
+    <circle cx="11.2" cy="11.8" r="6.2" fill={active ? '#E85D3F' : '#141418'} />
     <circle
       cx="16.8"
       cy="16.2"
       r="6.2"
-      fill={active ? '#F29A86' : modified ? '#E85D3F' : '#8E8E9E'}
-      fillOpacity={active ? 0.88 : modified ? 0.82 : 0.78}
+      fill={active ? '#F29A86' : modified ? '#E85D3F' : '#7C7C8C'}
+      fillOpacity={active ? 0.88 : modified ? 0.82 : 0.72}
     />
   </svg>
 );
@@ -160,7 +154,7 @@ const BlendModeCirclesIcon: React.FC<{ variant: 'opaque' | 'darken' | 'lighten' 
   if (variant === 'opaque') {
     return (
       <svg viewBox="0 0 28 28" className="w-[26px] h-[26px] shrink-0" fill="none" aria-hidden="true">
-        <circle cx="11.5" cy="11.8" r="6.2" fill="#F4F4F6" />
+        <circle cx="11.5" cy="11.8" r="6.2" fill="#141418" />
         <circle cx="16.6" cy="16.2" r="6.2" fill="#8C8C9A" />
       </svg>
     );
@@ -172,16 +166,16 @@ const BlendModeCirclesIcon: React.FC<{ variant: 'opaque' | 'darken' | 'lighten' 
         <circle cx="16.6" cy="16.2" r="6.2" fill="#727280" fillOpacity="0.82" />
         <path
           d="M15.8 10.6a6.2 6.2 0 0 1-5.6 7.4 6.2 6.2 0 0 1 5.6-7.4Z"
-          fill="#262630"
-          fillOpacity="0.9"
+          fill="#141418"
+          fillOpacity="0.92"
         />
       </svg>
     );
   }
   return (
     <svg viewBox="0 0 28 28" className="w-[26px] h-[26px] shrink-0" fill="none" aria-hidden="true">
-      <circle cx="11.5" cy="11.8" r="6.2" fill="#F4F4F6" />
-      <circle cx="16.6" cy="16.2" r="6.2" fill="#D2D2DC" fillOpacity="0.6" />
+      <circle cx="11.5" cy="11.8" r="6.2" fill="#141418" />
+      <circle cx="16.6" cy="16.2" r="6.2" fill="#B8B8C6" fillOpacity="0.55" />
     </svg>
   );
 };
@@ -204,7 +198,7 @@ const FlipVerticalIcon: React.FC = () => (
 
 const AlphaLockGridIcon: React.FC<{ locked: boolean }> = ({ locked }) => (
   <svg viewBox="0 0 28 28" className="w-[28px] h-[28px]" fill="none" aria-hidden="true">
-    <g fill={locked ? '#E85D3F' : '#9898A6'} fillOpacity={locked ? 0.34 : 0.28}>
+    <g fill={locked ? '#E85D3F' : '#646472'} fillOpacity={locked ? 0.34 : 0.25}>
       <rect x="3" y="3" width="5.5" height="5.5" rx="0.6" />
       <rect x="14" y="3" width="5.5" height="5.5" rx="0.6" />
       <rect x="8.5" y="8.5" width="5.5" height="5.5" rx="0.6" />
@@ -224,7 +218,7 @@ const AlphaLockGridIcon: React.FC<{ locked: boolean }> = ({ locked }) => (
     ) : (
       <path
         d="M15.8 12.8V9.2a3.3 3.3 0 0 1 6.4-0.8"
-        stroke="#F4F4F6"
+        stroke="#262630"
         strokeWidth="1.9"
         strokeLinecap="round"
       />
@@ -235,7 +229,7 @@ const AlphaLockGridIcon: React.FC<{ locked: boolean }> = ({ locked }) => (
       width="11.6"
       height="8.4"
       rx="2.1"
-      fill={locked ? '#E85D3F' : '#F4F4F6'}
+      fill={locked ? '#E85D3F' : '#262630'}
     />
   </svg>
 );
@@ -244,7 +238,7 @@ const SpokedGearIcon: React.FC<{ active?: boolean }> = ({ active }) => (
   <svg
     viewBox="0 0 26 26"
     className={`w-[24px] h-[24px] transition-colors ${
-      active ? 'text-[#E85D3F]' : 'text-[#F4F4F6]'
+      active ? 'text-[#E85D3F]' : 'text-[#262630]'
     }`}
     fill="none"
     aria-hidden="true"
@@ -277,7 +271,7 @@ const HelpQuestionIcon: React.FC<{ active: boolean }> = ({ active }) => (
   <svg
     viewBox="0 0 24 24"
     className={`w-[22px] h-[22px] transition-colors ${
-      active ? 'text-[#E85D3F]' : 'text-[#D6D6E0]'
+      active ? 'text-[#E85D3F]' : 'text-[#52525E]'
     }`}
     fill="none"
     aria-hidden="true"
@@ -337,8 +331,8 @@ const LayerThumb: React.FC<{
       <div
         className={`relative ${
           clipped ? 'w-[66px] h-[66px]' : 'w-[76px] h-[76px]'
-        } rounded-[12px] shrink-0 overflow-hidden shadow-[0_3px_12px_rgba(0,0,0,0.34)] border transition-all ${
-          clipped ? 'border-[#E85D3F]/65' : 'border-white/15'
+        } rounded-[12px] shrink-0 overflow-hidden shadow-[0_3px_10px_rgba(20,20,24,0.14)] border transition-all ${
+          clipped ? 'border-[#E85D3F]/65' : 'border-black/15'
         } ${isTransparent ? 'studio-checkerboard-sm' : ''} ${
           visible ? 'opacity-100' : 'opacity-40'
         }`}
@@ -355,55 +349,14 @@ const LayerThumb: React.FC<{
   );
 };
 
-/* ─── Textured Paper Swatch Thumbnail ─── */
-
-const PaperThumb: React.FC<{
-  background: CanvasBgMode;
-  paperTexture: PaperTextureMode;
-}> = ({ background, paperTexture }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const isTransparent = background === 'transparent';
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    if (isTransparent) return;
-
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, w, h);
-
-    if (paperTexture !== 'smooth') {
-      drawPaperTextureOverlay(ctx, paperTexture, background, w, h, 0.95, 0.85);
-    }
-  }, [background, paperTexture, isTransparent]);
-
-  return (
-    <div
-      className={`relative w-[76px] h-[76px] rounded-[12px] shrink-0 overflow-hidden shadow-[0_3px_12px_rgba(0,0,0,0.34)] border border-white/15 ${
-        isTransparent ? 'studio-checkerboard-sm' : ''
-      }`}
-    >
-      {!isTransparent && (
-        <canvas ref={canvasRef} width={152} height={152} className="w-full h-full block" />
-      )}
-    </div>
-  );
-};
-
 export const LayersPanel: React.FC<LayersPanelProps> = ({
   open,
   onClose,
   layers,
+  maxRasterLayers = 24,
   activeLayerId,
   soloLayerId,
   background,
-  paperTexture,
   activeColor,
   layerCanvases,
   thumbnailVersion,
@@ -425,13 +378,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   onClearLayer,
   onRenameLayer,
   onChangeLayerOpacity,
-  showGrid,
-  guidesActive,
-  onChangeBackground,
-  onChangePaperTexture,
   onOpenEffects,
-  onToggleGrid,
-  onOpenGuides,
   layerGroups,
   editingGroupMaskId,
   onAddAdjustmentLayer,
@@ -449,11 +396,11 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   onRecolorVectorLayer,
   onRasterizeVectorLayer,
   onExportVectorSvg,
+  modeProfile = ARTIST_MODE_PROFILES.pro,
 }) => {
   const [settingsLayerId, setSettingsLayerId] = useState<string | null>(null);
   const [flipExpanded, setFlipExpanded] = useState(false);
   const [showMoreSettings, setShowMoreSettings] = useState(false);
-  const [isPaperExpanded, setIsPaperExpanded] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -519,7 +466,6 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
       setSettingsLayerId(null);
       setFlipExpanded(false);
       setShowMoreSettings(false);
-      setIsPaperExpanded(false);
       setEditingName(false);
       setHelpOpen(false);
       setSelectMode(false);
@@ -580,17 +526,6 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   const settingsLayer = settingsLayerId ? layers.find((l) => l.id === settingsLayerId) ?? null : null;
   const settingsActualIndex = settingsLayer ? layers.findIndex((l) => l.id === settingsLayer.id) : -1;
 
-  const currentPaperLabel = (() => {
-    if (background === 'transparent') return 'Transparent';
-    const match = CANVAS_BG_PRESETS.find(
-      (p) => p.value !== 'transparent' && p.value.toUpperCase() === background.toUpperCase()
-    );
-    return match ? match.label : background.toUpperCase();
-  })();
-
-  const currentTextureLabel =
-    PAPER_TEXTURE_PRESETS.find((t) => t.id === paperTexture)?.label ?? 'Smooth';
-
   const toggleSelectLayerId = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -599,7 +534,6 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
   const enterSelectMode = (seedLayerId: string) => {
     setSettingsLayerId(null);
-    setIsPaperExpanded(false);
     setHelpOpen(false);
     setSelectMode(true);
     const seedIdx = layers.findIndex((l) => l.id === seedLayerId);
@@ -658,7 +592,6 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
       longPressTimerRef.current = window.setTimeout(() => {
         if (rowPointersRef.current.size !== 1) return;
         setSettingsLayerId(null);
-        setIsPaperExpanded(false);
         dragReorderRef.current = {
           active: true,
           pointerId,
@@ -673,7 +606,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
           navigator.vibrate(12);
         }
       }, 220);
-    } else if (rowPointersRef.current.size === 2) {
+    } else if (rowPointersRef.current.size === 2 && modeProfile.showLayerTransformAndMerge) {
       clearLongPress();
       const pts = Array.from(rowPointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -781,7 +714,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     const dx = e.clientX - tracked.startX;
     const dy = e.clientY - tracked.startY;
 
-    if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.4 && modeProfile.showAlphaLockAndClip) {
       onToggleAlphaLock(layerId);
       flashHint('Toggled Alpha Lock');
     }
@@ -818,7 +751,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: BACKDROP_ENTER_TRANSITION }}
             exit={{ opacity: 0, pointerEvents: 'none', transition: BACKDROP_EXIT_TRANSITION }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 backdrop-blur-[1px]"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 backdrop-blur-[1px]"
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) setSettingsLayerId(null);
             }}
@@ -828,10 +761,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               role="dialog"
               aria-label={`${settingsLayer.name} settings`}
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-full max-w-[280px] max-h-[68dvh] rounded-[22px] bg-[#22222A]/96 backdrop-blur-xl border border-white/14 shadow-[0_24px_60px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden"
+              className="w-full max-w-[280px] max-h-[68dvh] rounded-[22px] bg-white/98 backdrop-blur-xl border border-black/12 shadow-[0_24px_60px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden"
             >
             {/* Card Header: Layer Name (tap to rename) + Close X */}
-            <div className="flex items-center justify-between gap-2 px-5 py-3.5 bg-[#1C1C22] border-b border-white/[0.08] shrink-0">
+            <div className="flex items-center justify-between gap-2 px-5 py-3.5 bg-[#F6F7F9] border-b border-black/[0.08] shrink-0">
               {editingName ? (
                 <input
                   type="text"
@@ -848,7 +781,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     }
                   }}
                   aria-label="Rename layer"
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#2A2A34] border border-[#E85D3F] text-[15px] font-bold text-[#F4F4F6] focus:outline-none"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white border border-[#E85D3F] text-[15px] font-bold text-[#141418] focus:outline-none"
                 />
               ) : (
                 <button
@@ -859,10 +792,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                   }}
                   title="Tap to rename layer"
                   aria-label={`Rename ${settingsLayer.name}`}
-                  className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2 text-left text-[17px] font-bold tracking-tight text-[#F4F4F6] hover:text-[#E85D3F] transition"
+                  className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2 text-left text-[17px] font-bold tracking-tight text-[#141418] hover:text-[#E85D3F] transition"
                 >
                   <span className="truncate">{settingsLayer.name}</span>
-                  <Pencil className="w-3.5 h-3.5 text-[#A8A8B6] shrink-0" aria-hidden="true" />
+                  <Pencil className="w-3.5 h-3.5 text-[#646472] shrink-0" aria-hidden="true" />
                 </button>
               )}
 
@@ -870,14 +803,14 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 type="button"
                 onClick={() => setSettingsLayerId(null)}
                 aria-label="Close layer settings"
-                className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-[#D6D6E0] hover:text-[#F4F4F6] hover:bg-white/[0.08] active:scale-95 transition shrink-0"
+                className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-95 transition shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Clean Divider-Separated Rows (Exact Sketches Layer Settings Layout) */}
-            <div className="overflow-y-auto divide-y divide-white/[0.08]" style={{ touchAction: 'pan-y' }}>
+            <div className="overflow-y-auto divide-y divide-black/[0.08]" style={{ touchAction: 'pan-y' }}>
               {/* 1. Opaque (source-over) */}
               <button
                 type="button"
@@ -885,8 +818,8 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 aria-pressed={settingsLayer.blendMode === 'source-over'}
                 className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
                   settingsLayer.blendMode === 'source-over'
-                    ? 'bg-[#2C2C36] text-[#F4F4F6]'
-                    : 'bg-[#24242C] text-[#D8D8E2] hover:bg-[#2A2A34]'
+                    ? 'bg-[#E85D3F]/10 text-[#141418]'
+                    : 'bg-white text-[#282832] hover:bg-[#F3F4F6]'
                 }`}
               >
                 {settingsLayer.blendMode === 'source-over' && (
@@ -896,49 +829,53 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 <BlendModeCirclesIcon variant="opaque" />
               </button>
 
-              {/* 2. Darken */}
-              <button
-                type="button"
-                onClick={() => onChangeBlendMode(settingsLayer.id, 'darken')}
-                aria-pressed={settingsLayer.blendMode === 'darken'}
-                className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
-                  settingsLayer.blendMode === 'darken'
-                    ? 'bg-[#2C2C36] text-[#F4F4F6]'
-                    : 'bg-[#24242C] text-[#D8D8E2] hover:bg-[#2A2A34]'
-                }`}
-              >
-                {settingsLayer.blendMode === 'darken' && (
-                  <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-[6px] bg-[#E85D3F]" />
-                )}
-                <span className="text-[15px] font-medium">Darken</span>
-                <BlendModeCirclesIcon variant="darken" />
-              </button>
+              {modeProfile.showBlendModes && (
+                <>
+                  {/* 2. Darken */}
+                  <button
+                    type="button"
+                    onClick={() => onChangeBlendMode(settingsLayer.id, 'darken')}
+                    aria-pressed={settingsLayer.blendMode === 'darken'}
+                    className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
+                      settingsLayer.blendMode === 'darken'
+                        ? 'bg-[#E85D3F]/10 text-[#141418]'
+                        : 'bg-white text-[#282832] hover:bg-[#F3F4F6]'
+                    }`}
+                  >
+                    {settingsLayer.blendMode === 'darken' && (
+                      <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-[6px] bg-[#E85D3F]" />
+                    )}
+                    <span className="text-[15px] font-medium">Darken</span>
+                    <BlendModeCirclesIcon variant="darken" />
+                  </button>
 
-              {/* 3. Lighten */}
-              <button
-                type="button"
-                onClick={() => onChangeBlendMode(settingsLayer.id, 'lighten')}
-                aria-pressed={settingsLayer.blendMode === 'lighten'}
-                className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
-                  settingsLayer.blendMode === 'lighten'
-                    ? 'bg-[#2C2C36] text-[#F4F4F6]'
-                    : 'bg-[#24242C] text-[#D8D8E2] hover:bg-[#2A2A34]'
-                }`}
-              >
-                {settingsLayer.blendMode === 'lighten' && (
-                  <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-[6px] bg-[#E85D3F]" />
-                )}
-                <span className="text-[15px] font-medium">Lighten</span>
-                <BlendModeCirclesIcon variant="lighten" />
-              </button>
+                  {/* 3. Lighten */}
+                  <button
+                    type="button"
+                    onClick={() => onChangeBlendMode(settingsLayer.id, 'lighten')}
+                    aria-pressed={settingsLayer.blendMode === 'lighten'}
+                    className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
+                      settingsLayer.blendMode === 'lighten'
+                        ? 'bg-[#E85D3F]/10 text-[#141418]'
+                        : 'bg-white text-[#282832] hover:bg-[#F3F4F6]'
+                    }`}
+                  >
+                    {settingsLayer.blendMode === 'lighten' && (
+                      <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-[6px] bg-[#E85D3F]" />
+                    )}
+                    <span className="text-[15px] font-medium">Lighten</span>
+                    <BlendModeCirclesIcon variant="lighten" />
+                  </button>
+                </>
+              )}
 
               {/* 4. Opacity Slider Row */}
-              <div className="min-h-[56px] px-5 py-2.5 bg-[#24242C] flex items-center justify-between gap-4">
+              <div className="min-h-[56px] px-5 py-2.5 bg-white flex items-center justify-between gap-4">
                 <div className="flex flex-col shrink-0">
-                  <span className="text-[15px] font-medium text-[#F4F4F6] leading-tight">
+                  <span className="text-[15px] font-medium text-[#141418] leading-tight">
                     Opacity
                   </span>
-                  <span className="text-[10.5px] font-mono tabular-nums text-[#9898A6]">
+                  <span className="text-[10.5px] font-mono tabular-nums text-[#646472]">
                     {Math.round(settingsLayer.opacity * 100)}%
                   </span>
                 </div>
@@ -977,92 +914,101 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                   onDeleteLayer(settingsLayer.id);
                   setSettingsLayerId(null);
                 }}
-                className="w-full min-h-[54px] px-5 bg-[#24242C] hover:bg-[#E85D3F]/16 disabled:opacity-35 text-[#F4F4F6] flex items-center justify-between transition active:bg-[#E85D3F]/22"
+                className="w-full min-h-[54px] px-5 bg-white hover:bg-[#E85D3F]/10 disabled:opacity-35 text-[#141418] flex items-center justify-between transition active:bg-[#E85D3F]/16"
               >
                 <span className="text-[15px] font-medium">Delete</span>
-                <Trash2 className="w-[20px] h-[20px] text-[#E6E6EE]" strokeWidth={1.65} />
+                <Trash2 className="w-[20px] h-[20px] text-[#282832]" strokeWidth={1.65} />
               </button>
 
               {/* 6. Transform */}
-              <button
-                type="button"
-                onClick={() => {
-                  const id = settingsLayer.id;
-                  setSettingsLayerId(null);
-                  onTransformLayer(id);
-                }}
-                className="w-full min-h-[54px] px-5 bg-[#24242C] hover:bg-[#2C2C36] text-[#F4F4F6] flex items-center justify-between transition active:bg-[#32323E]"
-              >
-                <span className="text-[15px] font-medium">Transform</span>
-                <Move className="w-[20px] h-[20px] text-[#E6E6EE]" strokeWidth={1.65} />
-              </button>
+              {modeProfile.showLayerTransformAndMerge && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = settingsLayer.id;
+                    setSettingsLayerId(null);
+                    onTransformLayer(id);
+                  }}
+                  className="w-full min-h-[54px] px-5 bg-white hover:bg-[#F3F4F6] text-[#141418] flex items-center justify-between transition active:bg-[#ECEEF2]"
+                >
+                  <span className="text-[15px] font-medium">Transform</span>
+                  <Move className="w-[20px] h-[20px] text-[#282832]" strokeWidth={1.65} />
+                </button>
+              )}
 
               {/* 7. Duplicate */}
               <button
                 type="button"
-                disabled={layers.length >= 12}
+                disabled={
+                  settingsLayer.kind === 'adjustment'
+                    ? layers.length >= MAX_TOTAL_LAYERS
+                    : countRasterLayers(layers) >= maxRasterLayers ||
+                      layers.length >= MAX_TOTAL_LAYERS
+                }
                 onClick={() => {
                   onDuplicateLayer(settingsLayer.id);
                   setSettingsLayerId(null);
                 }}
-                className="w-full min-h-[54px] px-5 bg-[#24242C] hover:bg-[#2C2C36] disabled:opacity-35 text-[#F4F4F6] flex items-center justify-between transition active:bg-[#32323E]"
+                className="w-full min-h-[54px] px-5 bg-white hover:bg-[#F3F4F6] disabled:opacity-35 text-[#141418] flex items-center justify-between transition active:bg-[#ECEEF2]"
               >
                 <span className="text-[15px] font-medium">Duplicate</span>
-                <Copy className="w-[20px] h-[20px] text-[#E6E6EE]" strokeWidth={1.65} />
+                <Copy className="w-[20px] h-[20px] text-[#282832]" strokeWidth={1.65} />
               </button>
 
               {/* 8. Unified Flip Button (expands inline Left/Right & Up/Down) */}
-              <div className="bg-[#24242C]">
-                <button
-                  type="button"
-                  onClick={() => setFlipExpanded((prev) => !prev)}
-                  aria-expanded={flipExpanded}
-                  className={`w-full min-h-[54px] px-5 flex items-center justify-between transition ${
-                    flipExpanded
-                      ? 'bg-[#2C2C36] text-[#F4F4F6]'
-                      : 'bg-[#24242C] hover:bg-[#2C2C36] text-[#F4F4F6]'
-                  }`}
-                >
-                  <span className="text-[15px] font-medium">Flip</span>
-                  <div className="flex items-center gap-1.5 text-[#E6E6EE]">
-                    <FlipHorizontalIcon />
-                    <ChevronDown
-                      className={`w-4 h-4 text-[#9898A6] transition-transform ${
-                        flipExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </div>
-                </button>
-
-                {flipExpanded && (
-                  <div className="px-4 pb-3 pt-1.5 bg-[#1C1C22] grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onFlipLayer(settingsLayer.id, 'horizontal');
-                        setFlipExpanded(false);
-                        setSettingsLayerId(null);
-                      }}
-                      className="min-h-[42px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 active:scale-95 transition whitespace-nowrap"
-                    >
+              {modeProfile.showLayerTransformAndMerge && (
+                <div className="bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setFlipExpanded((prev) => !prev)}
+                    aria-expanded={flipExpanded}
+                    className={`w-full min-h-[54px] px-5 flex items-center justify-between transition ${
+                      flipExpanded
+                        ? 'bg-[#F3F4F6] text-[#141418]'
+                        : 'bg-white hover:bg-[#F3F4F6] text-[#141418]'
+                    }`}
+                  >
+                    <span className="text-[15px] font-medium">Flip</span>
+                    <div className="flex items-center gap-1.5 text-[#282832]">
                       <FlipHorizontalIcon />
-                      <span>Left / Right</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onFlipLayer(settingsLayer.id, 'vertical');
-                        setFlipExpanded(false);
-                        setSettingsLayerId(null);
-                      }}
-                      className="min-h-[42px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 active:scale-95 transition whitespace-nowrap"
-                    >
-                      <FlipVerticalIcon />
-                      <span>Up / Down</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#646472] transition-transform ${
+                          flipExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {flipExpanded && (
+                    <div className="px-4 pb-3 pt-1.5 bg-[#F6F7F9] grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onFlipLayer(settingsLayer.id, 'horizontal');
+                          setFlipExpanded(false);
+                          setSettingsLayerId(null);
+                        }}
+                        className="min-h-[42px] px-2.5 rounded-xl bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 active:scale-95 transition whitespace-nowrap"
+                      >
+                        <FlipHorizontalIcon />
+                        <span>Left / Right</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onFlipLayer(settingsLayer.id, 'vertical');
+                          setFlipExpanded(false);
+                          setSettingsLayerId(null);
+                        }}
+                        className="min-h-[42px] px-2.5 rounded-xl bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 active:scale-95 transition whitespace-nowrap"
+                      >
+                        <FlipVerticalIcon />
+                        <span>Up / Down</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 9. Edit GPU Shader (Adjustment), Vector Ink Tools (Vector), OR Layer Effects (Raster) */}
               {settingsLayer.kind === 'adjustment' ? (
@@ -1073,61 +1019,63 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     setSettingsLayerId(null);
                     onEditAdjustmentLayer(id);
                   }}
-                  className="w-full min-h-[54px] px-5 bg-[#24242C] hover:bg-[#2C2C36] text-[#F4F4F6] flex items-center justify-between transition active:bg-[#32323E]"
+                  className="w-full min-h-[54px] px-5 bg-white hover:bg-[#F3F4F6] text-[#141418] flex items-center justify-between transition active:bg-[#ECEEF2]"
                 >
                   <span className="text-[15px] font-medium">Edit Live Adjustment</span>
                   <SlidersHorizontal className="w-[20px] h-[20px] text-[#E85D3F]" strokeWidth={1.7} />
                 </button>
               ) : settingsLayer.kind === 'vector' ? (
-                <div className="px-4 py-3 bg-[#1E1E26] space-y-2">
-                  <div className="flex items-center justify-between text-xs text-[#A8A8B6]">
-                    <span className="font-semibold text-[#F4F4F6]">Vector Ink Tools</span>
+                <div className="px-4 py-3 bg-[#F6F7F9] space-y-2">
+                  <div className="flex items-center justify-between text-xs text-[#646472]">
+                    <span className="font-semibold text-[#141418]">Vector Ink Tools</span>
                     <span className="font-mono tabular-nums">
                       {(settingsLayer.vectorStrokes ?? []).length} strokes
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
-                      onClick={() => onScaleVectorStrokeWidth(settingsLayer.id, 0.85)}
-                      className="min-h-[38px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-xs font-medium text-[#F4F4F6] transition whitespace-nowrap"
-                    >
-                      Thinner -15%
-                    </button>
-                    <button
-                      type="button"
-                      disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
-                      onClick={() => onScaleVectorStrokeWidth(settingsLayer.id, 1.15)}
-                      className="min-h-[38px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-xs font-medium text-[#F4F4F6] transition whitespace-nowrap"
-                    >
-                      Thicker +15%
-                    </button>
-                    <button
-                      type="button"
-                      disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
-                      onClick={() => onRecolorVectorLayer(settingsLayer.id, activeColor)}
-                      className="min-h-[38px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                    >
-                      <span
-                        className="w-3 h-3 rounded-full border border-white/30 shrink-0"
-                        style={{ backgroundColor: activeColor }}
-                      />
-                      <span>Recolor Ink</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
-                      onClick={() => {
-                        const id = settingsLayer.id;
-                        setSettingsLayerId(null);
-                        onExportVectorSvg(id);
-                      }}
-                      className="min-h-[38px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-xs font-medium text-[#F4F4F6] transition whitespace-nowrap"
-                    >
-                      Export SVG
-                    </button>
-                  </div>
+                  {modeProfile.showAdvancedVectorActions && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
+                        onClick={() => onScaleVectorStrokeWidth(settingsLayer.id, 0.85)}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-xs font-medium text-[#141418] transition whitespace-nowrap"
+                      >
+                        Thinner -15%
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
+                        onClick={() => onScaleVectorStrokeWidth(settingsLayer.id, 1.15)}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-xs font-medium text-[#141418] transition whitespace-nowrap"
+                      >
+                        Thicker +15%
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
+                        onClick={() => onRecolorVectorLayer(settingsLayer.id, activeColor)}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border border-black/25 shrink-0"
+                          style={{ backgroundColor: activeColor }}
+                        />
+                        <span>Recolor Ink</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(settingsLayer.vectorStrokes ?? []).length === 0}
+                        onClick={() => {
+                          const id = settingsLayer.id;
+                          setSettingsLayerId(null);
+                          onExportVectorSvg(id);
+                        }}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-xs font-medium text-[#141418] transition whitespace-nowrap"
+                      >
+                        Export SVG
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1135,12 +1083,12 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       setSettingsLayerId(null);
                       onRasterizeVectorLayer(id);
                     }}
-                    className="w-full min-h-[38px] px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#D6D6E0] transition"
+                    className="w-full min-h-[38px] px-3 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#282832] transition"
                   >
                     Rasterize to Paint Layer
                   </button>
                 </div>
-              ) : (
+              ) : modeProfile.showLayerEffects ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -1148,20 +1096,20 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     setSettingsLayerId(null);
                     onOpenEffects(id);
                   }}
-                  className="w-full min-h-[54px] px-5 bg-[#24242C] hover:bg-[#2C2C36] text-[#F4F4F6] flex items-center justify-between transition active:bg-[#32323E]"
+                  className="w-full min-h-[54px] px-5 bg-white hover:bg-[#F3F4F6] text-[#141418] flex items-center justify-between transition active:bg-[#ECEEF2]"
                 >
                   <span className="text-[15px] font-medium">Layer Effects</span>
                   <Wand2 className="w-[20px] h-[20px] text-[#E85D3F]" strokeWidth={1.7} />
                 </button>
-              )}
+              ) : null}
 
               {/* Collapsible Extra Controls (Clipping Mask, Merge, Clear, Extra Blend Modes, Reorder) */}
-              <div className="bg-[#1C1C22]">
+              <div className="bg-[#F6F7F9]">
                 <button
                   type="button"
                   onClick={() => setShowMoreSettings((prev) => !prev)}
                   aria-expanded={showMoreSettings}
-                  className="w-full min-h-[46px] px-5 flex items-center justify-between text-xs font-medium text-[#9898A6] hover:text-[#F4F4F6] transition"
+                  className="w-full min-h-[46px] px-5 flex items-center justify-between text-xs font-medium text-[#646472] hover:text-[#141418] transition"
                 >
                   <span>More Layer Options</span>
                   <ChevronDown
@@ -1172,118 +1120,126 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 {showMoreSettings && (
                   <div className="px-4 pb-4 pt-1 space-y-2.5">
                     {/* Clipping Mask */}
-                    <button
-                      type="button"
-                      disabled={settingsActualIndex <= 0}
-                      onClick={() => onToggleClippingMask(settingsLayer.id)}
-                      className={`w-full min-h-[38px] px-3 rounded-lg border text-xs font-medium flex items-center justify-between transition disabled:opacity-35 ${
-                        settingsLayer.clipped && settingsActualIndex > 0
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/8 text-[#F4F4F6]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <CornerDownRight
-                          className={`w-3.5 h-3.5 rotate-90 ${
-                            settingsLayer.clipped && settingsActualIndex > 0
-                              ? 'text-[#E85D3F]'
-                              : 'text-[#9898A6]'
-                          }`}
-                        />
-                        <span>Clipping Mask</span>
-                      </span>
-                      <span className="text-[11px] font-mono text-[#9898A6]">
-                        {settingsActualIndex <= 0
-                          ? 'Base'
-                          : settingsLayer.clipped
-                          ? 'On'
-                          : 'Off'}
-                      </span>
-                    </button>
-
-                    {/* Layer Group Assignment */}
-                    <div className="flex items-center gap-1.5">
-                      {settingsLayer.groupId ? (
-                        <button
-                          type="button"
-                          onClick={() => onAssignLayerGroup(settingsLayer.id, null)}
-                          className="w-full min-h-[36px] px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/8 text-xs font-medium text-[#F4F4F6] flex items-center justify-between transition"
-                        >
-                          <span className="flex items-center gap-2">
-                            <Ungroup className="w-3.5 h-3.5 text-[#E85D3F]" />
-                            <span>Remove from Group</span>
-                          </span>
-                          <span className="text-[11px] text-[#9898A6] truncate max-w-[90px]">
-                            {layerGroups.find((g) => g.id === settingsLayer.groupId)?.name ?? 'Group'}
-                          </span>
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onCreateGroupFromLayer(settingsLayer.id);
-                              setSettingsLayerId(null);
-                            }}
-                            className="flex-1 min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/8 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 transition"
-                          >
-                            <FolderPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
-                            <span>New Group</span>
-                          </button>
-                          {layerGroups.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onAssignLayerGroup(settingsLayer.id, layerGroups[layerGroups.length - 1].id);
-                                setSettingsLayerId(null);
-                              }}
-                              className="flex-1 min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/8 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 transition truncate"
-                            >
-                              <Folder className="w-3.5 h-3.5 text-[#9898A6]" />
-                              <span className="truncate">
-                                Add to {layerGroups[layerGroups.length - 1].name}
-                              </span>
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {/* Extra Blend Modes */}
-                    <div className="grid grid-cols-3 gap-1">
-                      {EXTRA_BLEND_MODES.map((mode) => {
-                        const active = settingsLayer.blendMode === mode;
-                        return (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => onChangeBlendMode(settingsLayer.id, mode)}
-                            className={`min-h-[32px] px-1.5 rounded-lg text-[11px] font-medium truncate transition ${
-                              active
-                                ? 'bg-[#E85D3F] text-white'
-                                : 'bg-white/[0.05] text-[#C6C6D2] hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            {BLEND_MODE_LABELS[mode]}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Merge, Clear & Reorder */}
-                    <div className="grid grid-cols-2 gap-1.5">
+                    {modeProfile.showAlphaLockAndClip && (
                       <button
                         type="button"
                         disabled={settingsActualIndex <= 0}
-                        onClick={() => {
-                          onMergeDownLayer(settingsLayer.id);
-                          setSettingsLayerId(null);
-                        }}
-                        className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-35 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        onClick={() => onToggleClippingMask(settingsLayer.id)}
+                        className={`w-full min-h-[38px] px-3 rounded-lg border text-xs font-medium flex items-center justify-between transition disabled:opacity-35 ${
+                          settingsLayer.clipped && settingsActualIndex > 0
+                            ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                            : 'bg-white hover:bg-[#ECEEF2] border-black/10 text-[#141418]'
+                        }`}
                       >
-                        <Merge className="w-3.5 h-3.5 text-[#E85D3F]" />
-                        <span>Merge Down</span>
+                        <span className="flex items-center gap-2">
+                          <CornerDownRight
+                            className={`w-3.5 h-3.5 rotate-90 ${
+                              settingsLayer.clipped && settingsActualIndex > 0
+                                ? 'text-[#E85D3F]'
+                                : 'text-[#646472]'
+                            }`}
+                          />
+                          <span>Clipping Mask</span>
+                        </span>
+                        <span className="text-[11px] font-mono text-[#646472]">
+                          {settingsActualIndex <= 0
+                            ? 'Base'
+                            : settingsLayer.clipped
+                            ? 'On'
+                            : 'Off'}
+                        </span>
                       </button>
+                    )}
+
+                    {/* Layer Group Assignment */}
+                    {modeProfile.showLayerGroups && (
+                      <div className="flex items-center gap-1.5">
+                        {settingsLayer.groupId ? (
+                          <button
+                            type="button"
+                            onClick={() => onAssignLayerGroup(settingsLayer.id, null)}
+                            className="w-full min-h-[36px] px-3 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-between transition"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Ungroup className="w-3.5 h-3.5 text-[#E85D3F]" />
+                              <span>Remove from Group</span>
+                            </span>
+                            <span className="text-[11px] text-[#646472] truncate max-w-[90px]">
+                              {layerGroups.find((g) => g.id === settingsLayer.groupId)?.name ?? 'Group'}
+                            </span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onCreateGroupFromLayer(settingsLayer.id);
+                                setSettingsLayerId(null);
+                              }}
+                              className="flex-1 min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition"
+                            >
+                              <FolderPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
+                              <span>New Group</span>
+                            </button>
+                            {layerGroups.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onAssignLayerGroup(settingsLayer.id, layerGroups[layerGroups.length - 1].id);
+                                  setSettingsLayerId(null);
+                                }}
+                                className="flex-1 min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition truncate"
+                              >
+                                <Folder className="w-3.5 h-3.5 text-[#646472]" />
+                                <span className="truncate">
+                                  Add to {layerGroups[layerGroups.length - 1].name}
+                                </span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Extra Blend Modes */}
+                    {modeProfile.showBlendModes && (
+                      <div className="grid grid-cols-3 gap-1">
+                        {EXTRA_BLEND_MODES.map((mode) => {
+                          const active = settingsLayer.blendMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => onChangeBlendMode(settingsLayer.id, mode)}
+                              className={`min-h-[32px] px-1.5 rounded-lg text-[11px] font-medium truncate transition ${
+                                active
+                                  ? 'bg-[#E85D3F] text-white'
+                                  : 'bg-white border border-black/10 text-[#52525E] hover:bg-[#ECEEF2]'
+                              }`}
+                            >
+                              {BLEND_MODE_LABELS[mode]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Merge, Clear & Reorder */}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {modeProfile.showLayerTransformAndMerge && (
+                        <button
+                          type="button"
+                          disabled={settingsActualIndex <= 0}
+                          onClick={() => {
+                            onMergeDownLayer(settingsLayer.id);
+                            setSettingsLayerId(null);
+                          }}
+                          className="min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Merge className="w-3.5 h-3.5 text-[#E85D3F]" />
+                          <span>Merge Down</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -1291,35 +1247,39 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           onClearLayer(settingsLayer.id);
                           setSettingsLayerId(null);
                         }}
-                        className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        className="min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
-                        <Eraser className="w-3.5 h-3.5 text-[#9898A6]" />
+                        <Eraser className="w-3.5 h-3.5 text-[#646472]" />
                         <span>Clear</span>
                       </button>
 
                       {layers.length >= 2 && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => enterSelectMode(settingsLayer.id)}
-                            className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 whitespace-nowrap"
-                          >
-                            <CheckSquare className="w-3.5 h-3.5 text-[#9898A6]" />
-                            <span>Merge Multi</span>
-                          </button>
+                          {modeProfile.showLayerTransformAndMerge && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => enterSelectMode(settingsLayer.id)}
+                                className="min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <CheckSquare className="w-3.5 h-3.5 text-[#646472]" />
+                                <span>Merge Multi</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            disabled={visibleLayersCount < 2}
-                            onClick={() => {
-                              onMergeVisibleLayers();
-                              setSettingsLayerId(null);
-                            }}
-                            className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-35 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 whitespace-nowrap"
-                          >
-                            <Layers className="w-3.5 h-3.5 text-[#9898A6]" />
-                            <span>Merge Vis</span>
-                          </button>
+                              <button
+                                type="button"
+                                disabled={visibleLayersCount < 2}
+                                onClick={() => {
+                                  onMergeVisibleLayers();
+                                  setSettingsLayerId(null);
+                                }}
+                                className="min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <Layers className="w-3.5 h-3.5 text-[#646472]" />
+                                <span>Merge Vis</span>
+                              </button>
+                            </>
+                          )}
 
                           <button
                             type="button"
@@ -1327,7 +1287,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                             onClick={() =>
                               onReorderLayer(settingsActualIndex, settingsActualIndex + 1)
                             }
-                            className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-30 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-30 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
                             <span>Move Up</span>
@@ -1339,7 +1299,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                             onClick={() =>
                               onReorderLayer(settingsActualIndex, settingsActualIndex - 1)
                             }
-                            className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-30 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-30 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                             <span>Move Down</span>
@@ -1360,41 +1320,43 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         {...getPanelMotionProps('right')}
         role="dialog"
         aria-label="Layers"
-        className="max-h-[66dvh] w-[min(78vw,310px)] rounded-[22px] bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col overflow-hidden"
+        className="max-h-[66dvh] w-[min(78vw,310px)] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Minimal Header: ? + Layers on left, X on right */}
-        <div className="flex items-center justify-between px-5 pt-4 pb-3.5 bg-[#1C1C21] shrink-0">
+        <div className="flex items-center justify-between px-5 pt-4 pb-3.5 bg-white shrink-0">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setHelpOpen((prev) => !prev)}
               aria-label="Layer help and gestures"
               aria-expanded={helpOpen}
-              className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center transition hover:bg-white/[0.08] active:scale-95 ${
-                helpOpen ? 'bg-white/[0.08]' : ''
+              className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
+                helpOpen ? 'bg-black/[0.06]' : ''
               }`}
             >
               <HelpQuestionIcon active={helpOpen} />
             </button>
-            <h2 className="text-[21px] font-bold tracking-tight text-[#F4F4F6]">Layers</h2>
+            <h2 className="text-[21px] font-bold tracking-tight text-[#141418]">Layers</h2>
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onOpenEffects(activeLayerId)}
-              aria-label="Open Canvas and Layer Effects"
-              title="Canvas & Layer Effects (Invert, Darken, Lighten, Blur, Color Grading)"
-              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#E85D3F] hover:bg-white/[0.08] active:scale-95 transition"
-            >
-              <Wand2 className="w-[19px] h-[19px]" />
-            </button>
+            {modeProfile.showLayerEffects && (
+              <button
+                type="button"
+                onClick={() => onOpenEffects(activeLayerId)}
+                aria-label="Open Layer Effects"
+                title="Layer Effects (Invert, Darken, Lighten, Blur, Color Grading)"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#E85D3F] hover:bg-black/[0.06] active:scale-95 transition"
+              >
+                <Wand2 className="w-[19px] h-[19px]" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
               aria-label="Close layers"
-              className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-[#D6D6E0] hover:text-[#F4F4F6] hover:bg-white/[0.08] active:scale-95 transition"
+              className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-95 transition"
             >
               <X className="w-5 h-5" />
             </button>
@@ -1403,19 +1365,19 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
         {/* Optional Collapsible Help Guide */}
         {helpOpen && (
-          <div className="px-5 py-3.5 bg-[#16161B] border-t border-white/[0.08] text-xs text-[#C6C6D2] space-y-2 shrink-0">
+          <div className="px-5 py-3.5 bg-[#F6F7F9] border-t border-black/[0.08] text-xs text-[#52525E] space-y-2 shrink-0">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-[#F4F4F6]">Quick Guide</span>
-              <span className="font-mono tabular-nums text-[11px] text-[#9898A6]">
-                {layers.length}/12 layers
+              <span className="font-semibold text-[#141418]">Quick Guide</span>
+              <span className="font-mono tabular-nums text-[11px] text-[#646472]">
+                {countRasterLayers(layers)}/{maxRasterLayers} paint · {layers.length} total
               </span>
             </div>
-            <p className="leading-relaxed text-[11.5px] text-[#9898A6]">
-              Tap the eye for Visibility, overlapping circles or gear for Layer Settings (Opaque,
-              Darken, Lighten, Opacity, Delete, Transform, Duplicate, Flip, Effects, Drawing Guide &amp;
-              Ruler/Perspective), and checkerboard lock for Alpha Lock.
+            <p className="leading-relaxed text-[11.5px] text-[#646472]">
+              Tap the eye for Visibility (hold for Solo), overlapping circles or gear for Layer
+              Settings (Blend Mode, Opacity, Transform, Duplicate, Flip, Effects, Merge), and lock
+              for Alpha Lock. Paper color, texture &amp; guides live in Canvas at the top bar.
             </p>
-            <p className="leading-relaxed text-[11.5px] text-[#9898A6]">
+            <p className="leading-relaxed text-[11.5px] text-[#646472]">
               Gestures: Hold &amp; drag any layer up or down to reorder · Swipe right for Alpha Lock
               · Pinch two layers together to merge.
             </p>
@@ -1424,9 +1386,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
         {/* Multi-Select Merge Bar */}
         {selectMode && (
-          <div className="px-5 py-3 bg-[#E85D3F]/14 border-t border-b border-[#E85D3F]/30 space-y-2.5 shrink-0">
+          <div className="px-5 py-3 bg-[#E85D3F]/10 border-t border-b border-[#E85D3F]/30 space-y-2.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#F4F4F6]">
+              <span className="text-xs font-semibold text-[#141418]">
                 Select layers to merge ({selectedIds.length})
               </span>
               <button
@@ -1436,7 +1398,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     selectedIds.length === layers.length ? [] : layers.map((l) => l.id)
                   )
                 }
-                className="text-xs font-medium text-[#E85D3F] hover:underline whitespace-nowrap"
+                className="text-xs font-medium text-[#C84023] hover:underline whitespace-nowrap"
               >
                 {selectedIds.length === layers.length ? 'Clear' : 'Select All'}
               </button>
@@ -1454,7 +1416,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               <button
                 type="button"
                 onClick={exitSelectMode}
-                className="min-h-[40px] px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/14 text-xs font-medium text-[#F4F4F6] whitespace-nowrap transition"
+                className="min-h-[40px] px-3.5 rounded-xl bg-black/[0.06] hover:bg-black/10 text-xs font-medium text-[#141418] whitespace-nowrap transition"
               >
                 Cancel
               </button>
@@ -1479,50 +1441,81 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             }
           }}
         >
-          {/* Phase 2 & 3 Creation Strip: + Paint · + Vector · + Adjust · + Group */}
-          {!selectMode && (
-            <div className="grid grid-cols-4 divide-x divide-[#121215] bg-[#26262E] border-t border-white/[0.06] border-b border-[#121215]">
-              <button
-                type="button"
-                onClick={onAddLayer}
-                disabled={layers.length >= 12}
-                className="min-h-[52px] px-1 hover:bg-[#2E2E38] active:bg-[#343440] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#F4F4F6] transition disabled:opacity-40 whitespace-nowrap"
-                title="Add new raster paint layer"
+          {/* Creation Strip: + Paint (+ Vector · + Adjust · + Group in higher modes) */}
+          {!selectMode && (() => {
+            const creationCols =
+              1 +
+              (modeProfile.showVectorLayers ? 1 : 0) +
+              (modeProfile.showAdjustmentLayers ? 1 : 0) +
+              (modeProfile.showLayerGroups ? 1 : 0);
+            const gridColsClass =
+              creationCols === 4
+                ? 'grid-cols-4'
+                : creationCols === 3
+                ? 'grid-cols-3'
+                : creationCols === 2
+                ? 'grid-cols-2'
+                : 'grid-cols-1';
+            return (
+              <div
+                className={`grid ${gridColsClass} divide-x divide-black/[0.08] bg-[#F3F4F6] border-t border-black/10 border-b border-black/10`}
               >
-                <Plus className="w-4 h-4 text-[#E85D3F]" strokeWidth={2.1} />
-                <span>Paint</span>
-              </button>
-              <button
-                type="button"
-                onClick={onAddVectorLayer}
-                disabled={layers.length >= 12}
-                className="min-h-[52px] px-1 hover:bg-[#2E2E38] active:bg-[#343440] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#F4F4F6] transition disabled:opacity-40 whitespace-nowrap"
-                title="Add pressure-sensitive Vector Ink layer"
-              >
-                <PenTool className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
-                <span>Vector</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onAddAdjustmentLayer('curves')}
-                disabled={layers.length >= 12}
-                className="min-h-[52px] px-1 hover:bg-[#2E2E38] active:bg-[#343440] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#F4F4F6] transition disabled:opacity-40 whitespace-nowrap"
-                title="Add non-destructive GPU Adjustment Layer"
-              >
-                <SlidersHorizontal className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
-                <span>Adjust</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onCreateGroupFromLayer(activeLayerId)}
-                className="min-h-[52px] px-1 hover:bg-[#2E2E38] active:bg-[#343440] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#F4F4F6] transition whitespace-nowrap"
-                title="Group active layer with True Group Masking"
-              >
-                <FolderPlus className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
-                <span>Group</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={onAddLayer}
+                  disabled={
+                    countRasterLayers(layers) >= maxRasterLayers ||
+                    layers.length >= MAX_TOTAL_LAYERS
+                  }
+                  className={`min-h-[52px] px-2 hover:bg-black/[0.05] active:bg-black/[0.08] flex ${
+                    creationCols === 1 ? 'flex-row gap-2' : 'flex-col gap-0.5'
+                  } items-center justify-center text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap`}
+                  title="Add new raster paint layer"
+                >
+                  <Plus className="w-4 h-4 text-[#E85D3F]" strokeWidth={2.1} />
+                  <span>{creationCols === 1 ? 'New Layer' : 'Paint'}</span>
+                </button>
+                {modeProfile.showVectorLayers && (
+                  <button
+                    type="button"
+                    onClick={onAddVectorLayer}
+                    disabled={
+                      countRasterLayers(layers) >= maxRasterLayers ||
+                      layers.length >= MAX_TOTAL_LAYERS
+                    }
+                    className="min-h-[52px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap"
+                    title="Add pressure-sensitive Vector Ink layer"
+                  >
+                    <PenTool className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
+                    <span>Vector</span>
+                  </button>
+                )}
+                {modeProfile.showAdjustmentLayers && (
+                  <button
+                    type="button"
+                    onClick={() => onAddAdjustmentLayer('curves')}
+                    disabled={layers.length >= MAX_TOTAL_LAYERS}
+                    className="min-h-[52px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap"
+                    title="Add non-destructive GPU Adjustment Layer (does not count toward paint layer limit)"
+                  >
+                    <SlidersHorizontal className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
+                    <span>Adjust</span>
+                  </button>
+                )}
+                {modeProfile.showLayerGroups && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateGroupFromLayer(activeLayerId)}
+                    className="min-h-[52px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#141418] transition whitespace-nowrap"
+                    title="Group active layer with True Group Masking"
+                  >
+                    <FolderPlus className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
+                    <span>Group</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Layer Stack Rows (top-to-bottom) with Isolated Group Headers */}
           {displayLayers.map((layer, displayIdx) => {
@@ -1535,16 +1528,22 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               draggingLayerId !== null &&
               draggingLayerId !== layer.id &&
               dropDisplayIndex === displayIdx;
-            const isClipped = Boolean(layer.clipped && actualIndex > 0);
+            const isClipped = Boolean(
+              modeProfile.showAlphaLockAndClip && layer.clipped && actualIndex > 0
+            );
             const isSettingsOpen = settingsLayerId === layer.id;
             const isAdjustment = layer.kind === 'adjustment';
             const hasCustomOpacityOrBlend =
               Math.round(layer.opacity * 100) < 100 || layer.blendMode !== 'source-over';
 
-            const groupMeta = layer.groupId
-              ? layerGroups.find((g) => g.id === layer.groupId) ?? null
-              : null;
-            const prevGroupId = displayIdx > 0 ? displayLayers[displayIdx - 1].groupId ?? null : null;
+            const groupMeta =
+              modeProfile.showLayerGroups && layer.groupId
+                ? layerGroups.find((g) => g.id === layer.groupId) ?? null
+                : null;
+            const prevGroupId =
+              modeProfile.showLayerGroups && displayIdx > 0
+                ? displayLayers[displayIdx - 1].groupId ?? null
+                : null;
             const showGroupHeader = Boolean(groupMeta && groupMeta.id !== prevGroupId);
             const groupLayerCount = groupMeta
               ? layers.filter((l) => l.groupId === groupMeta.id).length
@@ -1555,10 +1554,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               showGroupHeader && groupMeta ? (
                 <div
                   key={`group-hdr-${groupMeta.id}-${displayIdx}`}
-                  className={`px-3.5 py-2.5 border-b border-[#121215] transition-colors ${
+                  className={`px-3.5 py-2.5 border-b border-black/10 transition-colors ${
                     isEditingThisGroupMask
-                      ? 'bg-[#2E2220] border-l-2 border-l-[#E85D3F]'
-                      : 'bg-[#1F1F27]'
+                      ? 'bg-[#E85D3F]/10 border-l-2 border-l-[#E85D3F]'
+                      : 'bg-[#EEF0F4]'
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
@@ -1566,7 +1565,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       type="button"
                       onClick={() => onToggleGroupCollapsed(groupMeta.id)}
                       aria-label={groupMeta.collapsed ? `Expand ${groupMeta.name}` : `Collapse ${groupMeta.name}`}
-                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.06] transition"
+                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition"
                     >
                       <ChevronDown
                         className={`w-4 h-4 transition-transform ${
@@ -1579,8 +1578,8 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       type="button"
                       onClick={() => onToggleGroupVisibility(groupMeta.id)}
                       aria-label={groupMeta.visible ? `Hide ${groupMeta.name}` : `Show ${groupMeta.name}`}
-                      className={`min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center transition hover:bg-white/[0.06] ${
-                        groupMeta.visible ? 'text-[#F4F4F6]' : 'text-[#666674]'
+                      className={`min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center transition hover:bg-black/[0.06] ${
+                        groupMeta.visible ? 'text-[#141418]' : 'text-[#9898A6]'
                       }`}
                     >
                       <EyeIcon visible={groupMeta.visible} />
@@ -1595,10 +1594,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       ) : (
                         <FolderOpen className="w-4 h-4 text-[#E85D3F] shrink-0" />
                       )}
-                      <span className="text-[13px] font-semibold text-[#F4F4F6] truncate">
+                      <span className="text-[13px] font-semibold text-[#141418] truncate">
                         {groupMeta.name}
                       </span>
-                      <span className="text-[10.5px] font-mono tabular-nums text-[#8E8E9E] shrink-0">
+                      <span className="text-[10.5px] font-mono tabular-nums text-[#646472] shrink-0">
                         ({groupLayerCount})
                       </span>
                     </div>
@@ -1608,7 +1607,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       onClick={() => onUngroup(groupMeta.id)}
                       title="Ungroup layers"
                       aria-label={`Ungroup ${groupMeta.name}`}
-                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.08] transition"
+                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition"
                     >
                       <Ungroup className="w-3.5 h-3.5" />
                     </button>
@@ -1621,8 +1620,8 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       onClick={() => onToggleGroupMask(groupMeta.id)}
                       className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium border transition ${
                         groupMeta.maskEnabled
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/50 text-[#F4F4F6]'
-                          : 'bg-white/[0.04] border-white/10 text-[#A8A8B6] hover:bg-white/[0.08]'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/50 text-[#141418]'
+                          : 'bg-white border-black/10 text-[#52525E] hover:bg-[#F3F4F6]'
                       }`}
                     >
                       {groupMeta.maskEnabled ? 'Group Mask On' : '+ Group Mask'}
@@ -1638,7 +1637,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 ${
                             isEditingThisGroupMask
                               ? 'bg-[#E85D3F] text-white'
-                              : 'bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6]'
+                              : 'bg-white hover:bg-[#F3F4F6] border border-black/10 text-[#141418]'
                           }`}
                         >
                           <Pencil className="w-3 h-3" />
@@ -1652,8 +1651,8 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           aria-label={`Invert mask on ${groupMeta.name}`}
                           className={`min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center border transition ${
                             groupMeta.maskInverted
-                              ? 'bg-[#E85D3F]/22 border-[#E85D3F]/55 text-[#E85D3F]'
-                              : 'bg-white/[0.04] border-white/10 text-[#A8A8B6] hover:text-[#F4F4F6]'
+                              ? 'bg-[#E85D3F]/18 border-[#E85D3F]/55 text-[#C84023]'
+                              : 'bg-white border-black/10 text-[#646472] hover:text-[#141418]'
                           }`}
                         >
                           <Contrast className="w-3.5 h-3.5" />
@@ -1676,7 +1675,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     if (el) rowRefs.current.set(layer.id, el);
                     else rowRefs.current.delete(layer.id);
                   }}
-                  className={`relative border-b border-[#121215] ${
+                  className={`relative border-b border-black/10 ${
                     groupMeta ? 'border-l-[3px] border-l-[#E85D3F]/55' : ''
                   } ${isDropTarget ? 'ring-2 ring-inset ring-[#E85D3F]' : ''}`}
                 >
@@ -1700,14 +1699,14 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       groupMeta ? 'pl-4 pr-4' : 'px-5'
                     } py-3 flex items-center gap-3.5 cursor-pointer select-none transition-all ${
                       isDragging
-                        ? 'bg-[#32323E] scale-[0.985] shadow-xl ring-2 ring-[#E85D3F]/80 z-10'
+                        ? 'bg-[#ECEEF2] scale-[0.985] shadow-xl ring-2 ring-[#E85D3F]/80 z-10'
                         : isPinchTarget
-                        ? 'bg-[#E85D3F]/22'
-                        : selectMode && isSelected
                         ? 'bg-[#E85D3F]/16'
+                        : selectMode && isSelected
+                        ? 'bg-[#E85D3F]/12'
                         : isActive
-                        ? 'bg-[#2A2A34]'
-                        : 'bg-[#24242C] hover:bg-[#282832]'
+                        ? 'bg-[#E85D3F]/[0.10]'
+                        : 'bg-white hover:bg-[#F6F7F9]'
                     }`}
                   >
                     {/* Active Layer Left Indicator Bar */}
@@ -1725,7 +1724,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           className={`w-6 h-6 rounded-lg border flex items-center justify-center transition ${
                             isSelected
                               ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                              : 'border-white/30 bg-white/[0.04]'
+                              : 'border-black/25 bg-[#F3F4F6]'
                           }`}
                         >
                           {isSelected && <Check className="w-4 h-4" />}
@@ -1789,12 +1788,12 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                               ? 'Tap to hide · Hold (or Alt+click) for Solo Mode'
                               : 'Tap to show · Hold (or Alt+click) for Solo Mode'
                           }
-                          className={`relative min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center transition hover:bg-white/[0.08] active:scale-95 ${
+                          className={`relative min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
                             soloLayerId === layer.id
-                              ? 'text-[#E85D3F] bg-[#E85D3F]/16 ring-1 ring-[#E85D3F]/55'
+                              ? 'text-[#E85D3F] bg-[#E85D3F]/14 ring-1 ring-[#E85D3F]/55'
                               : layer.visible
-                              ? 'text-[#F4F4F6]'
-                              : 'text-[#70707E]'
+                              ? 'text-[#141418]'
+                              : 'text-[#9898A6]'
                           }`}
                         >
                           <EyeIcon visible={layer.visible} />
@@ -1816,20 +1815,20 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           onSelectLayer(layer.id);
                           onEditAdjustmentLayer(layer.id);
                         }}
-                        className={`relative w-[70px] h-[70px] rounded-[11px] shrink-0 overflow-hidden border border-[#E85D3F]/45 bg-gradient-to-br from-[#2B2538] via-[#1E1E28] to-[#2C1E1B] flex flex-col items-center justify-center gap-1 px-1 transition hover:border-[#E85D3F] active:scale-95 ${
+                        className={`relative w-[70px] h-[70px] rounded-[11px] shrink-0 overflow-hidden border border-[#E85D3F]/45 bg-gradient-to-br from-[#F4F0FA] via-[#F7F7FA] to-[#FDF2EE] flex flex-col items-center justify-center gap-1 px-1 transition hover:border-[#E85D3F] active:scale-95 ${
                           layer.visible ? '' : 'opacity-45'
                         }`}
                         title="Edit Live GPU Adjustment"
                       >
                         <SlidersHorizontal className="w-5 h-5 text-[#E85D3F]" />
-                        <span className="text-[10px] font-semibold text-[#F4F4F6] leading-tight text-center truncate w-full">
+                        <span className="text-[10px] font-semibold text-[#141418] leading-tight text-center truncate w-full">
                           {ADJUSTMENT_TYPE_LABELS[layer.adjustment?.type ?? 'curves']}
                         </span>
-                        <span className="text-[8.5px] font-mono uppercase tracking-wider text-[#E85D3F]/85 leading-none">
+                        <span className="text-[8.5px] font-mono uppercase tracking-wider text-[#C84023] leading-none">
                           GPU FX
                         </span>
                         {isClipped && (
-                          <span className="absolute top-1 left-1 w-4 h-4 rounded bg-[#141418]/90 text-[#E85D3F] flex items-center justify-center">
+                          <span className="absolute top-1 left-1 w-4 h-4 rounded bg-white/90 text-[#E85D3F] flex items-center justify-center">
                             <CornerDownRight className="w-2.5 h-2.5 rotate-90" />
                           </span>
                         )}
@@ -1847,7 +1846,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                         {layer.kind === 'vector' && (
                           <span
                             title="Pressure-Sensitive Vector Ink Layer"
-                            className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-[#141418]/92 border border-[#E85D3F]/55 text-[#E85D3F] flex items-center gap-0.5 text-[8.5px] font-mono font-semibold leading-none"
+                            className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-white/95 border border-[#E85D3F]/55 text-[#C84023] flex items-center gap-0.5 text-[8.5px] font-mono font-semibold leading-none"
                           >
                             <PenTool className="w-2.5 h-2.5" />
                             <span>VEC</span>
@@ -1859,10 +1858,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     {/* Right Action Icons */}
                     {selectMode ? (
                       <div className="flex-1 min-w-0 pl-1">
-                        <div className="text-[15px] font-medium text-[#F4F4F6] truncate">
+                        <div className="text-[15px] font-medium text-[#141418] truncate">
                           {layer.name}
                         </div>
-                        <div className="text-xs font-mono tabular-nums text-[#9898A6] mt-0.5">
+                        <div className="text-xs font-mono tabular-nums text-[#646472] mt-0.5">
                           {BLEND_MODE_LABELS[layer.blendMode]} · {Math.round(layer.opacity * 100)}%
                         </div>
                       </div>
@@ -1880,8 +1879,8 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           title={`Opacity ${Math.round(layer.opacity * 100)}% · ${
                             BLEND_MODE_LABELS[layer.blendMode]
                           }`}
-                          className={`min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition hover:bg-white/[0.08] active:scale-95 ${
-                            isSettingsOpen ? 'bg-white/[0.08]' : ''
+                          className={`min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition hover:bg-black/[0.06] active:scale-95 ${
+                            isSettingsOpen ? 'bg-black/[0.06]' : ''
                           }`}
                         >
                           <OpacityBlendIcon
@@ -1889,7 +1888,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                             modified={hasCustomOpacityOrBlend}
                           />
                           {hasCustomOpacityOrBlend && (
-                            <span className="text-[10px] font-mono tabular-nums text-[#9898A6] leading-none">
+                            <span className="text-[10px] font-mono tabular-nums text-[#646472] leading-none">
                               {Math.round(layer.opacity * 100)}%
                             </span>
                           )}
@@ -1910,7 +1909,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           >
                             <SlidersHorizontal className="w-[19px] h-[19px]" />
                           </button>
-                        ) : (
+                        ) : modeProfile.showAlphaLockAndClip ? (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1924,13 +1923,13 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                             }
                             aria-pressed={layer.alphaLock}
                             title={layer.alphaLock ? 'Alpha Lock on' : 'Alpha Lock off'}
-                            className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition hover:bg-white/[0.08] active:scale-95 ${
+                            className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
                               layer.alphaLock ? 'bg-[#E85D3F]/14' : ''
                             }`}
                           >
                             <AlphaLockGridIcon locked={layer.alphaLock} />
                           </button>
-                        )}
+                        ) : null}
 
                         {/* Layer Settings Gear */}
                         <button
@@ -1943,8 +1942,8 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                           aria-label={`Layer settings for ${layer.name}`}
                           aria-expanded={isSettingsOpen}
                           title="Layer settings"
-                          className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition hover:bg-white/[0.08] active:scale-95 ${
-                            isSettingsOpen ? 'bg-white/[0.08]' : ''
+                          className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
+                            isSettingsOpen ? 'bg-black/[0.06]' : ''
                           }`}
                         >
                           <SpokedGearIcon active={isSettingsOpen} />
@@ -1957,200 +1956,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             );
           })}
 
-          {/* Paper Row (directly beneath bottom layer) */}
-          <div className="border-b border-[#121215]">
-            <button
-              type="button"
-              onClick={() => setIsPaperExpanded((prev) => !prev)}
-              aria-expanded={isPaperExpanded}
-              className={`w-full min-h-[106px] px-5 py-3 flex items-center gap-3.5 text-left transition-colors ${
-                isPaperExpanded ? 'bg-[#30303B]' : 'bg-[#2B2B34] hover:bg-[#30303B]'
-              }`}
-            >
-              <span className="w-11 flex items-center justify-center shrink-0">
-                <SpokedGearIcon active={isPaperExpanded} />
-              </span>
-
-              <PaperThumb background={background} paperTexture={paperTexture} />
-
-              <div className="min-w-0 flex-1 pl-1">
-                <div className="text-[16px] font-medium text-[#F4F4F6]">Paper</div>
-                <div className="text-xs text-[#9898A6] mt-0.5 truncate">
-                  {currentPaperLabel} · {currentTextureLabel}
-                </div>
-              </div>
-            </button>
-
-            {/* Inline Expandable Paper Settings Tray (Texture + Color) */}
-            {isPaperExpanded && (
-              <div className="px-5 py-4 bg-[#18181D] border-t border-white/[0.06] space-y-4">
-                {/* Real Canvas Paper Texture Picker */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#C6C6D2]">Paper Texture</span>
-                    <span className="text-[11px] text-[#9898A6]">{currentTextureLabel}</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {PAPER_TEXTURE_PRESETS.map((preset) => {
-                      const active = paperTexture === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => onChangePaperTexture(preset.id)}
-                          className={`min-h-[46px] px-3 py-2 rounded-xl border text-left transition ${
-                            active
-                              ? 'bg-[#E85D3F]/18 border-[#E85D3F]/70 text-[#F4F4F6]'
-                              : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/8 text-[#C6C6D2]'
-                          }`}
-                        >
-                          <div className="text-xs font-semibold truncate">{preset.label}</div>
-                          <div className="text-[10.5px] text-[#9898A6] truncate">{preset.desc}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Paper Color Picker */}
-                <div className="space-y-2.5 pt-1 border-t border-white/[0.06]">
-                  <div className="flex items-center justify-between gap-2 pt-2">
-                    <span className="text-xs font-medium text-[#C6C6D2]">Paper Color</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onChangeBackground(activeColor)}
-                        title={`Set paper color to active brush color (${activeColor})`}
-                        className="min-h-[34px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-medium text-[#F4F4F6] flex items-center gap-1.5 transition whitespace-nowrap"
-                      >
-                        <span
-                          className="w-3 h-3 rounded-full border border-white/30"
-                          style={{ backgroundColor: activeColor }}
-                        />
-                        <span>Use Brush</span>
-                      </button>
-
-                      <label
-                        className="relative min-h-[34px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[11px] font-mono text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
-                        title="Pick any custom paper color"
-                      >
-                        <span
-                          className={`w-3.5 h-3.5 rounded-full border border-white/35 shrink-0 ${
-                            background === 'transparent' ? 'studio-checkerboard-sm' : ''
-                          }`}
-                          style={
-                            background === 'transparent'
-                              ? undefined
-                              : { backgroundColor: background }
-                          }
-                        />
-                        <span>
-                          {background === 'transparent' ? 'Clear' : background.toUpperCase()}
-                        </span>
-                        <input
-                          type="color"
-                          value={background === 'transparent' ? '#FFFFFF' : background}
-                          onChange={(e) => onChangeBackground(e.target.value.toUpperCase())}
-                          aria-label="Pick custom paper color"
-                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                        />
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-6 gap-2">
-                    {CANVAS_BG_PRESETS.map((opt) => {
-                      const selected =
-                        background === 'transparent'
-                          ? opt.value === 'transparent'
-                          : background.toUpperCase() === opt.value.toUpperCase();
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => onChangeBackground(opt.value)}
-                          aria-label={`Paper color ${opt.label}`}
-                          title={opt.label}
-                          className={`h-9 rounded-lg border-2 transition flex items-center justify-center ${
-                            opt.value === 'transparent' ? 'studio-checkerboard-sm' : ''
-                          } ${
-                            selected
-                              ? 'border-[#E85D3F] scale-105 shadow'
-                              : 'border-white/20 hover:border-white/50'
-                          }`}
-                          style={
-                            opt.value === 'transparent' ? undefined : { backgroundColor: opt.value }
-                          }
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Canvas & Layer Effects + Drawing Guides inside Paper/Canvas Tray */}
-                <div className="pt-2.5 border-t border-white/[0.06] space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenEffects(activeLayerId)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#E85D3F]/14 hover:bg-[#E85D3F]/22 border border-[#E85D3F]/40 text-xs font-semibold text-[#F4F4F6] flex items-center justify-between transition active:scale-[0.99]"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Wand2 className="w-4 h-4 text-[#E85D3F]" />
-                      <span>Canvas &amp; Layer Effects</span>
-                    </span>
-                    <span className="text-[11px] text-[#D8D8E4]">Open</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onToggleGrid}
-                    aria-pressed={showGrid}
-                    className={`w-full min-h-[44px] px-3.5 rounded-xl border text-xs font-medium flex items-center justify-between transition active:scale-[0.99] ${
-                      showGrid
-                        ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                        : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/8 text-[#F4F4F6]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Grid3X3
-                        className={`w-4 h-4 ${showGrid ? 'text-[#E85D3F]' : 'text-[#9898A6]'}`}
-                      />
-                      <span>Drawing Guide</span>
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold ${
-                        showGrid ? 'bg-[#E85D3F] text-white' : 'bg-white/10 text-[#9898A6]'
-                      }`}
-                    >
-                      {showGrid ? 'On' : 'Off'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onOpenGuides}
-                    className={`w-full min-h-[44px] px-3.5 rounded-xl border text-xs font-medium flex items-center justify-between transition active:scale-[0.99] ${
-                      guidesActive
-                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/45 text-[#F4F4F6]'
-                        : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/8 text-[#F4F4F6]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Compass
-                        className={`w-4 h-4 ${guidesActive ? 'text-[#E85D3F]' : 'text-[#9898A6]'}`}
-                      />
-                      <span>Edit Guides, Ruler &amp; Perspective</span>
-                    </span>
-                    <span className="text-[11px] text-[#9898A6]">Open</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
           {/* Subtle Transient Gesture / Reorder Toast */}
           {(gestureHint || draggingLayerId) && (
-            <div className="px-5 py-3 text-center text-xs font-medium text-[#E85D3F]">
+            <div className="px-5 py-3 text-center text-xs font-medium text-[#C84023]">
               {draggingLayerId ? 'Drag up or down to reorder layer' : gestureHint}
             </div>
           )}

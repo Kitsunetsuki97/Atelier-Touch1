@@ -33,6 +33,7 @@ export interface OpenProjectManifest {
   height: number;
   background: CanvasBgMode;
   paperTexture: PaperTextureMode;
+  paperTextureStrength?: number;
   activeLayerId: string;
   updatedAt: number;
   layers: (LayerMeta & { pngPath?: string })[];
@@ -255,6 +256,7 @@ export interface ProjectPackageExportInput {
   height: number;
   background: CanvasBgMode;
   paperTexture: PaperTextureMode;
+  paperTextureStrength?: number;
   activeLayerId: string;
   layers: LayerMeta[];
   layerCanvases: Map<string, HTMLCanvasElement>;
@@ -319,6 +321,7 @@ export async function buildOpenProjectPackageFiles(
     height: input.height,
     background: input.background,
     paperTexture: input.paperTexture,
+    paperTextureStrength: input.paperTextureStrength,
     activeLayerId: input.activeLayerId,
     updatedAt: Date.now(),
     layers: manifestLayers,

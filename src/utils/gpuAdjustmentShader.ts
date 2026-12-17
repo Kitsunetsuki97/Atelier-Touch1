@@ -239,8 +239,7 @@ export function buildMonotonicCurveLut(points: CurvePoint[]): Uint8Array {
 /**
  * Builds a 256×4 RGBA LUT buffer for either Curves or Gradient Map GPU upload.
  */
-function buildAdjustmentLutRgba(config: AdjustmentConfig): Uint8Array {
-  const rgba = new Uint8Array(256 * 4);
+function fillAdjustmentLutRgba(config: AdjustmentConfig, rgba: Uint8Array): void {
   if (config.type === 'curves') {
     const curve = buildMonotonicCurveLut(config.curves.points);
     const ch = config.curves.channel;
@@ -251,7 +250,7 @@ function buildAdjustmentLutRgba(config: AdjustmentConfig): Uint8Array {
       rgba[o + 2] = ch === 'rgb' || ch === 'b' ? curve[i] : i;
       rgba[o + 3] = 255;
     }
-    return rgba;
+    return;
   }
 
   if (config.type === 'gradient-map') {
@@ -272,7 +271,7 @@ function buildAdjustmentLutRgba(config: AdjustmentConfig): Uint8Array {
       rgba[o + 2] = clamp(Math.round(a.b + (b.b - a.b) * frac), 0, 255);
       rgba[o + 3] = 255;
     }
-    return rgba;
+    return;
   }
 
   for (let i = 0; i < 256; i++) {
@@ -282,7 +281,24 @@ function buildAdjustmentLutRgba(config: AdjustmentConfig): Uint8Array {
     rgba[o + 2] = i;
     rgba[o + 3] = 255;
   }
+}
+
+function buildAdjustmentLutRgba(config: AdjustmentConfig): Uint8Array {
+  const rgba = new Uint8Array(256 * 4);
+  fillAdjustmentLutRgba(config, rgba);
   return rgba;
+}
+
+function getAdjustmentLutKey(config: AdjustmentConfig): string | null {
+  if (config.type === 'curves') {
+    return `c:${config.curves.channel}:${config.curves.points
+      .map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`)
+      .join(';')}`;
+  }
+  if (config.type === 'gradient-map') {
+    return `g:${config.gradientMap.stops.join(',')}`;
+  }
+  return null;
 }
 
 class GpuAdjustmentProcessor {
@@ -293,6 +309,8 @@ class GpuAdjustmentProcessor {
   private srcTex: WebGLTexture | null = null;
   private lutTex: WebGLTexture | null = null;
   private locs: Record<string, WebGLUniformLocation | null> = {};
+  private lutScratch = new Uint8Array(256 * 4);
+  private lastLutKey: string | null = null;
   private failed = false;
 
   private ensureInit(): boolean {
@@ -442,11 +460,15 @@ class GpuAdjustmentProcessor {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     gl.uniform1i(this.locs.uSourceTex, 0);
 
-    // Upload 256×1 LUT texture for Curves / Gradient Map
-    const lutRgba = buildAdjustmentLutRgba(config);
+    // Bind 256×1 LUT texture and upload only when curve or gradient-map LUT parameters change
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lutRgba);
+    const lutKey = getAdjustmentLutKey(config);
+    if (lutKey !== null && lutKey !== this.lastLutKey) {
+      fillAdjustmentLutRgba(config, this.lutScratch);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.lutScratch);
+      this.lastLutKey = lutKey;
+    }
     gl.uniform1i(this.locs.uLutTex, 1);
 
     const modeMap: Record<AdjustmentConfig['type'], number> = {

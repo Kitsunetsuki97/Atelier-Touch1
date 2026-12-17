@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import {
   Compass,
+  FlipHorizontal2,
   Grid3X3,
   Magnet,
   Move,
@@ -16,7 +17,6 @@ import {
   PerspectiveMode,
   RulerConfig,
   RulerUnit,
-  SYMMETRY_LABELS,
   SymmetryMode,
 } from '../types/studio';
 
@@ -37,14 +37,14 @@ interface CanvasActionsPopoverProps {
   onToggleQuickShape: () => void;
 }
 
-type GuideTab = 'ruler' | 'guides';
+type GuideTab = 'guides' | 'symmetry' | 'ruler';
 
 const SYMMETRY_MODES: { mode: SymmetryMode; short: string; desc: string }[] = [
-  { mode: 'off', short: 'Off', desc: 'Draw freely' },
-  { mode: 'vertical', short: 'Vertical', desc: 'Mirror left & right' },
-  { mode: 'horizontal', short: 'Horizontal', desc: 'Mirror top & bottom' },
-  { mode: 'quadrant', short: '4× Quad', desc: 'Mirror both center axes' },
-  { mode: 'radial', short: '8× Radial', desc: 'Circular mandala symmetry' },
+  { mode: 'off', short: 'Off', desc: 'Freehand' },
+  { mode: 'vertical', short: 'Vertical', desc: 'Left & right' },
+  { mode: 'horizontal', short: 'Horizontal', desc: 'Top & bottom' },
+  { mode: 'quadrant', short: '4× Quad', desc: 'Both axes' },
+  { mode: 'radial', short: '8× Radial', desc: 'Mandala circle' },
 ];
 
 const PERSPECTIVE_MODES: PerspectiveMode[] = ['off', '1pt', '2pt', '3pt', 'isometric'];
@@ -84,8 +84,9 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const guidesOn = perspective.mode !== 'off' || showGrid;
+  const symmetryOn = symmetry !== 'off';
   const rulerOn = ruler.showProportionBar || ruler.showEdgeRulers;
-  const guidesOn = symmetry !== 'off' || perspective.mode !== 'off' || showGrid;
 
   return (
     <AnimatedPopoverBackdrop
@@ -99,18 +100,18 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
         {...getPanelMotionProps('sheet-right')}
         role="dialog"
         aria-label="Guides and ruler settings"
-        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
+        className="w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
+        <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
+          <div className="w-9 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/8">
+        <div className="flex items-center justify-between px-3.5 py-2 border-b border-black/10">
           <div className="flex items-center gap-2">
             <Compass className="w-4 h-4 text-[#E85D3F]" />
-            <h2 className="text-sm font-semibold tracking-tight text-[#F4F4F6]">
+            <h2 className="text-sm font-semibold tracking-tight text-[#141418]">
               Guides &amp; Ruler
             </h2>
           </div>
@@ -119,223 +120,71 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close guides and ruler panel"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+            className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Focused 2-Tab Bar: Guides | Ruler */}
-        <div className="px-4 py-2 border-b border-white/8">
+        {/* Clean 3-Tab Switcher: Guides | Symmetry | Ruler (Zero Scroll) */}
+        <div className="px-3.5 pt-2.5 pb-1">
           <div
             role="tablist"
             aria-label="Guides and ruler tabs"
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#121215] border border-white/8"
+            className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#EEF0F4] border border-black/10"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'guides'}
-              onClick={() => setTab('guides')}
-              className={`min-h-[44px] rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
-                tab === 'guides'
-                  ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
-              }`}
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Guides{guidesOn ? ' · On' : ''}</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'ruler'}
-              onClick={() => setTab('ruler')}
-              className={`min-h-[44px] rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
-                tab === 'ruler'
-                  ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
-              }`}
-            >
-              <Ruler className="w-3.5 h-3.5" />
-              <span>Ruler{rulerOn ? ' · On' : ''}</span>
-            </button>
+            {(
+              [
+                { id: 'guides' as const, label: 'Guides', icon: Compass, active: guidesOn },
+                { id: 'symmetry' as const, label: 'Symmetry', icon: FlipHorizontal2, active: symmetryOn },
+                { id: 'ruler' as const, label: 'Ruler', icon: Ruler, active: rulerOn },
+              ]
+            ).map((t) => {
+              const Icon = t.icon;
+              const selected = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setTab(t.id)}
+                  className={`min-h-[38px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                    selected
+                      ? 'bg-[#E85D3F] text-white shadow-sm'
+                      : 'text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.label}</span>
+                  {t.active && !selected && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#E85D3F]" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div className="p-4 space-y-4 overflow-y-auto" style={{ touchAction: 'pan-y' }}>
-          {/* TAB 1: PROPORTION RULER & SCALE */}
-          {tab === 'ruler' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#F4F4F6]">
-                  Proportion Scale &amp; Rulers
-                </span>
-                {ruler.showProportionBar && (
-                  <button
-                    type="button"
-                    onClick={onResetRulerCenter}
-                    className="text-[11px] text-[#9898A6] hover:text-[#F4F4F6]"
-                  >
-                    Center Ruler
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateRuler({
-                      showProportionBar: !ruler.showProportionBar,
-                      snapToRuler: ruler.showProportionBar ? false : ruler.snapToRuler,
-                    })
-                  }
-                  className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition ${
-                    ruler.showProportionBar
-                      ? 'bg-[#E85D3F]/20 border-[#E85D3F]/65 text-[#F4F4F6]'
-                      : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                  }`}
-                >
-                  <div className="text-xs font-semibold text-[#F4F4F6]">Proportion Bar</div>
-                  <div className="text-[10px] text-[#9898A6]">
-                    {ruler.showProportionBar ? 'On · drag to measure' : 'Movable scale & caliper'}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onUpdateRuler({ showEdgeRulers: !ruler.showEdgeRulers })}
-                  className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition ${
-                    ruler.showEdgeRulers
-                      ? 'bg-[#E85D3F]/20 border-[#E85D3F]/65 text-[#F4F4F6]'
-                      : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                  }`}
-                >
-                  <div className="text-xs font-semibold text-[#F4F4F6]">Edge Rulers</div>
-                  <div className="text-[10px] text-[#9898A6]">
-                    {ruler.showEdgeRulers ? 'On · top & left scale' : 'Top & left canvas scale'}
-                  </div>
-                </button>
-              </div>
-
-              <div className="space-y-2.5 rounded-xl bg-white/[0.03] border border-white/8 p-3">
-                <div>
-                  <div className="text-[11px] text-[#9898A6] mb-1">Scale Unit</div>
-                  <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-[#121215]">
-                    {RULER_UNITS.map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => onUpdateRuler({ unit: u.id })}
-                        className={`min-h-[34px] rounded-md text-[11px] font-mono font-medium transition ${
-                          ruler.unit === u.id
-                            ? 'bg-[#E85D3F] text-white'
-                            : 'text-[#9898A6] hover:text-[#F4F4F6]'
-                        }`}
-                      >
-                        {u.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {ruler.unit === 'heads' && (
-                  <div>
-                    <div className="flex items-center justify-between text-[11px] mb-0.5">
-                      <span className="text-[#9898A6]">Figure Proportion (Heads / Canvas)</span>
-                      <span className="font-mono tabular-nums text-[#E85D3F]">
-                        {ruler.headsPerCanvas} heads
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={4}
-                      max={12}
-                      step={1}
-                      value={ruler.headsPerCanvas}
-                      onChange={(e) => onUpdateRuler({ headsPerCanvas: Number(e.target.value) })}
-                      aria-label="Heads per canvas height"
-                      className="w-full studio-slider h-6"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <div className="text-[11px] text-[#9898A6] mb-1">Equal Divisions</div>
-                  <div className="grid grid-cols-7 gap-1">
-                    {RULER_DIVISIONS.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => onUpdateRuler({ divisions: d })}
-                        className={`min-h-[34px] rounded-lg text-[11px] font-mono transition ${
-                          ruler.divisions === d
-                            ? 'bg-[#E85D3F] text-white font-semibold'
-                            : 'bg-white/[0.05] text-[#9898A6] hover:text-[#F4F4F6]'
-                        }`}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateRuler({ showGoldenRatio: !ruler.showGoldenRatio })}
-                    className={`min-h-[38px] px-2 rounded-lg border text-[11px] font-medium transition ${
-                      ruler.showGoldenRatio
-                        ? 'bg-amber-400/18 border-amber-400/55 text-amber-200'
-                        : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                    }`}
-                  >
-                    Golden Ratio φ
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateRuler({
-                        showProportionBar: true,
-                        snapToRuler: !ruler.snapToRuler,
-                      })
-                    }
-                    className={`min-h-[38px] px-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1 transition ${
-                      ruler.snapToRuler
-                        ? 'bg-[#E85D3F]/22 border-[#E85D3F]/65 text-[#F4F4F6]'
-                        : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                    }`}
-                  >
-                    <Magnet className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>Snap Edge</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: PERSPECTIVE, SYMMETRY, GRID & AUTO-SHAPE */}
+        <div className="p-3.5 space-y-3">
+          {/* TAB 1: PERSPECTIVE, GRID & AUTO-SHAPE */}
           {tab === 'guides' && (
-            <div className="space-y-4">
-              {/* Perspective */}
+            <>
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#F4F4F6]">Perspective Guides</span>
+                  <span className="text-xs font-semibold text-[#141418]">Perspective</span>
                   {perspective.mode !== 'off' && (
                     <button
                       type="button"
                       onClick={onResetPerspectivePoints}
-                      className="text-[11px] text-[#9898A6] hover:text-[#F4F4F6]"
+                      className="text-[11px] font-medium text-[#52525E] hover:text-[#141418]"
                     >
                       Reset VPs
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#121215] border border-white/8">
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
                   {PERSPECTIVE_MODES.map((pm) => {
                     const active = perspective.mode === pm;
                     const shortLabel =
@@ -359,10 +208,10 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                           })
                         }
                         title={PERSPECTIVE_LABELS[pm]}
-                        className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition whitespace-nowrap ${
+                        className={`min-h-[40px] rounded-lg text-[11px] font-semibold transition whitespace-nowrap ${
                           active
                             ? 'bg-[#E85D3F] text-white shadow-sm'
-                            : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                            : 'text-[#52525E] hover:text-[#141418]'
                         }`}
                       >
                         {shortLabel}
@@ -378,10 +227,10 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                       onClick={() =>
                         onUpdatePerspective({ snapAssist: !perspective.snapAssist })
                       }
-                      className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
                         perspective.snapAssist
-                          ? 'bg-[#E85D3F]/20 border-[#E85D3F]/60 text-[#F4F4F6]'
-                          : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                          : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
                       <Magnet className="w-3.5 h-3.5 text-[#E85D3F]" />
@@ -395,13 +244,13 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                           onUpdatePerspective({ editingPoints: !perspective.editingPoints });
                           if (!perspective.editingPoints) onClose();
                         }}
-                        className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                        className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
                           perspective.editingPoints
-                            ? 'bg-[#3898E8]/22 border-[#3898E8]/70 text-[#F4F4F6]'
-                            : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                            ? 'bg-sky-500/15 border-sky-600/60 text-[#141418]'
+                            : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                         }`}
                       >
-                        <Move className="w-3.5 h-3.5 text-[#3898E8]" />
+                        <Move className="w-3.5 h-3.5 text-sky-600" />
                         <span>Move VPs</span>
                       </button>
                     )}
@@ -409,50 +258,20 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                 )}
               </div>
 
-              {/* Symmetry */}
-              <div className="pt-3 border-t border-white/8 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#F4F4F6]">Symmetry Mirror</span>
-                  <span className="text-[11px] text-[#9898A6]">{SYMMETRY_LABELS[symmetry]}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {SYMMETRY_MODES.map(({ mode, short, desc }) => {
-                    const active = symmetry === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => onChangeSymmetry(mode)}
-                        className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-left transition ${
-                          mode === 'radial' ? 'col-span-2' : ''
-                        } ${
-                          active
-                            ? 'bg-[#E85D3F]/18 border-[#E85D3F]/65 text-[#F4F4F6]'
-                            : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold text-[#F4F4F6]">{short}</div>
-                        <div className="text-[10.5px] text-[#9898A6] leading-tight">{desc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Grid & QuickShape */}
-              <div className="pt-3 border-t border-white/8 grid grid-cols-2 gap-2">
+              {/* Grid & Auto-Shape Toggles */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={onToggleGrid}
-                  className={`min-h-[46px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition ${
+                  className={`min-h-[48px] px-3 rounded-2xl border flex items-center justify-between gap-2 transition ${
                     showGrid
-                      ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                      : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
                   <span className="flex items-center gap-2">
                     <Grid3X3 className="w-4 h-4 text-[#E85D3F] shrink-0" />
-                    <span className="text-xs font-medium text-[#F4F4F6]">Grid</span>
+                    <span className="text-xs font-medium text-[#141418]">Grid</span>
                   </span>
                   <span className="font-mono text-[11px]">{showGrid ? 'On' : 'Off'}</span>
                 </button>
@@ -460,22 +279,186 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                 <button
                   type="button"
                   onClick={onToggleQuickShape}
-                  className={`min-h-[46px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition ${
+                  className={`min-h-[48px] px-3 rounded-2xl border flex items-center justify-between gap-2 transition ${
                     quickShapeEnabled
-                      ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                      : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
                   <span className="flex items-center gap-2">
                     <Shapes className="w-4 h-4 text-[#E85D3F] shrink-0" />
-                    <span className="text-xs font-medium text-[#F4F4F6]">Shapes</span>
+                    <span className="text-xs font-medium text-[#141418]">Auto-Shape</span>
                   </span>
                   <span className="font-mono text-[11px]">{quickShapeEnabled ? 'On' : 'Off'}</span>
                 </button>
               </div>
+            </>
+          )}
+
+          {/* TAB 2: SYMMETRY MIRROR */}
+          {tab === 'symmetry' && (
+            <div className="grid grid-cols-2 gap-2">
+              {SYMMETRY_MODES.map(({ mode, short, desc }) => {
+                const active = symmetry === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => onChangeSymmetry(mode)}
+                    className={`min-h-[52px] px-3 py-2 rounded-2xl border text-left transition active:scale-[0.98] ${
+                      mode === 'radial' ? 'col-span-2 flex items-center justify-between' : ''
+                    } ${
+                      active
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                        : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-[#141418]">{short}</div>
+                    <div className="text-[10.5px] text-[#646472] leading-tight">{desc}</div>
+                  </button>
+                );
+              })}
             </div>
           )}
 
+          {/* TAB 3: PROPORTION RULER & SCALE */}
+          {tab === 'ruler' && (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateRuler({
+                      showProportionBar: !ruler.showProportionBar,
+                      snapToRuler: ruler.showProportionBar ? false : ruler.snapToRuler,
+                    })
+                  }
+                  className={`min-h-[46px] px-3 rounded-2xl border flex items-center justify-between transition ${
+                    ruler.showProportionBar
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <span className="text-xs font-semibold text-[#141418]">Scale Bar</span>
+                  <span className="font-mono text-[11px]">
+                    {ruler.showProportionBar ? 'On' : 'Off'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onUpdateRuler({ showEdgeRulers: !ruler.showEdgeRulers })}
+                  className={`min-h-[46px] px-3 rounded-2xl border flex items-center justify-between transition ${
+                    ruler.showEdgeRulers
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <span className="text-xs font-semibold text-[#141418]">Edge Rulers</span>
+                  <span className="font-mono text-[11px]">
+                    {ruler.showEdgeRulers ? 'On' : 'Off'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
+                {RULER_UNITS.map((u) => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => onUpdateRuler({ unit: u.id })}
+                    className={`min-h-[36px] rounded-lg text-[11px] font-mono font-medium transition ${
+                      ruler.unit === u.id
+                        ? 'bg-[#E85D3F] text-white'
+                        : 'text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    {u.label}
+                  </button>
+                ))}
+              </div>
+
+              {ruler.unit === 'heads' && (
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E]">Heads / Canvas</span>
+                    <span className="font-mono tabular-nums text-[#C84023]">
+                      {ruler.headsPerCanvas}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={12}
+                    step={1}
+                    value={ruler.headsPerCanvas}
+                    onChange={(e) => onUpdateRuler({ headsPerCanvas: Number(e.target.value) })}
+                    aria-label="Heads per canvas height"
+                    className="w-full studio-slider h-6"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-7 gap-1">
+                {RULER_DIVISIONS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => onUpdateRuler({ divisions: d })}
+                    className={`min-h-[36px] rounded-lg text-[11px] font-mono transition ${
+                      ruler.divisions === d
+                        ? 'bg-[#E85D3F] text-white font-semibold'
+                        : 'bg-[#EEF0F4] text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateRuler({ showGoldenRatio: !ruler.showGoldenRatio })}
+                  className={`flex-1 min-h-[40px] px-2 rounded-xl border text-[11px] font-medium transition whitespace-nowrap ${
+                    ruler.showGoldenRatio
+                      ? 'bg-amber-500/16 border-amber-600/50 text-amber-800'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  Golden φ
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateRuler({
+                      showProportionBar: true,
+                      snapToRuler: !ruler.snapToRuler,
+                    })
+                  }
+                  className={`flex-1 min-h-[40px] px-2 rounded-xl border text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    ruler.snapToRuler
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <Magnet className="w-3.5 h-3.5 text-[#E85D3F]" />
+                  <span>Snap</span>
+                </button>
+
+                {ruler.showProportionBar && (
+                  <button
+                    type="button"
+                    onClick={onResetRulerCenter}
+                    className="min-h-[40px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.1] text-[11px] font-medium text-[#52525E] hover:text-[#141418] whitespace-nowrap"
+                  >
+                    Center
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </motion.div>
     </AnimatedPopoverBackdrop>

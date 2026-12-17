@@ -12,6 +12,7 @@ interface StabilizerPopoverProps {
   streamline: number; // 0 - 1
   ropeStabilization: number; // 0 - 1
   stabilizerMode: StabilizerMode;
+  showRopeStabilizer?: boolean;
   onChangeStreamline: (value: number) => void;
   onChangeRope: (value: number) => void;
   onChangeMode: (mode: StabilizerMode) => void;
@@ -63,6 +64,7 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
   streamline,
   ropeStabilization,
   stabilizerMode,
+  showRopeStabilizer = true,
   onChangeStreamline,
   onChangeRope,
   onChangeMode,
@@ -92,10 +94,10 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle dark canvas backdrop & grid guide
-    ctx.fillStyle = '#15151A';
+    // Subtle light canvas backdrop & grid guide
+    ctx.fillStyle = '#F6F7F9';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.strokeStyle = 'rgba(20,20,24,0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(14, h * 0.5);
@@ -123,7 +125,7 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
 
     // 1. Draw raw shaky hand trajectory (subtle dashed reference)
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.strokeStyle = 'rgba(20, 20, 24, 0.26)';
     ctx.lineWidth = 1.25;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -196,7 +198,7 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
     const lastNib = smoothPts[smoothPts.length - 1];
     if (ropePx > 1) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.strokeStyle = 'rgba(20,20,24,0.28)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -204,14 +206,14 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
       ctx.stroke();
 
       ctx.setLineDash([]);
-      ctx.strokeStyle = 'rgba(244, 244, 246, 0.85)';
+      ctx.strokeStyle = 'rgba(20, 20, 24, 0.85)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(lastNib.x, lastNib.y);
       ctx.lineTo(lastRaw.x, lastRaw.y);
       ctx.stroke();
 
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = '#141418';
       ctx.beginPath();
       ctx.arc(lastNib.x, lastNib.y, 2.8, 0, Math.PI * 2);
       ctx.fill();
@@ -228,9 +230,15 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
   }, [open, streamline, ropeStabilization]);
 
   const toolLabel = TOOL_DESCRIPTIONS[activeTool]?.label ?? 'Brush';
-  const ropePx = computeRopeScreenPx(ropeStabilization);
+  const effectiveRope = showRopeStabilizer ? ropeStabilization : 0;
+  const ropePx = computeRopeScreenPx(effectiveRope);
   const streamlinePct = Math.round(streamline * 100);
-  const ropePct = Math.round(ropeStabilization * 100);
+  const ropePct = Math.round(effectiveRope * 100);
+  const visiblePresets = showRopeStabilizer
+    ? STABILIZER_PRESETS
+    : STABILIZER_PRESETS.filter((p) => p.id !== 'rope').map((p) =>
+        p.id === 'ink' ? { ...p, label: 'Smooth', rope: 0 } : p
+      );
 
   return (
     <AnimatedPopoverBackdrop
@@ -244,74 +252,56 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
         {...getPanelMotionProps('sheet-bottom-right')}
         role="dialog"
         aria-label="Stroke Stabilizer"
-        className="w-full max-w-[316px] max-h-[56dvh] overflow-y-auto rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl"
+        className="w-full max-w-[344px] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/8">
+        <div className="flex items-center justify-between px-3.5 py-2 border-b border-black/10">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[#E85D3F]/18 text-[#E85D3F] flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-[#E85D3F]/14 text-[#E85D3F] flex items-center justify-center shrink-0">
               <RopeStabilizerIcon className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h2 className="text-xs font-semibold text-[#F4F4F6] tracking-tight">
-                  Stroke Stabilizer
-                </h2>
-                <span className="px-1.5 py-0.5 rounded bg-white/8 text-[10px] font-medium text-[#A8A8B6] truncate max-w-[110px]">
-                  {toolLabel}
-                </span>
-              </div>
-              <p className="text-[10px] text-[#8E8E9E] leading-tight">
-                Eliminate freehand jitter &amp; pull smooth curves
-              </p>
-            </div>
+            <h2 className="text-xs font-semibold text-[#141418] tracking-tight truncate">
+              {showRopeStabilizer ? 'Stabilizer' : 'Smoothing'} · {toolLabel}
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Stroke Stabilizer"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/8 transition"
+            className="min-h-[40px] min-w-[40px] -mr-1 rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
-          {/* Live Jitter Elimination Preview */}
-          <div className="relative rounded-xl overflow-hidden border border-white/10 bg-[#15151A]">
+        <div className="p-3.5 space-y-3">
+          {/* Compact Live Jitter Preview */}
+          <div className="relative rounded-xl overflow-hidden border border-black/10 bg-[#F6F7F9]">
             <canvas
               ref={previewCanvasRef}
               width={316}
               height={76}
-              className="w-full h-[76px] block"
+              className="w-full h-[54px] block"
             />
-            <div className="pointer-events-none absolute top-1.5 left-2.5 flex items-center gap-2.5 text-[9.5px] font-medium">
-              <span className="flex items-center gap-1 text-[#8E8E9E]">
-                <span className="w-2.5 border-t border-dashed border-white/45 inline-block" />
-                Raw hand
+            <div className="pointer-events-none absolute top-1 left-2 flex items-center gap-2 text-[9.5px] font-medium">
+              <span className="flex items-center gap-1 text-[#646472]">
+                <span className="w-2 border-t border-dashed border-black/45 inline-block" />
+                Raw
               </span>
-              <span className="flex items-center gap-1 text-[#F4F4F6]">
-                <span className="w-2.5 h-[2.5px] rounded-full bg-[#E85D3F] inline-block" />
-                Stabilized
+              <span className="flex items-center gap-1 text-[#141418]">
+                <span className="w-2 h-[2px] rounded-full bg-[#E85D3F] inline-block" />
+                Smooth
               </span>
             </div>
           </div>
 
-          {/* Real-Time Stabilization Mode: Constant vs Fast Strokes */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/[0.04] border border-white/8">
+          {/* Mode Toggle */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
             {(
               [
-                {
-                  id: 'constant' as const,
-                  label: 'Constant',
-                  desc: 'Steady at all speeds',
-                },
-                {
-                  id: 'fast-strokes' as const,
-                  label: 'Fast Strokes',
-                  desc: 'Snappy on quick sweeps',
-                },
+                { id: 'constant' as const, label: 'Constant' },
+                { id: 'fast-strokes' as const, label: 'Fast Strokes' },
               ]
             ).map((m) => {
               const active = stabilizerMode === m.id;
@@ -320,112 +310,97 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => onChangeMode(m.id)}
-                  className={`py-1.5 px-2 rounded-lg text-left transition ${
+                  className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                     active
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.04]'
+                      : 'text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
-                  <div className="text-[11px] font-semibold leading-tight">{m.label}</div>
-                  <div
-                    className={`text-[9.5px] leading-tight mt-0.5 ${
-                      active ? 'text-white/80' : 'text-[#8E8E9E]'
-                    }`}
-                  >
-                    {m.desc}
-                  </div>
+                  {m.label}
                 </button>
               );
             })}
           </div>
 
-          {/* Dedicated StreamLine Slider */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-[#F4F4F6]">StreamLine</span>
-                <p className="text-[10px] text-[#8E8E9E] leading-tight">
-                  Smooths curve wobble &amp; fluid ink flow
-                </p>
+          {/* StreamLine & Rope Sliders */}
+          <div className="space-y-2">
+            <div>
+              <div className="flex items-center justify-between text-xs mb-0.5">
+                <span className="font-medium text-[#141418]">StreamLine</span>
+                <span className="font-mono tabular-nums font-semibold text-[#C84023]">
+                  {streamlinePct}%
+                </span>
               </div>
-              <span className="text-xs font-mono tabular-nums font-semibold text-[#E85D3F]">
-                {streamlinePct}%
-              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={streamlinePct}
+                onChange={(e) => onChangeStreamline(Number(e.target.value) / 100)}
+                aria-label="StreamLine stabilization"
+                className="w-full studio-slider h-6"
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={streamlinePct}
-              onChange={(e) => onChangeStreamline(Number(e.target.value) / 100)}
-              aria-label="StreamLine stabilization"
-              className="w-full studio-slider h-7"
-            />
-          </div>
 
-          {/* Dedicated Rope Stabilization Slider */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            {showRopeStabilizer && (
               <div>
-                <span className="text-xs font-semibold text-[#F4F4F6]">Rope Stabilization</span>
-                <p className="text-[10px] text-[#8E8E9E] leading-tight">
-                  Pull-string tether absorbs tremor &amp; keeps crisp corners
-                </p>
+                <div className="flex items-center justify-between text-xs mb-0.5">
+                  <span className="font-medium text-[#141418]">Rope Tether</span>
+                  <span className="font-mono tabular-nums font-semibold text-[#C84023]">
+                    {ropePx > 0 ? `${ropePct}% · ${ropePx}px` : 'Off'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={ropePct}
+                  onChange={(e) => onChangeRope(Number(e.target.value) / 100)}
+                  aria-label="Rope pull-string stabilization"
+                  className="w-full studio-slider h-6"
+                />
               </div>
-              <span className="text-xs font-mono tabular-nums font-semibold text-[#E85D3F]">
-                {ropePx > 0 ? `${ropePct}% · ${ropePx}px` : 'Off'}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={ropePct}
-              onChange={(e) => onChangeRope(Number(e.target.value) / 100)}
-              aria-label="Rope pull-string stabilization"
-              className="w-full studio-slider h-7"
-            />
+            )}
           </div>
 
           {/* Quick Presets */}
-          <div className="grid grid-cols-4 gap-1.5">
-            {STABILIZER_PRESETS.map((preset) => {
+          <div className={`grid gap-1.5 ${showRopeStabilizer ? 'grid-cols-4' : 'grid-cols-3'}`}>
+            {visiblePresets.map((preset) => {
               const active =
                 Math.abs(streamline - preset.streamline) < 0.03 &&
-                Math.abs(ropeStabilization - preset.rope) < 0.03;
+                Math.abs(effectiveRope - preset.rope) < 0.03;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   onClick={() => onApplyPreset(preset.streamline, preset.rope, preset.label)}
-                  className={`py-1.5 px-1 rounded-xl border text-center transition active:scale-95 ${
+                  className={`min-h-[42px] px-1 rounded-xl border text-center transition active:scale-95 ${
                     active
-                      ? 'bg-[#E85D3F]/20 border-[#E85D3F]/70 text-[#F4F4F6]'
-                      : 'bg-white/[0.03] border-white/8 text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70 text-[#C84023]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
-                  <div className="text-[10.5px] font-semibold leading-tight">{preset.label}</div>
-                  <div className="text-[9px] font-mono text-[#8E8E9E] mt-0.5">{preset.desc}</div>
+                  <div className="text-[11px] font-semibold leading-tight">{preset.label}</div>
                 </button>
               );
             })}
           </div>
 
-          {/* Footer: Apply to All Brushes & Reset */}
-          <div className="flex items-center gap-2 pt-1 border-t border-white/8">
+          {/* Footer: Apply to All & Reset */}
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onApplyToAllTools}
-              className="flex-1 min-h-[36px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-[11px] font-semibold text-[#F4F4F6] flex items-center justify-center gap-1.5 transition active:scale-95"
+              className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-xs font-semibold text-[#141418] flex items-center justify-center gap-1.5 transition active:scale-95"
             >
               <Check className="w-3.5 h-3.5 text-[#E85D3F]" />
-              <span>Apply to All Brushes</span>
+              <span>Apply to All</span>
             </button>
             <button
               type="button"
               onClick={onResetCurrent}
               title="Reset stabilizer for this tool"
-              className="min-h-[36px] px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/8 text-[11px] font-medium text-[#A8A8B6] hover:text-[#F4F4F6] flex items-center gap-1 transition active:scale-95"
+              className="min-h-[40px] px-3 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.08] border border-black/10 text-xs font-medium text-[#52525E] hover:text-[#141418] flex items-center gap-1 transition active:scale-95"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>

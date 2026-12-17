@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Check, Contrast, Eye, FlipHorizontal2, Lasso, RotateCcw, Wind } from 'lucide-react';
+import { Check, Contrast, Eye, FlipHorizontal2, Lasso, MessageCircle, RotateCcw, Users, Wind } from 'lucide-react';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import { auth } from './firebase';
 import { ActionsPopover, ActionsTab } from './components/ActionsPopover';
 import { AdjustmentLayerEditor } from './components/AdjustmentLayerEditor';
+import { AnimationAssistBar, AnimationOnionConfig } from './components/AnimationAssistBar';
 import { BrushLibraryPopover } from './components/BrushLibraryPopover';
 import { BrushStudioModal } from './components/BrushStudioModal';
 import { CanvasActionsPopover } from './components/CanvasActionsPopover';
+import { CanvasSetupPopover, CanvasSetupTab } from './components/CanvasSetupPopover';
+import { CloudSyncModal } from './components/CloudSyncModal';
+import { CollabPopover } from './components/CollabPopover';
 import { ColorPickerPopover } from './components/ColorPickerPopover';
 import { DesktopStudioRail } from './components/DesktopStudioRail';
 import { EffectsPopover } from './components/EffectsPopover';
@@ -16,6 +22,7 @@ import { getPanelMotionProps } from './components/PanelMotion';
 import { FloatingLayoutEditor } from './components/FloatingLayoutEditor';
 import { FloatingToolbar } from './components/FloatingToolbar';
 import { GalleryModal } from './components/GalleryModal';
+import { HelpGuideModal } from './components/HelpGuideModal';
 import { LayersPanel } from './components/LayersPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PageAssistBar } from './components/PageAssistBar';
@@ -26,21 +33,65 @@ import {
 } from './components/PointerCursorOverlay';
 import { ProportionRulerOverlay } from './components/ProportionRulerOverlay';
 import { CopyPasteMenuOverlay, QuickMenuOverlay } from './components/QuickMenuOverlay';
+import { OnlinePoseBrowserModal } from './components/OnlinePoseBrowserModal';
+import { PoseSessionTimerBar } from './components/PoseSessionTimerBar';
 import { ReferenceCompareWindow } from './components/ReferenceCompareWindow';
 import { ReferencePopover } from './components/ReferencePopover';
 import { SelectionOverlay } from './components/SelectionOverlay';
 import { SingleTouchCompanion } from './components/SingleTouchCompanion';
 import { RopeStabilizerIcon, StabilizerPopover } from './components/StabilizerPopover';
 import { StudioRailSliders } from './components/StudioRailSliders';
+import { PrecisionToolsOverlay } from './components/PrecisionToolsOverlay';
+import { TextStampConfig, TextToolOverlay } from './components/TextToolOverlay';
+import { TimelapseModal } from './components/TimelapseModal';
 import { ToolDynamicsPopover } from './components/ToolDynamicsPopover';
 import { TopFloatingMenu } from './components/TopFloatingMenu';
+import {
+  ActiveSketchSession,
+  SketchSparkModal,
+  SketchTimerPill,
+} from './components/SketchSparkModal';
+import { SketchPromptCard } from './utils/sketchPrompts';
 import { TransformOverlay, TransformSubMode } from './components/TransformOverlay';
+import { LiquifyOverlay } from './components/LiquifyOverlay';
 import {
   VideoDockLayout,
   VideoInspirationHandle,
   VideoInspirationWindow,
   VideoRemoteStatus,
 } from './components/VideoInspirationWindow';
+import {
+  PrecisionCommitPayload,
+  PrecisionToolMode,
+  getPrecisionToolLabel,
+  renderPrecisionGeometry,
+} from './utils/precisionTools';
+import {
+  CloudArtworkSummary,
+  CloudSyncedLayerData,
+  syncArtworkToCloud,
+} from './utils/cloudSync';
+import {
+  DEFAULT_POSE_MODEL_SETTINGS,
+  loadPoseImageAsDataUrl,
+} from './utils/poseLibrary';
+import {
+  CollabChatMessage,
+  CollabLiveStrokeChunk,
+  CollabOp,
+  CollabParticipantInfo,
+  CollabRoomJoinedPayload,
+  CollabSocketClient,
+  CollabStrokePoint,
+  generateRoomCode,
+  parseRoomCodeInput,
+  renderCollabOpToLayerCanvas,
+} from './utils/collabClient';
+import {
+  TimelapseFrame,
+  TimelapseRecorder,
+  loadImageElement,
+} from './utils/timelapseRecorder';
 import {
   ADJUSTMENT_TYPE_LABELS,
   AdjustmentConfig,
@@ -63,10 +114,14 @@ import {
   InterfacePrefs,
   LayerGroupMeta,
   LayerMeta,
+  MAX_TOTAL_LAYERS,
+  OnlinePoseItem,
   PaperTextureMode,
   PerspectiveGuideState,
+  PoseModelSettings,
   ReferenceImageState,
   ReferenceMode,
+  ReferenceTracePlacement,
   RulerConfig,
   SPenButtonAction,
   SelectionRegion,
@@ -78,7 +133,9 @@ import {
   VectorInkStroke,
   ViewportTransform,
   WorkspaceLayoutMode,
+  countRasterLayers,
   createDefaultAdjustment,
+  getMaxRasterLayers,
 } from './types/studio';
 import {
   ActiveStrokeSession,
@@ -87,6 +144,7 @@ import {
   VectorToolType,
   applyBlendSegment,
   applyWatercolorDiffusion,
+  consumeStrokeFrameDirtyRect,
   createBlendSession,
   createStrokeSession,
   finishStrokeTaper,
@@ -110,9 +168,20 @@ import {
 import {
   applySparseTilePatch,
   captureSparseTilePatch,
+  captureSparseTilePatchFromMask,
   captureSparseTilePatchFromSnapshots,
+  captureTouchedTilesBefore,
   estimateSparseTilePatchBytes,
 } from './utils/tiledHistory';
+import {
+  ArtistMode,
+  ARTIST_MODE_PROFILES,
+  isToolAllowedInMode,
+  loadArtistMode,
+  normalizeDockSlotsForMode,
+  normalizeToolForMode,
+  saveArtistMode,
+} from './utils/artistModes';
 import { WebGLTiledRenderer, canUseWebGLFastCompositor } from './utils/webglTiledRenderer';
 import {
   CanvasPixelEffect,
@@ -134,7 +203,10 @@ import {
   isCapacitorNative,
   registerAndroidBackButton,
 } from './utils/nativeAndroid';
-import { drawPaperTextureOverlay } from './utils/paperTexture';
+import {
+  drawPaperTextureOverlay,
+  drawWatercolorPaperTopPass,
+} from './utils/paperTexture';
 import { compositePhase2LayerStack, hasPhase2StackFeatures } from './utils/layerCompositor';
 import {
   LayerTransformRecord,
@@ -376,8 +448,12 @@ function getHistoryAffectedLayerIds(entry: HistoryEntry): string[] {
   }
 }
 
-function getHistoryDirtyRect(entry: HistoryEntry): DirtyRect | undefined {
-  if (entry.type === 'tile-patch') return entry.patch.bounds;
+function getHistoryDirtyRect(entry: HistoryEntry): DirtyRect | DirtyRect[] | undefined {
+  if (entry.type === 'tile-patch') {
+    return entry.patch.tiles.length > 0
+      ? entry.patch.tiles.map((t) => ({ x: t.x, y: t.y, w: t.w, h: t.h }))
+      : entry.patch.bounds;
+  }
   if (entry.type === 'patch') return entry.rect;
   return undefined;
 }
@@ -396,6 +472,7 @@ export default function App() {
   });
   const [background, setBackground] = useState<CanvasBgMode>('#FFFFFF');
   const [paperTexture, setPaperTexture] = useState<PaperTextureMode>('smooth');
+  const [paperTextureStrength, setPaperTextureStrength] = useState<number>(0.75);
   const [mirrorView, setMirrorView] = useState<boolean>(false);
 
   // Layers metadata (bottom-to-top)
@@ -419,20 +496,46 @@ export default function App() {
     prevVisibility: Record<string, boolean>;
   } | null>(null);
   soloLayerStateRef.current = soloLayerState;
-  const [thumbnailVersion, setThumbnailVersion] = useState<number>(0);
+  const [thumbnailVersion, setRawThumbnailVersion] = useState<number>(0);
+  const layersOpenRef = useRef<boolean>(false);
+  const layersThumbDirtyRef = useRef<boolean>(false);
+  const setThumbnailVersion = useCallback((updater: React.SetStateAction<number>) => {
+    if (
+      layersOpenRef.current ||
+      pageAssistEnabledRef.current ||
+      animationAssistEnabledRef.current
+    ) {
+      layersThumbDirtyRef.current = false;
+      setRawThumbnailVersion(updater);
+    } else {
+      layersThumbDirtyRef.current = true;
+    }
+  }, []);
+
+  // Artist complexity mode (Beginner, Casual, Pro, Advanced)
+  const [artistMode, setArtistMode] = useState<ArtistMode>(() => loadArtistMode());
+  const artistModeProfile = ARTIST_MODE_PROFILES[artistMode];
+  const artistModeProfileRef = useRef(artistModeProfile);
+  artistModeProfileRef.current = artistModeProfile;
 
   // Tools, 5-slot bottom dock memory, colors, swatches, guides & Finger Offset Pointer
-  const [dockSlots, setDockSlots] = useState<ToolType[]>(() => loadDockToolSlots());
+  const [dockSlots, setDockSlots] = useState<ToolType[]>(() =>
+    normalizeDockSlotsForMode(loadDockToolSlots(), artistMode)
+  );
   const dockSlotsRef = useRef<ToolType[]>(dockSlots);
   dockSlotsRef.current = dockSlots;
   const [activeSlotIndex, setActiveSlotIndex] = useState<number>(0);
   const activeSlotIndexRef = useRef<number>(activeSlotIndex);
   activeSlotIndexRef.current = activeSlotIndex;
 
-  const [activeTool, setActiveTool] = useState<ToolType>(() => loadDockToolSlots()[0] ?? 'brush');
+  const [activeTool, setActiveTool] = useState<ToolType>(() =>
+    normalizeToolForMode(dockSlots[0] ?? 'brush', artistMode)
+  );
   const [activeBrush, setActiveBrush] = useState<BrushToolType>(() => {
-    const initial = loadDockToolSlots().find((t) => t !== 'blend' && t !== 'eraser' && t !== 'fill');
-    return (initial as BrushToolType | undefined) ?? 'brush';
+    const initial = dockSlots.find((t) => t !== 'blend' && t !== 'eraser' && t !== 'fill');
+    return initial && isToolAllowedInMode(initial, artistMode)
+      ? (initial as BrushToolType)
+      : 'brush';
   });
   const [toolSettings, setToolSettings] = useState<Record<ToolType, ToolSettings>>(() =>
     loadToolSettings()
@@ -440,6 +543,8 @@ export default function App() {
   const [brushLibraries, setBrushLibraries] = useState<BrushLibraryCollection[]>(() =>
     loadBrushLibraries()
   );
+  const brushLibrariesRef = useRef<BrushLibraryCollection[]>(brushLibraries);
+  brushLibrariesRef.current = brushLibraries;
   const [activeLibraryId, setActiveLibraryId] = useState<string>(() =>
     loadActiveBrushLibraryId(loadBrushLibraries())
   );
@@ -518,6 +623,7 @@ export default function App() {
   const [transformState, setTransformState] = useState<TransformState | null>(null);
   const transformStateRef = useRef<TransformState | null>(null);
   transformStateRef.current = transformState;
+  const transformReturnLayerIdRef = useRef<string | null>(null);
 
   // Procreate Interface: Gallery, Actions, Selection, QuickMenu, Copy/Paste & Prefs
   const [artworkId, setArtworkId] = useState<string>(() => getActiveArtworkId());
@@ -534,7 +640,11 @@ export default function App() {
   interfacePrefsRef.current = interfacePrefs;
 
   const [actionsOpen, setActionsOpen] = useState<boolean>(false);
-  const [actionsInitialTab, setActionsInitialTab] = useState<ActionsTab>('canvas');
+  const [actionsInitialTab, setActionsInitialTab] = useState<ActionsTab>('layout');
+  const [canvasSetupOpen, setCanvasSetupOpen] = useState<boolean>(false);
+  const [canvasSetupInitialTab, setCanvasSetupInitialTab] = useState<CanvasSetupTab>('paper');
+  const [topBarCollapsed, setTopBarCollapsed] = useState<boolean>(false);
+  const [helpGuideOpen, setHelpGuideOpen] = useState<boolean>(false);
   const [topMenuOpen, setTopMenuOpen] = useState<boolean>(false);
   const [quickMenu, setQuickMenu] = useState<{ open: boolean; anchor: { x: number; y: number } | null }>({
     open: false,
@@ -587,17 +697,138 @@ export default function App() {
   const [brushLibraryOpen, setBrushLibraryOpen] = useState<boolean>(false);
   const [brushStudioOpen, setBrushStudioOpen] = useState<boolean>(false);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
+  layersOpenRef.current = layersOpen;
   const [colorOpen, setColorOpen] = useState<boolean>(false);
   const [dynamicsOpen, setDynamicsOpen] = useState<boolean>(false);
   const [stabilizerOpen, setStabilizerOpen] = useState<boolean>(false);
   const [effectsOpen, setEffectsOpen] = useState<boolean>(false);
   const [referenceOpen, setReferenceOpen] = useState<boolean>(false);
+  const [poseBrowserOpen, setPoseBrowserOpen] = useState<boolean>(false);
+  const [poseModelSettings, setPoseModelSettings] = useState<PoseModelSettings>(
+    DEFAULT_POSE_MODEL_SETTINGS
+  );
+  const [poseSession, setPoseSession] = useState<{
+    queue: OnlinePoseItem[];
+    index: number;
+    mode: ReferenceMode;
+    placement: ReferenceTracePlacement;
+    grayscale: boolean;
+    flipX: boolean;
+    totalSeconds: number;
+    remainingSeconds: number;
+    paused: boolean;
+    loadingNext: boolean;
+  } | null>(null);
   const [offsetOpen, setOffsetOpen] = useState<boolean>(false);
   const [assistOpen, setAssistOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [videosOpen, setVideosOpen] = useState<boolean>(false);
   const videosOpenRef = useRef<boolean>(false);
   videosOpenRef.current = videosOpen;
+
+  // Cloud Sync (Firebase Auth & Firestore)
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudAuthReady, setCloudAuthReady] = useState<boolean>(false);
+  const [cloudSyncOpen, setCloudSyncOpen] = useState<boolean>(false);
+
+  // Real-time 2-Person Collaborative Canvas & Messaging
+  const [collabOpen, setCollabOpen] = useState<boolean>(false);
+  const collabOpenRef = useRef<boolean>(false);
+  collabOpenRef.current = collabOpen;
+  const [collabStatus, setCollabStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [collabRoomCode, setCollabRoomCode] = useState<string | null>(null);
+  const collabRoomCodeRef = useRef<string | null>(null);
+  collabRoomCodeRef.current = collabRoomCode;
+  const [collabSelfId] = useState<string>(() => createId('artist'));
+  const collabSelfIdRef = useRef<string>(collabSelfId);
+  const [collabDisplayName, setCollabDisplayName] = useState<string>(() => {
+    try {
+      return localStorage.getItem('atelier_collab_name') || 'Artist';
+    } catch {
+      return 'Artist';
+    }
+  });
+  const collabDisplayNameRef = useRef<string>(collabDisplayName);
+  collabDisplayNameRef.current = collabDisplayName;
+  const [collabParticipants, setCollabParticipants] = useState<CollabParticipantInfo[]>([]);
+  const [collabPartnerCursor, setCollabPartnerCursor] = useState<{
+    name: string;
+    color: string;
+    x: number;
+    y: number;
+    drawing: boolean;
+  } | null>(null);
+  const [collabMessages, setCollabMessages] = useState<CollabChatMessage[]>([]);
+  const [collabUnreadCount, setCollabUnreadCount] = useState<number>(0);
+  const [collabError, setCollabError] = useState<string | null>(null);
+  const collabClientRef = useRef<CollabSocketClient | null>(null);
+  const collabLayerIdRef = useRef<string | null>(null);
+  const collabBaseSnapshotCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const collabOpsRef = useRef<CollabOp[]>([]);
+  const collabAppliedOpIdsRef = useRef<Set<string>>(new Set());
+  const collabSeenMsgIdsRef = useRef<Set<string>>(new Set());
+  const collabHistoryOpsRef = useRef<WeakMap<object, CollabOp>>(new WeakMap());
+  const collabStrokeIdRef = useRef<string | null>(null);
+  const collabLastLiveIdxRef = useRef<number>(0);
+  const collabLastLiveSentMsRef = useRef<number>(0);
+  const collabLastCursorSentMsRef = useRef<number>(0);
+  const collabAutoJoinedRef = useRef<boolean>(false);
+  const collabPartnerLiveRef = useRef<boolean>(false);
+  const collabPartnerLiveLastPtRef = useRef<{ strokeId: string; x: number; y: number } | null>(null);
+
+  // Time-Lapse Replay Recording & Export
+  const [timelapseOpen, setTimelapseOpen] = useState<boolean>(false);
+  const timelapseOpenRef = useRef<boolean>(false);
+  timelapseOpenRef.current = timelapseOpen;
+  const timelapseTimerRef = useRef<number | null>(null);
+  const [timelapseRecording, setTimelapseRecording] = useState<boolean>(true);
+  const timelapseRecordingRef = useRef<boolean>(true);
+  timelapseRecordingRef.current = timelapseRecording;
+  const timelapseRecorderRef = useRef<TimelapseRecorder>(new TimelapseRecorder());
+  const [timelapseFrames, setTimelapseFrames] = useState<TimelapseFrame[]>([]);
+  const captureTimelapseRef = useRef<((force?: boolean) => void) | null>(null);
+
+  // Interactive Text Tool
+  const [textToolOpen, setTextToolOpen] = useState<boolean>(false);
+
+  // Photoshop-Style Precision Vector / Shape / Curve / Gradient Tools
+  const [precisionToolsOpen, setPrecisionToolsOpen] = useState<boolean>(false);
+  const [precisionInitialMode, setPrecisionInitialMode] = useState<PrecisionToolMode>('line');
+
+  // Sketch Spark Art Prompts, Mood Palettes & Optional Warm-Up Timer
+  const [sketchSparkOpen, setSketchSparkOpen] = useState<boolean>(false);
+  const [activeSketchSession, setActiveSketchSession] = useState<ActiveSketchSession | null>(null);
+
+  // Interactive Liquify Warp Studio (Push, Twirl, Pinch, Expand, Restore)
+  const [liquifyOpen, setLiquifyOpen] = useState<boolean>(false);
+
+  // Animation Assist Timeline & Multi-Frame Onion Skinning
+  const [animationAssistEnabled, setAnimationAssistEnabled] = useState<boolean>(false);
+  const animationAssistEnabledRef = useRef<boolean>(false);
+  animationAssistEnabledRef.current = animationAssistEnabled;
+
+  useEffect(() => {
+    if (
+      (layersOpen || pageAssistEnabled || animationAssistEnabled) &&
+      layersThumbDirtyRef.current
+    ) {
+      layersThumbDirtyRef.current = false;
+      setRawThumbnailVersion((v) => v + 1);
+    }
+  }, [layersOpen, pageAssistEnabled, animationAssistEnabled]);
+  const [animationBgPinned, setAnimationBgPinned] = useState<boolean>(false);
+  const animationBgPinnedRef = useRef<boolean>(false);
+  animationBgPinnedRef.current = animationBgPinned;
+  const [animationOnion, setAnimationOnion] = useState<AnimationOnionConfig>({
+    enabled: true,
+    frameCount: 2,
+    opacity: 0.34,
+    colorTint: true,
+  });
+  const animationOnionRef = useRef<AnimationOnionConfig>(animationOnion);
+  animationOnionRef.current = animationOnion;
+  const animationSavedVisRef = useRef<Map<string, boolean>>(new Map());
+  const onionScratchRef = useRef<HTMLCanvasElement | null>(null);
   const videoPlayerRef = useRef<VideoInspirationHandle | null>(null);
   const [videoStatus, setVideoStatus] = useState<VideoRemoteStatus>({
     isPlaying: false,
@@ -662,7 +893,9 @@ export default function App() {
     rotation: 0,
   });
   const viewportRef = useRef<ViewportTransform>(viewport);
-  viewportRef.current = viewport;
+  const guidesOverlayRef = useRef<HTMLDivElement | null>(null);
+  const viewportSyncTimerRef = useRef<number | null>(null);
+  const viewportSyncLastMsRef = useRef<number>(0);
   const preQuickPinchViewportRef = useRef<ViewportTransform | null>(null);
 
   const [historyMeta, setHistoryMeta] = useState<{ canUndo: boolean; canRedo: boolean }>({
@@ -678,9 +911,23 @@ export default function App() {
   const predictedPointsRef = useRef<PredictedCanvasPoint[]>([]);
   const layerCanvasesRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const liveStrokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveCanvasDirtyRef = useRef<boolean>(false);
+  const collabLiveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const layerScratchRef = useRef<HTMLCanvasElement | null>(null);
   const clipScratchRef = useRef<HTMLCanvasElement | null>(null);
   const backupCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const eyedropperSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const eyedropperClipScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const dryLayerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dryLayerSnapshotRef = useRef<{
+    layerId: string;
+    pixels: Uint8ClampedArray;
+    w: number;
+    h: number;
+    scale: number;
+    srcW: number;
+    srcH: number;
+  } | null>(null);
   const wetPaintCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wetPaintPixelsRef = useRef<Uint8ClampedArray | null>(null);
   const wetPaintScaleRef = useRef<number>(0.25);
@@ -699,11 +946,53 @@ export default function App() {
   const nonDestructiveTransformsRef = useRef<Map<string, LayerTransformRecord>>(new Map());
   const effectsPreviewMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const effectsPreviewRafRef = useRef<number | null>(null);
+  const clearEffectsPreviewMap = useCallback(() => {
+    if (effectsPreviewMapRef.current.size === 0) return;
+    for (const c of effectsPreviewMapRef.current.values()) {
+      releaseCanvas(c);
+    }
+    effectsPreviewMapRef.current.clear();
+  }, []);
   const stageMetricsRef = useRef<{ cssW: number; cssH: number; dpr: number }>({
     cssW: 0,
     cssH: 0,
     dpr: 1,
   });
+  const [stageRect, setStageRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }>(() => ({
+    left: 0,
+    top: 0,
+    width: typeof window !== 'undefined' ? window.innerWidth : 0,
+    height: typeof window !== 'undefined' ? window.innerHeight : 0,
+  }));
+  const stageRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }>(stageRect);
+  const syncStageRect = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const r = stage.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const prev = stageRectRef.current;
+    if (
+      Math.abs(prev.left - r.left) < 0.5 &&
+      Math.abs(prev.top - r.top) < 0.5 &&
+      Math.abs(prev.width - r.width) < 0.5 &&
+      Math.abs(prev.height - r.height) < 0.5
+    ) {
+      return;
+    }
+    const next = { left: r.left, top: r.top, width: r.width, height: r.height };
+    stageRectRef.current = next;
+    setStageRect(next);
+  }, []);
 
   // Phase 2: GPU Adjustment Layers & True Group Masking State
   const [layerGroups, setLayerGroups] = useState<LayerGroupMeta[]>([]);
@@ -767,6 +1056,8 @@ export default function App() {
   backgroundRef.current = background;
   const paperTextureRef = useRef<PaperTextureMode>(paperTexture);
   paperTextureRef.current = paperTexture;
+  const paperTextureStrengthRef = useRef<number>(paperTextureStrength);
+  paperTextureStrengthRef.current = paperTextureStrength;
   const mirrorViewRef = useRef<boolean>(mirrorView);
   mirrorViewRef.current = mirrorView;
   const activeToolRef = useRef<ToolType>(activeTool);
@@ -929,10 +1220,12 @@ export default function App() {
     points: Point2D[];
     timerId: number | null;
     snapped: boolean;
+    lastMoveAt: number;
   }>({
     points: [],
     timerId: null,
     snapped: false,
+    lastMoveAt: 0,
   });
 
   const opacityBaselineRef = useRef<{ layerId: string; startOpacity: number } | null>(null);
@@ -1151,7 +1444,7 @@ export default function App() {
   }, []);
 
   const markLayersDirty = useCallback(
-    (layerIds: Iterable<string>, dirtyRect?: DirtyRect) => {
+    (layerIds: Iterable<string>, dirtyRect?: DirtyRect | DirtyRect[]) => {
       const glRenderer = webglRendererRef.current;
       for (const id of layerIds) {
         saveCacheRef.current.dirtyLayerIds.add(id);
@@ -1165,7 +1458,11 @@ export default function App() {
         }
         if (glRenderer) {
           if (dirtyRect) {
-            glRenderer.markLayerDirtyRect(id, dirtyRect);
+            if (Array.isArray(dirtyRect)) {
+              glRenderer.markLayerDirtyRects(id, dirtyRect);
+            } else {
+              glRenderer.markLayerDirtyRect(id, dirtyRect);
+            }
           } else {
             glRenderer.markLayerAllDirty(id);
           }
@@ -1226,6 +1523,22 @@ export default function App() {
         invalidateLayerStackCache();
       }
       syncHistoryMeta();
+      if (timelapseRecordingRef.current) {
+        if (timelapseTimerRef.current !== null) {
+          window.clearTimeout(timelapseTimerRef.current);
+        }
+        const scheduleTimelapseCapture = () => {
+          timelapseTimerRef.current = window.setTimeout(() => {
+            timelapseTimerRef.current = null;
+            if (drawingPointerIdRef.current !== null || activePointersRef.current.size > 0) {
+              scheduleTimelapseCapture();
+              return;
+            }
+            captureTimelapseRef.current?.(false);
+          }, 450);
+        };
+        scheduleTimelapseCapture();
+      }
     },
     [invalidateLayerStackCache, markLayersDirty, syncHistoryMeta]
   );
@@ -1241,6 +1554,7 @@ export default function App() {
       }
     };
     ensure(liveStrokeCanvasRef);
+    ensure(collabLiveCanvasRef);
     ensure(layerScratchRef);
     ensure(clipScratchRef);
     ensure(backupCanvasRef);
@@ -1362,6 +1676,62 @@ export default function App() {
     []
   );
 
+  // Zero-GPU-stall O(1) dry-paint sample from a downscaled CPU snapshot captured once per stroke
+  const sampleActiveLayerColorAtCanvas = useCallback((cx: number, cy: number): string | null => {
+    const activeId = activeLayerIdRef.current;
+    const activeCanvas = layerCanvasesRef.current.get(activeId);
+    if (!activeCanvas) return null;
+
+    let snap = dryLayerSnapshotRef.current;
+    if (
+      !snap ||
+      snap.layerId !== activeId ||
+      snap.srcW !== activeCanvas.width ||
+      snap.srcH !== activeCanvas.height
+    ) {
+      const s = Math.min(0.25, 640 / Math.max(1, activeCanvas.width, activeCanvas.height));
+      const dw = Math.max(1, Math.round(activeCanvas.width * s));
+      const dh = Math.max(1, Math.round(activeCanvas.height * s));
+      let scratch = dryLayerCanvasRef.current;
+      if (!scratch) {
+        scratch = createOffscreenCanvas(dw, dh);
+        dryLayerCanvasRef.current = scratch;
+      } else if (scratch.width !== dw || scratch.height !== dh) {
+        scratch.width = dw;
+        scratch.height = dh;
+      }
+      const dctx = scratch.getContext('2d', { willReadFrequently: true });
+      if (!dctx) return null;
+      dctx.setTransform(1, 0, 0, 1, 0, 0);
+      dctx.clearRect(0, 0, dw, dh);
+      dctx.drawImage(activeCanvas, 0, 0, dw, dh);
+      const pixels = dctx.getImageData(0, 0, dw, dh).data;
+      snap = {
+        layerId: activeId,
+        pixels,
+        w: dw,
+        h: dh,
+        scale: s,
+        srcW: activeCanvas.width,
+        srcH: activeCanvas.height,
+      };
+      dryLayerSnapshotRef.current = snap;
+    }
+
+    const px = Math.floor(cx * snap.scale);
+    const py = Math.floor(cy * snap.scale);
+    if (px < 0 || py < 0 || px >= snap.w || py >= snap.h) {
+      return null;
+    }
+    const idx = (py * snap.w + px) * 4;
+    if (snap.pixels[idx + 3] < 16) return null;
+    return rgbToHex({
+      r: snap.pixels[idx],
+      g: snap.pixels[idx + 1],
+      b: snap.pixels[idx + 2],
+    });
+  }, []);
+
   const handleDryPaint = useCallback(() => {
     const wasWet = hasWetPaintRef.current;
     clearWetPaintCanvas();
@@ -1373,8 +1743,9 @@ export default function App() {
     const stage = stageRef.current;
     const display = displayCanvasRef.current;
     if (!stage || !display) return;
-    const cssW = Math.max(1, stage.clientWidth);
-    const cssH = Math.max(1, stage.clientHeight);
+    const cached = stageRectRef.current;
+    const cssW = Math.max(1, Math.round(cached.width > 0 ? cached.width : stage.clientWidth));
+    const cssH = Math.max(1, Math.round(cached.height > 0 ? cached.height : stage.clientHeight));
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     const pxW = Math.round(cssW * dpr);
     const pxH = Math.round(cssH * dpr);
@@ -1389,19 +1760,8 @@ export default function App() {
     }
   }, []);
 
-  // Mount WebGL2 sparse 256×256 tiled compositor (gracefully falls back to Canvas2D if unsupported)
-  useEffect(() => {
-    const glCanvas = webglDisplayCanvasRef.current;
-    if (!glCanvas) return;
-    const renderer = new WebGLTiledRenderer(glCanvas);
-    webglRendererRef.current = renderer.isAvailable() ? renderer : null;
-    return () => {
-      renderer.dispose();
-      if (webglRendererRef.current === renderer) {
-        webglRendererRef.current = null;
-      }
-    };
-  }, []);
+  // WebGL2 compositor is mounted right after `scheduleComposite` so context-lost/restored
+  // events immediately trigger a seamless Canvas2D fallback / GPU re-upload frame.
 
   // Fast GPU-Accelerated High-Res Pixel Compositor onto Native-DPR Viewport
   // Uses WebGL2 256×256 sparse tiled shaders when eligible, with zero-seam Canvas2D fallback.
@@ -1418,6 +1778,12 @@ export default function App() {
     const vp = viewportRef.current;
     const { width, height } = canvasSizeRef.current;
     ensureDocumentBuffers(width, height);
+
+    if (guidesOverlayRef.current) {
+      guidesOverlayRef.current.style.transform = mirrorViewRef.current
+        ? `${viewportToCssTransform(vp)} translate(${width}px, 0px) scaleX(-1)`
+        : viewportToCssTransform(vp);
+    }
 
     const docW = width * vp.scale;
     const docH = height * vp.scale;
@@ -1451,13 +1817,13 @@ export default function App() {
       !transformStateRef.current &&
       effectsPreviewMapRef.current.size === 0 &&
       !(pageAssistEnabledRef.current && pageAssistOnionSkinRef.current) &&
+      !(animationAssistEnabledRef.current && animationOnionRef.current.enabled) &&
       !(referenceRef.current && referenceRef.current.visible && referenceRef.current.mode === 'trace') &&
-      !(backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') &&
       !selectionRegionRef.current &&
       !(sessionNow && (sessionNow.tool === 'eraser' || Boolean(activeLayerMeta?.alphaLock)));
 
     if (canUseWebGL && glRenderer && glCanvas) {
-      const liveDirty = sessionNow ? getStrokeDirtyRect(sessionNow, width, height) : null;
+      const liveDirty = sessionNow ? consumeStrokeFrameDirtyRect(sessionNow, width, height) : null;
       const renderedOnGpu = glRenderer.render({
         layers: currentLayers,
         layerCanvases: layerCanvasesRef.current,
@@ -1467,7 +1833,9 @@ export default function App() {
         liveStrokeDirtyRect: liveDirty,
         liveStrokeIsEraser: sessionNow ? sessionNow.tool === 'eraser' : false,
         liveStrokePigmentGlaze: Boolean(
-          sessionNow && sessionNow.pigmentMixing && sessionNow.wetness > 0.05
+          sessionNow &&
+            sessionNow.pigmentMixing &&
+            (sessionNow.wetness > 0.05 || sessionNow.mixSpeed > 0.05)
         ),
         canvasWidth: width,
         canvasHeight: height,
@@ -1476,6 +1844,8 @@ export default function App() {
         cssWidth: cssW,
         cssHeight: cssH,
         background: backgroundRef.current,
+        paperTexture: paperTextureRef.current,
+        paperTextureStrength: paperTextureStrengthRef.current,
         mirrorView: mirrorViewRef.current,
       });
 
@@ -1504,7 +1874,16 @@ export default function App() {
           dctx.restore();
         }
 
-        dctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        if (collabPartnerLiveRef.current && collabLiveCanvasRef.current) {
+          dctx.save();
+          dctx.beginPath();
+          dctx.rect(0, 0, docW, docH);
+          dctx.clip();
+          dctx.drawImage(collabLiveCanvasRef.current, 0, 0, docW, docH);
+          dctx.restore();
+        }
+
+        dctx.strokeStyle = 'rgba(20, 20, 24, 0.14)';
         dctx.lineWidth = 1;
         dctx.strokeRect(-0.5, -0.5, docW + 1, docH + 1);
         dctx.restore();
@@ -1528,13 +1907,13 @@ export default function App() {
       dctx.scale(-1, 1);
     }
 
-    // Lightweight GPU-friendly elevation shadow (avoids expensive 42px Gaussian shadowBlur every frame)
-    dctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    // Lightweight GPU-friendly elevation shadow for light studio desk
+    dctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
     dctx.fillRect(-5, 6, docW + 10, docH + 10);
-    dctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    dctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
     dctx.fillRect(-1, 3, docW + 2, docH + 4);
 
-    dctx.fillStyle = backgroundRef.current === 'transparent' ? '#24242A' : backgroundRef.current;
+    dctx.fillStyle = backgroundRef.current === 'transparent' ? '#F3F4F6' : backgroundRef.current;
     dctx.fillRect(0, 0, docW, docH);
 
     if (backgroundRef.current === 'transparent') {
@@ -1544,9 +1923,9 @@ export default function App() {
         tile.height = 24;
         const tctx = tile.getContext('2d');
         if (tctx) {
-          tctx.fillStyle = '#2B2B32';
+          tctx.fillStyle = '#F3F4F6';
           tctx.fillRect(0, 0, 24, 24);
-          tctx.fillStyle = '#363640';
+          tctx.fillStyle = '#E5E7EB';
           tctx.fillRect(0, 0, 12, 12);
           tctx.fillRect(12, 12, 12, 12);
           checkerPatternRef.current = dctx.createPattern(tile, 'repeat');
@@ -1563,7 +1942,7 @@ export default function App() {
         backgroundRef.current,
         docW,
         docH,
-        0.58,
+        Math.min(0.92, paperTextureStrengthRef.current * 0.72),
         Math.max(0.25, vp.scale * 0.85)
       );
     }
@@ -1577,9 +1956,10 @@ export default function App() {
     const isInteracting =
       strokeSessionRef.current !== null ||
       blendSessionRef.current !== null ||
-      pinchStateRef.current.active;
+      pinchStateRef.current.active ||
+      spacePanRef.current.dragging;
     dctx.imageSmoothingEnabled = vp.scale < 4;
-    dctx.imageSmoothingQuality = isInteracting ? 'medium' : 'high';
+    dctx.imageSmoothingQuality = isInteracting ? 'low' : 'high';
 
     const session = sessionNow;
     const liveCanvas = liveCanvasNow;
@@ -1631,6 +2011,7 @@ export default function App() {
       !activeHasClippedChildren &&
       !activeTransform &&
       !(pageAssistEnabledRef.current && pageAssistOnionSkinRef.current) &&
+      !(animationAssistEnabledRef.current && animationOnionRef.current.enabled) &&
       effectsPreviewMapRef.current.size === 0 &&
       currentLayers.every(
         (l, idx) => idx === activeIdx || !l.visible || l.blendMode === 'source-over'
@@ -1922,6 +2303,63 @@ export default function App() {
             }
           }
 
+          // Animation Assist Multi-Frame Onion Skinning (red previous frames, green next frames)
+          if (
+            li === activeIdx &&
+            animationAssistEnabledRef.current &&
+            animationOnionRef.current.enabled
+          ) {
+            const onion = animationOnionRef.current;
+            const drawOnionGhost = (targetIdx: number, tintHex: string, step: number) => {
+              if (targetIdx < 0 || targetIdx >= currentLayers.length) return;
+              if (animationBgPinnedRef.current && targetIdx === 0) return;
+              const targetLayer = currentLayers[targetIdx];
+              if (!targetLayer || targetLayer.visible) return;
+              const frameCanvas = layerCanvasesRef.current.get(targetLayer.id);
+              if (!frameCanvas) return;
+
+              const ghostAlpha = clamp(onion.opacity / step, 0.06, 0.72);
+              if (onion.colorTint) {
+                let scratchOnion = onionScratchRef.current;
+                if (!scratchOnion || scratchOnion.width !== width || scratchOnion.height !== height) {
+                  scratchOnion = createOffscreenCanvas(width, height);
+                  onionScratchRef.current = scratchOnion;
+                }
+                const octx = scratchOnion.getContext('2d');
+                if (octx) {
+                  octx.setTransform(1, 0, 0, 1, 0, 0);
+                  octx.clearRect(0, 0, width, height);
+                  octx.globalCompositeOperation = 'source-over';
+                  octx.globalAlpha = 1;
+                  octx.drawImage(frameCanvas, 0, 0);
+                  octx.globalCompositeOperation = 'source-in';
+                  octx.fillStyle = tintHex;
+                  octx.fillRect(0, 0, width, height);
+                  octx.globalCompositeOperation = 'source-over';
+
+                  dctx.save();
+                  dctx.globalCompositeOperation = 'source-over';
+                  dctx.globalAlpha = ghostAlpha;
+                  dctx.drawImage(scratchOnion, 0, 0, docW, docH);
+                  dctx.restore();
+                }
+              } else {
+                dctx.save();
+                dctx.globalCompositeOperation = 'source-over';
+                dctx.globalAlpha = ghostAlpha;
+                dctx.drawImage(frameCanvas, 0, 0, docW, docH);
+                dctx.restore();
+              }
+            };
+
+            for (let step = onion.frameCount; step >= 1; step -= 1) {
+              drawOnionGhost(activeIdx - step, '#F87171', step);
+            }
+            for (let step = onion.frameCount; step >= 1; step -= 1) {
+              drawOnionGhost(activeIdx + step, '#34D399', step);
+            }
+          }
+
           dctx.save();
           dctx.globalCompositeOperation = layer.blendMode;
           dctx.globalAlpha = layer.opacity;
@@ -1939,9 +2377,9 @@ export default function App() {
           cctx.clearRect(0, 0, width, height);
           cctx.globalCompositeOperation = 'source-over';
           cctx.globalAlpha = 1;
-          cctx.drawImage(sourceToDraw, 0, 0);
+          cctx.drawImage(sourceToDraw, 0, 0, width, height);
           cctx.globalCompositeOperation = 'destination-in';
-          cctx.drawImage(clipBaseCanvas, 0, 0);
+          cctx.drawImage(clipBaseCanvas, 0, 0, width, height);
 
           dctx.save();
           dctx.globalCompositeOperation = layer.blendMode;
@@ -1952,22 +2390,28 @@ export default function App() {
       }
     }
 
-    // Subtle paper tooth pass over artwork so watercolor, charcoal & pencil absorb paper grain
+    // Procreate / DrifterStudio-style dual-pass paper tooth over artwork layers (Multiply + Color Burn + Soft Light relief)
     if (backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
-      drawPaperTextureOverlay(
+      drawWatercolorPaperTopPass(
         dctx,
         paperTextureRef.current,
         backgroundRef.current,
         docW,
         docH,
-        0.34,
-        Math.max(0.25, vp.scale * 0.85)
+        paperTextureStrengthRef.current,
+        Math.max(0.25, vp.scale * 0.85),
+        isInteracting
       );
     }
 
     // Zero-commit predicted ink extension (getPredictedEvents) for sub-10ms perceived latency
     if (session && predictedPointsRef.current.length > 0) {
       renderPredictedStrokeTip(dctx, session, predictedPointsRef.current, vp.scale);
+    }
+
+    // Partner's real-time in-progress stroke preview
+    if (collabPartnerLiveRef.current && collabLiveCanvasRef.current) {
+      dctx.drawImage(collabLiveCanvasRef.current, 0, 0, docW, docH);
     }
 
     // Draw reference trace overlay OVER paint layers (ghosted) if selected
@@ -1991,6 +2435,68 @@ export default function App() {
     }
   }, [compositeNow]);
 
+  const commitViewport = useCallback(
+    (next: ViewportTransform, immediate = false) => {
+      viewportRef.current = next;
+      scheduleComposite();
+      if (immediate) {
+        if (viewportSyncTimerRef.current !== null) {
+          window.clearTimeout(viewportSyncTimerRef.current);
+          viewportSyncTimerRef.current = null;
+        }
+        viewportSyncLastMsRef.current = performance.now();
+        setViewport(next);
+        return;
+      }
+      // Never force full-App React re-renders mid-pinch or mid-drag; pointerup commits immediately
+      if (pinchStateRef.current.active || spacePanRef.current.dragging) {
+        return;
+      }
+      if (viewportSyncTimerRef.current !== null) {
+        window.clearTimeout(viewportSyncTimerRef.current);
+      }
+      viewportSyncTimerRef.current = window.setTimeout(() => {
+        viewportSyncTimerRef.current = null;
+        viewportSyncLastMsRef.current = performance.now();
+        setViewport(viewportRef.current);
+      }, 240);
+    },
+    [scheduleComposite]
+  );
+
+  // Mount WebGL2 sparse 256×256 tiled compositor with instant Canvas2D fallback on context loss
+  // and automatic tile re-upload when Android WebView restores the GPU context.
+  useEffect(() => {
+    const glCanvas = webglDisplayCanvasRef.current;
+    if (!glCanvas) return;
+    const renderer = new WebGLTiledRenderer(glCanvas, {
+      onContextLost: () => {
+        if (glCanvas.style.visibility !== 'hidden') {
+          glCanvas.style.visibility = 'hidden';
+        }
+        scheduleComposite();
+      },
+      onContextRestored: () => {
+        scheduleComposite();
+      },
+    });
+    webglRendererRef.current = renderer.isAvailable() ? renderer : null;
+    return () => {
+      renderer.dispose();
+      if (webglRendererRef.current === renderer) {
+        webglRendererRef.current = null;
+      }
+    };
+  }, [scheduleComposite]);
+
+  // Reset docked layout & playback status immediately when the Follow-Along Video player unmounts
+  useEffect(() => {
+    if (!videosOpen) {
+      setVideoDockLayout({ mode: 'float', width: 0, active: false });
+      setVideoStatus((prev) => (prev.isPlaying ? { ...prev, isPlaying: false } : prev));
+    }
+  }, [videosOpen]);
+
   const computeFitViewport = useCallback((w: number, h: number): ViewportTransform => {
     const stage = stageRef.current;
     const vw = stage ? stage.clientWidth : window.innerWidth;
@@ -2009,24 +2515,24 @@ export default function App() {
   const fitCanvasToViewport = useCallback(
     (w: number, h: number) => {
       const next = computeFitViewport(w, h);
-      viewportRef.current = next;
-      setViewport(next);
-      scheduleComposite();
+      commitViewport(next, true);
     },
-    [computeFitViewport, scheduleComposite]
+    [commitViewport, computeFitViewport]
   );
 
-  const handleZoomStep = useCallback((factor: number) => {
-    const stage = stageRef.current;
-    const cx = stage ? stage.clientWidth * 0.5 : window.innerWidth * 0.5;
-    const cy = stage ? stage.clientHeight * 0.5 : window.innerHeight * 0.5;
-    const vp = viewportRef.current;
-    const nextScale = clamp(vp.scale * factor, MIN_SCALE, MAX_SCALE);
-    const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, nextScale, vp.rotation || 0);
-    preQuickPinchViewportRef.current = null;
-    viewportRef.current = next;
-    setViewport(next);
-  }, []);
+  const handleZoomStep = useCallback(
+    (factor: number) => {
+      const stage = stageRef.current;
+      const cx = stage ? stage.clientWidth * 0.5 : window.innerWidth * 0.5;
+      const cy = stage ? stage.clientHeight * 0.5 : window.innerHeight * 0.5;
+      const vp = viewportRef.current;
+      const nextScale = clamp(vp.scale * factor, MIN_SCALE, MAX_SCALE);
+      const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, nextScale, vp.rotation || 0);
+      preQuickPinchViewportRef.current = null;
+      commitViewport(next, true);
+    },
+    [commitViewport]
+  );
 
   const handleRotateStep = useCallback(
     (deltaDeg: number) => {
@@ -2038,11 +2544,10 @@ export default function App() {
       const snappedRot = Math.abs(nextRot) < 0.02 ? 0 : nextRot;
       const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, vp.scale, snappedRot);
       preQuickPinchViewportRef.current = null;
-      viewportRef.current = next;
-      setViewport(next);
+      commitViewport(next, true);
       showToast(`Canvas ${Math.round((snappedRot * 180) / Math.PI)}°`);
     },
-    [showToast]
+    [commitViewport, showToast]
   );
 
   const handleResetRotation = useCallback(() => {
@@ -2052,10 +2557,9 @@ export default function App() {
     const vp = viewportRef.current;
     if ((vp.rotation || 0) === 0) return;
     const next = transformViewportAroundFocal(vp, cx, cy, cx, cy, vp.scale, 0);
-    viewportRef.current = next;
-    setViewport(next);
+    commitViewport(next, true);
     showToast('Rotation Reset 0°');
-  }, [showToast]);
+  }, [commitViewport, showToast]);
 
   const buildArtworkThumbnail = useCallback((): string | undefined => {
     try {
@@ -2086,7 +2590,15 @@ export default function App() {
       tctx.fillStyle = backgroundRef.current === 'transparent' ? '#24242A' : backgroundRef.current;
       tctx.fillRect(0, 0, tw, th);
       if (backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
-        drawPaperTextureOverlay(tctx, paperTextureRef.current, backgroundRef.current, tw, th, 0.55, 0.45);
+        drawPaperTextureOverlay(
+          tctx,
+          paperTextureRef.current,
+          backgroundRef.current,
+          tw,
+          th,
+          Math.min(0.9, paperTextureStrengthRef.current * 0.72),
+          0.45
+        );
       }
       if (hasPhase2StackFeatures(layersRef.current, layerGroupsRef.current)) {
         const composited = compositePhase2LayerStack({
@@ -2173,7 +2685,8 @@ export default function App() {
           paperTextureRef.current,
           saveCacheRef.current,
           layerGroupsRef.current,
-          groupMaskCanvasesRef.current
+          groupMaskCanvasesRef.current,
+          paperTextureStrengthRef.current
         );
         // Phase 3: Silently mirror human-readable Open Project Package to connected local/cloud folder
         const syncHandle = syncDirHandleRef.current;
@@ -2187,6 +2700,7 @@ export default function App() {
               height: canvasSizeRef.current.height,
               background: backgroundRef.current,
               paperTexture: paperTextureRef.current,
+              paperTextureStrength: paperTextureStrengthRef.current,
               activeLayerId: activeLayerIdRef.current,
               layers: layersRef.current,
               layerCanvases: layerCanvasesRef.current,
@@ -2346,12 +2860,15 @@ export default function App() {
         activeLayerIdRef.current = validActive;
         backgroundRef.current = saved.background;
         const loadedTexture: PaperTextureMode = saved.paperTexture ?? 'smooth';
+        const loadedStrength = saved.paperTextureStrength ?? 0.75;
         paperTextureRef.current = loadedTexture;
+        paperTextureStrengthRef.current = loadedStrength;
 
         setArtworkTitle(saved.title || 'Untitled Artwork');
         setCanvasSize({ width, height });
         setBackground(saved.background);
         setPaperTexture(loadedTexture);
+        setPaperTextureStrength(loadedStrength);
         setLayers(metas);
         setLayerGroups(hydratedGroups);
         setActiveLayerId(validActive);
@@ -2415,7 +2932,10 @@ export default function App() {
 
     init();
 
-    const handleResize = () => scheduleComposite();
+    const handleResize = () => {
+      syncStageRect();
+      scheduleComposite();
+    };
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') void flushAutosave(true);
     };
@@ -2432,6 +2952,12 @@ export default function App() {
       if (shapeHoldRef.current.rafId !== null) cancelAnimationFrame(shapeHoldRef.current.rafId);
       if (quickShapeRef.current.timerId !== null) window.clearTimeout(quickShapeRef.current.timerId);
       if (rulerTipRafRef.current !== null) cancelAnimationFrame(rulerTipRafRef.current);
+      if (viewportSyncTimerRef.current !== null) window.clearTimeout(viewportSyncTimerRef.current);
+      if (effectsPreviewRafRef.current !== null) {
+        cancelAnimationFrame(effectsPreviewRafRef.current);
+        effectsPreviewRafRef.current = null;
+      }
+      clearEffectsPreviewMap();
       for (const item of toolbarProximityRef.current) {
         item.el.style.opacity = '';
         item.el.style.pointerEvents = '';
@@ -2441,13 +2967,22 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [ensureDocumentBuffers, fitCanvasToViewport, flushAutosave, resetSaveCache, scheduleComposite]);
+  }, [
+    clearEffectsPreviewMap,
+    ensureDocumentBuffers,
+    fitCanvasToViewport,
+    flushAutosave,
+    resetSaveCache,
+    scheduleComposite,
+    syncStageRect,
+  ]);
 
   // Keep canvas smoothly centered & re-composited whenever the drawing stage resizes (e.g. docking/resizing side video panel)
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
     lastStageSizeRef.current = { w: stage.clientWidth, h: stage.clientHeight };
+    syncStageRect();
 
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -2461,16 +2996,21 @@ export default function App() {
         const dy = (h - prev.h) * 0.5;
         const vp = viewportRef.current;
         const nextVp = { ...vp, x: vp.x + dx, y: vp.y + dy };
-        viewportRef.current = nextVp;
-        setViewport(nextVp);
+        commitViewport(nextVp, true);
       }
       lastStageSizeRef.current = { w, h };
+      syncStageRect();
       scheduleComposite();
     });
 
     ro.observe(stage);
     return () => ro.disconnect();
-  }, [scheduleComposite]);
+  }, [commitViewport, scheduleComposite, syncStageRect]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => syncStageRect());
+    return () => cancelAnimationFrame(raf);
+  }, [isLoaded, videoDockLayout.active, videoDockLayout.mode, videoDockLayout.width, syncStageRect]);
 
   useEffect(() => {
     saveToolSettings(toolSettings);
@@ -2492,8 +3032,9 @@ export default function App() {
     saveFloatingLayout(floatingLayout);
   }, [floatingLayout]);
 
-  // Reset per-layer wet paint map whenever switching active layers so wet strokes stay scoped cleanly
+  // Reset per-layer wet & dry snapshot maps whenever switching active layers
   useEffect(() => {
+    dryLayerSnapshotRef.current = null;
     if (wetPaintLayerIdRef.current && wetPaintLayerIdRef.current !== activeLayerId) {
       clearWetPaintCanvas();
     }
@@ -2514,12 +3055,17 @@ export default function App() {
       scheduleComposite();
       return;
     }
+    let cancelled = false;
     const img = new Image();
     img.onload = () => {
+      if (cancelled) return;
       referenceImgElRef.current = img;
       scheduleComposite();
     };
     img.src = reference.dataUrl;
+    return () => {
+      cancelled = true;
+    };
   }, [reference?.dataUrl, scheduleComposite]);
 
   useEffect(() => {
@@ -2529,6 +3075,7 @@ export default function App() {
     activeLayerId,
     background,
     paperTexture,
+    paperTextureStrength,
     mirrorView,
     viewport,
     transformState,
@@ -2621,8 +3168,13 @@ export default function App() {
   }, []);
 
   const clientToCanvas = useCallback((clientX: number, clientY: number) => {
-    const stage = stageRef.current;
-    const rect = stage ? stage.getBoundingClientRect() : { left: 0, top: 0 };
+    const cachedRect = stageRectRef.current;
+    const rect =
+      cachedRect.width > 0
+        ? cachedRect
+        : stageRef.current
+        ? stageRef.current.getBoundingClientRect()
+        : { left: 0, top: 0 };
     const pt = clientToCanvasPoint(clientX, clientY, rect, viewportRef.current);
     if (mirrorViewRef.current) {
       return { x: canvasSizeRef.current.width - pt.x, y: pt.y };
@@ -2631,28 +3183,155 @@ export default function App() {
   }, []);
 
   const canvasToClient = useCallback((canvasX: number, canvasY: number) => {
-    const stage = stageRef.current;
-    const rect = stage ? stage.getBoundingClientRect() : { left: 0, top: 0 };
+    const cachedRect = stageRectRef.current;
+    const rect =
+      cachedRect.width > 0
+        ? cachedRect
+        : stageRef.current
+        ? stageRef.current.getBoundingClientRect()
+        : { left: 0, top: 0 };
     const x = mirrorViewRef.current ? canvasSizeRef.current.width - canvasX : canvasX;
     return canvasToClientPoint(x, canvasY, rect, viewportRef.current);
   }, []);
 
-  const sampleColorAtClientPoint = useCallback((clientX: number, clientY: number): string | null => {
-    const display = displayCanvasRef.current;
-    const stage = stageRef.current;
-    if (!display || !stage) return null;
-    const rect = stage.getBoundingClientRect();
-    const { dpr } = stageMetricsRef.current;
-    const px = Math.floor((clientX - rect.left) * dpr);
-    const py = Math.floor((clientY - rect.top) * dpr);
-    if (px < 0 || py < 0 || px >= display.width || py >= display.height) return null;
+  const sampleColorAtClientPoint = useCallback(
+    (clientX: number, clientY: number): string | null => {
+      const stage = stageRef.current;
+      if (!stage) return null;
 
-    const ctx = display.getContext('2d');
-    if (!ctx) return null;
-    const pixel = ctx.getImageData(px, py, 1, 1).data;
-    if (pixel[3] === 0) return '#FFFFFF';
-    return rgbToHex({ r: pixel[0], g: pixel[1], b: pixel[2] });
-  }, []);
+      const glCanvas = webglDisplayCanvasRef.current;
+      const isWebGLActive = Boolean(glCanvas && glCanvas.style.visibility === 'visible');
+
+      // When Canvas2D fallback/Phase-2 is visible on displayCanvas, sample via 1x1 scratch canvas
+      // so displayCanvasRef is never demoted with { willReadFrequently: true }.
+      if (!isWebGLActive) {
+        const display = displayCanvasRef.current;
+        if (display) {
+          const cachedRect = stageRectRef.current;
+          const rect = cachedRect.width > 0 ? cachedRect : stage.getBoundingClientRect();
+          const { dpr } = stageMetricsRef.current;
+          const px = Math.floor((clientX - rect.left) * dpr);
+          const py = Math.floor((clientY - rect.top) * dpr);
+          if (px >= 0 && py >= 0 && px < display.width && py < display.height) {
+            if (!eyedropperSampleCanvasRef.current) {
+              const c = document.createElement('canvas');
+              c.width = 1;
+              c.height = 1;
+              eyedropperSampleCanvasRef.current = c;
+            }
+            const sampleCanvas = eyedropperSampleCanvasRef.current;
+            const sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+            if (sctx) {
+              sctx.setTransform(1, 0, 0, 1, 0, 0);
+              sctx.clearRect(0, 0, 1, 1);
+              sctx.globalCompositeOperation = 'source-over';
+              sctx.globalAlpha = 1;
+              sctx.drawImage(display, px, py, 1, 1, 0, 0, 1, 1);
+              const pixel = sctx.getImageData(0, 0, 1, 1).data;
+              if (pixel[3] > 0) {
+                return rgbToHex({ r: pixel[0], g: pixel[1], b: pixel[2] });
+              }
+            }
+          }
+        }
+      }
+
+      // Direct 1x1 document-space composite (always accurate under WebGL2 where preserveDrawingBuffer is false)
+      const pt = clientToCanvas(clientX, clientY);
+      const { width: docW, height: docH } = canvasSizeRef.current;
+      const ix = Math.floor(pt.x);
+      const iy = Math.floor(pt.y);
+      if (ix < 0 || iy < 0 || ix >= docW || iy >= docH) {
+        return null;
+      }
+
+      if (!eyedropperSampleCanvasRef.current) {
+        const c = document.createElement('canvas');
+        c.width = 1;
+        c.height = 1;
+        eyedropperSampleCanvasRef.current = c;
+      }
+      const sampleCanvas = eyedropperSampleCanvasRef.current;
+      const sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      if (!sctx) return null;
+
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.globalCompositeOperation = 'source-over';
+      sctx.globalAlpha = 1;
+      sctx.fillStyle = backgroundRef.current === 'transparent' ? '#FFFFFF' : backgroundRef.current;
+      sctx.fillRect(0, 0, 1, 1);
+
+      const currentLayers = layersRef.current;
+      const layerCanvases = layerCanvasesRef.current;
+      const activeId = activeLayerIdRef.current;
+      const session = strokeSessionRef.current;
+      const liveCanvas = liveStrokeCanvasRef.current;
+
+      let i = 0;
+      while (i < currentLayers.length) {
+        const base = currentLayers[i];
+        let nextIdx = i + 1;
+        while (nextIdx < currentLayers.length && currentLayers[nextIdx].clipped) {
+          nextIdx++;
+        }
+
+        const hasClippedChildren = nextIdx > i + 1;
+        if (!base.visible || base.kind === 'adjustment') {
+          i = nextIdx;
+          continue;
+        }
+
+        const baseCanvas = layerCanvases.get(base.id);
+        if (!hasClippedChildren) {
+          if (baseCanvas && base.opacity > 0.002) {
+            sctx.globalCompositeOperation = base.blendMode;
+            sctx.globalAlpha = clamp(base.opacity, 0, 1);
+            sctx.drawImage(baseCanvas, ix, iy, 1, 1, 0, 0, 1, 1);
+          }
+          if (base.id === activeId && session && liveCanvas && session.tool !== 'eraser') {
+            sctx.globalCompositeOperation = base.blendMode;
+            sctx.globalAlpha = clamp(session.opacity * base.opacity, 0, 1);
+            sctx.drawImage(liveCanvas, ix, iy, 1, 1, 0, 0, 1, 1);
+          }
+        } else if (baseCanvas && base.opacity > 0.002) {
+          if (!eyedropperClipScratchRef.current) {
+            const cc = document.createElement('canvas');
+            cc.width = 1;
+            cc.height = 1;
+            eyedropperClipScratchRef.current = cc;
+          }
+          const cctx = eyedropperClipScratchRef.current.getContext('2d', {
+            willReadFrequently: true,
+          });
+          if (cctx) {
+            cctx.setTransform(1, 0, 0, 1, 0, 0);
+            cctx.clearRect(0, 0, 1, 1);
+            cctx.globalCompositeOperation = 'source-over';
+            cctx.globalAlpha = 1;
+            cctx.drawImage(baseCanvas, ix, iy, 1, 1, 0, 0, 1, 1);
+            for (let k = i + 1; k < nextIdx; k++) {
+              const child = currentLayers[k];
+              if (!child.visible || child.kind === 'adjustment' || child.opacity <= 0.002) continue;
+              const childCanvas = layerCanvases.get(child.id);
+              if (!childCanvas) continue;
+              cctx.globalCompositeOperation = 'source-atop';
+              cctx.globalAlpha = clamp(child.opacity, 0, 1);
+              cctx.drawImage(childCanvas, ix, iy, 1, 1, 0, 0, 1, 1);
+            }
+            sctx.globalCompositeOperation = base.blendMode;
+            sctx.globalAlpha = clamp(base.opacity, 0, 1);
+            sctx.drawImage(eyedropperClipScratchRef.current, 0, 0);
+          }
+        }
+
+        i = nextIdx;
+      }
+
+      const data = sctx.getImageData(0, 0, 1, 1).data;
+      return rgbToHex({ r: data[0], g: data[1], b: data[2] });
+    },
+    [clientToCanvas]
+  );
 
   const handleSelectColor = useCallback((hex: string) => {
     const upper = hex.toUpperCase();
@@ -2695,6 +3374,497 @@ export default function App() {
     handleSelectColor(previousColorRef.current);
   }, [handleSelectColor]);
 
+  const clearCollabLiveCanvas = useCallback(() => {
+    const c = collabLiveCanvasRef.current;
+    if (c) {
+      c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+    }
+    collabPartnerLiveRef.current = false;
+    collabPartnerLiveLastPtRef.current = null;
+  }, []);
+
+  const rebuildCollabLayerFromBaseAndOps = useCallback(() => {
+    const sharedId = collabLayerIdRef.current;
+    if (!sharedId) return;
+    const targetCanvas = layerCanvasesRef.current.get(sharedId);
+    const tctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+    if (!targetCanvas || !tctx) return;
+
+    const { width, height } = canvasSizeRef.current;
+    tctx.setTransform(1, 0, 0, 1, 0, 0);
+    tctx.clearRect(0, 0, width, height);
+    if (collabBaseSnapshotCanvasRef.current) {
+      tctx.drawImage(collabBaseSnapshotCanvasRef.current, 0, 0, width, height);
+    }
+
+    for (const op of collabOpsRef.current) {
+      renderCollabOpToLayerCanvas(targetCanvas, op, width, height);
+    }
+
+    markLayersDirty([sharedId]);
+    setThumbnailVersion((v) => v + 1);
+    scheduleComposite();
+    scheduleAutosave();
+  }, [markLayersDirty, scheduleAutosave, scheduleComposite]);
+
+  const handleCollabJoined = useCallback(
+    (payload: CollabRoomJoinedPayload) => {
+      clearCollabLiveCanvas();
+      setCollabError(null);
+      setCollabRoomCode(payload.roomCode);
+      setCollabParticipants(payload.participants);
+
+      // Deduplicate & seed room messages
+      const seenMsgs = new Set<string>();
+      const dedupedMsgs: CollabChatMessage[] = [];
+      for (const m of payload.messages || []) {
+        if (!seenMsgs.has(m.id)) {
+          seenMsgs.add(m.id);
+          dedupedMsgs.push(m);
+        }
+      }
+      collabSeenMsgIdsRef.current = seenMsgs;
+      setCollabMessages(dedupedMsgs);
+
+      // Sync canvas dimensions if joining a room with a different canvas resolution
+      const curSize = canvasSizeRef.current;
+      let nextLayers = [...layersRef.current];
+      if (curSize.width !== payload.canvasWidth || curSize.height !== payload.canvasHeight) {
+        const { canvasWidth: w, canvasHeight: h } = payload;
+        for (const oldC of layerCanvasesRef.current.values()) {
+          releaseCanvas(oldC);
+        }
+        for (const oldMask of groupMaskCanvasesRef.current.values()) {
+          releaseCanvas(oldMask);
+        }
+        groupMaskCanvasesRef.current.clear();
+        for (const rec of nonDestructiveTransformsRef.current.values()) {
+          releaseCanvas(rec.pristineCanvas);
+        }
+        nonDestructiveTransformsRef.current.clear();
+        layerCanvasesRef.current = new Map();
+        layerGroupsRef.current = [];
+        ensureDocumentBuffers(w, h);
+        clearHistoryStacks();
+        resetSaveCache();
+
+        const sharedId = createId('layer');
+        const sharedCanvas = createOffscreenCanvas(w, h);
+        layerCanvasesRef.current.set(sharedId, sharedCanvas);
+        const sharedLayer: LayerMeta = {
+          id: sharedId,
+          name: 'Shared Canvas',
+          visible: true,
+          opacity: 1,
+          blendMode: 'source-over',
+          alphaLock: false,
+        };
+        nextLayers = [sharedLayer];
+        collabLayerIdRef.current = sharedId;
+
+        canvasSizeRef.current = { width: w, height: h };
+        layersRef.current = nextLayers;
+        activeLayerIdRef.current = sharedId;
+        setCanvasSize({ width: w, height: h });
+        setLayers(nextLayers);
+        setLayerGroups([]);
+        setActiveLayerId(sharedId);
+        if (
+          payload.bgMode === 'transparent' ||
+          payload.bgMode === '#FFFFFF' ||
+          payload.bgMode === '#121215' ||
+          payload.bgMode === '#F4EFE6'
+        ) {
+          backgroundRef.current = payload.bgMode as CanvasBgMode;
+          setBackground(payload.bgMode as CanvasBgMode);
+        }
+        fitCanvasToViewport(w, h);
+      } else {
+        // Dimensions match: ensure a raster Shared Canvas layer is active
+        let targetId = collabLayerIdRef.current;
+        const existingTarget = targetId
+          ? nextLayers.find((l) => l.id === targetId && l.kind !== 'vector' && l.kind !== 'adjustment')
+          : null;
+        if (!existingTarget) {
+          const newId = createId('layer');
+          const c = createOffscreenCanvas(payload.canvasWidth, payload.canvasHeight);
+          layerCanvasesRef.current.set(newId, c);
+          const sharedLayer: LayerMeta = {
+            id: newId,
+            name: 'Shared Canvas',
+            visible: true,
+            opacity: 1,
+            blendMode: 'source-over',
+            alphaLock: false,
+          };
+          nextLayers = [...nextLayers, sharedLayer];
+          layersRef.current = nextLayers;
+          setLayers(nextLayers);
+          targetId = newId;
+        }
+        collabLayerIdRef.current = targetId;
+        activeLayerIdRef.current = targetId!;
+        setActiveLayerId(targetId!);
+      }
+
+      const appliedIds = new Set<string>();
+      const opsCopy: CollabOp[] = [];
+      for (const op of payload.operations || []) {
+        if (!appliedIds.has(op.id)) {
+          appliedIds.add(op.id);
+          opsCopy.push(op);
+        }
+      }
+      collabAppliedOpIdsRef.current = appliedIds;
+      collabOpsRef.current = opsCopy;
+
+      if (payload.snapshotDataUrl) {
+        const img = new Image();
+        const targetRoom = payload.roomCode;
+        img.onload = () => {
+          if (collabRoomCodeRef.current !== targetRoom) return;
+          const snapCanvas = createOffscreenCanvas(payload.canvasWidth, payload.canvasHeight);
+          snapCanvas.getContext('2d')?.drawImage(img, 0, 0, payload.canvasWidth, payload.canvasHeight);
+          releaseCanvas(collabBaseSnapshotCanvasRef.current);
+          collabBaseSnapshotCanvasRef.current = snapCanvas;
+          rebuildCollabLayerFromBaseAndOps();
+        };
+        img.src = payload.snapshotDataUrl;
+      } else {
+        rebuildCollabLayerFromBaseAndOps();
+      }
+    },
+    [
+      clearCollabLiveCanvas,
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      rebuildCollabLayerFromBaseAndOps,
+      resetSaveCache,
+    ]
+  );
+
+  // Maintain single WebSocket collaboration client with latest reactive callbacks
+  useEffect(() => {
+    if (!collabClientRef.current) {
+      collabClientRef.current = new CollabSocketClient({});
+    }
+    collabClientRef.current.updateEvents({
+      onStatusChange: (status) => {
+        setCollabStatus(status);
+      },
+      onJoined: (payload) => {
+        handleCollabJoined(payload);
+      },
+      onPresence: (participants, info) => {
+        setCollabParticipants(participants);
+        const hasPartner = participants.some((p) => p.clientId !== collabSelfIdRef.current);
+        if (!hasPartner) {
+          setCollabPartnerCursor(null);
+          clearCollabLiveCanvas();
+          scheduleComposite();
+        }
+        if (info?.joinedName) {
+          showToast(`${info.joinedName} joined the canvas`);
+        } else if (info?.leftName) {
+          showToast(`${info.leftName} left the room`);
+        }
+      },
+      onCursor: (update) => {
+        if (update.clientId === collabSelfIdRef.current) return;
+        setCollabPartnerCursor({
+          name: update.name,
+          color: update.color,
+          x: update.x,
+          y: update.y,
+          drawing: update.drawing,
+        });
+      },
+      onLiveStroke: (chunk: CollabLiveStrokeChunk) => {
+        if (chunk.clientId === collabSelfIdRef.current) return;
+        const c = collabLiveCanvasRef.current;
+        const ctx = c?.getContext('2d');
+        if (!c || !ctx || !chunk.points || chunk.points.length === 0) return;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const isEraser = chunk.tool === 'eraser';
+        ctx.strokeStyle = isEraser ? 'rgba(255, 255, 255, 0.75)' : chunk.color;
+        ctx.globalAlpha = clamp(chunk.opacity * 0.78, 0.25, 0.9);
+        ctx.lineWidth = Math.max(1.5, chunk.size);
+
+        let prev =
+          collabPartnerLiveLastPtRef.current &&
+          collabPartnerLiveLastPtRef.current.strokeId === chunk.strokeId
+            ? {
+                x: collabPartnerLiveLastPtRef.current.x,
+                y: collabPartnerLiveLastPtRef.current.y,
+              }
+            : null;
+
+        if (!prev && chunk.points.length === 1) {
+          const p0 = chunk.points[0];
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, Math.max(1, chunk.size * 0.5), 0, Math.PI * 2);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.fill();
+          prev = { x: p0.x, y: p0.y };
+        } else {
+          ctx.beginPath();
+          if (prev) {
+            ctx.moveTo(prev.x, prev.y);
+          } else {
+            ctx.moveTo(chunk.points[0].x, chunk.points[0].y);
+          }
+          for (let i = prev ? 0 : 1; i < chunk.points.length; i++) {
+            ctx.lineTo(chunk.points[i].x, chunk.points[i].y);
+          }
+          ctx.stroke();
+          const last = chunk.points[chunk.points.length - 1];
+          prev = { x: last.x, y: last.y };
+        }
+
+        if (prev) {
+          collabPartnerLiveLastPtRef.current = {
+            strokeId: chunk.strokeId,
+            x: prev.x,
+            y: prev.y,
+          };
+        }
+        ctx.restore();
+        collabPartnerLiveRef.current = true;
+        scheduleComposite();
+      },
+      onOpApplied: (op) => {
+        clearCollabLiveCanvas();
+        if (collabAppliedOpIdsRef.current.has(op.id)) {
+          scheduleComposite();
+          return;
+        }
+        collabAppliedOpIdsRef.current.add(op.id);
+        collabOpsRef.current.push(op);
+
+        const sharedId = collabLayerIdRef.current;
+        const targetCanvas = sharedId ? layerCanvasesRef.current.get(sharedId) : null;
+        if (sharedId && targetCanvas) {
+          const { width, height } = canvasSizeRef.current;
+          renderCollabOpToLayerCanvas(targetCanvas, op, width, height);
+          markLayersDirty([sharedId]);
+          setThumbnailVersion((v) => v + 1);
+          scheduleComposite();
+          scheduleAutosave();
+        }
+      },
+      onOpUndone: (targetOpId, authorId) => {
+        if (!collabAppliedOpIdsRef.current.has(targetOpId)) return;
+        collabAppliedOpIdsRef.current.delete(targetOpId);
+        collabOpsRef.current = collabOpsRef.current.filter((o) => o.id !== targetOpId);
+        rebuildCollabLayerFromBaseAndOps();
+        if (authorId !== collabSelfIdRef.current) {
+          showToast('Partner undid their stroke');
+        }
+      },
+      onChatMessage: (msg) => {
+        if (collabSeenMsgIdsRef.current.has(msg.id)) return;
+        collabSeenMsgIdsRef.current.add(msg.id);
+        setCollabMessages((prev) => [...prev.slice(-149), msg]);
+        if (!collabOpenRef.current && msg.senderId !== collabSelfIdRef.current) {
+          setCollabUnreadCount((c) => c + 1);
+          showToast(`${msg.senderName}: ${msg.text.slice(0, 44)}`);
+        }
+      },
+      onError: (code, message) => {
+        setCollabError(message);
+        showToast(message);
+        if (code === 'ROOM_FULL') {
+          setCollabRoomCode(null);
+          collabClientRef.current?.leave();
+        }
+      },
+    });
+  }, [
+    clearCollabLiveCanvas,
+    handleCollabJoined,
+    markLayersDirty,
+    rebuildCollabLayerFromBaseAndOps,
+    scheduleAutosave,
+    scheduleComposite,
+    showToast,
+  ]);
+
+  // Clean up WebSocket on unmount
+  useEffect(() => {
+    return () => {
+      collabClientRef.current?.leave();
+    };
+  }, []);
+
+  // Reset unread counter when chat drawer opens
+  useEffect(() => {
+    if (collabOpen) {
+      setCollabUnreadCount(0);
+    }
+  }, [collabOpen]);
+
+  const handleCreateCollabRoom = useCallback(() => {
+    const client = collabClientRef.current;
+    if (!client) return;
+    setCollabError(null);
+    const code = generateRoomCode();
+    const { width, height } = canvasSizeRef.current;
+
+    // Use the active raster layer (or create a fresh one) and seed room with its snapshot
+    const curActive = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+    const usableLayer =
+      curActive && curActive.kind !== 'vector' && curActive.kind !== 'adjustment'
+        ? curActive
+        : null;
+
+    let initialSnapshotDataUrl: string | null = null;
+    if (usableLayer) {
+      collabLayerIdRef.current = usableLayer.id;
+      const srcCanvas = layerCanvasesRef.current.get(usableLayer.id);
+      if (srcCanvas) {
+        const snap = createOffscreenCanvas(width, height);
+        snap.getContext('2d')?.drawImage(srcCanvas, 0, 0, width, height);
+        releaseCanvas(collabBaseSnapshotCanvasRef.current);
+        collabBaseSnapshotCanvasRef.current = snap;
+        try {
+          const png = srcCanvas.toDataURL('image/png');
+          if (png.length <= 2_400_000) {
+            initialSnapshotDataUrl = png;
+          } else {
+            const webp = srcCanvas.toDataURL('image/webp', 0.86);
+            if (webp.length <= 2_400_000) {
+              initialSnapshotDataUrl = webp;
+            }
+          }
+        } catch {
+          initialSnapshotDataUrl = null;
+        }
+      }
+    } else {
+      collabLayerIdRef.current = null;
+      releaseCanvas(collabBaseSnapshotCanvasRef.current);
+      collabBaseSnapshotCanvasRef.current = null;
+    }
+
+    client.connectAndJoin({
+      roomCode: code,
+      name: collabDisplayNameRef.current.trim() || 'Artist',
+      clientId: collabSelfIdRef.current,
+      canvasWidth: width,
+      canvasHeight: height,
+      bgMode: backgroundRef.current,
+      initialSnapshotDataUrl,
+    });
+  }, []);
+
+  const handleJoinCollabRoom = useCallback(
+    (codeOrUrl: string) => {
+      const client = collabClientRef.current;
+      if (!client) return;
+      const parsed = parseRoomCodeInput(codeOrUrl);
+      if (parsed.length < 4) {
+        setCollabError('Enter a valid 4-12 character room code');
+        return;
+      }
+      setCollabError(null);
+      collabLayerIdRef.current = null;
+      releaseCanvas(collabBaseSnapshotCanvasRef.current);
+      collabBaseSnapshotCanvasRef.current = null;
+      const { width, height } = canvasSizeRef.current;
+      client.connectAndJoin({
+        roomCode: parsed,
+        name: collabDisplayNameRef.current.trim() || 'Artist',
+        clientId: collabSelfIdRef.current,
+        canvasWidth: width,
+        canvasHeight: height,
+        bgMode: backgroundRef.current,
+      });
+    },
+    []
+  );
+
+  // Auto-open & join if user opened an invite URL with ?room=CODE
+  useEffect(() => {
+    if (!isLoaded || collabAutoJoinedRef.current) return;
+    collabAutoJoinedRef.current = true;
+    try {
+      const url = new URL(window.location.href);
+      const roomParam = url.searchParams.get('room');
+      if (roomParam) {
+        const parsed = parseRoomCodeInput(roomParam);
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', url.toString());
+        if (parsed.length >= 4) {
+          setCollabOpen(true);
+          handleJoinCollabRoom(parsed);
+        }
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, [handleJoinCollabRoom, isLoaded]);
+
+  const handleLeaveCollabRoom = useCallback(() => {
+    collabClientRef.current?.leave();
+    clearCollabLiveCanvas();
+    collabLayerIdRef.current = null;
+    releaseCanvas(collabBaseSnapshotCanvasRef.current);
+    collabBaseSnapshotCanvasRef.current = null;
+    collabOpsRef.current = [];
+    collabAppliedOpIdsRef.current.clear();
+    collabSeenMsgIdsRef.current.clear();
+    setCollabRoomCode(null);
+    setCollabParticipants([]);
+    setCollabPartnerCursor(null);
+    setCollabMessages([]);
+    setCollabUnreadCount(0);
+    setCollabError(null);
+    scheduleComposite();
+    showToast('Left shared canvas');
+  }, [clearCollabLiveCanvas, scheduleComposite, showToast]);
+
+  const handleSendCollabMessage = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || !collabClientRef.current || !collabRoomCodeRef.current) return;
+    collabClientRef.current.send(
+      {
+        type: 'chat:send',
+        msgId: createId('msg'),
+        text: trimmed,
+      },
+      true
+    );
+  }, []);
+
+  const handleCopyCollabInvite = useCallback(() => {
+    const code = collabRoomCodeRef.current;
+    if (!code) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', code);
+    const inviteUrl = url.toString();
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(inviteUrl).then(
+        () => showToast(`Invite link copied · Room ${code}`),
+        () => showToast(`Room code: ${code}`)
+      );
+    } else {
+      showToast(`Room code: ${code}`);
+    }
+  }, [showToast]);
+
+  const handleChangeCollabName = useCallback((name: string) => {
+    setCollabDisplayName(name);
+    try {
+      localStorage.setItem('atelier_collab_name', name);
+    } catch {
+      // ignore storage failure
+    }
+  }, []);
+
   const closeAllPopovers = useCallback(() => {
     setBrushLibraryOpen(false);
     setBrushStudioOpen(false);
@@ -2704,12 +3874,18 @@ export default function App() {
     setStabilizerOpen(false);
     setEffectsOpen(false);
     setReferenceOpen(false);
+    setPoseBrowserOpen(false);
     setOffsetOpen(false);
     setAssistOpen(false);
+    setCanvasSetupOpen(false);
     setActionsOpen(false);
     setTopMenuOpen(false);
     setCopyPasteOpen(false);
     setLayoutEditMode(false);
+    setSketchSparkOpen(false);
+    setHelpGuideOpen(false);
+    setCloudSyncOpen(false);
+    setCollabOpen(false);
     setEditingAdjustmentLayerId(null);
     setQuickMenu((prev) => (prev.open ? { open: false, anchor: null } : prev));
   }, []);
@@ -2791,6 +3967,10 @@ export default function App() {
   // Native Android (Capacitor): configure dark status bar & intercept hardware/gesture back button
   const androidBackHandlerRef = useRef<() => boolean>(() => false);
   androidBackHandlerRef.current = () => {
+    if (helpGuideOpen) {
+      setHelpGuideOpen(false);
+      return true;
+    }
     if (exportOpen) {
       setExportOpen(false);
       return true;
@@ -2815,11 +3995,14 @@ export default function App() {
       stabilizerOpen ||
       effectsOpen ||
       referenceOpen ||
+      poseBrowserOpen ||
       offsetOpen ||
       assistOpen ||
       actionsOpen ||
       topMenuOpen ||
       copyPasteOpen ||
+      cloudSyncOpen ||
+      collabOpen ||
       quickMenu.open
     ) {
       closeAllPopovers();
@@ -2991,6 +4174,10 @@ export default function App() {
   // Fill Bucket with configurable edge tolerance
   const executeFillAt = useCallback(
     (canvasX: number, canvasY: number) => {
+      const { width, height } = canvasSizeRef.current;
+      if (canvasX < 0 || canvasX >= width || canvasY < 0 || canvasY >= height) {
+        return;
+      }
       const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
       if (!activeLayer || !activeLayer.visible) {
         showToast('Active layer is hidden');
@@ -3013,13 +4200,36 @@ export default function App() {
         activeLayer.alphaLock
       );
       if (result) {
-        pushHistory({
+        const fillEntry: HistoryEntry = {
           type: 'patch',
           layerId: activeLayer.id,
           rect: result.rect,
           before: result.before,
           after: result.after,
-        });
+        };
+        pushHistory(fillEntry);
+        if (
+          collabRoomCodeRef.current &&
+          activeLayer.id === collabLayerIdRef.current &&
+          collabClientRef.current
+        ) {
+          const fillOp: CollabOp = {
+            id: createId('op'),
+            kind: 'fill',
+            authorId: collabSelfIdRef.current,
+            authorName: collabDisplayNameRef.current.trim() || 'Artist',
+            x: canvasX,
+            y: canvasY,
+            color: colorRef.current,
+            tolerance,
+            opacity: fillOpacity,
+            ts: Date.now(),
+          };
+          collabAppliedOpIdsRef.current.add(fillOp.id);
+          collabOpsRef.current.push(fillOp);
+          collabHistoryOpsRef.current.set(fillEntry, fillOp);
+          collabClientRef.current.send({ type: 'op:commit', op: fillOp }, true);
+        }
         setThumbnailVersion((v) => v + 1);
         scheduleComposite();
         scheduleAutosave();
@@ -3038,7 +4248,7 @@ export default function App() {
 
       if (!effect) {
         if (effectsPreviewMapRef.current.size > 0) {
-          effectsPreviewMapRef.current.clear();
+          clearEffectsPreviewMap();
           scheduleComposite();
         }
         return;
@@ -3059,13 +4269,20 @@ export default function App() {
           const previewCanvas = existing ?? document.createElement('canvas');
           if (renderPixelEffectPreview(src, previewCanvas, effect)) {
             nextMap.set(layer.id, previewCanvas);
+          } else if (!existing) {
+            releaseCanvas(previewCanvas);
+          }
+        }
+        for (const [layerId, oldCanvas] of effectsPreviewMapRef.current) {
+          if (nextMap.get(layerId) !== oldCanvas) {
+            releaseCanvas(oldCanvas);
           }
         }
         effectsPreviewMapRef.current = nextMap;
         scheduleComposite();
       });
     },
-    [scheduleComposite]
+    [clearEffectsPreviewMap, scheduleComposite]
   );
 
   // Canvas & Layer Pixel Effects handler (Invert, Darken, Lighten, Blur, Grading)
@@ -3075,7 +4292,7 @@ export default function App() {
         cancelAnimationFrame(effectsPreviewRafRef.current);
         effectsPreviewRafRef.current = null;
       }
-      effectsPreviewMapRef.current.clear();
+      clearEffectsPreviewMap();
 
       const targetLayers =
         scope === 'active'
@@ -3140,7 +4357,7 @@ export default function App() {
       showToast(labelMap[effect.kind]);
       return true;
     },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+    [clearEffectsPreviewMap, pushHistory, scheduleAutosave, scheduleComposite, showToast]
   );
 
   // Phase 2: Matrix-Based Non-Destructive Transform Tool handlers
@@ -3161,7 +4378,9 @@ export default function App() {
   );
 
   const startTransformForLayer = useCallback(
-    (layerId: string) => {
+    (layerId: string, returnToLayerId?: string | null) => {
+      transformReturnLayerIdRef.current =
+        returnToLayerId && returnToLayerId !== layerId ? returnToLayerId : null;
       const targetLayer = layersRef.current.find((l) => l.id === layerId);
       if (!targetLayer || !targetLayer.visible) {
         showToast('Layer is hidden');
@@ -3233,6 +4452,12 @@ export default function App() {
     if (transformStateRef.current) {
       setTransformState(null);
       transformSourceRef.current = null;
+      const returnId = transformReturnLayerIdRef.current;
+      transformReturnLayerIdRef.current = null;
+      if (returnId && layersRef.current.some((l) => l.id === returnId)) {
+        activeLayerIdRef.current = returnId;
+        setActiveLayerId(returnId);
+      }
       scheduleComposite();
       return;
     }
@@ -3302,15 +4527,27 @@ export default function App() {
 
     setTransformState(null);
     transformSourceRef.current = null;
+    const returnId = transformReturnLayerIdRef.current;
+    transformReturnLayerIdRef.current = null;
+    if (returnId && layersRef.current.some((l) => l.id === returnId)) {
+      activeLayerIdRef.current = returnId;
+      setActiveLayerId(returnId);
+    }
     setThumbnailVersion((v) => v + 1);
     scheduleComposite();
     scheduleAutosave();
-    showToast(isAffine ? 'Matrix Transform Applied' : 'Perspective Homography Applied');
+    showToast(isAffine ? 'Pose & Layer Transform Applied' : 'Perspective Homography Applied');
   }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
 
   const handleCancelTransform = useCallback(() => {
     setTransformState(null);
     transformSourceRef.current = null;
+    const returnId = transformReturnLayerIdRef.current;
+    transformReturnLayerIdRef.current = null;
+    if (returnId && layersRef.current.some((l) => l.id === returnId)) {
+      activeLayerIdRef.current = returnId;
+      setActiveLayerId(returnId);
+    }
     scheduleComposite();
   }, [scheduleComposite]);
 
@@ -3341,6 +4578,7 @@ export default function App() {
   const clearLiveStrokeCanvas = useCallback((dirty?: DirtyRect | null) => {
     predictedPointsRef.current = [];
     webglRendererRef.current?.clearLiveStrokeTiles();
+    if (!dirty && !liveCanvasDirtyRef.current) return;
     const live = liveStrokeCanvasRef.current;
     if (!live) return;
     const ctx = live.getContext('2d');
@@ -3355,6 +4593,7 @@ export default function App() {
     } else {
       ctx.clearRect(0, 0, live.width, live.height);
     }
+    liveCanvasDirtyRef.current = false;
   }, []);
 
   const attemptQuickShapeSnap = useCallback(() => {
@@ -3375,7 +4614,11 @@ export default function App() {
 
     const { width, height } = canvasSizeRef.current;
     const settings = toolSettingsRef.current[session.tool];
-    liveCtx.clearRect(0, 0, width, height);
+    webglRendererRef.current?.clearLiveStrokeTiles();
+    if (liveCanvasDirtyRef.current) {
+      liveCtx.clearRect(0, 0, width, height);
+    }
+    liveCanvasDirtyRef.current = true;
 
     let nextSession: ActiveStrokeSession;
     if (recognized.kind === 'line') {
@@ -3446,14 +4689,22 @@ export default function App() {
 
   const scheduleQuickShapeCheck = useCallback(() => {
     const qs = quickShapeRef.current;
-    if (qs.timerId !== null) {
-      window.clearTimeout(qs.timerId);
-      qs.timerId = null;
-    }
     if (!quickShapeEnabledRef.current || qs.snapped) return;
     if (shapeHoldRef.current.mode !== 'none' || shapeHoldRef.current.draggingShape) return;
     if (qs.points.length < 5) return;
-    qs.timerId = window.setTimeout(attemptQuickShapeSnap, QUICKSHAPE_PAUSE_MS);
+    qs.lastMoveAt = performance.now();
+    if (qs.timerId !== null) return;
+    const poll = () => {
+      const state = quickShapeRef.current;
+      const remaining = QUICKSHAPE_PAUSE_MS - (performance.now() - state.lastMoveAt);
+      if (remaining > 16) {
+        state.timerId = window.setTimeout(poll, remaining);
+        return;
+      }
+      state.timerId = null;
+      attemptQuickShapeSnap();
+    };
+    qs.timerId = window.setTimeout(poll, QUICKSHAPE_PAUSE_MS);
   }, [attemptQuickShapeSnap]);
 
   const startHoldMonitor = useCallback(
@@ -3565,6 +4816,7 @@ export default function App() {
     }
 
     clearLiveStrokeCanvas();
+    dryLayerSnapshotRef.current = null;
     strokeSessionRef.current = null;
     perspectiveAxisRef.current = null;
     rulerStrokeAxisRef.current = null;
@@ -3827,7 +5079,28 @@ export default function App() {
 
       const dirty = getStrokeDirtyRect(finalSession, width, height);
       if (dirty) {
-        const before = tctx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h);
+        const canUseTileMask = Boolean(
+          finalSession.dirtyTileMask &&
+            finalSession.tileCols &&
+            finalSession.tileRows &&
+            !(
+              finalSession.tool === 'water' &&
+              finalSession.wetness > 0.16 &&
+              selectionRegionRef.current
+            )
+        );
+        const beforeTiles = canUseTileMask
+          ? captureTouchedTilesBefore(
+              tctx,
+              dirty,
+              width,
+              height,
+              finalSession.dirtyTileMask,
+              finalSession.tileCols,
+              finalSession.tileRows
+            )
+          : null;
+        const before = beforeTiles ? null : tctx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h);
 
         tctx.save();
         if (selectionRegionRef.current) {
@@ -3874,7 +5147,7 @@ export default function App() {
           );
 
           // If a selection mask is active, ensure diffused pigment stays clipped inside it
-          if (selectionRegionRef.current && layerScratchRef.current) {
+          if (before && selectionRegionRef.current && layerScratchRef.current) {
             const sc = layerScratchRef.current;
             const sctx = sc.getContext('2d');
             if (sctx) {
@@ -3912,17 +5185,66 @@ export default function App() {
           }
         }
 
-        const tilePatch = captureSparseTilePatch(
-          activeId,
-          dirty,
-          before,
-          tctx,
-          width,
-          height
-        );
+        const tilePatch = beforeTiles
+          ? captureSparseTilePatchFromMask(activeId, beforeTiles, tctx, width, height)
+          : before
+          ? captureSparseTilePatch(activeId, dirty, before, tctx, width, height)
+          : null;
         if (tilePatch) {
-          pushHistory({ type: 'tile-patch', patch: tilePatch });
+          const strokeEntry: HistoryEntry = { type: 'tile-patch', patch: tilePatch };
+          pushHistory(strokeEntry);
+          if (
+            collabRoomCodeRef.current &&
+            activeId === collabLayerIdRef.current &&
+            finalSession.recordedPoints.length > 0 &&
+            collabClientRef.current
+          ) {
+            const rawPts = finalSession.recordedPoints;
+            const maxSyncPts = 900;
+            const step = rawPts.length > maxSyncPts ? (rawPts.length - 1) / (maxSyncPts - 1) : 1;
+            const points: CollabStrokePoint[] = [];
+            if (step === 1) {
+              for (let i = 0; i < rawPts.length; i++) {
+                points.push({
+                  x: rawPts[i].x,
+                  y: rawPts[i].y,
+                  pressure: rawPts[i].p,
+                  t: finalSession.lastPoint.timestamp,
+                });
+              }
+            } else {
+              for (let i = 0; i < maxSyncPts; i++) {
+                const idx = Math.min(rawPts.length - 1, Math.round(i * step));
+                points.push({
+                  x: rawPts[idx].x,
+                  y: rawPts[idx].y,
+                  pressure: rawPts[idx].p,
+                  t: finalSession.lastPoint.timestamp,
+                });
+              }
+            }
+
+            const opId = collabStrokeIdRef.current || createId('op');
+            const strokeOp: CollabOp = {
+              id: opId,
+              kind: 'stroke',
+              authorId: collabSelfIdRef.current,
+              authorName: collabDisplayNameRef.current.trim() || 'Artist',
+              tool: finalSession.tool,
+              color: finalSession.color,
+              settings: { ...toolSettingsRef.current[finalSession.tool] },
+              points,
+              symmetry: finalSession.symmetry,
+              seed: finalSession.initialSeed,
+              ts: Date.now(),
+            };
+            collabAppliedOpIdsRef.current.add(opId);
+            collabOpsRef.current.push(strokeOp);
+            collabHistoryOpsRef.current.set(strokeEntry, strokeOp);
+            collabClientRef.current.send({ type: 'op:commit', op: strokeOp }, true);
+          }
         }
+        collabStrokeIdRef.current = null;
 
         // Record wet paint into the downscaled offscreen wet buffer + sync dirty patch to fast CPU lookup array
         if (finalSession.tool === 'eraser') {
@@ -3951,7 +5273,7 @@ export default function App() {
               syncWetPixelsPatch(wctx, dx - 1, dy - 1, dw + 2, dh + 2);
             }
           }
-        } else if (finalSession.wetness > 0.05) {
+        } else if (finalSession.wetness > 0.05 || finalSession.mixSpeed > 0.05) {
           const wetCanvas = ensureWetPaintCanvas(width, height, activeId);
           const wctx = wetCanvas.getContext('2d', { willReadFrequently: true });
           if (wctx) {
@@ -3967,8 +5289,9 @@ export default function App() {
               wctx.setTransform(1, 0, 0, 1, 0, 0);
             }
             wctx.globalCompositeOperation = activeLayer.alphaLock ? 'source-atop' : 'source-over';
+            const effectiveWet = Math.max(finalSession.wetness, finalSession.mixSpeed);
             wctx.globalAlpha = clamp(
-              finalSession.opacity * (0.45 + finalSession.wetness * 0.55),
+              finalSession.opacity * (0.45 + effectiveWet * 0.55),
               0.15,
               1
             );
@@ -3984,6 +5307,7 @@ export default function App() {
       }
 
       clearLiveStrokeCanvas(dirty);
+      dryLayerSnapshotRef.current = null;
       strokeSessionRef.current = null;
       perspectiveAxisRef.current = null;
       rulerStrokeAxisRef.current = null;
@@ -4126,6 +5450,18 @@ export default function App() {
     if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
     else invalidateLayerStackCache();
 
+    const collabOp = collabHistoryOpsRef.current.get(entry);
+    if (
+      collabOp &&
+      collabRoomCodeRef.current &&
+      collabAppliedOpIdsRef.current.has(collabOp.id)
+    ) {
+      collabAppliedOpIdsRef.current.delete(collabOp.id);
+      collabOpsRef.current = collabOpsRef.current.filter((o) => o.id !== collabOp.id);
+      rebuildCollabLayerFromBaseAndOps();
+      collabClientRef.current?.send({ type: 'op:undo', targetOpId: collabOp.id }, true);
+    }
+
     clearWetPaintCanvas();
     syncHistoryMeta();
     setThumbnailVersion((v) => v + 1);
@@ -4139,6 +5475,7 @@ export default function App() {
     clearWetPaintCanvas,
     invalidateLayerStackCache,
     markLayersDirty,
+    rebuildCollabLayerFromBaseAndOps,
     scheduleAutosave,
     scheduleComposite,
     syncHistoryMeta,
@@ -4182,7 +5519,7 @@ export default function App() {
         next.splice(entry.index, 0, entry.layer);
         return next;
       });
-      setActiveLayerId(entry.layer.id);
+      setActiveLayerId(entry.keepPrevActive ? entry.prevActiveId : entry.layer.id);
     } else if (entry.type === 'layer-delete') {
       releaseCanvas(layerCanvasesRef.current.get(entry.layer.id));
       layerCanvasesRef.current.delete(entry.layer.id);
@@ -4259,6 +5596,18 @@ export default function App() {
     if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
     else invalidateLayerStackCache();
 
+    const collabOp = collabHistoryOpsRef.current.get(entry);
+    if (
+      collabOp &&
+      collabRoomCodeRef.current &&
+      !collabAppliedOpIdsRef.current.has(collabOp.id)
+    ) {
+      collabAppliedOpIdsRef.current.add(collabOp.id);
+      collabOpsRef.current.push(collabOp);
+      rebuildCollabLayerFromBaseAndOps();
+      collabClientRef.current?.send({ type: 'op:commit', op: collabOp }, true);
+    }
+
     syncHistoryMeta();
     setThumbnailVersion((v) => v + 1);
     scheduleComposite();
@@ -4270,6 +5619,7 @@ export default function App() {
   }, [
     invalidateLayerStackCache,
     markLayersDirty,
+    rebuildCollabLayerFromBaseAndOps,
     scheduleAutosave,
     scheduleComposite,
     syncHistoryMeta,
@@ -4323,6 +5673,10 @@ export default function App() {
     return () => {
       cancelRapidHistory();
       cancelTouchHoldEyedropper();
+      if (timelapseTimerRef.current !== null) {
+        window.clearTimeout(timelapseTimerRef.current);
+        timelapseTimerRef.current = null;
+      }
     };
   }, [cancelRapidHistory, cancelTouchHoldEyedropper]);
 
@@ -4458,6 +5812,16 @@ export default function App() {
         }
 
         const eff = getEffectiveClientPoint(e.clientX, e.clientY, e.pointerType);
+        const initialCanvasPos = clientToCanvas(eff.x, eff.y);
+        const { width: docWidth, height: docHeight } = canvasSizeRef.current;
+        if (
+          initialCanvasPos.x < 0 ||
+          initialCanvasPos.x > docWidth ||
+          initialCanvasPos.y < 0 ||
+          initialCanvasPos.y > docHeight
+        ) {
+          return;
+        }
         const tool: ToolType = sPenHoldEraseStroke ? 'eraser' : activeToolRef.current;
 
         // Procreate Touch & Hold Eyedropper timer (cancels initial dot if held stationary)
@@ -4500,6 +5864,12 @@ export default function App() {
             visible: true,
             pointerType: e.pointerType,
             isHovering: false,
+            pressure:
+              e.pointerType === 'pen' && e.pressure > 0
+                ? normalizeSPenHardwarePressure(e.pressure)
+                : e.pressure > 0
+                ? clamp(e.pressure, 0.15, 1)
+                : 0.62,
             tiltX: e.tiltX || 0,
             tiltY: e.tiltY || 0,
             twist: e.twist || 0,
@@ -4580,6 +5950,11 @@ export default function App() {
           }
         }
 
+        if (pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height) {
+          rulerStrokeAxisRef.current = null;
+          return;
+        }
+
         // Phase 3: Pressure-Sensitive Vector Ink Layer live drawing & Vector Stroke Eraser
         if (!editingMaskGroupId && activeLayer?.kind === 'vector') {
           if (tool === 'blend') {
@@ -4656,7 +6031,10 @@ export default function App() {
             const live = liveStrokeCanvasRef.current;
             const liveCtx = live?.getContext('2d');
             if (live && liveCtx) {
-              liveCtx.clearRect(0, 0, width, height);
+              if (liveCanvasDirtyRef.current) {
+                liveCtx.clearRect(0, 0, width, height);
+              }
+              liveCanvasDirtyRef.current = true;
               const expanded = expandSymmetryVectorStrokes(
                 newStroke,
                 symmetryRef.current,
@@ -4748,7 +6126,19 @@ export default function App() {
           }
         );
 
+        dryLayerSnapshotRef.current = null;
         strokeSessionRef.current = session;
+        collabStrokeIdRef.current = createId('op');
+        collabLastLiveIdxRef.current = 0;
+        collabLastLiveSentMsRef.current = 0;
+        if (collabRoomCodeRef.current && collabClientRef.current) {
+          collabClientRef.current.send({
+            type: 'cursor:move',
+            x: pos.x,
+            y: pos.y,
+            drawing: true,
+          });
+        }
         perspectiveAxisRef.current = null;
         drawingPointerIdRef.current = e.pointerId;
         strokeStartTimeRef.current = now;
@@ -4759,7 +6149,10 @@ export default function App() {
         const live = liveStrokeCanvasRef.current;
         const liveCtx = live?.getContext('2d');
         if (live && liveCtx) {
-          liveCtx.clearRect(0, 0, width, height);
+          if (liveCanvasDirtyRef.current) {
+            liveCtx.clearRect(0, 0, width, height);
+          }
+          liveCanvasDirtyRef.current = true;
           stampInitialPoint(liveCtx, session);
         }
 
@@ -4775,6 +6168,10 @@ export default function App() {
             visible: true,
             pointerType: e.pointerType,
             isHovering: false,
+            pressure:
+              e.pointerType === 'pen' && e.pressure > 0
+                ? normalizeSPenHardwarePressure(e.pressure)
+                : session.smoothedPressure || 0.62,
             tiltX: e.tiltX || 0,
             tiltY: e.tiltY || 0,
             twist: e.twist || 0,
@@ -4932,8 +6329,7 @@ export default function App() {
           y: viewportRef.current.y + dy,
         };
         preQuickPinchViewportRef.current = null;
-        viewportRef.current = next;
-        setViewport(next);
+        commitViewport(next, false);
         return;
       }
 
@@ -5014,6 +6410,7 @@ export default function App() {
             visible: true,
             pointerType: e.pointerType,
             isHovering: true,
+            pressure: 0,
             tiltX: e.tiltX || 0,
             tiltY: e.tiltY || 0,
             twist: e.twist || 0,
@@ -5024,6 +6421,20 @@ export default function App() {
           !fingerPointerRef.current.enabled
         ) {
           updatePointerCursor(null);
+        }
+        if (e.pointerType !== 'touch' && collabRoomCodeRef.current && collabClientRef.current) {
+          const hoverCollabNow = performance.now();
+          if (hoverCollabNow - collabLastCursorSentMsRef.current >= 55) {
+            collabLastCursorSentMsRef.current = hoverCollabNow;
+            const effHover = getEffectiveClientPoint(e.clientX, e.clientY, e.pointerType);
+            const posHover = clientToCanvas(effHover.x, effHover.y);
+            collabClientRef.current.send({
+              type: 'cursor:move',
+              x: posHover.x,
+              y: posHover.y,
+              drawing: false,
+            });
+          }
         }
         return;
       }
@@ -5118,9 +6529,7 @@ export default function App() {
           if (!alreadyAtFit) {
             preQuickPinchViewportRef.current = { ...curVp };
           }
-          viewportRef.current = fitVp;
-          setViewport(fitVp);
-          scheduleComposite();
+          commitViewport(fitVp, true);
           showToast('Fit to Screen');
           return;
         }
@@ -5138,9 +6547,7 @@ export default function App() {
           pinchStateRef.current.snappedFit = true;
           const restored = preQuickPinchViewportRef.current;
           preQuickPinchViewportRef.current = null;
-          viewportRef.current = restored;
-          setViewport(restored);
-          scheduleComposite();
+          commitViewport(restored, true);
           showToast('Restored Previous View');
           return;
         }
@@ -5148,8 +6555,13 @@ export default function App() {
         if (prev.snappedFit) return;
 
         const vp = viewportRef.current;
-        const stage = stageRef.current;
-        const rect = stage ? stage.getBoundingClientRect() : { left: 0, top: 0 };
+        const cachedRect = stageRectRef.current;
+        const rect =
+          cachedRect.width > 0
+            ? cachedRect
+            : stageRef.current
+            ? stageRef.current.getBoundingClientRect()
+            : { left: 0, top: 0 };
 
         const scaleRatio = dist / prev.prevDist;
         const nextScale = clamp(vp.scale * scaleRatio, MIN_SCALE, MAX_SCALE);
@@ -5187,8 +6599,7 @@ export default function App() {
           nextRotation
         );
 
-        viewportRef.current = nextViewport;
-        setViewport(nextViewport);
+        commitViewport(nextViewport, false);
 
         pinchStateRef.current = {
           ...prev,
@@ -5220,6 +6631,11 @@ export default function App() {
           visible: true,
           pointerType: e.pointerType,
           isHovering: false,
+          pressure:
+            e.pointerType === 'pen' && e.pressure > 0
+              ? normalizeSPenHardwarePressure(e.pressure)
+              : strokeSessionRef.current?.smoothedPressure ??
+                (e.pressure > 0 ? clamp(e.pressure, 0.15, 1) : 0.62),
           tiltX: e.tiltX || 0,
           tiltY: e.tiltY || 0,
           twist: e.twist || 0,
@@ -5307,7 +6723,10 @@ export default function App() {
           const live = liveStrokeCanvasRef.current;
           const liveCtx = live?.getContext('2d');
           if (live && liveCtx) {
-            liveCtx.clearRect(0, 0, width, height);
+            if (liveCanvasDirtyRef.current) {
+              liveCtx.clearRect(0, 0, width, height);
+            }
+            liveCanvasDirtyRef.current = true;
             const expanded = expandSymmetryVectorStrokes(
               vecActive.stroke,
               symmetryRef.current,
@@ -5349,7 +6768,7 @@ export default function App() {
             ) {
               continue;
             }
-            if (!isLast && performance.now() - moveBudgetStart > 14) {
+            if (!isLast && performance.now() - moveBudgetStart > 8) {
               // Budget exceeded — jump straight to final pointer sample so stroke stays locked with zero freeze
               i = list.length - 2;
               continue;
@@ -5411,7 +6830,11 @@ export default function App() {
             const pos = clientToCanvas(eff.x, eff.y);
             const liveCtx = live.getContext('2d');
             if (!liveCtx) return;
-            liveCtx.clearRect(0, 0, width, height);
+            webglRendererRef.current?.clearLiveStrokeTiles();
+            if (liveCanvasDirtyRef.current) {
+              liveCtx.clearRect(0, 0, width, height);
+            }
+            liveCanvasDirtyRef.current = true;
 
             const settings = toolSettingsRef.current[session.tool];
             if (hold.mode === 'line') {
@@ -5490,11 +6913,17 @@ export default function App() {
         typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
       const eventsToProcess = coalesced.length > 0 ? coalesced : [nativeEv];
 
-      const wetCanvasPt =
-        hasWetPaintRef.current && session.wetness > 0.05 && !session.multiColorEnabled
-          ? clientToCanvas(eff.x, eff.y)
-          : null;
-      const wetSample = wetCanvasPt ? sampleWetPaintAtCanvas(wetCanvasPt.x, wetCanvasPt.y).hex : null;
+      const canMixOnCanvas = session.mixSpeed > 0.05 && !session.multiColorEnabled;
+      const mixCanvasPt = canMixOnCanvas ? clientToCanvas(eff.x, eff.y) : null;
+      let wetSample: string | null = null;
+      if (mixCanvasPt) {
+        if (hasWetPaintRef.current) {
+          wetSample = sampleWetPaintAtCanvas(mixCanvasPt.x, mixCanvasPt.y).hex;
+        }
+        if (!wetSample && session.mixDryPaint) {
+          wetSample = sampleActiveLayerColorAtCanvas(mixCanvasPt.x, mixCanvasPt.y);
+        }
+      }
 
       const persp = perspectiveRef.current;
       const moveBudgetStart = performance.now();
@@ -5511,7 +6940,7 @@ export default function App() {
         ) {
           continue;
         }
-        if (!isLast && performance.now() - moveBudgetStart > 14) {
+        if (!isLast && performance.now() - moveBudgetStart > 8) {
           // Frame budget guard: skip backlog and land directly on the latest stylus/finger position
           i = eventsToProcess.length - 2;
           continue;
@@ -5595,6 +7024,7 @@ export default function App() {
           }
         }
       }
+      liveCanvasDirtyRef.current = true;
 
       // Capture PointerEvent.getPredictedEvents() for zero-commit sub-10ms predicted ink tip
       const predNative = nativeEv as PointerEvent & { getPredictedEvents?: () => PointerEvent[] };
@@ -5643,6 +7073,10 @@ export default function App() {
           visible: true,
           pointerType: e.pointerType,
           isHovering: false,
+          pressure:
+            e.pointerType === 'pen' && e.pressure > 0
+              ? normalizeSPenHardwarePressure(e.pressure)
+              : session.smoothedPressure || 0.62,
           tiltX: e.tiltX || 0,
           tiltY: e.tiltY || 0,
           twist: e.twist || 0,
@@ -5656,6 +7090,43 @@ export default function App() {
       ) {
         scheduleQuickShapeCheck();
       }
+
+      if (collabRoomCodeRef.current && collabClientRef.current) {
+        const nowCollab = performance.now();
+        if (nowCollab - collabLastCursorSentMsRef.current >= 45) {
+          collabLastCursorSentMsRef.current = nowCollab;
+          const cp = clientToCanvas(eff.x, eff.y);
+          collabClientRef.current.send({
+            type: 'cursor:move',
+            x: cp.x,
+            y: cp.y,
+            drawing: true,
+          });
+        }
+        if (
+          activeLayerIdRef.current === collabLayerIdRef.current &&
+          collabStrokeIdRef.current &&
+          nowCollab - collabLastLiveSentMsRef.current >= 45 &&
+          session.recordedPoints.length > collabLastLiveIdxRef.current
+        ) {
+          collabLastLiveSentMsRef.current = nowCollab;
+          const startIdx = Math.max(0, collabLastLiveIdxRef.current);
+          const slice = session.recordedPoints.slice(startIdx);
+          collabLastLiveIdxRef.current = session.recordedPoints.length;
+          if (slice.length > 0) {
+            collabClientRef.current.send({
+              type: 'stroke:live',
+              strokeId: collabStrokeIdRef.current,
+              tool: session.tool,
+              color: session.color,
+              size: session.size,
+              opacity: session.opacity,
+              points: slice.map((pt) => ({ x: pt.x, y: pt.y, pressure: pt.p })),
+            });
+          }
+        }
+      }
+
       scheduleComposite();
     },
     [
@@ -5664,6 +7135,7 @@ export default function App() {
       canvasToClient,
       clientToCanvas,
       closeAllPopovers,
+      commitViewport,
       computeFitViewport,
       getEffectiveClientPoint,
       handleSelectColor,
@@ -5691,13 +7163,18 @@ export default function App() {
       if (spacePanRef.current.dragging) {
         spacePanRef.current.dragging = false;
         activePointersRef.current.delete(e.pointerId);
+        commitViewport(viewportRef.current, true);
         return;
       }
 
       activePointersRef.current.delete(e.pointerId);
 
       if (activePointersRef.current.size < 2) {
+        const wasPinching = pinchStateRef.current.active;
         pinchStateRef.current.active = false;
+        if (wasPinching) {
+          commitViewport(viewportRef.current, true);
+        }
         cancelRapidHistory();
       }
 
@@ -5726,6 +7203,16 @@ export default function App() {
 
       if (activePointersRef.current.size === 0) {
         clearToolbarProximity();
+        if (collabRoomCodeRef.current && collabClientRef.current) {
+          const effUp = getEffectiveClientPoint(e.clientX, e.clientY, e.pointerType);
+          const posUp = clientToCanvas(effUp.x, effUp.y);
+          collabClientRef.current.send({
+            type: 'cursor:move',
+            x: posUp.x,
+            y: posUp.y,
+            drawing: false,
+          });
+        }
       }
 
       // Procreate Multi-Finger Taps: 2-finger Undo | 3-finger Redo | 4-finger Fullscreen
@@ -5752,6 +7239,7 @@ export default function App() {
       clearToolbarProximity,
       clientToCanvas,
       commitActiveStroke,
+      commitViewport,
       executeFillAt,
       getEffectiveClientPoint,
       handleRedo,
@@ -5770,7 +7258,8 @@ export default function App() {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const vp = viewportRef.current;
-      const rect = stage.getBoundingClientRect();
+      const cachedRect = stageRectRef.current;
+      const rect = cachedRect.width > 0 ? cachedRect : stage.getBoundingClientRect();
       const localX = e.clientX - rect.left;
       const localY = e.clientY - rect.top;
 
@@ -5788,13 +7277,12 @@ export default function App() {
         vp.rotation || 0
       );
       preQuickPinchViewportRef.current = null;
-      viewportRef.current = next;
-      setViewport(next);
+      commitViewport(next, false);
     };
 
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => stage.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [commitViewport]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -5888,6 +7376,24 @@ export default function App() {
         } else if (key === 't' && videosOpenRef.current) {
           e.preventDefault();
           videoPlayerRef.current?.placeTimestamp();
+        } else if (key === 'u') {
+          closeAllPopovers();
+          setPrecisionInitialMode('line');
+          setPrecisionToolsOpen(true);
+        } else if (key === 'p') {
+          closeAllPopovers();
+          setPrecisionInitialMode('curve');
+          setPrecisionToolsOpen(true);
+        } else if (key === 'g') {
+          closeAllPopovers();
+          setPrecisionInitialMode('gradient');
+          setPrecisionToolsOpen(true);
+        } else if (e.key === '?') {
+          e.preventDefault();
+          setHelpGuideOpen((prev) => {
+            if (!prev) closeAllPopovers();
+            return !prev;
+          });
         }
       }
     };
@@ -6128,10 +7634,60 @@ export default function App() {
     setSwatches((prev) => prev.filter((c) => c !== hex));
   }, []);
 
+  const handleLoadPromptPalette = useCallback(
+    (colors: string[], paletteName: string) => {
+      setSwatches((prev) => {
+        const next = [...prev];
+        for (const raw of colors) {
+          const upper = raw.toUpperCase();
+          if (!next.some((c) => c.toUpperCase() === upper)) {
+            next.push(upper);
+          }
+        }
+        return next;
+      });
+      showToast(`Added ${paletteName} palette to swatches`);
+    },
+    [showToast]
+  );
+
+  // Tick active Sketch Spark warm-up countdown once per second when running
+  useEffect(() => {
+    if (
+      !activeSketchSession ||
+      !activeSketchSession.running ||
+      activeSketchSession.completed ||
+      activeSketchSession.durationSec <= 0
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      setActiveSketchSession((prev) => {
+        if (!prev || !prev.running || prev.completed || prev.durationSec <= 0) return prev;
+        if (prev.remainingSec <= 1) {
+          return { ...prev, remainingSec: 0, running: false, completed: true };
+        }
+        return { ...prev, remainingSec: prev.remainingSec - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [
+    activeSketchSession?.running,
+    activeSketchSession?.completed,
+    activeSketchSession?.durationSec,
+  ]);
+
   // Layer operations
   const handleAddLayer = useCallback(() => {
-    if (layersRef.current.length >= 12) return;
     const { width, height } = canvasSizeRef.current;
+    const maxRaster = getMaxRasterLayers(width, height);
+    if (
+      countRasterLayers(layersRef.current) >= maxRaster ||
+      layersRef.current.length >= MAX_TOTAL_LAYERS
+    ) {
+      showToast(`Max ${maxRaster} paint layers for ${width}×${height}`);
+      return;
+    }
     const newId = createId('layer');
     const newLayer: LayerMeta = {
       id: newId,
@@ -6161,12 +7717,19 @@ export default function App() {
     });
     setThumbnailVersion((v) => v + 1);
     scheduleAutosave();
-  }, [pushHistory, scheduleAutosave]);
+  }, [pushHistory, scheduleAutosave, showToast]);
 
   // Phase 3: Pressure-Sensitive Vector Ink Layer Operations
   const handleAddVectorLayer = useCallback(() => {
-    if (layersRef.current.length >= 12) return;
     const { width, height } = canvasSizeRef.current;
+    const maxRaster = getMaxRasterLayers(width, height);
+    if (
+      countRasterLayers(layersRef.current) >= maxRaster ||
+      layersRef.current.length >= MAX_TOTAL_LAYERS
+    ) {
+      showToast(`Max ${maxRaster} paint layers for ${width}×${height}`);
+      return;
+    }
     const newId = createId('vec');
     const prevActive = activeLayerIdRef.current;
     const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
@@ -6293,7 +7856,10 @@ export default function App() {
 
   const handleAddAdjustmentLayer = useCallback(
     (type: AdjustmentType = 'curves') => {
-      if (layersRef.current.length >= 12) return;
+      if (layersRef.current.length >= MAX_TOTAL_LAYERS) {
+        showToast(`Maximum ${MAX_TOTAL_LAYERS} total layers reached`);
+        return;
+      }
       const newId = createId('adj');
       const prevActive = activeLayerIdRef.current;
       const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
@@ -6615,13 +8181,22 @@ export default function App() {
 
   const handleDuplicateLayer = useCallback(
     (id: string) => {
-      if (layersRef.current.length >= 12) return;
       const srcIdx = layersRef.current.findIndex((l) => l.id === id);
       const srcLayer = layersRef.current[srcIdx];
-      const srcCanvas = layerCanvasesRef.current.get(id);
-      if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
+      if (srcIdx < 0 || !srcLayer) return;
 
       const { width, height } = canvasSizeRef.current;
+      const maxRaster = getMaxRasterLayers(width, height);
+      if (
+        layersRef.current.length >= MAX_TOTAL_LAYERS ||
+        (srcLayer.kind !== 'adjustment' && countRasterLayers(layersRef.current) >= maxRaster)
+      ) {
+        showToast(`Max ${maxRaster} paint layers for ${width}×${height}`);
+        return;
+      }
+
+      const srcCanvas = layerCanvasesRef.current.get(id);
+      if (!srcCanvas) return;
       const newId = createId('layer');
       const dupCanvas = createOffscreenCanvas(width, height);
       const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
@@ -7001,6 +8576,10 @@ export default function App() {
 
   const handleTogglePageAssist = useCallback(() => {
     if (!pageAssistEnabledRef.current) {
+      if (animationAssistEnabledRef.current) {
+        animationAssistEnabledRef.current = false;
+        setAnimationAssistEnabled(false);
+      }
       const saved = new Map<string, boolean>();
       layersRef.current.forEach((l) => saved.set(l.id, l.visible));
       pageAssistSavedVisRef.current = saved;
@@ -7049,11 +8628,15 @@ export default function App() {
   );
 
   const handleAddPageAssistPage = useCallback(() => {
-    if (layersRef.current.length >= 12) {
-      showToast('Maximum 12 pages reached');
+    const { width, height } = canvasSizeRef.current;
+    const maxPages = getMaxRasterLayers(width, height);
+    if (
+      countRasterLayers(layersRef.current) >= maxPages ||
+      layersRef.current.length >= MAX_TOTAL_LAYERS
+    ) {
+      showToast(`Maximum ${maxPages} pages reached for this resolution`);
       return;
     }
-    const { width, height } = canvasSizeRef.current;
     const newId = createId('layer');
     const newLayer: LayerMeta = {
       id: newId,
@@ -7102,8 +8685,13 @@ export default function App() {
 
   const handleDuplicatePageAssistPage = useCallback(
     (id: string) => {
-      if (layersRef.current.length >= 12) {
-        showToast('Maximum 12 pages reached');
+      const { width, height } = canvasSizeRef.current;
+      const maxPages = getMaxRasterLayers(width, height);
+      if (
+        countRasterLayers(layersRef.current) >= maxPages ||
+        layersRef.current.length >= MAX_TOTAL_LAYERS
+      ) {
+        showToast(`Maximum ${maxPages} pages reached for this resolution`);
         return;
       }
       const srcIdx = layersRef.current.findIndex((l) => l.id === id);
@@ -7111,7 +8699,6 @@ export default function App() {
       const srcCanvas = layerCanvasesRef.current.get(id);
       if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
 
-      const { width, height } = canvasSizeRef.current;
       const newId = createId('layer');
       const dupCanvas = createOffscreenCanvas(width, height);
       const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
@@ -7249,6 +8836,299 @@ export default function App() {
     });
   }, [scheduleComposite, showToast]);
 
+  // Animation Assist Timeline & Multi-Frame Onion Skinning handlers
+  const applyAnimationAssistVisibility = useCallback(
+    (list: LayerMeta[], activeId: string, bgPin: boolean): LayerMeta[] =>
+      list.map((layer, idx) => ({
+        ...layer,
+        visible: layer.id === activeId || (bgPin && idx === 0 && list.length > 1),
+      })),
+    []
+  );
+
+  const handleToggleAnimationAssist = useCallback(() => {
+    if (!animationAssistEnabledRef.current) {
+      if (pageAssistEnabledRef.current) {
+        pageAssistEnabledRef.current = false;
+        setPageAssistEnabled(false);
+      }
+      const saved = new Map<string, boolean>();
+      layersRef.current.forEach((l) => saved.set(l.id, l.visible));
+      animationSavedVisRef.current = saved;
+      const nextLayers = applyAnimationAssistVisibility(
+        layersRef.current,
+        activeLayerIdRef.current,
+        animationBgPinnedRef.current
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      animationAssistEnabledRef.current = true;
+      setAnimationAssistEnabled(true);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      showToast('Animation Assist enabled');
+    } else {
+      const saved = animationSavedVisRef.current;
+      const restored = layersRef.current.map((l) => ({
+        ...l,
+        visible: saved.has(l.id) ? Boolean(saved.get(l.id)) : true,
+      }));
+      layersRef.current = restored;
+      setLayers(restored);
+      animationAssistEnabledRef.current = false;
+      setAnimationAssistEnabled(false);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      showToast('Animation Assist off');
+    }
+  }, [applyAnimationAssistVisibility, scheduleComposite, showToast]);
+
+  const handleChangeArtistMode = useCallback(
+    (nextMode: ArtistMode) => {
+      const nextProfile = ARTIST_MODE_PROFILES[nextMode];
+      saveArtistMode(nextMode);
+      setArtistMode(nextMode);
+
+      const normalizedSlots = normalizeDockSlotsForMode(dockSlotsRef.current, nextMode);
+      dockSlotsRef.current = normalizedSlots;
+      setDockSlots(normalizedSlots);
+      saveDockToolSlots(normalizedSlots);
+
+      const nextTool = normalizeToolForMode(activeToolRef.current, nextMode);
+      const slotIdx = normalizedSlots.indexOf(nextTool);
+      if (slotIdx !== -1) {
+        activeSlotIndexRef.current = slotIdx;
+        setActiveSlotIndex(slotIdx);
+      }
+      if (isBrushTool(nextTool)) {
+        setActiveBrush(nextTool);
+      } else if (!isToolAllowedInMode(activeBrushRef.current, nextMode)) {
+        setActiveBrush('brush');
+      }
+      setActiveTool(nextTool);
+
+      if (activeCustomBrushIdRef.current) {
+        const activeCustomId = activeCustomBrushIdRef.current;
+        const matchedCustom = brushLibrariesRef.current
+          .map((lib) => lib.customBrushes[activeCustomId])
+          .find(Boolean);
+        if (!matchedCustom || !isToolAllowedInMode(matchedCustom.baseTool, nextMode)) {
+          setActiveCustomBrushId(null);
+        }
+      }
+
+      if (!nextProfile.canUseSelection) {
+        setSelectionToolActive(false);
+        setSelectionRegion(null);
+      }
+      if (!nextProfile.showLiquify) setLiquifyOpen(false);
+      if (!nextProfile.showPrecisionShapes) setPrecisionToolsOpen(false);
+      if (!nextProfile.showBrushStudio) setBrushStudioOpen(false);
+      if (!nextProfile.showTimelapse) setTimelapseOpen(false);
+      if (!nextProfile.showCloudSync) setCloudSyncOpen(false);
+      if (!nextProfile.showQuickMenu) {
+        setQuickMenu({ open: false, anchor: null });
+        setCopyPasteOpen(false);
+      }
+      if (!nextProfile.showStrokeSmoothing) setStabilizerOpen(false);
+      if (!nextProfile.showPageAssist && pageAssistEnabledRef.current) {
+        handleTogglePageAssist();
+      }
+      if (!nextProfile.showAnimationAssist && animationAssistEnabledRef.current) {
+        handleToggleAnimationAssist();
+      }
+
+      showToast(`${nextProfile.label} Mode · ${nextProfile.tagline}`);
+    },
+    [handleToggleAnimationAssist, handleTogglePageAssist, showToast]
+  );
+
+  const handleSelectAnimationFrame = useCallback(
+    (layerId: string) => {
+      const nextLayers = applyAnimationAssistVisibility(
+        layersRef.current,
+        layerId,
+        animationBgPinnedRef.current
+      );
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      activeLayerIdRef.current = layerId;
+      setActiveLayerId(layerId);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+    },
+    [applyAnimationAssistVisibility, scheduleComposite]
+  );
+
+  const handleAddAnimationFrame = useCallback(() => {
+    if (layersRef.current.length >= 60) {
+      showToast('Maximum 60 animation frames reached');
+      return;
+    }
+    const { width, height } = canvasSizeRef.current;
+    const newId = createId('layer');
+    const newLayer: LayerMeta = {
+      id: newId,
+      name: `Frame ${layersRef.current.length + 1}`,
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      alphaLock: false,
+    };
+    const prevActive = activeLayerIdRef.current;
+    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+    const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+
+    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
+    const inserted = [...layersRef.current];
+    inserted.splice(insertIndex, 0, newLayer);
+    const synced = applyAnimationAssistVisibility(inserted, newId, animationBgPinnedRef.current);
+    layersRef.current = synced;
+    setLayers(synced);
+    activeLayerIdRef.current = newId;
+    setActiveLayerId(newId);
+
+    pushHistory({
+      type: 'layer-add',
+      layer: newLayer,
+      index: insertIndex,
+      prevActiveId: prevActive,
+    });
+    setThumbnailVersion((v) => v + 1);
+    stackCacheVersionRef.current += 1;
+    scheduleComposite();
+    scheduleAutosave();
+    showToast(`Added Frame ${insertIndex + 1}`);
+  }, [applyAnimationAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]);
+
+  const handleDuplicateAnimationFrame = useCallback(
+    (id: string) => {
+      if (layersRef.current.length >= 60) {
+        showToast('Maximum 60 animation frames reached');
+        return;
+      }
+      const srcIdx = layersRef.current.findIndex((l) => l.id === id);
+      const srcLayer = layersRef.current[srcIdx];
+      const srcCanvas = layerCanvasesRef.current.get(id);
+      if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
+
+      const { width, height } = canvasSizeRef.current;
+      const newId = createId('layer');
+      const dupCanvas = createOffscreenCanvas(width, height);
+      const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
+      dctx?.drawImage(srcCanvas, 0, 0);
+      const imgData = dctx?.getImageData(0, 0, width, height);
+
+      const newLayer: LayerMeta = {
+        ...srcLayer,
+        id: newId,
+        name: `${srcLayer.name} Copy`,
+        visible: true,
+      };
+      const insertIndex = srcIdx + 1;
+      const prevActive = activeLayerIdRef.current;
+
+      layerCanvasesRef.current.set(newId, dupCanvas);
+      const inserted = [...layersRef.current];
+      inserted.splice(insertIndex, 0, newLayer);
+      const synced = applyAnimationAssistVisibility(inserted, newId, animationBgPinnedRef.current);
+      layersRef.current = synced;
+      setLayers(synced);
+      activeLayerIdRef.current = newId;
+      setActiveLayerId(newId);
+
+      pushHistory({
+        type: 'layer-add',
+        layer: newLayer,
+        index: insertIndex,
+        prevActiveId: prevActive,
+        imageData: imgData,
+      });
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Frame duplicated');
+    },
+    [applyAnimationAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleDeleteAnimationFrame = useCallback(
+    (id: string) => {
+      if (layersRef.current.length <= 1) return;
+      const idx = layersRef.current.findIndex((l) => l.id === id);
+      if (idx < 0) return;
+      const target = layersRef.current[idx];
+      const canvas = layerCanvasesRef.current.get(id);
+      const { width, height } = canvasSizeRef.current;
+      const imgData =
+        canvas?.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
+        new ImageData(width, height);
+
+      const remaining = layersRef.current
+        .filter((l) => l.id !== id)
+        .map((l, i) => (i === 0 && l.clipped ? { ...l, clipped: false } : l));
+      const nextActive =
+        activeLayerIdRef.current === id
+          ? remaining[Math.max(0, idx - 1)].id
+          : activeLayerIdRef.current;
+      const prevActive = activeLayerIdRef.current;
+
+      releaseCanvas(layerCanvasesRef.current.get(id));
+      layerCanvasesRef.current.delete(id);
+      const synced = applyAnimationAssistVisibility(
+        remaining,
+        nextActive,
+        animationBgPinnedRef.current
+      );
+      layersRef.current = synced;
+      setLayers(synced);
+      activeLayerIdRef.current = nextActive;
+      setActiveLayerId(nextActive);
+
+      pushHistory({
+        type: 'layer-delete',
+        layer: target,
+        index: idx,
+        imageData: imgData,
+        prevActiveId: prevActive,
+        nextActiveId: nextActive,
+      });
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Frame deleted');
+    },
+    [applyAnimationAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  const handleToggleAnimationBgPin = useCallback(() => {
+    const nextBg = !animationBgPinnedRef.current;
+    animationBgPinnedRef.current = nextBg;
+    setAnimationBgPinned(nextBg);
+    const synced = applyAnimationAssistVisibility(
+      layersRef.current,
+      activeLayerIdRef.current,
+      nextBg
+    );
+    layersRef.current = synced;
+    setLayers(synced);
+    stackCacheVersionRef.current += 1;
+    scheduleComposite();
+    showToast(nextBg ? 'Layer 1 pinned as Background' : 'Background layer unpinned');
+  }, [applyAnimationAssistVisibility, scheduleComposite, showToast]);
+
+  const handleChangeAnimationOnion = useCallback(
+    (next: AnimationOnionConfig) => {
+      animationOnionRef.current = next;
+      setAnimationOnion(next);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+    },
+    [scheduleComposite]
+  );
+
   const handleClearLayer = useCallback(
     (id: string) => {
       const targetLayer = layersRef.current.find((l) => l.id === id);
@@ -7278,13 +9158,31 @@ export default function App() {
       const before = ctx.getImageData(0, 0, width, height);
       ctx.clearRect(0, 0, width, height);
       const after = ctx.getImageData(0, 0, width, height);
-      pushHistory({
+      const clearEntry: HistoryEntry = {
         type: 'patch',
         layerId: id,
         rect: { x: 0, y: 0, w: width, h: height },
         before,
         after,
-      });
+      };
+      pushHistory(clearEntry);
+      if (
+        collabRoomCodeRef.current &&
+        id === collabLayerIdRef.current &&
+        collabClientRef.current
+      ) {
+        const clearOp: CollabOp = {
+          id: createId('op'),
+          kind: 'clear',
+          authorId: collabSelfIdRef.current,
+          authorName: collabDisplayNameRef.current.trim() || 'Artist',
+          ts: Date.now(),
+        };
+        collabAppliedOpIdsRef.current.add(clearOp.id);
+        collabOpsRef.current.push(clearOp);
+        collabHistoryOpsRef.current.set(clearEntry, clearOp);
+        collabClientRef.current.send({ type: 'op:commit', op: clearOp }, true);
+      }
       setThumbnailVersion((v) => v + 1);
       scheduleComposite();
       scheduleAutosave();
@@ -7336,12 +9234,47 @@ export default function App() {
     [scheduleAutosave, scheduleComposite]
   );
 
+  const handleChangePaperTextureStrength = useCallback(
+    (strength: number) => {
+      const clamped = Math.min(1.35, Math.max(0.15, strength));
+      paperTextureStrengthRef.current = clamped;
+      setPaperTextureStrength(clamped);
+      scheduleComposite();
+      scheduleAutosave();
+    },
+    [scheduleAutosave, scheduleComposite]
+  );
+
+  const handleSetupWatercolorPaper = useCallback(() => {
+    const nextBg: CanvasBgMode =
+      backgroundRef.current === '#FFFFFF' || backgroundRef.current === 'transparent'
+        ? '#F7F3EA'
+        : backgroundRef.current;
+    const nextTex: PaperTextureMode =
+      paperTextureRef.current === 'smooth' ? 'cold-press' : paperTextureRef.current;
+    const nextStrength = Math.max(0.85, paperTextureStrengthRef.current);
+
+    backgroundRef.current = nextBg;
+    paperTextureRef.current = nextTex;
+    paperTextureStrengthRef.current = nextStrength;
+
+    setBackground(nextBg);
+    setPaperTexture(nextTex);
+    setPaperTextureStrength(nextStrength);
+    scheduleComposite();
+    scheduleAutosave();
+    showToast('Watercolor paper active — washes absorb paper tooth');
+  }, [scheduleAutosave, scheduleComposite, showToast]);
+
   const flipAllLayers = useCallback(
     (axis: 'horizontal' | 'vertical') => {
       const { width, height } = canvasSizeRef.current;
       const temp = createOffscreenCanvas(width, height);
       const tctx = temp.getContext('2d');
-      if (!tctx) return;
+      if (!tctx) {
+        releaseCanvas(temp);
+        return;
+      }
 
       const patches: {
         layerId: string;
@@ -7379,6 +9312,7 @@ export default function App() {
           after,
         });
       }
+      releaseCanvas(temp);
 
       if (patches.length > 0) {
         pushHistory({ type: 'multi-patch', patches });
@@ -7400,7 +9334,10 @@ export default function App() {
 
       const temp = createOffscreenCanvas(width, height);
       const tctx = temp.getContext('2d');
-      if (!tctx) return;
+      if (!tctx) {
+        releaseCanvas(temp);
+        return;
+      }
 
       const before = ctx.getImageData(0, 0, width, height);
       tctx.drawImage(c, 0, 0);
@@ -7416,6 +9353,7 @@ export default function App() {
       }
       ctx.drawImage(temp, 0, 0);
       ctx.restore();
+      releaseCanvas(temp);
 
       const after = ctx.getImageData(0, 0, width, height);
       pushHistory({
@@ -7450,7 +9388,7 @@ export default function App() {
           backgroundRef.current,
           width,
           height,
-          0.58,
+          Math.min(0.92, paperTextureStrengthRef.current * 0.72),
           1
         );
       }
@@ -7467,18 +9405,486 @@ export default function App() {
     ctx.drawImage(composited, 0, 0, width, height);
 
     if (includeBg && backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
-      drawPaperTextureOverlay(
+      drawWatercolorPaperTopPass(
         ctx,
         paperTextureRef.current,
         backgroundRef.current,
         width,
         height,
-        0.34,
+        paperTextureStrengthRef.current,
         1
       );
     }
 
     return out;
+  }, []);
+
+  // Firebase Auth listener for Cloud Sync
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCloudUser(user);
+      setCloudAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Time-Lapse Replay capture hook (auto-runs after each stroke/history commit)
+  const captureTimelapseSnapshot = useCallback(
+    (force = false) => {
+      if (!force && !timelapseRecordingRef.current) return;
+      if (!isLoaded) return;
+      if (!timelapseRecorderRef.current.canCapture(force)) return;
+      try {
+        const flat = renderFlattenedCanvas(true);
+        const prevCount = timelapseRecorderRef.current.getCount();
+        const nextCount = timelapseRecorderRef.current.captureFromCanvas(flat, force);
+        releaseCanvas(flat);
+        if ((nextCount !== prevCount || force) && (timelapseOpenRef.current || force)) {
+          setTimelapseFrames([...timelapseRecorderRef.current.getFrames()]);
+        }
+      } catch {
+        // Ignore transient canvas capture errors
+      }
+    },
+    [isLoaded, renderFlattenedCanvas]
+  );
+
+  useEffect(() => {
+    captureTimelapseRef.current = captureTimelapseSnapshot;
+  }, [captureTimelapseSnapshot]);
+
+  // Seed initial time-lapse frame once canvas loads
+  useEffect(() => {
+    if (
+      isLoaded &&
+      timelapseRecordingRef.current &&
+      timelapseRecorderRef.current.getCount() === 0
+    ) {
+      captureTimelapseSnapshot(true);
+    }
+  }, [isLoaded, captureTimelapseSnapshot]);
+
+  const handleClearTimelapse = useCallback(() => {
+    if (timelapseTimerRef.current !== null) {
+      window.clearTimeout(timelapseTimerRef.current);
+      timelapseTimerRef.current = null;
+    }
+    timelapseRecorderRef.current.clear();
+    setTimelapseFrames([]);
+    showToast('Time-lapse recording cleared');
+  }, [showToast]);
+
+  // Interactive Text Tool stamp handler (stamps crisp typography onto a new or active layer)
+  const handleStampText = useCallback(
+    (cfg: TextStampConfig) => {
+      const trimmed = cfg.text.replace(/\r\n/g, '\n');
+      if (!trimmed.trim()) {
+        setTextToolOpen(false);
+        return;
+      }
+
+      const { width, height } = canvasSizeRef.current;
+      let targetLayerId = activeLayerIdRef.current;
+      let createdLayerMeta: LayerMeta | null = null;
+      let createdInsertIndex = layersRef.current.length;
+      const prevActiveId = activeLayerIdRef.current;
+      let beforeImageData: ImageData | null = null;
+
+      if (cfg.createNewLayer) {
+        const newId = createId('layer');
+        const label = trimmed.trim().split('\n')[0].slice(0, 18);
+        createdLayerMeta = {
+          id: newId,
+          name: `Text · ${label}`,
+          visible: true,
+          opacity: 1,
+          blendMode: 'source-over',
+          alphaLock: false,
+        };
+        const activeIdx = layersRef.current.findIndex((l) => l.id === prevActiveId);
+        createdInsertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+        const freshCanvas = createOffscreenCanvas(width, height);
+        layerCanvasesRef.current.set(newId, freshCanvas);
+        const nextList = [...layersRef.current];
+        nextList.splice(createdInsertIndex, 0, createdLayerMeta);
+        layersRef.current = nextList;
+        setLayers(nextList);
+        activeLayerIdRef.current = newId;
+        setActiveLayerId(newId);
+        targetLayerId = newId;
+      } else {
+        const existingCanvas = layerCanvasesRef.current.get(targetLayerId);
+        if (!existingCanvas) return;
+        beforeImageData =
+          existingCanvas.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
+          null;
+      }
+
+      const targetCanvas = layerCanvasesRef.current.get(targetLayerId);
+      const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      if (!targetCanvas || !ctx) {
+        return;
+      }
+
+      const lines = trimmed.split('\n');
+      const lineHeight = cfg.fontSize * 1.2;
+      const totalHeight = lines.length * lineHeight;
+      const startY = cfg.canvasY - totalHeight / 2 + lineHeight / 2;
+
+      ctx.save();
+      ctx.font = `${cfg.italic ? 'italic ' : ''}${cfg.bold ? '700 ' : '500 '}${cfg.fontSize}px ${cfg.fontFamily}`;
+      ctx.textAlign = cfg.align;
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+
+      const drawLine = (line: string, y: number, mode: 'stroke' | 'fill') => {
+        if (cfg.letterSpacing === 0) {
+          if (mode === 'stroke') {
+            ctx.strokeText(line, cfg.canvasX, y);
+          } else {
+            ctx.fillText(line, cfg.canvasX, y);
+          }
+          return;
+        }
+        const chars = Array.from(line);
+        const widths = chars.map((ch) => ctx.measureText(ch).width);
+        const totalW =
+          widths.reduce((acc, w) => acc + w, 0) + Math.max(0, chars.length - 1) * cfg.letterSpacing;
+        let cursorX = cfg.canvasX;
+        if (cfg.align === 'center') cursorX -= totalW / 2;
+        else if (cfg.align === 'right' || cfg.align === 'end') cursorX -= totalW;
+
+        const prevAlign = ctx.textAlign;
+        ctx.textAlign = 'left';
+        chars.forEach((ch, idx) => {
+          if (mode === 'stroke') {
+            ctx.strokeText(ch, cursorX, y);
+          } else {
+            ctx.fillText(ch, cursorX, y);
+          }
+          cursorX += widths[idx] + cfg.letterSpacing;
+        });
+        ctx.textAlign = prevAlign;
+      };
+
+      lines.forEach((line, idx) => {
+        const y = startY + idx * lineHeight;
+        if (cfg.outlineEnabled && cfg.outlineWidth > 0) {
+          ctx.strokeStyle = cfg.outlineColor;
+          ctx.lineWidth = cfg.outlineWidth * 2;
+          drawLine(line, y, 'stroke');
+        }
+        ctx.fillStyle = cfg.color;
+        drawLine(line, y, 'fill');
+      });
+      ctx.restore();
+
+      if (createdLayerMeta) {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        pushHistory({
+          type: 'layer-add',
+          layer: createdLayerMeta,
+          index: createdInsertIndex,
+          prevActiveId,
+          imageData: imgData,
+        });
+      } else if (beforeImageData) {
+        const tilePatch = captureSparseTilePatch(
+          targetLayerId,
+          { x: 0, y: 0, w: width, h: height },
+          beforeImageData,
+          ctx,
+          width,
+          height
+        );
+        if (tilePatch) {
+          pushHistory({ type: 'tile-patch', patch: tilePatch });
+        }
+      }
+
+      setTextToolOpen(false);
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      showToast('Text stamped to canvas');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Photoshop-Style Precision Tools (Line, Curve, Rect, Ellipse, Polygon/Star, Gradient) commit handler
+  const handleStampPrecisionGeometry = useCallback(
+    (payload: PrecisionCommitPayload) => {
+      const { geometry, style } = payload;
+      const { width, height } = canvasSizeRef.current;
+      let targetLayerId = activeLayerIdRef.current;
+      let createdLayerMeta: LayerMeta | null = null;
+      let createdInsertIndex = layersRef.current.length;
+      const prevActiveId = activeLayerIdRef.current;
+      let beforeImageData: ImageData | null = null;
+
+      if (style.createNewLayer) {
+        const newId = createId('layer');
+        createdLayerMeta = {
+          id: newId,
+          name: `${getPrecisionToolLabel(geometry.kind)} Layer`,
+          visible: true,
+          opacity: 1,
+          blendMode: 'source-over',
+          alphaLock: false,
+        };
+        const activeIdx = layersRef.current.findIndex((l) => l.id === prevActiveId);
+        createdInsertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
+        const freshCanvas = createOffscreenCanvas(width, height);
+        layerCanvasesRef.current.set(newId, freshCanvas);
+        const nextList = [...layersRef.current];
+        nextList.splice(createdInsertIndex, 0, createdLayerMeta);
+        layersRef.current = nextList;
+        setLayers(nextList);
+        activeLayerIdRef.current = newId;
+        setActiveLayerId(newId);
+        targetLayerId = newId;
+      } else {
+        const existingCanvas = layerCanvasesRef.current.get(targetLayerId);
+        if (!existingCanvas) return;
+        beforeImageData =
+          existingCanvas
+            .getContext('2d', { willReadFrequently: true })
+            ?.getImageData(0, 0, width, height) ?? null;
+      }
+
+      const targetCanvas = layerCanvasesRef.current.get(targetLayerId);
+      const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      if (!targetCanvas || !ctx) return;
+
+      renderPrecisionGeometry(ctx, geometry, style, width, height);
+
+      if (createdLayerMeta) {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        pushHistory({
+          type: 'layer-add',
+          layer: createdLayerMeta,
+          index: createdInsertIndex,
+          prevActiveId,
+          imageData: imgData,
+        });
+      } else if (beforeImageData) {
+        const tilePatch = captureSparseTilePatch(
+          targetLayerId,
+          { x: 0, y: 0, w: width, h: height },
+          beforeImageData,
+          ctx,
+          width,
+          height
+        );
+        if (tilePatch) {
+          pushHistory({ type: 'tile-patch', patch: tilePatch });
+        }
+      }
+
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(`${getPrecisionToolLabel(geometry.kind)} stamped`);
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Interactive Liquify Warp Studio handlers
+  const handleOpenLiquify = useCallback(() => {
+    const active = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
+    if (!active) return;
+    if (active.kind === 'adjustment') {
+      showToast('Select a paint layer to use Liquify');
+      return;
+    }
+    if (!active.visible) {
+      const updated = layersRef.current.map((l) =>
+        l.id === active.id ? { ...l, visible: true } : l
+      );
+      layersRef.current = updated;
+      setLayers(updated);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+    }
+    closeAllPopovers();
+    setLiquifyOpen(true);
+  }, [closeAllPopovers, scheduleComposite, showToast]);
+
+  const handleApplyLiquify = useCallback(
+    (beforeImageData: ImageData) => {
+      const targetLayerId = activeLayerIdRef.current;
+      const targetCanvas = layerCanvasesRef.current.get(targetLayerId);
+      const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      const { width, height } = canvasSizeRef.current;
+      if (ctx) {
+        const tilePatch = captureSparseTilePatch(
+          targetLayerId,
+          { x: 0, y: 0, w: width, h: height },
+          beforeImageData,
+          ctx,
+          width,
+          height
+        );
+        if (tilePatch) {
+          pushHistory({ type: 'tile-patch', patch: tilePatch });
+        }
+      }
+      setLiquifyOpen(false);
+      setThumbnailVersion((v) => v + 1);
+      stackCacheVersionRef.current += 1;
+      scheduleComposite();
+      scheduleAutosave();
+      captureTimelapseRef.current?.(true);
+      showToast('Liquify warp applied');
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
+  );
+
+  // Cloud Sync: Upload current artwork + layers + swatches to Firestore
+  const handleSyncCurrentArtwork = useCallback(async () => {
+    if (!cloudUser) return;
+    const flat = renderFlattenedCanvas(true);
+    try {
+      await syncArtworkToCloud({
+        user: cloudUser,
+        artworkId: artworkIdRef.current,
+        title: artworkTitleRef.current,
+        width: canvasSizeRef.current.width,
+        height: canvasSizeRef.current.height,
+        bgMode: backgroundRef.current,
+        layers: layersRef.current,
+        layerCanvases: layerCanvasesRef.current,
+        previewCanvas: flat,
+        frameCount: animationAssistEnabledRef.current ? layersRef.current.length : 1,
+        preferredBrush: activeBrush,
+        swatches,
+      });
+    } finally {
+      releaseCanvas(flat);
+    }
+  }, [activeBrush, cloudUser, renderFlattenedCanvas, swatches]);
+
+  // Cloud Sync: Open a cloud-synced artwork onto the studio stage
+  const handleImportCloudArtwork = useCallback(
+    async (art: CloudArtworkSummary, cloudLayers: CloudSyncedLayerData[]) => {
+      const width = Math.min(4096, Math.max(64, Math.round(art.width || 1920)));
+      const height = Math.min(4096, Math.max(64, Math.round(art.height || 1080)));
+      const map = new Map<string, HTMLCanvasElement>();
+      const metas: LayerMeta[] = [];
+      resetSaveCache();
+
+      const sorted = [...cloudLayers].sort((a, b) => a.orderIndex - b.orderIndex);
+      if (sorted.length === 0) {
+        const fallbackId = createId('layer');
+        map.set(fallbackId, createOffscreenCanvas(width, height));
+        metas.push({
+          id: fallbackId,
+          name: 'Layer 1',
+          visible: true,
+          opacity: 1,
+          blendMode: 'source-over',
+          alphaLock: false,
+        });
+      } else {
+        for (const cl of sorted) {
+          const c = createOffscreenCanvas(width, height);
+          if (cl.imageDataUrl) {
+            try {
+              const img = await loadImageElement(cl.imageDataUrl);
+              const lctx = c.getContext('2d');
+              lctx?.drawImage(img, 0, 0, width, height);
+            } catch {
+              // Keep blank layer if decode fails
+            }
+          }
+          map.set(cl.id, c);
+          metas.push({
+            id: cl.id,
+            name: cl.name || 'Layer',
+            visible: cl.visible,
+            opacity: cl.opacity,
+            blendMode: cl.blendMode || 'source-over',
+            alphaLock: false,
+            clipped: false,
+          });
+        }
+      }
+
+      for (const oldC of layerCanvasesRef.current.values()) {
+        releaseCanvas(oldC);
+      }
+      for (const oldMask of groupMaskCanvasesRef.current.values()) {
+        releaseCanvas(oldMask);
+      }
+      for (const rec of nonDestructiveTransformsRef.current.values()) {
+        releaseCanvas(rec.pristineCanvas);
+      }
+      nonDestructiveTransformsRef.current.clear();
+
+      setActiveArtworkId(art.id);
+      artworkIdRef.current = art.id;
+      setArtworkId(art.id);
+      setArtworkTitle(art.title || 'Cloud Artwork');
+      layerCanvasesRef.current = map;
+      groupMaskCanvasesRef.current = new Map();
+      layerGroupsRef.current = [];
+      ensureDocumentBuffers(width, height);
+      clearHistoryStacks();
+      canvasSizeRef.current = { width, height };
+      layersRef.current = metas;
+      const validActive = metas[metas.length - 1].id;
+      activeLayerIdRef.current = validActive;
+      backgroundRef.current = art.bgMode;
+      mirrorViewRef.current = false;
+      pageAssistEnabledRef.current = false;
+      animationAssistEnabledRef.current = false;
+
+      setCanvasSize({ width, height });
+      setBackground(art.bgMode);
+      setMirrorView(false);
+      setPageAssistEnabled(false);
+      setAnimationAssistEnabled(false);
+      setLayers(metas);
+      setLayerGroups([]);
+      setEditingGroupMaskId(null);
+      setEditingAdjustmentLayerId(null);
+      setActiveLayerId(validActive);
+      setSoloLayerState(null);
+      setSelectionRegion(null);
+      setSelectionToolActive(false);
+      setTransformState(null);
+      setReference(null);
+      syncHistoryMeta();
+      if (timelapseTimerRef.current !== null) {
+        window.clearTimeout(timelapseTimerRef.current);
+        timelapseTimerRef.current = null;
+      }
+      timelapseRecorderRef.current.clear();
+      setTimelapseFrames([]);
+      setThumbnailVersion((v) => v + 1);
+      fitCanvasToViewport(width, height);
+      scheduleComposite();
+      scheduleAutosave();
+      window.requestAnimationFrame(() => captureTimelapseRef.current?.(true));
+    },
+    [
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      resetSaveCache,
+      scheduleAutosave,
+      scheduleComposite,
+      syncHistoryMeta,
+    ]
+  );
+
+  const handleApplySyncedSwatches = useCallback((nextSwatches: string[]) => {
+    if (nextSwatches.length > 0) {
+      setSwatches(nextSwatches);
+    }
   }, []);
 
   // Phase 3: Layered PSD Export, Resolution-Independent SVG Export & Open Project Package Export
@@ -7558,6 +9964,7 @@ export default function App() {
           height: canvasSizeRef.current.height,
           background: backgroundRef.current,
           paperTexture: paperTextureRef.current,
+          paperTextureStrength: paperTextureStrengthRef.current,
           activeLayerId: activeLayerIdRef.current,
           layers: layersRef.current,
           layerCanvases: layerCanvasesRef.current,
@@ -7726,53 +10133,291 @@ export default function App() {
     ]
   );
 
-  // Reference Picture handlers (Upload, Fit, Update, Stamp to Paint Layer, Remove)
+  const applyReferenceDataUrl = useCallback(
+    (
+      dataUrl: string,
+      name: string,
+      initialMode: ReferenceMode = 'compare',
+      options?: {
+        placement?: ReferenceTracePlacement;
+        grayscale?: boolean;
+        flipX?: boolean;
+        toastMessage?: string;
+      }
+    ) => {
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const { width, height } = canvasSizeRef.current;
+        const nw = Math.max(1, img.naturalWidth);
+        const nh = Math.max(1, img.naturalHeight);
+        const fitScale = Math.min((width * 0.88) / nw, (height * 0.88) / nh);
+        const nextRef: ReferenceImageState = {
+          id: createId('ref'),
+          name: name || 'Reference Photo',
+          dataUrl,
+          naturalWidth: nw,
+          naturalHeight: nh,
+          visible: true,
+          mode: initialMode,
+          placement: options?.placement ?? 'under',
+          opacity: 0.45,
+          x: width * 0.5,
+          y: height * 0.5,
+          scale: fitScale,
+          rotation: 0,
+          flipX: options?.flipX ?? false,
+          grayscale: options?.grayscale ?? false,
+          locked: false,
+          editingOnCanvas: false,
+        };
+        referenceImgElRef.current = img;
+        setReference(nextRef);
+        scheduleAutosave();
+        showToast(
+          options?.toastMessage ??
+            (initialMode === 'trace'
+              ? 'Pose placed for tracing'
+              : 'Pose opened in Reference Window')
+        );
+      };
+      img.src = dataUrl;
+    },
+    [scheduleAutosave, showToast]
+  );
+
+  // Reference Picture handlers (Upload, Online Pose, Fit, Update, Stamp to Paint Layer, Remove)
   const handleUploadReferenceFile = useCallback(
     (file: File, initialMode: ReferenceMode = 'compare') => {
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-        if (!dataUrl) return;
-        const img = new Image();
-        img.onload = () => {
-          const { width, height } = canvasSizeRef.current;
-          const nw = Math.max(1, img.naturalWidth);
-          const nh = Math.max(1, img.naturalHeight);
-          const fitScale = Math.min((width * 0.88) / nw, (height * 0.88) / nh);
-          const nextRef: ReferenceImageState = {
-            id: createId('ref'),
-            name: file.name || 'Reference Photo',
-            dataUrl,
-            naturalWidth: nw,
-            naturalHeight: nh,
-            visible: true,
-            mode: initialMode,
-            placement: 'under',
-            opacity: 0.45,
-            x: width * 0.5,
-            y: height * 0.5,
-            scale: fitScale,
-            rotation: 0,
-            flipX: false,
-            grayscale: false,
-            locked: false,
-            editingOnCanvas: false,
-          };
-          referenceImgElRef.current = img;
-          setReference(nextRef);
-          scheduleAutosave();
-          showToast(
+        applyReferenceDataUrl(dataUrl, file.name || 'Reference Photo', initialMode, {
+          toastMessage:
             initialMode === 'trace'
               ? 'Reference placed for tracing'
-              : 'Reference opened in Compare Window'
-          );
-        };
-        img.src = dataUrl;
+              : 'Reference opened in Compare Window',
+        });
       };
       reader.readAsDataURL(file);
     },
-    [scheduleAutosave, showToast]
+    [applyReferenceDataUrl]
   );
+
+  const addPoseLayerUnderCurrent = useCallback(
+    (
+      dataUrl: string,
+      name: string,
+      options?: {
+        grayscale?: boolean;
+        flipX?: boolean;
+        opacity?: number;
+        toastMessage?: string;
+      }
+    ) => {
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const { width, height } = canvasSizeRef.current;
+        const maxRaster = getMaxRasterLayers(width, height);
+        if (
+          countRasterLayers(layersRef.current) >= maxRaster ||
+          layersRef.current.length >= MAX_TOTAL_LAYERS
+        ) {
+          showToast(`Max ${maxRaster} paint layers reached`);
+          return;
+        }
+
+        const nw = Math.max(1, img.naturalWidth);
+        const nh = Math.max(1, img.naturalHeight);
+        const fitScale = Math.min((width * 0.88) / nw, (height * 0.88) / nh);
+        const rw = nw * fitScale;
+        const rh = nh * fitScale;
+
+        const newId = createId('layer');
+        const c = createOffscreenCanvas(width, height);
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.save();
+        if (options?.grayscale) ctx.filter = 'grayscale(100%)';
+        ctx.translate(width * 0.5, height * 0.5);
+        ctx.scale(options?.flipX ? -1 : 1, 1);
+        ctx.drawImage(img, -rw / 2, -rh / 2, rw, rh);
+        ctx.restore();
+
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const prevActive = activeLayerIdRef.current;
+        const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+        const activeLayer = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
+        let insertIndex = activeIdx >= 0 ? activeIdx : 0;
+        while (insertIndex > 0 && layersRef.current[insertIndex]?.clipped) {
+          insertIndex--;
+        }
+
+        const cleanName = (name || 'Pose').trim().slice(0, 18);
+        const newLayer: LayerMeta = {
+          id: newId,
+          name: `Pose: ${cleanName}`,
+          visible: true,
+          opacity: clamp(options?.opacity ?? 0.55, 0.1, 1),
+          blendMode: 'source-over',
+          alphaLock: false,
+          groupId: activeLayer?.groupId ?? null,
+        };
+
+        layerCanvasesRef.current.set(newId, c);
+        const nextLayers = [...layersRef.current];
+        nextLayers.splice(insertIndex, 0, newLayer);
+        layersRef.current = nextLayers;
+        setLayers(nextLayers);
+        if (!prevActive || activeIdx < 0) {
+          activeLayerIdRef.current = newId;
+          setActiveLayerId(newId);
+        }
+
+        pushHistory({
+          type: 'layer-add',
+          layer: newLayer,
+          index: insertIndex,
+          prevActiveId: prevActive || newId,
+          keepPrevActive: Boolean(prevActive && activeIdx >= 0),
+          imageData: imgData,
+        });
+        stackCacheVersionRef.current += 1;
+        setThumbnailVersion((v) => v + 1);
+        scheduleComposite();
+        scheduleAutosave();
+        const returnLayerId = prevActive && activeIdx >= 0 ? prevActive : null;
+        startTransformForLayer(newId, returnLayerId);
+        showToast(
+          options?.toastMessage ?? 'Drag or pinch to move & resize pose, then tap Apply'
+        );
+      };
+      img.src = dataUrl;
+    },
+    [pushHistory, scheduleAutosave, scheduleComposite, showToast, startTransformForLayer]
+  );
+
+  const handleApplyOnlinePose = useCallback(
+    (payload: {
+      dataUrl: string;
+      name: string;
+      width: number;
+      height: number;
+      mode: ReferenceMode;
+      placement: ReferenceTracePlacement;
+      grayscale: boolean;
+      flipX: boolean;
+      poseQueue?: OnlinePoseItem[];
+      selectedIndex?: number;
+      startTimerSeconds?: number;
+    }) => {
+      if (payload.mode === 'trace') {
+        addPoseLayerUnderCurrent(payload.dataUrl, payload.name, {
+          grayscale: payload.grayscale,
+          flipX: payload.flipX,
+        });
+      } else {
+        applyReferenceDataUrl(payload.dataUrl, payload.name, payload.mode, {
+          placement: payload.placement,
+          grayscale: payload.grayscale,
+          flipX: payload.flipX,
+        });
+      }
+      if (
+        payload.startTimerSeconds &&
+        payload.startTimerSeconds > 0 &&
+        payload.poseQueue &&
+        payload.poseQueue.length > 0
+      ) {
+        setPoseSession({
+          queue: payload.poseQueue,
+          index: payload.selectedIndex ?? 0,
+          mode: payload.mode,
+          placement: payload.placement,
+          grayscale: payload.grayscale,
+          flipX: payload.flipX,
+          totalSeconds: payload.startTimerSeconds,
+          remainingSeconds: payload.startTimerSeconds,
+          paused: false,
+          loadingNext: false,
+        });
+      } else {
+        setPoseSession(null);
+      }
+    },
+    [addPoseLayerUnderCurrent, applyReferenceDataUrl]
+  );
+
+  const handleNextSessionPose = useCallback(async () => {
+    const sess = poseSession;
+    if (!sess || sess.queue.length === 0 || sess.loadingNext) return;
+    const nextIndex = (sess.index + 1) % sess.queue.length;
+    const nextPose = sess.queue[nextIndex];
+    if (!nextPose) return;
+
+    setPoseSession((prev) => (prev ? { ...prev, loadingNext: true } : null));
+    try {
+      const loaded = await loadPoseImageAsDataUrl(nextPose.imageUrl, nextPose.thumbUrl);
+      if (sess.mode === 'trace') {
+        addPoseLayerUnderCurrent(loaded.dataUrl, nextPose.title, {
+          grayscale: sess.grayscale,
+          flipX: sess.flipX,
+          toastMessage: `Next pose layer · ${nextPose.title.slice(0, 24)}`,
+        });
+      } else {
+        applyReferenceDataUrl(loaded.dataUrl, nextPose.title, sess.mode, {
+          placement: sess.placement,
+          grayscale: sess.grayscale,
+          flipX: sess.flipX,
+          toastMessage: `Next pose · ${nextPose.title.slice(0, 28)}`,
+        });
+      }
+      setPoseSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              index: nextIndex,
+              remainingSeconds: prev.totalSeconds,
+              loadingNext: false,
+            }
+          : null
+      );
+    } catch {
+      setPoseSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              index: nextIndex,
+              remainingSeconds: prev.totalSeconds,
+              loadingNext: false,
+            }
+          : null
+      );
+      showToast('Skipped unavailable pose');
+    }
+  }, [addPoseLayerUnderCurrent, applyReferenceDataUrl, poseSession, showToast]);
+
+  useEffect(() => {
+    if (!poseSession || poseSession.paused || poseSession.loadingNext) return;
+    const id = window.setInterval(() => {
+      setPoseSession((prev) => {
+        if (!prev || prev.paused || prev.loadingNext) return prev;
+        if (prev.remainingSeconds <= 1) {
+          return { ...prev, remainingSeconds: 0 };
+        }
+        return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [poseSession?.paused, poseSession?.loadingNext, poseSession?.totalSeconds]);
+
+  useEffect(() => {
+    if (poseSession && poseSession.remainingSeconds === 0 && !poseSession.loadingNext) {
+      void handleNextSessionPose();
+    }
+  }, [poseSession?.remainingSeconds, poseSession?.loadingNext, handleNextSessionPose]);
 
   const handleUpdateReference = useCallback(
     (partial: Partial<ReferenceImageState>) => {
@@ -7809,12 +10454,15 @@ export default function App() {
     const refState = referenceRef.current;
     const refImg = referenceImgElRef.current;
     if (!refState || !refImg) return;
-    if (layersRef.current.length >= 12) {
-      showToast('Max 12 layers reached');
+    const { width, height } = canvasSizeRef.current;
+    const maxRaster = getMaxRasterLayers(width, height);
+    if (
+      countRasterLayers(layersRef.current) >= maxRaster ||
+      layersRef.current.length >= MAX_TOTAL_LAYERS
+    ) {
+      showToast(`Max ${maxRaster} paint layers reached`);
       return;
     }
-
-    const { width, height } = canvasSizeRef.current;
     const newId = createId('layer');
     const c = createOffscreenCanvas(width, height);
     const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -7842,32 +10490,50 @@ export default function App() {
     };
 
     const prevActive = activeLayerIdRef.current;
-    const insertIndex = refState.placement === 'under' ? 0 : layersRef.current.length;
+    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
+    const activeLayer = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
+    let insertIndex = refState.placement === 'under'
+      ? Math.max(0, activeIdx)
+      : layersRef.current.length;
+    if (refState.placement === 'under') {
+      while (insertIndex > 0 && layersRef.current[insertIndex]?.clipped) {
+        insertIndex--;
+      }
+      newLayer.groupId = activeLayer?.groupId ?? null;
+    }
+
     layerCanvasesRef.current.set(newId, c);
-    setLayers((prev) => {
-      const next = [...prev];
-      next.splice(insertIndex, 0, newLayer);
-      return next;
-    });
-    setActiveLayerId(newId);
+    const nextLayers = [...layersRef.current];
+    nextLayers.splice(insertIndex, 0, newLayer);
+    layersRef.current = nextLayers;
+    setLayers(nextLayers);
+    const keepPrev = refState.placement === 'under' && Boolean(prevActive && activeIdx >= 0);
+    if (!keepPrev) {
+      setActiveLayerId(newId);
+    }
 
     pushHistory({
       type: 'layer-add',
       layer: newLayer,
       index: insertIndex,
-      prevActiveId: prevActive,
+      prevActiveId: prevActive || newId,
+      keepPrevActive: keepPrev,
       imageData: imgData,
     });
     setReference((prev) => (prev ? { ...prev, visible: false, editingOnCanvas: false } : null));
+    stackCacheVersionRef.current += 1;
     setThumbnailVersion((v) => v + 1);
     scheduleComposite();
     scheduleAutosave();
-    showToast('Reference imported as paint layer');
+    showToast(
+      keepPrev ? 'Reference imported below current layer' : 'Reference imported as paint layer'
+    );
   }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
 
   const handleRemoveReference = useCallback(() => {
     referenceImgElRef.current = null;
     setReference(null);
+    setPoseSession(null);
     scheduleAutosave();
     showToast('Reference removed');
   }, [scheduleAutosave, showToast]);
@@ -7894,6 +10560,7 @@ export default function App() {
 
   // Procreate Selection Tool handlers
   const handleToggleSelectionTool = useCallback(() => {
+    if (!artistModeProfileRef.current.canUseSelection) return;
     if (transformStateRef.current) {
       handleCancelTransform();
     }
@@ -7981,7 +10648,10 @@ export default function App() {
       const { width, height } = canvasSizeRef.current;
       const clip = createOffscreenCanvas(width, height);
       const cctx = clip.getContext('2d');
-      if (!cctx) return null;
+      if (!cctx) {
+        releaseCanvas(clip);
+        return null;
+      }
 
       const sel = selectionRegionRef.current;
       cctx.save();
@@ -7992,6 +10662,7 @@ export default function App() {
       if (source === 'canvas') {
         const flat = renderFlattenedCanvas(true);
         cctx.drawImage(flat, 0, 0);
+        releaseCanvas(flat);
       } else {
         const activeCanvas = layerCanvasesRef.current.get(activeLayerIdRef.current);
         if (activeCanvas) {
@@ -8000,6 +10671,9 @@ export default function App() {
       }
       cctx.restore();
 
+      if (clipboardCanvasRef.current && clipboardCanvasRef.current !== clip) {
+        releaseCanvas(clipboardCanvasRef.current);
+      }
       clipboardCanvasRef.current = clip;
       setHasClipboard(true);
       return clip;
@@ -8009,11 +10683,15 @@ export default function App() {
 
   const pasteCanvasAsNewLayer = useCallback(
     (sourceCanvas: HTMLCanvasElement, layerLabel: string) => {
-      if (layersRef.current.length >= 12) {
-        showToast('Max 12 layers reached');
+      const { width, height } = canvasSizeRef.current;
+      const maxRaster = getMaxRasterLayers(width, height);
+      if (
+        countRasterLayers(layersRef.current) >= maxRaster ||
+        layersRef.current.length >= MAX_TOTAL_LAYERS
+      ) {
+        showToast(`Max ${maxRaster} paint layers reached`);
         return;
       }
-      const { width, height } = canvasSizeRef.current;
       const newId = createId('layer');
       const fresh = createOffscreenCanvas(width, height);
       const fctx = fresh.getContext('2d', { willReadFrequently: true });
@@ -8127,8 +10805,13 @@ export default function App() {
 
   const handleInsertPhotoLayer = useCallback(
     (file: File) => {
-      if (layersRef.current.length >= 12) {
-        showToast('Max 12 layers reached');
+      const { width, height } = canvasSizeRef.current;
+      const maxRaster = getMaxRasterLayers(width, height);
+      if (
+        countRasterLayers(layersRef.current) >= maxRaster ||
+        layersRef.current.length >= MAX_TOTAL_LAYERS
+      ) {
+        showToast(`Max ${maxRaster} paint layers reached`);
         return;
       }
       const reader = new FileReader();
@@ -8232,6 +10915,8 @@ export default function App() {
           else showToast('Dropper off');
           return next;
         });
+      } else if (!artistModeProfileRef.current.showQuickMenu) {
+        return;
       } else if (action === 'copypaste') {
         closeAllPopovers();
         setCopyPasteOpen(true);
@@ -8371,22 +11056,36 @@ export default function App() {
       activeLayerIdRef.current = validActive;
       backgroundRef.current = saved.background;
       const nextTexture: PaperTextureMode = saved.paperTexture ?? 'smooth';
+      const nextStrength = saved.paperTextureStrength ?? 0.75;
       paperTextureRef.current = nextTexture;
+      paperTextureStrengthRef.current = nextStrength;
       mirrorViewRef.current = false;
       pageAssistEnabledRef.current = false;
       pageAssistBgPinnedRef.current = false;
       pageAssistFgPinnedRef.current = false;
       pageAssistOnionSkinRef.current = false;
       pageAssistSavedVisRef.current.clear();
+      animationAssistEnabledRef.current = false;
+      animationBgPinnedRef.current = false;
+      animationSavedVisRef.current.clear();
 
       setCanvasSize({ width, height });
       setBackground(saved.background);
       setPaperTexture(nextTexture);
+      setPaperTextureStrength(nextStrength);
       setMirrorView(false);
       setPageAssistEnabled(false);
       setPageAssistBgPinned(false);
       setPageAssistFgPinned(false);
       setPageAssistOnionSkin(false);
+      setAnimationAssistEnabled(false);
+      setAnimationBgPinned(false);
+      if (timelapseTimerRef.current !== null) {
+        window.clearTimeout(timelapseTimerRef.current);
+        timelapseTimerRef.current = null;
+      }
+      timelapseRecorderRef.current.clear();
+      setTimelapseFrames([]);
       setLayers(metas);
       setLayerGroups(hydratedGroups);
       setEditingGroupMaskId(null);
@@ -8476,10 +11175,12 @@ export default function App() {
         activeLayerIdRef.current = nextActiveId;
         backgroundRef.current = '#FFFFFF';
         paperTextureRef.current = 'smooth';
+        paperTextureStrengthRef.current = 0.75;
 
         setCanvasSize({ width: doc.width, height: doc.height });
         setBackground('#FFFFFF');
         setPaperTexture('smooth');
+        setPaperTextureStrength(0.75);
         setLayers(metas);
         setLayerGroups([]);
         setEditingGroupMaskId(null);
@@ -8620,10 +11321,12 @@ export default function App() {
         activeLayerIdRef.current = validActive;
         backgroundRef.current = manifest.background ?? '#FFFFFF';
         paperTextureRef.current = manifest.paperTexture ?? 'smooth';
+        paperTextureStrengthRef.current = manifest.paperTextureStrength ?? 0.75;
 
         setCanvasSize({ width, height });
         setBackground(manifest.background ?? '#FFFFFF');
         setPaperTexture(manifest.paperTexture ?? 'smooth');
+        setPaperTextureStrength(manifest.paperTextureStrength ?? 0.75);
         setLayers(metas);
         setLayerGroups(hydratedGroups);
         setEditingGroupMaskId(null);
@@ -8673,6 +11376,7 @@ export default function App() {
         height: canvasSizeRef.current.height,
         background: backgroundRef.current,
         paperTexture: paperTextureRef.current,
+        paperTextureStrength: paperTextureStrengthRef.current,
         activeLayerId: activeLayerIdRef.current,
         layers: layersRef.current,
         layerCanvases: layerCanvasesRef.current,
@@ -8710,6 +11414,7 @@ export default function App() {
         height: canvasSizeRef.current.height,
         background: backgroundRef.current,
         paperTexture: paperTextureRef.current,
+        paperTextureStrength: paperTextureStrengthRef.current,
         activeLayerId: activeLayerIdRef.current,
         layers: layersRef.current,
         layerCanvases: layerCanvasesRef.current,
@@ -8874,14 +11579,6 @@ export default function App() {
   );
 
   const activeLayerObj = layers.find((l) => l.id === activeLayerId);
-  const stageRect = stageRef.current
-    ? stageRef.current.getBoundingClientRect()
-    : {
-        left: 0,
-        top: 0,
-        width: typeof window !== 'undefined' ? window.innerWidth : 0,
-        height: typeof window !== 'undefined' ? window.innerHeight : 0,
-      };
   const zoomPercent = Math.round(viewport.scale * 100);
   const rotationDeg = Math.round(((viewport.rotation || 0) * 180) / Math.PI);
 
@@ -8907,13 +11604,30 @@ export default function App() {
   const videoDockRight =
     videoDockActive && videoDockLayout.mode === 'dock-right' ? videoDockLayout.width : 0;
 
+  const guidesActive =
+    symmetry !== 'off' ||
+    perspective.mode !== 'off' ||
+    showGrid ||
+    ruler.showEdgeRulers ||
+    ruler.showProportionBar ||
+    quickShapeEnabled;
+
   return (
     <MotionConfig reducedMotion={interfacePrefs.reduceMotion ? 'always' : 'user'}>
       <div className="relative w-full h-[100dvh] overflow-hidden studio-desk-dots select-none touch-none">
-      {/* Top Floating Circles: Paired Undo/Redo · Expandable "..." Circle Row · Gallery */}
+      {/* Top Floating Circles: Paired Undo/Redo · Create/Video/Canvas/Social Bubbles · Settings & Gallery */}
       <TopFloatingMenu
-        visible={!panelsHidden && !floatingControlsHidden && !transformState && !selectionToolActive}
+        visible={
+          !panelsHidden &&
+          !floatingControlsHidden &&
+          !transformState &&
+          !selectionToolActive &&
+          !textToolOpen &&
+          !precisionToolsOpen &&
+          !liquifyOpen
+        }
         menuOpen={topMenuOpen}
+        modeProfile={artistModeProfile}
         headerLeftTaken={headerLeftTaken}
         headerRightTaken={headerRightTaken}
         canUndo={historyMeta.canUndo}
@@ -8922,11 +11636,17 @@ export default function App() {
         rotationDeg={rotationDeg}
         referenceVisible={Boolean(reference && reference.visible)}
         mirrorView={mirrorView}
+        guidesActive={guidesActive}
         pageAssistEnabled={pageAssistEnabled}
+        animationAssistEnabled={animationAssistEnabled}
+        cloudSignedIn={Boolean(cloudUser)}
+        sketchSparkActive={Boolean(activeSketchSession)}
+        collapsed={topBarCollapsed}
         videosOpen={videosOpen}
         videoStatus={videoStatus}
         insetLeft={videoDockLeft}
         insetRight={videoDockRight}
+        onToggleCollapsed={setTopBarCollapsed}
         onToggleMenu={() => {
           if (topMenuOpen) {
             setTopMenuOpen(false);
@@ -8953,6 +11673,49 @@ export default function App() {
           closeAllPopovers();
           setReferenceOpen(true);
         }}
+        onOpenTextTool={() => {
+          closeAllPopovers();
+          setTextToolOpen(true);
+        }}
+        onOpenPrecisionTools={(initialMode) => {
+          closeAllPopovers();
+          setPrecisionInitialMode(initialMode ?? 'line');
+          setPrecisionToolsOpen(true);
+        }}
+        onOpenEffects={() => {
+          closeAllPopovers();
+          setEffectsOpen(true);
+        }}
+        onOpenCanvasSetup={(tab) => {
+          closeAllPopovers();
+          setCanvasSetupInitialTab(tab);
+          setCanvasSetupOpen(true);
+        }}
+        onOpenGuides={() => {
+          closeAllPopovers();
+          setAssistOpen(true);
+        }}
+        onOpenTimelapse={() => {
+          closeAllPopovers();
+          setTimelapseFrames(timelapseRecorderRef.current.getFrames());
+          setTimelapseOpen(true);
+        }}
+        onOpenCloudSync={() => {
+          closeAllPopovers();
+          setCloudSyncOpen(true);
+        }}
+        collabConnected={Boolean(collabRoomCode)}
+        collabPartnerCount={collabParticipants.length}
+        collabUnreadCount={collabUnreadCount}
+        onOpenCollab={() => {
+          closeAllPopovers();
+          setCollabOpen(true);
+        }}
+        onOpenSketchSpark={() => {
+          closeAllPopovers();
+          setSketchSparkOpen(true);
+        }}
+        onOpenLiquify={handleOpenLiquify}
         onOpenActionsTab={(tab) => {
           closeAllPopovers();
           setActionsInitialTab(tab);
@@ -8967,6 +11730,10 @@ export default function App() {
           handleToggleMirrorView();
         }}
         onTogglePageAssist={handleTogglePageAssist}
+        onToggleAnimationAssist={() => {
+          setTopMenuOpen(false);
+          handleToggleAnimationAssist();
+        }}
         onToggleVideos={() => setVideosOpen((prev) => !prev)}
         onVideoTogglePlayPause={() => videoPlayerRef.current?.togglePlayPause()}
         onVideoRewind={() => videoPlayerRef.current?.rewindSeconds(5)}
@@ -8974,6 +11741,10 @@ export default function App() {
         onOpenQuickMenu={(anchor) => {
           closeAllPopovers();
           setQuickMenu({ open: true, anchor });
+        }}
+        onOpenHelpGuide={() => {
+          closeAllPopovers();
+          setHelpGuideOpen(true);
         }}
       />
 
@@ -9020,6 +11791,7 @@ export default function App() {
         {/* Non-Destructive Guides Overlay: Symmetry, 2D Grid, and 1/2/3-Point / Isometric Perspective */}
         {(symmetry !== 'off' || showGrid || perspective.mode !== 'off') && (
           <div
+            ref={guidesOverlayRef}
             className="pointer-events-none absolute top-0 left-0 will-change-transform"
             style={{
               width: canvasSize.width,
@@ -9258,8 +12030,8 @@ export default function App() {
                 );
               })}
 
-              <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1C1C21]/95 border border-sky-400/50 shadow-xl">
-                <span className="text-xs text-[#F4F4F6]">Drag Vanishing Points</span>
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 border border-sky-500/40 shadow-xl">
+                <span className="text-xs font-medium text-[#141418]">Drag Vanishing Points</span>
                 <button
                   type="button"
                   onClick={() => setPerspective((p) => ({ ...p, editingPoints: false }))}
@@ -9271,6 +12043,34 @@ export default function App() {
               </div>
             </div>
           )}
+
+        {/* Live Partner Cursor Overlay during 2-Person Co-Draw */}
+        {collabRoomCode && collabPartnerCursor && !transformState && (() => {
+          const cx = mirrorView
+            ? canvasSize.width - collabPartnerCursor.x
+            : collabPartnerCursor.x;
+          const pt = canvasToClientPoint(cx, collabPartnerCursor.y, stageRect, viewport);
+          return (
+            <div
+              className="pointer-events-none fixed z-30 -translate-x-1.5 -translate-y-1.5 flex items-center gap-1.5 transition-[left,top] duration-75 ease-out"
+              style={{ left: pt.x, top: pt.y }}
+            >
+              <span
+                className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow-md ${
+                  collabPartnerCursor.drawing ? 'scale-125 ring-4 ring-white/50' : ''
+                }`}
+                style={{ backgroundColor: collabPartnerCursor.color }}
+              />
+              <span
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold text-white shadow-md whitespace-nowrap"
+                style={{ backgroundColor: collabPartnerCursor.color }}
+              >
+                {collabPartnerCursor.name}
+                {collabPartnerCursor.drawing ? ' · Drawing' : ''}
+              </span>
+            </div>
+          );
+        })()}
       </main>
 
       {/* Isolated Live Brush-Size Circle, S Pen Air View Hover & Finger Offset Pointer Overlay */}
@@ -9306,22 +12106,22 @@ export default function App() {
       {/* Active Selection Mask Banner while painting inside a Selection */}
       {!selectionToolActive && selectionRegion && !transformState && !eyedropperMode && (
         <div
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl bg-[#1C1C21]/95 border border-[#E85D3F]/50 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl bg-white border border-[#C84023]/80 ring-1 ring-black/10 text-xs font-semibold text-[#141418] shadow-[0_10px_28px_rgba(20,20,24,0.22),0_2px_8px_rgba(20,20,24,0.14)] whitespace-nowrap"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <Lasso className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+          <Lasso className="w-3.5 h-3.5 text-[#C84023] shrink-0" />
           <span>{selectionRegion.inverted ? 'Inverted Mask' : 'Selection Active'}</span>
           <button
             type="button"
             onClick={() => setSelectionToolActive(true)}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold"
+            className="min-h-[34px] px-2.5 rounded-lg bg-black/[0.08] hover:bg-black/[0.15] border border-black/15 text-[#141418] text-[11px] font-semibold transition"
           >
             Edit
           </button>
           <button
             type="button"
             onClick={handleDeselect}
-            className="min-h-[34px] px-2.5 rounded-lg bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11px] font-semibold"
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#C84023] hover:bg-[#b03419] text-white text-[11px] font-semibold shadow-sm transition"
           >
             Deselect
           </button>
@@ -9396,7 +12196,7 @@ export default function App() {
                   />
                 )}
               </svg>
-              <div className="mt-1 px-2.5 py-1 rounded-lg bg-[#1C1C21]/95 border border-white/15 text-[11px] font-mono tabular-nums text-[#F4F4F6] whitespace-nowrap shadow-xl">
+              <div className="mt-1 px-2.5 py-1 rounded-lg bg-white/95 border border-black/12 text-[11px] font-mono tabular-nums text-[#141418] whitespace-nowrap shadow-xl">
                 {holdHud.phase === 'charging-line' && `Line · ${holdHud.elapsedSec.toFixed(1)}s`}
                 {holdHud.phase === 'line-ready' && 'Line ready · drag or hold for Circle'}
                 {holdHud.phase === 'circle-ready' && 'Circle ready · drag radius'}
@@ -9406,7 +12206,7 @@ export default function App() {
 
           {(holdHud.phase === 'drawing-line' || holdHud.phase === 'drawing-circle') &&
             holdHud.metricLabel && (
-              <div className="fixed top-16 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-[#1C1C21]/95 border border-white/15 backdrop-blur-md text-xs font-mono tabular-nums text-[#F4F4F6] shadow-xl">
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-white/95 border border-black/12 text-xs font-mono tabular-nums text-[#141418] shadow-xl">
                 {holdHud.metricLabel}
               </div>
             )}
@@ -9440,11 +12240,11 @@ export default function App() {
 
       {eyedropperMode && (
         <div
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 pl-3 pr-1 py-1 rounded-xl bg-[#1C1C21]/95 border border-[#E85D3F]/50 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 pl-3 pr-1 py-1 rounded-xl bg-white/95 border border-[#E85D3F]/45 text-xs font-medium text-[#141418] shadow-lg whitespace-nowrap"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <span
-            className="w-4 h-4 rounded-full border border-white/70 shrink-0"
+            className="w-4 h-4 rounded-full border border-black/25 shrink-0"
             style={{ backgroundColor: eyedropperLoupe?.sampledHex ?? color }}
           />
           <span>Drag &amp; release to pick color</span>
@@ -9454,7 +12254,7 @@ export default function App() {
               setEyedropperMode(false);
               showToast('Dropper off');
             }}
-            className="min-h-[38px] px-3 rounded-lg bg-white/10 hover:bg-white/18 text-[#F4F4F6] text-xs font-semibold transition active:scale-95"
+            className="min-h-[38px] px-3 rounded-lg bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] text-xs font-semibold transition active:scale-95"
           >
             Cancel
           </button>
@@ -9464,7 +12264,7 @@ export default function App() {
       {mirrorView && !eyedropperMode && !transformState && !selectionToolActive && (
         <div
           data-studio-toolbar=""
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-[#1C1C21]/92 border border-[#E85D3F]/50 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-white/95 border border-[#E85D3F]/45 text-xs font-medium text-[#141418] shadow-lg whitespace-nowrap"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <FlipHorizontal2 className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
@@ -9476,7 +12276,7 @@ export default function App() {
               setMirrorView(false);
               showToast('Mirror View off');
             }}
-            className="min-h-[30px] px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold text-[#F4F4F6] transition active:scale-95"
+            className="min-h-[30px] px-2.5 rounded-lg bg-black/[0.06] hover:bg-black/[0.12] text-[11px] font-semibold text-[#141418] transition active:scale-95"
           >
             Reset
           </button>
@@ -9486,19 +12286,19 @@ export default function App() {
       {soloLayerState && !eyedropperMode && !transformState && !selectionToolActive && (
         <div
           data-studio-toolbar=""
-          className={`fixed left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-[#1C1C21]/92 border border-amber-400/55 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg whitespace-nowrap ${
+          className={`fixed left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-white/95 border border-amber-500/50 text-xs font-medium text-[#141418] shadow-lg whitespace-nowrap ${
             mirrorView ? 'top-[106px]' : 'top-16'
           }`}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <Eye className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <Eye className="w-3.5 h-3.5 text-amber-600 shrink-0" />
           <span className="max-w-[160px] truncate">
             Solo · {layers.find((l) => l.id === soloLayerState.layerId)?.name ?? 'Layer'}
           </span>
           <button
             type="button"
             onClick={() => handleToggleSoloLayer(soloLayerState.layerId)}
-            className="min-h-[30px] px-2.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-[11px] font-semibold text-amber-200 transition active:scale-95"
+            className="min-h-[30px] px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-[11px] font-semibold text-amber-800 transition active:scale-95"
           >
             Exit Solo
           </button>
@@ -9510,17 +12310,17 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#1C1C21]/96 border border-white/18 backdrop-blur-xl shadow-2xl whitespace-nowrap"
+          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/96 border border-black/12 shadow-2xl whitespace-nowrap"
         >
           <span
-            className="w-7 h-7 rounded-lg border border-white/25 shrink-0"
+            className="w-7 h-7 rounded-lg border border-black/15 shrink-0"
             style={{ backgroundColor: colorNotification.hex }}
           />
           <div className="text-left">
-            <div className="text-xs font-semibold text-[#F4F4F6] leading-tight">
+            <div className="text-xs font-semibold text-[#141418] leading-tight">
               {colorNotification.desc.name}
             </div>
-            <div className="text-[10.5px] text-[#9898A6] leading-tight">
+            <div className="text-[10.5px] text-[#52525E] leading-tight">
               {colorNotification.desc.toneSummary} ·{' '}
               <span className="font-mono">{colorNotification.hex}</span>
             </div>
@@ -9533,7 +12333,7 @@ export default function App() {
         !holdHud &&
         !eyedropperMode &&
         !perspective.editingPoints && (
-          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-3.5 py-1.5 rounded-xl bg-[#1C1C21]/92 border border-white/12 backdrop-blur-md text-xs font-medium text-[#F4F4F6] shadow-lg">
+          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-3.5 py-1.5 rounded-xl bg-white/95 border border-black/12 text-xs font-medium text-[#141418] shadow-lg">
             {toastMessage}
           </div>
         )}
@@ -9546,7 +12346,12 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Slim Brush Sidebar: Size, Quick Action & Opacity (Left or Right-Hand Interface) */}
-      {isLoaded && !transformState && !selectionToolActive && (
+      {isLoaded &&
+        !transformState &&
+        !selectionToolActive &&
+        !textToolOpen &&
+        !precisionToolsOpen &&
+        !liquifyOpen && (
         <StudioRailSliders
           tool={activeTool}
           size={currentToolSetting.size}
@@ -9572,7 +12377,12 @@ export default function App() {
       )}
 
       {/* Phase 4: Adaptive Widescreen Desktop PWA Quick-Access Studio Rail */}
-      {isLoaded && !transformState && !selectionToolActive && (
+      {isLoaded &&
+        !transformState &&
+        !selectionToolActive &&
+        !textToolOpen &&
+        !precisionToolsOpen &&
+        !liquifyOpen && (
         <DesktopStudioRail
           visible={
             adaptiveProfile.showDesktopSideRail &&
@@ -9580,6 +12390,7 @@ export default function App() {
             !floatingControlsHidden &&
             !layoutEditMode
           }
+          modeProfile={artistModeProfile}
           side={interfacePrefs.rightHandInterface ? 'left' : 'right'}
           dockOffsetPx={interfacePrefs.rightHandInterface ? videoDockLeft : videoDockRight}
           activeColor={color}
@@ -9593,6 +12404,8 @@ export default function App() {
           colorOpen={colorOpen}
           symmetryActive={symmetry !== 'off'}
           videosOpen={videosOpen}
+          animationAssistOpen={animationAssistEnabled}
+          cloudSignedIn={Boolean(cloudUser)}
           onOpenBrushStudio={() => {
             closeAllPopovers();
             if (!isBrushTool(activeTool)) {
@@ -9627,9 +12440,35 @@ export default function App() {
             });
           }}
           onToggleVideos={() => setVideosOpen((prev) => !prev)}
+          onOpenPrecisionTools={() => {
+            closeAllPopovers();
+            setPrecisionInitialMode('line');
+            setPrecisionToolsOpen(true);
+          }}
+          onOpenTextTool={() => {
+            closeAllPopovers();
+            setTextToolOpen(true);
+          }}
+          onToggleAnimationAssist={handleToggleAnimationAssist}
+          onOpenTimelapse={() => {
+            closeAllPopovers();
+            setTimelapseFrames(timelapseRecorderRef.current.getFrames());
+            setTimelapseOpen(true);
+          }}
+          onOpenCloudSync={() => {
+            closeAllPopovers();
+            setCloudSyncOpen(true);
+          }}
           onOpenExport={() => {
             closeAllPopovers();
             setExportOpen(true);
+          }}
+          collabConnected={Boolean(collabRoomCode)}
+          collabUnreadCount={collabUnreadCount}
+          onOpenCollab={() => {
+            const next = !collabOpen;
+            closeAllPopovers();
+            setCollabOpen(next);
           }}
           onUndo={handleUndo}
           onRedo={handleRedo}
@@ -9664,14 +12503,36 @@ export default function App() {
             handleSelectColor(hex);
             showToast(`Picked ${hex}`);
           }}
+          onOpenOnlinePoses={() => {
+            closeAllPopovers();
+            setPoseBrowserOpen(true);
+          }}
         />
       )}
 
-      {/* Floating / Dockable Art Inspiration Video Player */}
-      {isLoaded && !transformState && !selectionToolActive && !panelsHidden && (
+      {/* Optional Timed Pose Study Countdown Bar */}
+      {poseSession && (poseSession.mode === 'trace' || reference) && (
+        <PoseSessionTimerBar
+          remainingSeconds={poseSession.remainingSeconds}
+          totalSeconds={poseSession.totalSeconds}
+          paused={poseSession.paused}
+          mode={poseSession.mode}
+          loadingNext={poseSession.loadingNext}
+          onTogglePause={() =>
+            setPoseSession((prev) => (prev ? { ...prev, paused: !prev.paused } : null))
+          }
+          onNextPose={() => {
+            void handleNextSessionPose();
+          }}
+          onStopSession={() => setPoseSession(null)}
+        />
+      )}
+
+      {/* Floating / Dockable Art Inspiration Video Player (lazy-mounted to dispose decoders when closed) */}
+      {isLoaded && videosOpen && (
         <VideoInspirationWindow
           ref={videoPlayerRef}
-          open={videosOpen}
+          open={!transformState && !selectionToolActive && !panelsHidden}
           onClose={() => setVideosOpen(false)}
           onNotify={showToast}
           onStatusChange={setVideoStatus}
@@ -9779,16 +12640,16 @@ export default function App() {
             }}
           >
             <div
-              className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#1C1C21]/95 border border-sky-400/50 shadow-xl"
+              className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-white/95 border border-sky-500/40 shadow-xl"
               onPointerDown={(e) => e.stopPropagation()}
             >
-              <span className="text-xs text-[#F4F4F6] whitespace-nowrap">
+              <span className="text-xs font-medium text-[#141418] whitespace-nowrap">
                 Drag or pinch trace photo
               </span>
               <button
                 type="button"
                 onClick={handleFitReferenceToCanvas}
-                className="min-h-[32px] px-2 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-medium text-[#F4F4F6]"
+                className="min-h-[32px] px-2 rounded-lg bg-black/[0.06] hover:bg-black/[0.12] text-[11px] font-medium text-[#141418]"
               >
                 Fit
               </button>
@@ -9807,7 +12668,11 @@ export default function App() {
       {/* Right-edge assist rail retired: Ref is in Add, Guides are in Layers, Mirror is in Top Menu & Canvas */}
 
       {/* Floating Layers (+ Hide/Show Toggle Below), Colors & 5-Slot Tool Memory Dock */}
-      {!transformState && !selectionToolActive && (
+      {!transformState &&
+        !selectionToolActive &&
+        !textToolOpen &&
+        !precisionToolsOpen &&
+        !liquifyOpen && (
         <FloatingToolbar
           dockSlots={dockSlots}
           activeSlotIndex={activeSlotIndex}
@@ -9883,6 +12748,7 @@ export default function App() {
                 setReferenceOpen(false);
                 setOffsetOpen(false);
                 setAssistOpen(false);
+                setCanvasSetupOpen(false);
                 setActionsOpen(false);
                 setCopyPasteOpen(false);
                 setQuickMenu({ open: false, anchor: null });
@@ -9895,6 +12761,7 @@ export default function App() {
             closeAllPopovers();
             setColorOpen(next);
           }}
+          onSelectColor={handleSelectColor}
           onTogglePanelsHidden={togglePanelsHidden}
           onSelectLayoutWidget={setSelectedLayoutWidget}
           onUpdateWidgetLayout={handleUpdateWidgetLayout}
@@ -9902,16 +12769,29 @@ export default function App() {
         />
       )}
 
-      {/* Bottom-Right Floating Action Stack: Stroke Stabilizer + Dry Paint */}
+      {/* Bottom-Right Floating Action Stack: Stroke Stabilizer + Contextual Dry Paint */}
       {isLoaded &&
         !panelsHidden &&
         !floatingControlsHidden &&
         !transformState &&
         !selectionToolActive &&
-        !layoutEditMode && (
+        !textToolOpen &&
+        !precisionToolsOpen &&
+        !liquifyOpen &&
+        !layoutEditMode &&
+        (hasWetPaint ||
+          (artistModeProfile.showStrokeSmoothing &&
+            activeTool !== 'fill' &&
+            activeTool !== 'blend' &&
+            activeTool !== 'speechBubble')) && (
           <div
             data-studio-toolbar=""
-            className="fixed right-[calc(10px+env(safe-area-inset-right,0px))] bottom-[calc(70px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(12px+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-center gap-2 touch-none"
+            className={`fixed right-[calc(10px+env(safe-area-inset-right,0px))] ${
+              floatingLayout.colors.dock === 'bottom-right' ||
+              floatingLayout.layers.dock === 'bottom-right'
+                ? 'bottom-[calc(134px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(76px+env(safe-area-inset-bottom,0px))]'
+                : 'bottom-[calc(72px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(12px+env(safe-area-inset-bottom,0px))]'
+            } z-30 flex flex-col items-center gap-2 touch-none`}
             style={
               videoDockRight > 0
                 ? { right: `calc(10px + ${videoDockRight}px + env(safe-area-inset-right, 0px))` }
@@ -9919,7 +12799,10 @@ export default function App() {
             }
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {activeTool !== 'fill' && activeTool !== 'blend' && activeTool !== 'speechBubble' && (
+            {artistModeProfile.showStrokeSmoothing &&
+              activeTool !== 'fill' &&
+              activeTool !== 'blend' &&
+              activeTool !== 'speechBubble' && (
               <button
                 type="button"
                 onClick={() => {
@@ -9932,22 +12815,16 @@ export default function App() {
                 title={`Stroke Stabilizer · StreamLine ${Math.round(
                   currentToolSetting.streamline * 100
                 )}% · Rope ${Math.round((currentToolSetting.ropeStabilization ?? 0) * 100)}%`}
-                className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-xl border shadow-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full border shadow-lg flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
                   stabilizerOpen
                     ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
                     : (currentToolSetting.ropeStabilization ?? 0) > 0.01
-                    ? 'bg-[#1C1C21]/95 border-[#E85D3F]/75 text-[#F4F4F6] ring-2 ring-[#E85D3F]/30 hover:bg-[#282830]'
-                    : 'bg-[#1C1C21]/86 border-white/14 text-[#C6C6D4] hover:text-[#F4F4F6] hover:bg-[#282830]'
+                    ? 'bg-white/95 border-[#E85D3F]/65 text-[#D94A2C] hover:bg-white'
+                    : 'bg-white/95 border-black/12 text-[#3F3F4A] hover:text-[#141418] hover:bg-white'
                 }`}
               >
-                {(currentToolSetting.ropeStabilization ?? 0) > 0.01 && !stabilizerOpen && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E85D3F] ring-2 ring-[#121215]"
-                  />
-                )}
-                <RopeStabilizerIcon className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
-                <span className="text-[8px] font-semibold leading-none tracking-wide uppercase">
+                <RopeStabilizerIcon className="w-4 h-4" />
+                <span className="text-[7.5px] font-semibold leading-none tracking-wide uppercase">
                   {(currentToolSetting.ropeStabilization ?? 0) > 0.01
                     ? `R${Math.round((currentToolSetting.ropeStabilization ?? 0) * 100)}`
                     : 'Steady'}
@@ -9955,36 +12832,20 @@ export default function App() {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleDryPaint}
-              aria-label={
-                hasWetPaint
-                  ? 'Wet paint active — tap to dry paint on canvas'
-                  : 'Canvas paint is dry'
-              }
-              title={
-                hasWetPaint
-                  ? 'Wet Paint Active — tap to instantly cure wet strokes on canvas'
-                  : 'Dry Paint — canvas paint is already dry'
-              }
-              className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-xl border shadow-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
-                hasWetPaint
-                  ? 'bg-[#1C1C21]/95 border-sky-400/75 text-sky-200 ring-2 ring-sky-400/30 hover:bg-[#242834]'
-                  : 'bg-[#1C1C21]/82 border-white/14 text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-[#282830]'
-              }`}
-            >
-              {hasWetPaint && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-sky-400 ring-2 ring-[#121215]"
-                />
-              )}
-              <Wind className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
-              <span className="text-[8.5px] font-semibold leading-none tracking-wide uppercase">
-                {hasWetPaint ? 'Dry!' : 'Dry'}
-              </span>
-            </button>
+            {hasWetPaint && (
+              <button
+                type="button"
+                onClick={handleDryPaint}
+                aria-label="Wet paint active — tap to dry paint on canvas"
+                title="Wet Paint Active — tap to instantly dry wet strokes on canvas"
+                className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full border shadow-lg flex flex-col items-center justify-center gap-0.5 transition active:scale-95 bg-sky-50 border-sky-500/60 text-sky-700 hover:bg-sky-100"
+              >
+                <Wind className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
+                <span className="text-[8.5px] font-semibold leading-none tracking-wide uppercase">
+                  Dry!
+                </span>
+              </button>
+            )}
           </div>
         )}
 
@@ -10024,6 +12885,8 @@ export default function App() {
         color={color}
         libraries={brushLibraries}
         activeLibraryId={activeLibraryId}
+        artistMode={artistMode}
+        modeProfile={artistModeProfile}
         onChangeLibraries={handleChangeBrushLibraries}
         onChangeActiveLibraryId={handleChangeActiveLibraryId}
         onSelectBrush={(brush, stampStyle) => {
@@ -10130,6 +12993,7 @@ export default function App() {
       <ColorPickerPopover
         open={colorOpen}
         onClose={() => setColorOpen(false)}
+        modeProfile={artistModeProfile}
         color={color}
         previousColor={previousColor}
         recentColors={recentColors}
@@ -10149,6 +13013,7 @@ export default function App() {
       <ToolDynamicsPopover
         open={dynamicsOpen}
         onClose={() => setDynamicsOpen(false)}
+        modeProfile={artistModeProfile}
         activeTool={activeTool}
         customBrushName={activeCustomBrush?.name ?? null}
         settings={currentToolSetting}
@@ -10193,6 +13058,7 @@ export default function App() {
         streamline={currentToolSetting.streamline ?? 0}
         ropeStabilization={currentToolSetting.ropeStabilization ?? 0}
         stabilizerMode={currentToolSetting.stabilizerMode ?? 'constant'}
+        showRopeStabilizer={artistModeProfile.showRopeStabilizer}
         onChangeStreamline={(streamline) => handleUpdateToolDynamics({ streamline })}
         onChangeRope={(ropeStabilization) => handleUpdateToolDynamics({ ropeStabilization })}
         onChangeMode={(stabilizerMode) => {
@@ -10255,10 +13121,26 @@ export default function App() {
         onClose={() => setReferenceOpen(false)}
         reference={reference}
         onUploadFile={handleUploadReferenceFile}
+        onOpenOnlinePoses={() => {
+          closeAllPopovers();
+          setPoseBrowserOpen(true);
+        }}
         onUpdateReference={handleUpdateReference}
         onFitReferenceToCanvas={handleFitReferenceToCanvas}
         onStampReferenceToLayer={handleStampReferenceToLayer}
         onRemoveReference={handleRemoveReference}
+      />
+
+      {/* Online Pose Archive & Model Settings Browser */}
+      <OnlinePoseBrowserModal
+        open={poseBrowserOpen}
+        onClose={() => setPoseBrowserOpen(false)}
+        settings={poseModelSettings}
+        onUpdateSettings={(partial) =>
+          setPoseModelSettings((prev) => ({ ...prev, ...partial }))
+        }
+        onApplyPose={handleApplyOnlinePose}
+        onNotify={showToast}
       />
 
       {/* Canvas & Layer Effects */}
@@ -10281,6 +13163,47 @@ export default function App() {
         }}
         onChangeLayerOpacity={handleChangeLayerOpacity}
         onChangeBlendMode={handleChangeBlendMode}
+        onOpenLiquify={handleOpenLiquify}
+      />
+
+      {/* Dedicated Canvas & Paper Setup Sheet */}
+      <CanvasSetupPopover
+        open={canvasSetupOpen}
+        initialTab={canvasSetupInitialTab}
+        onClose={() => setCanvasSetupOpen(false)}
+        modeProfile={artistModeProfile}
+        canvasSize={canvasSize}
+        layersCount={layers.length}
+        rasterLayersCount={countRasterLayers(layers)}
+        maxRasterLayers={getMaxRasterLayers(canvasSize.width, canvasSize.height)}
+        background={background}
+        paperTexture={paperTexture}
+        paperTextureStrength={paperTextureStrength}
+        activeColor={color}
+        mirrorView={mirrorView}
+        pageAssistEnabled={pageAssistEnabled}
+        hasClipboard={hasClipboard}
+        hasSelection={Boolean(selectionRegion)}
+        guidesActive={guidesActive}
+        onChangeBackground={handleChangeBackground}
+        onChangePaperTexture={handleChangePaperTexture}
+        onChangePaperTextureStrength={handleChangePaperTextureStrength}
+        onSetupWatercolorPaper={handleSetupWatercolorPaper}
+        onOpenGuides={() => {
+          closeAllPopovers();
+          setAssistOpen(true);
+        }}
+        onFlipHorizontal={() => flipAllLayers('horizontal')}
+        onFlipVertical={() => flipAllLayers('vertical')}
+        onToggleMirrorView={handleToggleMirrorView}
+        onTogglePageAssist={handleTogglePageAssist}
+        onCut={handleCut}
+        onCopy={handleCopy}
+        onCopyCanvas={handleCopyCanvas}
+        onPaste={handlePaste}
+        onQuickExportPng={handleQuickExportPng}
+        onOpenExportModal={() => setExportOpen(true)}
+        onUpscaleCanvas2x={handleUpscaleCanvas2x}
       />
 
       {/* Guides, Proportion Ruler & Perspective */}
@@ -10342,10 +13265,11 @@ export default function App() {
       <LayersPanel
         open={layersOpen}
         onClose={() => setLayersOpen(false)}
+        modeProfile={artistModeProfile}
         layers={layers}
+        maxRasterLayers={getMaxRasterLayers(canvasSize.width, canvasSize.height)}
         activeLayerId={activeLayerId}
         background={background}
-        paperTexture={paperTexture}
         activeColor={color}
         layerCanvases={layerCanvasesRef}
         thumbnailVersion={thumbnailVersion}
@@ -10368,25 +13292,10 @@ export default function App() {
         onClearLayer={handleClearLayer}
         onRenameLayer={handleRenameLayer}
         onChangeLayerOpacity={handleChangeLayerOpacity}
-        showGrid={showGrid}
-        guidesActive={
-          symmetry !== 'off' ||
-          perspective.mode !== 'off' ||
-          showGrid ||
-          ruler.showEdgeRulers ||
-          ruler.showProportionBar
-        }
-        onChangeBackground={handleChangeBackground}
-        onChangePaperTexture={handleChangePaperTexture}
         onOpenEffects={(layerId) => {
           if (layerId) setActiveLayerId(layerId);
           closeAllPopovers();
           setEffectsOpen(true);
-        }}
-        onToggleGrid={() => setShowGrid((v) => !v)}
-        onOpenGuides={() => {
-          closeAllPopovers();
-          setAssistOpen(true);
         }}
         layerGroups={layerGroups}
         editingGroupMaskId={editingGroupMaskId}
@@ -10431,19 +13340,19 @@ export default function App() {
             key="group-mask-edit-bar"
             {...getPanelMotionProps('top')}
             onPointerDown={(e) => e.stopPropagation()}
-            className="fixed top-[max(14px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-[#E85D3F]/45 shadow-2xl"
+            className="fixed top-[max(14px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-16px)] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full bg-white/95 border border-[#E85D3F]/45 shadow-2xl overflow-x-auto no-scrollbar"
           >
-            <span className="text-[11.5px] font-semibold text-[#F4F4F6] pl-1.5 pr-1 whitespace-nowrap">
+            <span className="text-[11px] sm:text-[11.5px] font-semibold text-[#141418] pl-1.5 pr-1 truncate max-w-[84px] sm:max-w-[160px] shrink-0">
               {layerGroups.find((g) => g.id === editingGroupMaskId)?.name ?? 'Group'} Mask
             </span>
-            <div className="flex items-center p-0.5 rounded-xl bg-white/[0.06] border border-white/10">
+            <div className="flex items-center p-0.5 rounded-full bg-black/[0.05] border border-black/10 shrink-0">
               <button
                 type="button"
                 onClick={() => setGroupMaskPaintMode('hide')}
-                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold transition ${
+                className={`min-h-[34px] px-2.5 rounded-full text-[11px] font-semibold transition whitespace-nowrap ${
                   groupMaskPaintMode === 'hide'
                     ? 'bg-[#E85D3F] text-white'
-                    : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                    : 'text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 Hide
@@ -10451,10 +13360,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setGroupMaskPaintMode('reveal')}
-                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold transition ${
+                className={`min-h-[34px] px-2.5 rounded-full text-[11px] font-semibold transition whitespace-nowrap ${
                   groupMaskPaintMode === 'reveal'
                     ? 'bg-[#E85D3F] text-white'
-                    : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                    : 'text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 Reveal
@@ -10465,7 +13374,7 @@ export default function App() {
               onClick={() => handleInvertGroupMask(editingGroupMaskId)}
               title="Invert group mask"
               aria-label="Invert group mask"
-              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6] flex items-center justify-center transition"
+              className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/[0.05] hover:bg-black/[0.1] text-[#141418] flex items-center justify-center transition shrink-0"
             >
               <Contrast className="w-4 h-4" />
             </button>
@@ -10474,14 +13383,14 @@ export default function App() {
               onClick={() => handleResetGroupMask(editingGroupMaskId)}
               title="Reset group mask to full reveal"
               aria-label="Reset group mask"
-              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6] flex items-center justify-center transition"
+              className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/[0.05] hover:bg-black/[0.1] text-[#141418] flex items-center justify-center transition shrink-0"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => handleEditGroupMask(null)}
-              className="min-h-[36px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center gap-1 transition active:scale-95"
+              className="min-h-[34px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center gap-1 transition active:scale-95 whitespace-nowrap shrink-0"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Done</span>
@@ -10490,60 +13399,289 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Streamlined 4-Tab Studio Settings (Canvas, Prefs, S Pen, Access) */}
+      {/* Streamlined 4-Tab Studio Settings (Layout, Gestures, S Pen, Access) */}
       <ActionsPopover
         open={actionsOpen}
         initialTab={actionsInitialTab}
         onClose={() => setActionsOpen(false)}
-        canvasSize={canvasSize}
-        layersCount={layers.length}
-        hasClipboard={hasClipboard}
-        hasSelection={Boolean(selectionRegion)}
-        mirrorView={mirrorView}
-        pageAssistEnabled={pageAssistEnabled}
+        artistMode={artistMode}
+        modeProfile={artistModeProfile}
+        onChangeArtistMode={handleChangeArtistMode}
         fingerPointerEnabled={fingerPointer.enabled}
         prefs={interfacePrefs}
-        onCut={handleCut}
-        onCopy={handleCopy}
-        onCopyCanvas={handleCopyCanvas}
-        onPaste={handlePaste}
         onOpenFingerOffset={() => setOffsetOpen(true)}
         onOpenLayoutEditor={() => handleEnterLayoutEditMode('layers')}
-        onFlipHorizontal={() => flipAllLayers('horizontal')}
-        onFlipVertical={() => flipAllLayers('vertical')}
-        onToggleMirrorView={handleToggleMirrorView}
-        onTogglePageAssist={handleTogglePageAssist}
-        onQuickExportPng={handleQuickExportPng}
-        onOpenExportModal={() => setExportOpen(true)}
-        onUpscaleCanvas2x={handleUpscaleCanvas2x}
         onUpdatePrefs={handleUpdateInterfacePrefs}
+        onHideTopBar={() => setTopBarCollapsed(true)}
+        onOpenQuickMenu={() => {
+          closeAllPopovers();
+          setQuickMenu({
+            open: true,
+            anchor: {
+              x: Math.round(window.innerWidth * 0.5),
+              y: Math.round(window.innerHeight * 0.5),
+            },
+          });
+        }}
+        onOpenHelpGuide={() => {
+          closeAllPopovers();
+          setHelpGuideOpen(true);
+        }}
       />
 
-      {/* Procreate Pocket Page Assist Multi-Page Sketchbook & Storyboard Bar */}
-      <PageAssistBar
-        open={
-          pageAssistEnabled &&
-          !panelsHidden &&
-          !floatingControlsHidden &&
-          !transformState &&
-          !selectionToolActive
-        }
-        layers={layers}
-        activeLayerId={activeLayerId}
-        background={background}
-        layerCanvases={layerCanvasesRef}
-        thumbnailVersion={thumbnailVersion}
-        bgPinned={pageAssistBgPinned}
-        fgPinned={pageAssistFgPinned}
-        onionSkin={pageAssistOnionSkin}
-        onSelectPage={handleSelectPageAssistPage}
-        onAddPage={handleAddPageAssistPage}
-        onDuplicatePage={handleDuplicatePageAssistPage}
-        onDeletePage={handleDeletePageAssistPage}
-        onToggleBgPin={handleTogglePageAssistBgPin}
-        onToggleFgPin={handleTogglePageAssistFgPin}
-        onToggleOnionSkin={handleTogglePageAssistOnionSkin}
-        onClose={handleTogglePageAssist}
+      {/* Complete Searchable Help Guide Covering Every Studio Function */}
+      <HelpGuideModal open={helpGuideOpen} onClose={() => setHelpGuideOpen(false)} />
+
+      {/* Procreate Pocket Page Assist Multi-Page Sketchbook & Storyboard Bar (lazy-mounted) */}
+      {pageAssistEnabled && (
+        <PageAssistBar
+          open={
+            !panelsHidden &&
+            !floatingControlsHidden &&
+            !transformState &&
+            !selectionToolActive &&
+            !textToolOpen &&
+            !precisionToolsOpen &&
+            !liquifyOpen
+          }
+          layers={layers}
+          maxPages={getMaxRasterLayers(canvasSize.width, canvasSize.height)}
+          activeLayerId={activeLayerId}
+          background={background}
+          layerCanvases={layerCanvasesRef}
+          thumbnailVersion={thumbnailVersion}
+          bgPinned={pageAssistBgPinned}
+          fgPinned={pageAssistFgPinned}
+          onionSkin={pageAssistOnionSkin}
+          onSelectPage={handleSelectPageAssistPage}
+          onAddPage={handleAddPageAssistPage}
+          onDuplicatePage={handleDuplicatePageAssistPage}
+          onDeletePage={handleDeletePageAssistPage}
+          onToggleBgPin={handleTogglePageAssistBgPin}
+          onToggleFgPin={handleTogglePageAssistFgPin}
+          onToggleOnionSkin={handleTogglePageAssistOnionSkin}
+          insetLeft={videoDockLeft}
+          insetRight={videoDockRight}
+          onClose={handleTogglePageAssist}
+        />
+      )}
+
+      {/* Animation Assist Timeline Bar & Multi-Frame Onion Skinning (lazy-mounted) */}
+      {animationAssistEnabled && (
+        <AnimationAssistBar
+          open={
+            !panelsHidden &&
+            !floatingControlsHidden &&
+            !transformState &&
+            !selectionToolActive &&
+            !textToolOpen &&
+            !precisionToolsOpen &&
+            !liquifyOpen
+          }
+          layers={layers}
+          activeLayerId={activeLayerId}
+          background={background}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
+          layerCanvases={layerCanvasesRef}
+          thumbnailVersion={thumbnailVersion}
+          onionConfig={animationOnion}
+          bgPinned={animationBgPinned}
+          insetLeft={videoDockLeft}
+          insetRight={videoDockRight}
+          onSelectFrame={handleSelectAnimationFrame}
+          onAddFrame={handleAddAnimationFrame}
+          onDuplicateFrame={handleDuplicateAnimationFrame}
+          onDeleteFrame={handleDeleteAnimationFrame}
+          onChangeOnionConfig={handleChangeAnimationOnion}
+          onToggleBgPin={handleToggleAnimationBgPin}
+          onNotify={showToast}
+          onClose={handleToggleAnimationAssist}
+        />
+      )}
+
+      {/* Interactive Text Tool Overlay (Live Preview, Drag Placement & Typography Controls) */}
+      {textToolOpen && (
+        <TextToolOverlay
+          open={textToolOpen}
+          activeColor={color}
+          canvasSize={canvasSize}
+          viewport={viewport}
+          stageRect={{
+            left: stageRect.left,
+            top: stageRect.top,
+            width: stageRect.width,
+            height: stageRect.height,
+          }}
+          insetLeft={videoDockLeft}
+          insetRight={videoDockRight}
+          onStampText={handleStampText}
+          onCancel={() => setTextToolOpen(false)}
+        />
+      )}
+
+      {/* Photoshop-Style Precision Tools (Line, Curvature Pen/Curve, Rect, Ellipse, Polygon/Star, Gradient) */}
+      {precisionToolsOpen && (
+        <PrecisionToolsOverlay
+          open={precisionToolsOpen}
+          initialMode={precisionInitialMode}
+          activeColor={color}
+          secondaryColor={previousColor}
+          canvasSize={canvasSize}
+          viewport={viewport}
+          stageRect={{
+            left: stageRect.left,
+            top: stageRect.top,
+            width: stageRect.width,
+            height: stageRect.height,
+          }}
+          mirrorView={mirrorView}
+          canUndo={historyMeta.canUndo}
+          insetLeft={videoDockLeft}
+          insetRight={videoDockRight}
+          onStampGeometry={handleStampPrecisionGeometry}
+          onUndo={handleUndo}
+          onClose={() => setPrecisionToolsOpen(false)}
+        />
+      )}
+
+      {/* Time-Lapse Replay Theater & MP4 Video Export (lazy-mounted) */}
+      {timelapseOpen && (
+        <TimelapseModal
+          open={timelapseOpen}
+          frames={timelapseFrames}
+          recordingEnabled={timelapseRecording}
+          artworkTitle={artworkTitle}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
+          onToggleRecording={() => {
+            setTimelapseRecording((prev) => {
+              const next = !prev;
+              timelapseRecordingRef.current = next;
+              showToast(next ? 'Time-lapse recording resumed' : 'Time-lapse recording paused');
+              return next;
+            });
+          }}
+          onCaptureSnapshotNow={() => {
+            captureTimelapseSnapshot(true);
+            showToast('Captured time-lapse frame');
+          }}
+          onClearRecording={handleClearTimelapse}
+          onNotify={showToast}
+          onClose={() => setTimelapseOpen(false)}
+        />
+      )}
+
+      {/* Atelier Cloud Sync (Google Sign-In + Multi-Layer Firestore Backup & Swatches) */}
+      {cloudSyncOpen && (
+        <CloudSyncModal
+          open={cloudSyncOpen}
+          user={cloudUser}
+          authReady={cloudAuthReady}
+          currentTitle={artworkTitle}
+          currentLayerCount={layers.length}
+          currentSwatches={swatches}
+          preferredBrush={activeBrush}
+          onSyncCurrentArtwork={handleSyncCurrentArtwork}
+          onImportCloudArtwork={handleImportCloudArtwork}
+          onApplySyncedSwatches={handleApplySyncedSwatches}
+          onNotify={showToast}
+          onClose={() => setCloudSyncOpen(false)}
+        />
+      )}
+
+      {/* Interactive Liquify Warp Studio (lazy-mounted so warp grids & snapshots dispose on close) */}
+      {liquifyOpen && (
+        <LiquifyOverlay
+          open={liquifyOpen}
+          layerName={activeLayerObj?.name ?? 'Active Layer'}
+          targetCanvas={layerCanvasesRef.current.get(activeLayerId) ?? null}
+          canvasSize={canvasSize}
+          viewport={viewport}
+          stageRect={{
+            left: stageRect.left,
+            top: stageRect.top,
+            width: stageRect.width,
+            height: stageRect.height,
+          }}
+          insetLeft={videoDockLeft}
+          insetRight={videoDockRight}
+          onPreviewUpdated={() => {
+            stackCacheVersionRef.current += 1;
+            scheduleComposite();
+          }}
+          onApply={handleApplyLiquify}
+          onCancel={() => setLiquifyOpen(false)}
+        />
+      )}
+
+      {/* Sketch Spark Art Prompts, Mood Palettes & Optional Floating Warm-Up Timer */}
+      {activeSketchSession &&
+        !panelsHidden &&
+        !floatingControlsHidden &&
+        !transformState &&
+        !selectionToolActive &&
+        !textToolOpen &&
+        !precisionToolsOpen &&
+        !liquifyOpen &&
+        !editingGroupMaskId && (
+          <SketchTimerPill
+            session={activeSketchSession}
+            insetLeft={videoDockLeft}
+            insetRight={videoDockRight}
+            onToggleRun={() =>
+              setActiveSketchSession((prev) =>
+                prev ? { ...prev, running: !prev.running } : prev
+              )
+            }
+            onResetTimer={() =>
+              setActiveSketchSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      remainingSec: prev.durationSec,
+                      running: true,
+                      completed: false,
+                    }
+                  : prev
+              )
+            }
+            onOpenModal={() => {
+              closeAllPopovers();
+              setSketchSparkOpen(true);
+            }}
+            onDismiss={() => setActiveSketchSession(null)}
+          />
+        )}
+
+      <SketchSparkModal
+        open={sketchSparkOpen}
+        activeSession={activeSketchSession}
+        onClose={() => setSketchSparkOpen(false)}
+        onPickColor={(hex) => {
+          handleSelectColor(hex);
+          showToast('Color ready on brush');
+        }}
+        onLoadPalette={handleLoadPromptPalette}
+        onStartSession={(prompt: SketchPromptCard, durationMinutes: number) => {
+          const durationSec = Math.max(0, Math.round(durationMinutes * 60));
+          setActiveSketchSession({
+            prompt,
+            durationSec,
+            remainingSec: durationSec,
+            running: durationSec > 0,
+            completed: false,
+          });
+          showToast(
+            durationMinutes > 0
+              ? `${durationMinutes}m sketch started — ${prompt.title}`
+              : `Prompt pinned — ${prompt.title}`
+          );
+        }}
+        onClearSession={() => {
+          setActiveSketchSession(null);
+          showToast('Sketch session ended');
+        }}
       />
 
       {/* Procreate Radial QuickMenu */}
@@ -10640,6 +13778,75 @@ export default function App() {
           setSingleTouchPanMode(false);
           handleUpdateInterfacePrefs({ singleTouchCompanion: false });
         }}
+      />
+
+      {/* Floating Quick-Access Room & Chat Bar while connected */}
+      {collabRoomCode &&
+        !collabOpen &&
+        !panelsHidden &&
+        !floatingControlsHidden &&
+        !transformState &&
+        !selectionToolActive &&
+        !textToolOpen &&
+        !precisionToolsOpen &&
+        !liquifyOpen && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed top-14 left-1/2 -translate-x-1/2 z-20 pt-[env(safe-area-inset-top)] flex items-center gap-2 px-3 py-1 rounded-full bg-white/95 backdrop-blur-xl border border-black/12 shadow-lg"
+            style={
+              videoDockLeft > 0 || videoDockRight > 0
+                ? { left: `calc(${videoDockLeft}px + (100% - ${videoDockLeft + videoDockRight}px) / 2)` }
+                : undefined
+            }
+          >
+            <button
+              type="button"
+              onClick={() => {
+                closeAllPopovers();
+                setCollabOpen(true);
+              }}
+              className="min-h-[36px] flex items-center gap-2 text-xs font-semibold text-[#141418] whitespace-nowrap"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  collabStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              <Users className="w-3.5 h-3.5 text-[#E85D3F]" />
+              <span>
+                Room {collabRoomCode} ({collabParticipants.length}/2)
+              </span>
+              <span className="h-3.5 w-px bg-black/12" />
+              <span className="flex items-center gap-1 text-[#E85D3F]">
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Chat</span>
+                {collabUnreadCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#E85D3F] text-white text-[10px] font-bold flex items-center justify-center">
+                    {collabUnreadCount > 9 ? '9+' : collabUnreadCount}
+                  </span>
+                )}
+              </span>
+            </button>
+          </div>
+        )}
+
+      {/* 2-Person Shared Canvas & Real-Time Messaging Drawer */}
+      <CollabPopover
+        open={collabOpen}
+        onClose={() => setCollabOpen(false)}
+        status={collabStatus}
+        roomCode={collabRoomCode}
+        selfId={collabSelfId}
+        displayName={collabDisplayName}
+        onChangeDisplayName={handleChangeCollabName}
+        participants={collabParticipants}
+        messages={collabMessages}
+        errorMsg={collabError}
+        onCreateRoom={handleCreateCollabRoom}
+        onJoinRoom={handleJoinCollabRoom}
+        onLeaveRoom={handleLeaveCollabRoom}
+        onSendMessage={handleSendCollabMessage}
+        onCopyInviteLink={handleCopyCollabInvite}
       />
 
       {/* Export PNG, 2x HD Upscale & New Canvas Modal */}

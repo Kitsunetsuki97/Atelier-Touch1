@@ -1,19 +1,22 @@
 import React from 'react';
 import {
   Brush,
-  Download,
   FlipHorizontal2,
   Layers,
   Maximize2,
   Move,
-  Play,
+  PenTool,
   Redo2,
   SlidersHorizontal,
+  Type,
   Undo2,
+  Users,
 } from 'lucide-react';
+import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 
 interface DesktopStudioRailProps {
   visible: boolean;
+  modeProfile?: ArtistModeProfile;
   side: 'left' | 'right';
   dockOffsetPx?: number;
   activeColor: string;
@@ -27,27 +30,39 @@ interface DesktopStudioRailProps {
   colorOpen: boolean;
   symmetryActive: boolean;
   videosOpen?: boolean;
+  animationAssistOpen?: boolean;
+  cloudSignedIn?: boolean;
   onOpenBrushStudio: () => void;
   onOpenBrushLibrary: () => void;
   onToggleLayers: () => void;
   onToggleColor: () => void;
   onStartTransform: () => void;
   onToggleSymmetry: () => void;
+  onOpenPrecisionTools?: () => void;
+  onOpenTextTool?: () => void;
+  onToggleAnimationAssist?: () => void;
+  onOpenTimelapse?: () => void;
+  onOpenCloudSync?: () => void;
   onToggleVideos?: () => void;
   onOpenExport: () => void;
+  collabConnected?: boolean;
+  collabUnreadCount?: number;
+  onOpenCollab?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onFitCanvas: () => void;
 }
 
 /**
- * Phase 4: Adaptive Desktop / Web PWA Docked Studio Rail
- * Appears automatically on widescreen desktop viewports (>= 1040px) opposite the
- * brush size/opacity rail, giving instant 1-click access to Brush Shader Studio,
- * Brush Library, Layers, Color, Transform, Symmetry, Export, Undo/Redo, and Fit.
+ * Streamlined Adaptive Desktop Quick-Access Studio Rail
+ * Keeps only core canvas-adjacent drawing & transform tools so the rail always fits
+ * comfortably inside laptop and desktop viewports with zero vertical clipping.
+ * Secondary studio modes (Animation, Time-Lapse, Cloud Sync, Videos, Export) live
+ * cleanly inside the organized top Studio Menu.
  */
 export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
   visible,
+  modeProfile = ARTIST_MODE_PROFILES.pro,
   side,
   dockOffsetPx = 0,
   activeColor,
@@ -60,15 +75,17 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
   layersOpen,
   colorOpen,
   symmetryActive,
-  videosOpen = false,
   onOpenBrushStudio,
   onOpenBrushLibrary,
   onToggleLayers,
   onToggleColor,
   onStartTransform,
   onToggleSymmetry,
-  onToggleVideos,
-  onOpenExport,
+  onOpenPrecisionTools,
+  onOpenTextTool,
+  collabConnected = false,
+  collabUnreadCount = 0,
+  onOpenCollab,
   onUndo,
   onRedo,
   onFitCanvas,
@@ -77,43 +94,45 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
 
   const sideClass = side === 'left' ? 'left-3' : 'right-3';
 
-  const btnBase =
-    'relative w-10 h-10 rounded-xl flex items-center justify-center transition active:scale-95';
+  const monoDrop =
+    'drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(20,20,24,0.18)]';
+  const btnBase = `relative w-10 h-10 flex items-center justify-center text-[#141418] hover:scale-115 active:scale-90 transition shrink-0 ${monoDrop}`;
 
   return (
     <aside
       data-studio-toolbar
       aria-label="Desktop studio quick-access rail"
-      className={`fixed ${sideClass} top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-[#1C1C21]/92 backdrop-blur-xl border border-white/10 shadow-2xl select-none`}
+      className={`fixed ${sideClass} top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1 select-none max-h-[calc(100dvh-116px)] overflow-y-auto no-scrollbar`}
       style={dockOffsetPx > 0 ? { [side]: `${12 + dockOffsetPx}px` } : undefined}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <button
-        type="button"
-        onClick={onOpenBrushStudio}
-        title="Brush Shader Studio"
-        aria-label="Open Brush Shader Studio"
-        className={`${btnBase} ${
-          brushStudioOpen
-            ? 'bg-[#E85D3F] text-white shadow-sm'
-            : 'text-[#D4D4DC] hover:text-white hover:bg-white/10'
-        }`}
-      >
-        <SlidersHorizontal className="w-[18px] h-[18px]" />
-      </button>
+      {/* Core Painting Controls */}
+      {modeProfile.showBrushStudio && (
+        <button
+          type="button"
+          onClick={onOpenBrushStudio}
+          title="Brush Shader Studio"
+          aria-label="Open Brush Shader Studio"
+          className={`${btnBase} ${brushStudioOpen ? 'scale-115' : ''}`}
+        >
+          <SlidersHorizontal className="w-[19px] h-[19px]" />
+          {brushStudioOpen && (
+            <span className="absolute right-0.5 w-1.5 h-1.5 rounded-full bg-[#141418] border border-white/90" />
+          )}
+        </button>
+      )}
 
       <button
         type="button"
         onClick={onOpenBrushLibrary}
         title="Brush Library & .ABR Packs"
         aria-label="Open Brush Library"
-        className={`${btnBase} ${
-          brushLibraryOpen
-            ? 'bg-[#E85D3F] text-white shadow-sm'
-            : 'text-[#D4D4DC] hover:text-white hover:bg-white/10'
-        }`}
+        className={`${btnBase} ${brushLibraryOpen ? 'scale-115' : ''}`}
       >
-        <Brush className="w-[18px] h-[18px]" />
+        <Brush className="w-[19px] h-[19px]" />
+        {brushLibraryOpen && (
+          <span className="absolute right-0.5 w-1.5 h-1.5 rounded-full bg-[#141418] border border-white/90" />
+        )}
       </button>
 
       <button
@@ -121,14 +140,10 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
         onClick={onToggleLayers}
         title={`Layers (${layerCount})`}
         aria-label="Toggle Layers panel"
-        className={`${btnBase} ${
-          layersOpen
-            ? 'bg-[#E85D3F] text-white shadow-sm'
-            : 'text-[#D4D4DC] hover:text-white hover:bg-white/10'
-        }`}
+        className={`${btnBase} ${layersOpen ? 'scale-115' : ''}`}
       >
-        <Layers className="w-[18px] h-[18px]" />
-        <span className="absolute -bottom-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-md bg-[#121216] border border-white/15 text-[9.5px] font-mono tabular-nums font-semibold text-[#E4E4EE] flex items-center justify-center">
+        <Layers className="w-[19px] h-[19px]" />
+        <span className="absolute bottom-0.5 right-0.5 text-[9.5px] font-mono tabular-nums font-bold text-[#141418] leading-none">
           {layerCount}
         </span>
       </button>
@@ -138,28 +153,51 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
         onClick={onToggleColor}
         title="Color Picker"
         aria-label="Toggle Color Picker"
-        className={`${btnBase} ${
-          colorOpen
-            ? 'ring-2 ring-[#E85D3F] bg-white/10'
-            : 'hover:bg-white/10'
+        className={`relative w-10 h-10 flex items-center justify-center hover:scale-110 active:scale-90 transition shrink-0 ${
+          colorOpen ? 'scale-110' : ''
         }`}
       >
         <span
-          className="w-5 h-5 rounded-full border-2 border-white/80 shadow-inner"
+          className="w-6 h-6 rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(20,20,24,0.38),0_2px_6px_rgba(20,20,24,0.2)]"
           style={{ backgroundColor: activeColor }}
         />
       </button>
 
-      <div className="w-6 h-px bg-white/10 my-0.5" />
+      <div className="h-1.5 shrink-0" />
+
+      {/* Precision Geometry, Text & Transform */}
+      {onOpenPrecisionTools && modeProfile.showPrecisionShapes && (
+        <button
+          type="button"
+          onClick={onOpenPrecisionTools}
+          title="Line, Curve, Shapes & Gradient (U / P / G)"
+          aria-label="Open Line, Curve, Shapes & Gradient Tools"
+          className={btnBase}
+        >
+          <PenTool className="w-[19px] h-[19px]" />
+        </button>
+      )}
+
+      {onOpenTextTool && (
+        <button
+          type="button"
+          onClick={onOpenTextTool}
+          title="Add Text Layer"
+          aria-label="Add Text Layer"
+          className={btnBase}
+        >
+          <Type className="w-[19px] h-[19px]" />
+        </button>
+      )}
 
       <button
         type="button"
         onClick={onStartTransform}
         title="Transform Layer (V)"
         aria-label="Transform active layer"
-        className={`${btnBase} text-[#D4D4DC] hover:text-white hover:bg-white/10`}
+        className={btnBase}
       >
-        <Move className="w-[18px] h-[18px]" />
+        <Move className="w-[19px] h-[19px]" />
       </button>
 
       <button
@@ -167,52 +205,45 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
         onClick={onToggleSymmetry}
         title="Toggle Symmetry Guide"
         aria-label="Toggle Symmetry Guide"
-        className={`${btnBase} ${
-          symmetryActive
-            ? 'bg-[#E85D3F]/22 text-[#E85D3F] border border-[#E85D3F]/45'
-            : 'text-[#D4D4DC] hover:text-white hover:bg-white/10'
-        }`}
+        className={`${btnBase} ${symmetryActive ? 'scale-115' : ''}`}
       >
-        <FlipHorizontal2 className="w-[18px] h-[18px]" />
+        <FlipHorizontal2 className="w-[19px] h-[19px]" />
+        {symmetryActive && (
+          <span className="absolute right-0.5 w-1.5 h-1.5 rounded-full bg-[#141418] border border-white/90" />
+        )}
       </button>
 
-      {onToggleVideos && (
+      {onOpenCollab && (
         <button
           type="button"
-          onClick={onToggleVideos}
-          title="Art Inspiration Videos"
-          aria-label="Toggle Art Inspiration Videos"
-          className={`${btnBase} ${
-            videosOpen
-              ? 'bg-[#E85D3F] text-white shadow-sm'
-              : 'text-[#D4D4DC] hover:text-white hover:bg-white/10'
-          }`}
+          onClick={onOpenCollab}
+          title="2-Person Shared Canvas & Chat"
+          aria-label="Open 2-Person Shared Canvas and Chat"
+          className={`${btnBase} ${collabConnected ? 'text-[#E85D3F]' : ''}`}
         >
-          <Play className="w-[18px] h-[18px]" />
+          <Users className="w-[19px] h-[19px]" />
+          {collabUnreadCount > 0 ? (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E85D3F] text-white text-[9.5px] font-bold flex items-center justify-center border border-white">
+              {collabUnreadCount > 9 ? '9+' : collabUnreadCount}
+            </span>
+          ) : collabConnected ? (
+            <span className="absolute right-0.5 top-1 w-2 h-2 rounded-full bg-emerald-500 border border-white" />
+          ) : null}
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={onOpenExport}
-        title="Export Artwork (PNG / JPEG / PSD / WebM)"
-        aria-label="Open Export Dialog"
-        className={`${btnBase} text-[#D4D4DC] hover:text-white hover:bg-white/10`}
-      >
-        <Download className="w-[18px] h-[18px]" />
-      </button>
+      <div className="h-1.5 shrink-0" />
 
-      <div className="w-6 h-px bg-white/10 my-0.5" />
-
+      {/* History & Viewport */}
       <button
         type="button"
         disabled={!canUndo}
         onClick={onUndo}
         title="Undo (Ctrl+Z)"
         aria-label="Undo"
-        className={`${btnBase} text-[#D4D4DC] hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none`}
+        className={`${btnBase} disabled:opacity-30 disabled:pointer-events-none`}
       >
-        <Undo2 className="w-[18px] h-[18px]" />
+        <Undo2 className="w-[19px] h-[19px]" />
       </button>
 
       <button
@@ -221,9 +252,9 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
         onClick={onRedo}
         title="Redo (Ctrl+Shift+Z)"
         aria-label="Redo"
-        className={`${btnBase} text-[#D4D4DC] hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none`}
+        className={`${btnBase} disabled:opacity-30 disabled:pointer-events-none`}
       >
-        <Redo2 className="w-[18px] h-[18px]" />
+        <Redo2 className="w-[19px] h-[19px]" />
       </button>
 
       <button
@@ -231,9 +262,9 @@ export const DesktopStudioRail: React.FC<DesktopStudioRailProps> = ({
         onClick={onFitCanvas}
         title="Fit Canvas to Viewport (0)"
         aria-label={`Zoom ${zoomPercent}%. Click to fit canvas.`}
-        className="w-10 min-h-[34px] rounded-xl bg-white/[0.04] hover:bg-white/10 text-[10px] font-mono tabular-nums font-semibold text-[#B4B4C2] hover:text-white flex flex-col items-center justify-center gap-0.5 transition"
+        className={`w-10 min-h-[34px] text-[10px] font-mono tabular-nums font-bold text-[#141418] hover:scale-110 active:scale-90 flex flex-col items-center justify-center gap-0.5 transition shrink-0 ${monoDrop}`}
       >
-        <Maximize2 className="w-3 h-3 text-[#E85D3F]" />
+        <Maximize2 className="w-3.5 h-3.5 text-[#141418]" />
         <span>{zoomPercent}%</span>
       </button>
     </aside>

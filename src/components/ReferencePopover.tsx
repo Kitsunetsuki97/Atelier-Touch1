@@ -13,6 +13,7 @@ import {
   PictureInPicture2,
   Trash2,
   Upload,
+  UserRound,
   X,
 } from 'lucide-react';
 import { ReferenceImageState, ReferenceMode, ReferenceTracePlacement } from '../types/studio';
@@ -22,6 +23,7 @@ interface ReferencePopoverProps {
   onClose: () => void;
   reference: ReferenceImageState | null;
   onUploadFile: (file: File, initialMode?: ReferenceMode) => void;
+  onOpenOnlinePoses: () => void;
   onUpdateReference: (partial: Partial<ReferenceImageState>) => void;
   onFitReferenceToCanvas: () => void;
   onStampReferenceToLayer: () => void;
@@ -33,6 +35,7 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
   onClose,
   reference,
   onUploadFile,
+  onOpenOnlinePoses,
   onUpdateReference,
   onFitReferenceToCanvas,
   onStampReferenceToLayer,
@@ -64,7 +67,7 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
+        className="w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <input
@@ -75,16 +78,16 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
           className="hidden"
         />
 
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
+        <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
+          <div className="w-9 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/8">
+        <div className="flex items-center justify-between px-3.5 py-2 border-b border-black/10">
           <div className="flex items-center gap-2">
             <ImagePlus className="w-4 h-4 text-[#E85D3F]" />
-            <h2 className="text-sm font-semibold tracking-tight text-[#F4F4F6]">
-              Reference Picture
+            <h2 className="text-sm font-semibold tracking-tight text-[#141418]">
+              Reference
             </h2>
           </div>
 
@@ -92,67 +95,77 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close reference panel"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+            className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4 overflow-y-auto" style={{ touchAction: 'pan-y' }}>
+        <div className="p-3.5 space-y-3">
           {!reference ? (
-            <div className="space-y-3">
-              <p className="text-xs text-[#9898A6] leading-relaxed">
-                Import a photo from your device to trace directly on the canvas or keep beside your
-                drawing in a floating compare window with color sampling.
-              </p>
-
-              <div className="grid grid-cols-1 gap-2">
-                <button
-                  type="button"
-                  onClick={() => triggerUpload('trace')}
-                  className="min-h-[54px] px-4 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-left flex items-center gap-3 active:scale-[0.98] transition shadow-md"
-                >
-                  <Layers className="w-5 h-5 shrink-0" />
-                  <div>
-                    <div className="text-xs font-semibold">Add Photo to Draw On Top</div>
-                    <div className="text-[11px] text-white/80">
-                      Place on canvas with adjustable opacity &amp; resize
-                    </div>
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => triggerUpload('trace')}
+                className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-left flex items-center gap-3 active:scale-[0.98] transition shadow-md"
+              >
+                <Layers className="w-5 h-5 shrink-0" />
+                <div>
+                  <div className="text-xs font-semibold">Trace on Canvas</div>
+                  <div className="text-[11px] text-white/85">
+                    Overlay photo with opacity &amp; resize
                   </div>
-                </button>
+                </div>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => triggerUpload('compare')}
-                  className="min-h-[54px] px-4 py-3 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-[#F4F4F6] text-left flex items-center gap-3 active:scale-[0.98] transition"
-                >
-                  <PictureInPicture2 className="w-5 h-5 text-[#E85D3F] shrink-0" />
-                  <div>
-                    <div className="text-xs font-semibold">Add Photo to Compare Window</div>
-                    <div className="text-[11px] text-[#9898A6]">
-                      Movable side-by-side viewer with zoom &amp; eyedropper
-                    </div>
+              <button
+                type="button"
+                onClick={() => triggerUpload('compare')}
+                className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#141418] text-left flex items-center gap-3 active:scale-[0.98] transition"
+              >
+                <PictureInPicture2 className="w-5 h-5 text-[#E85D3F] shrink-0" />
+                <div>
+                  <div className="text-xs font-semibold">Compare Window</div>
+                  <div className="text-[11px] text-[#646472]">
+                    Floating viewer with color sampling
                   </div>
-                </button>
-              </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenOnlinePoses();
+                }}
+                className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#F6F7F9] hover:bg-[#E85D3F]/10 border border-[#E85D3F]/35 text-[#141418] text-left flex items-center gap-3 active:scale-[0.98] transition"
+              >
+                <UserRound className="w-5 h-5 text-[#E85D3F] shrink-0" />
+                <div>
+                  <div className="text-xs font-semibold">Browse Online Poses</div>
+                  <div className="text-[11px] text-[#646472]">
+                    Model filters, Line of Action &amp; AdorkaStock tools
+                  </div>
+                </div>
+              </button>
             </div>
           ) : (
             <>
-              {/* Active Reference Summary Row */}
-              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.04] border border-white/8">
+              {/* Compact Active Reference Row */}
+              <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-[#F6F7F9] border border-black/10">
                 <img
                   src={reference.dataUrl}
                   alt={reference.name}
-                  className={`w-12 h-12 rounded-lg object-cover border border-white/15 shrink-0 ${
+                  className={`w-10 h-10 rounded-lg object-cover border border-black/15 shrink-0 ${
                     reference.grayscale ? 'grayscale' : ''
                   }`}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-[#F4F4F6] truncate">
+                  <div className="text-xs font-semibold text-[#141418] truncate">
                     {reference.name}
                   </div>
-                  <div className="text-[11px] font-mono tabular-nums text-[#9898A6]">
-                    {reference.naturalWidth} × {reference.naturalHeight} px
+                  <div className="text-[10.5px] font-mono tabular-nums text-[#646472]">
+                    {reference.naturalWidth} × {reference.naturalHeight}
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -160,25 +173,31 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                     type="button"
                     onClick={() => onUpdateReference({ visible: !reference.visible })}
                     aria-label={reference.visible ? 'Hide reference' : 'Show reference'}
-                    title={reference.visible ? 'Hide reference' : 'Show reference'}
-                    className={`min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center transition ${
+                    className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center transition ${
                       reference.visible
-                        ? 'bg-[#E85D3F]/20 text-[#E85D3F]'
-                        : 'bg-white/[0.06] text-[#9898A6]'
+                        ? 'bg-[#E85D3F]/16 text-[#C84023]'
+                        : 'bg-black/[0.06] text-[#646472]'
                     }`}
                   >
-                    {reference.visible ? (
-                      <Eye className="w-4 h-4" />
-                    ) : (
-                      <EyeOff className="w-4 h-4" />
-                    )}
+                    {reference.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenOnlinePoses();
+                    }}
+                    title="Browse online poses"
+                    aria-label="Browse online poses"
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E85D3F]/12 hover:bg-[#E85D3F]/20 text-[#C84023] flex items-center justify-center transition"
+                  >
+                    <UserRound className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => triggerUpload()}
                     aria-label="Replace reference picture"
-                    title="Replace photo"
-                    className="min-h-[38px] min-w-[38px] rounded-lg bg-white/[0.06] hover:bg-white/12 text-[#F4F4F6] flex items-center justify-center transition"
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] flex items-center justify-center transition"
                   >
                     <Upload className="w-4 h-4" />
                   </button>
@@ -186,70 +205,64 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                     type="button"
                     onClick={onRemoveReference}
                     aria-label="Remove reference picture"
-                    title="Remove photo"
-                    className="min-h-[38px] min-w-[38px] rounded-lg bg-white/[0.06] hover:bg-[#E85D3F]/20 text-[#9898A6] hover:text-[#E85D3F] flex items-center justify-center transition"
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-black/[0.06] hover:bg-[#E85D3F]/16 text-[#646472] hover:text-[#C84023] flex items-center justify-center transition"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              {/* Mode Switcher: Compare Window vs Draw On Top (Trace) */}
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-[#F4F4F6]">Reference Mode</div>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/8">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateReference({
-                        mode: 'compare',
-                        visible: true,
-                        editingOnCanvas: false,
-                      })
-                    }
-                    className={`min-h-[40px] px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
-                      reference.mode === 'compare'
-                        ? 'bg-[#E85D3F] text-white shadow-sm'
-                        : 'text-[#9898A6] hover:text-[#F4F4F6]'
-                    }`}
-                  >
-                    <PictureInPicture2 className="w-3.5 h-3.5" />
-                    <span>Compare Window</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateReference({ mode: 'trace', visible: true })}
-                    className={`min-h-[40px] px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
-                      reference.mode === 'trace'
-                        ? 'bg-[#E85D3F] text-white shadow-sm'
-                        : 'text-[#9898A6] hover:text-[#F4F4F6]'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>Draw On Top</span>
-                  </button>
-                </div>
+              {/* Mode Switcher */}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#EEF0F4] border border-black/10">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateReference({
+                      mode: 'compare',
+                      visible: true,
+                      editingOnCanvas: false,
+                    })
+                  }
+                  className={`min-h-[38px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                    reference.mode === 'compare'
+                      ? 'bg-[#E85D3F] text-white shadow-sm'
+                      : 'text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                  <span>Compare</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateReference({ mode: 'trace', visible: true })}
+                  className={`min-h-[38px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                    reference.mode === 'trace'
+                      ? 'bg-[#E85D3F] text-white shadow-sm'
+                      : 'text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Trace</span>
+                </button>
               </div>
 
-              {/* Trace On Canvas Controls */}
               {reference.mode === 'trace' ? (
-                <div className="space-y-3 pt-1">
-                  {/* Placement: Under vs Over */}
+                <div className="space-y-2.5">
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { id: 'under' as ReferenceTracePlacement, label: 'Under Drawing' },
-                        { id: 'over' as ReferenceTracePlacement, label: 'Ghost Over Top' },
+                        { id: 'under' as ReferenceTracePlacement, label: 'Under Art' },
+                        { id: 'over' as ReferenceTracePlacement, label: 'Ghost Over' },
                       ] as const
                     ).map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => onUpdateReference({ placement: opt.id })}
-                        className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition ${
+                        className={`min-h-[38px] px-2 rounded-xl border text-xs font-medium transition ${
                           reference.placement === opt.id
-                            ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                            : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                            ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                            : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                         }`}
                       >
                         {opt.label}
@@ -257,11 +270,11 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                     ))}
                   </div>
 
-                  {/* Opacity Slider */}
+                  {/* Opacity */}
                   <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-medium text-[#F4F4F6]">Trace Opacity</span>
-                      <span className="font-mono tabular-nums text-[#E85D3F]">
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Opacity</span>
+                      <span className="font-mono tabular-nums text-[#C84023]">
                         {Math.round(reference.opacity * 100)}%
                       </span>
                     </div>
@@ -274,50 +287,51 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                         onUpdateReference({ opacity: Number(e.target.value) / 100 })
                       }
                       aria-label="Reference trace opacity"
-                      className="w-full studio-slider h-7"
+                      className="w-full studio-slider h-6"
                     />
                   </div>
 
-                  {/* Scale Slider */}
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-medium text-[#F4F4F6]">Size Scale</span>
-                      <span className="font-mono tabular-nums text-[#F4F4F6]">
-                        {Math.round(reference.scale * 100)}%
-                      </span>
+                  {/* Scale & Rotation Side-by-Side */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="text-[#52525E]">Scale</span>
+                        <span className="font-mono tabular-nums text-[#141418]">
+                          {Math.round(reference.scale * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={300}
+                        value={Math.round(reference.scale * 100)}
+                        onChange={(e) => onUpdateReference({ scale: Number(e.target.value) / 100 })}
+                        aria-label="Reference image scale"
+                        className="w-full studio-slider h-6"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={15}
-                      max={300}
-                      value={Math.round(reference.scale * 100)}
-                      onChange={(e) => onUpdateReference({ scale: Number(e.target.value) / 100 })}
-                      aria-label="Reference image scale"
-                      className="w-full studio-slider h-7"
-                    />
-                  </div>
 
-                  {/* Rotation Slider */}
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-medium text-[#F4F4F6]">Rotation</span>
-                      <span className="font-mono tabular-nums text-[#F4F4F6]">
-                        {Math.round(reference.rotation)}°
-                      </span>
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="text-[#52525E]">Rotate</span>
+                        <span className="font-mono tabular-nums text-[#141418]">
+                          {Math.round(reference.rotation)}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-180}
+                        max={180}
+                        value={Math.round(reference.rotation)}
+                        onChange={(e) => onUpdateReference({ rotation: Number(e.target.value) })}
+                        aria-label="Reference image rotation"
+                        className="w-full studio-slider h-6"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      value={Math.round(reference.rotation)}
-                      onChange={(e) => onUpdateReference({ rotation: Number(e.target.value) })}
-                      aria-label="Reference image rotation"
-                      className="w-full studio-slider h-7"
-                    />
                   </div>
 
-                  {/* Action Buttons */}
-                  <div className="grid grid-cols-2 gap-2">
+                  {/* Quick Actions Row */}
+                  <div className="grid grid-cols-4 gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -327,51 +341,49 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                         });
                         if (!reference.editingOnCanvas) onClose();
                       }}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                      className={`min-h-[42px] px-1.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1 transition ${
                         reference.editingOnCanvas
-                          ? 'bg-[#3898E8]/22 border-[#3898E8]/70 text-[#F4F4F6]'
+                          ? 'bg-[#3898E8]/18 border-[#3898E8]/70 text-[#141418]'
                           : 'bg-[#E85D3F] border-[#E85D3F] text-white'
                       }`}
                     >
-                      <Move className="w-3.5 h-3.5" />
-                      <span>{reference.editingOnCanvas ? 'Editing...' : 'Move on Canvas'}</span>
+                      <Move className="w-3.5 h-3.5 shrink-0" />
+                      <span>Move</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={onFitReferenceToCanvas}
-                      className="min-h-[42px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/8 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 transition"
+                      className="min-h-[42px] px-1.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[11px] font-medium text-[#141418] flex items-center justify-center gap-1 transition"
                     >
-                      <Maximize2 className="w-3.5 h-3.5 text-[#E85D3F]" />
-                      <span>Fit Canvas</span>
+                      <Maximize2 className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+                      <span>Fit</span>
                     </button>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => onUpdateReference({ flipX: !reference.flipX })}
-                      className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      className={`min-h-[42px] px-1.5 rounded-xl border text-[11px] font-medium flex items-center justify-center gap-1 transition ${
                         reference.flipX
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                          : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                          : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
-                      <FlipHorizontal2 className="w-3.5 h-3.5" />
-                      <span>Flip H</span>
+                      <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Flip</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onUpdateReference({ grayscale: !reference.grayscale })}
-                      className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      className={`min-h-[42px] px-1.5 rounded-xl border text-[11px] font-medium flex items-center justify-center gap-1 transition ${
                         reference.grayscale
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                          : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                          : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
-                      <Contrast className="w-3.5 h-3.5" />
-                      <span>B&amp;W Values</span>
+                      <Contrast className="w-3.5 h-3.5 shrink-0" />
+                      <span>B&amp;W</span>
                     </button>
                   </div>
 
@@ -381,51 +393,39 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                       onStampReferenceToLayer();
                       onClose();
                     }}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 transition"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition"
                   >
                     <Layers className="w-3.5 h-3.5 text-[#E85D3F]" />
                     <span>Import as Paintable Layer</span>
                   </button>
-
-                  <p className="text-[11px] text-[#9898A6] leading-snug">
-                    Trace overlays stay non-destructive and are hidden automatically when exporting
-                    PNG.
-                  </p>
                 </div>
               ) : (
-                <div className="space-y-3 pt-1">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateReference({ flipX: !reference.flipX })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
-                        reference.flipX
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                          : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                      }`}
-                    >
-                      <FlipHorizontal2 className="w-3.5 h-3.5" />
-                      <span>Flip H</span>
-                    </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateReference({ flipX: !reference.flipX })}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      reference.flipX
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                        : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    <FlipHorizontal2 className="w-3.5 h-3.5" />
+                    <span>Flip H</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onUpdateReference({ grayscale: !reference.grayscale })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
-                        reference.grayscale
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                          : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                      }`}
-                    >
-                      <Contrast className="w-3.5 h-3.5" />
-                      <span>B&amp;W Values</span>
-                    </button>
-                  </div>
-
-                  <p className="text-[11px] text-[#9898A6] leading-relaxed">
-                    Drag the Compare Window by its top bar, resize from its bottom-right corner, or
-                    tap its eyedropper icon to sample colors directly from your reference photo.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateReference({ grayscale: !reference.grayscale })}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      reference.grayscale
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                        : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    <Contrast className="w-3.5 h-3.5" />
+                    <span>B&amp;W Values</span>
+                  </button>
                 </div>
               )}
             </>

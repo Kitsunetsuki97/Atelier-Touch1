@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Circle,
@@ -48,12 +48,36 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
   onDeselect,
 }) => {
   const [draft, setDraft] = useState<SelectionRegion | null>(null);
+  const draftRef = useRef<SelectionRegion | null>(null);
+  const rafIdRef = useRef<number | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
     points: { x: number; y: number }[];
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleDraftFlush = () => {
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      const latest = draftRef.current;
+      if (!latest) {
+        setDraft(null);
+        return;
+      }
+      setDraft(latest.kind === 'freehand' ? { ...latest, points: [...latest.points] } : { ...latest });
+    });
+  };
 
   const clientToCanvas = (clientX: number, clientY: number) =>
     clientToCanvasPoint(clientX, clientY, stageRect, viewport);
@@ -144,7 +168,11 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
           className="fixed inset-0 z-30 touch-none cursor-crosshair"
           onPointerDown={(e) => {
             e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore non-capturable pointer events
+            }
             const pt = clientToCanvas(e.clientX, e.clientY);
             dragRef.current = {
               pointerId: e.pointerId,
@@ -152,13 +180,14 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
               startY: pt.y,
               points: [pt],
             };
-            if (mode === 'freehand') {
-              setDraft({ kind: 'freehand', points: [pt], inverted: false });
-            } else if (mode === 'rectangle') {
-              setDraft({ kind: 'rectangle', x: pt.x, y: pt.y, w: 0, h: 0, inverted: false });
-            } else {
-              setDraft({ kind: 'ellipse', cx: pt.x, cy: pt.y, rx: 0, ry: 0, inverted: false });
-            }
+            const initial: SelectionRegion =
+              mode === 'freehand'
+                ? { kind: 'freehand', points: [pt], inverted: false }
+                : mode === 'rectangle'
+                ? { kind: 'rectangle', x: pt.x, y: pt.y, w: 0, h: 0, inverted: false }
+                : { kind: 'ellipse', cx: pt.x, cy: pt.y, rx: 0, ry: 0, inverted: false };
+            draftRef.current = initial;
+            setDraft(initial);
           }}
           onPointerMove={(e) => {
             const drag = dragRef.current;
@@ -170,20 +199,23 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
               const last = drag.points[drag.points.length - 1];
               if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 4 / Math.max(0.2, viewport.scale)) {
                 drag.points.push(pt);
-                setDraft({ kind: 'freehand', points: [...drag.points], inverted: false });
+                draftRef.current = { kind: 'freehand', points: drag.points, inverted: false };
+                scheduleDraftFlush();
               }
             } else if (mode === 'rectangle') {
               const x = Math.min(drag.startX, pt.x);
               const y = Math.min(drag.startY, pt.y);
               const w = Math.abs(pt.x - drag.startX);
               const h = Math.abs(pt.y - drag.startY);
-              setDraft({ kind: 'rectangle', x, y, w, h, inverted: false });
+              draftRef.current = { kind: 'rectangle', x, y, w, h, inverted: false };
+              scheduleDraftFlush();
             } else {
               const cx = (drag.startX + pt.x) * 0.5;
               const cy = (drag.startY + pt.y) * 0.5;
               const rx = Math.abs(pt.x - drag.startX) * 0.5;
               const ry = Math.abs(pt.y - drag.startY) * 0.5;
-              setDraft({ kind: 'ellipse', cx, cy, rx, ry, inverted: false });
+              draftRef.current = { kind: 'ellipse', cx, cy, rx, ry, inverted: false };
+              scheduleDraftFlush();
             }
           }}
           onPointerUp={(e) => {
@@ -191,22 +223,37 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
             if (!drag || drag.pointerId !== e.pointerId) return;
             e.stopPropagation();
             dragRef.current = null;
+            if (rafIdRef.current !== null) {
+              cancelAnimationFrame(rafIdRef.current);
+              rafIdRef.current = null;
+            }
 
-            if (draft) {
+            const finalDraft = draftRef.current;
+            draftRef.current = null;
+            if (finalDraft) {
               const valid =
-                draft.kind === 'freehand'
-                  ? draft.points.length >= 4
-                  : draft.kind === 'rectangle'
-                  ? draft.w >= 8 && draft.h >= 8
-                  : draft.rx >= 6 && draft.ry >= 6;
+                finalDraft.kind === 'freehand'
+                  ? finalDraft.points.length >= 4
+                  : finalDraft.kind === 'rectangle'
+                  ? finalDraft.w >= 8 && finalDraft.h >= 8
+                  : finalDraft.rx >= 6 && finalDraft.ry >= 6;
               if (valid) {
-                onChangeSelection(draft);
+                onChangeSelection(
+                  finalDraft.kind === 'freehand'
+                    ? { ...finalDraft, points: [...finalDraft.points] }
+                    : finalDraft
+                );
               }
             }
             setDraft(null);
           }}
           onPointerCancel={() => {
             dragRef.current = null;
+            draftRef.current = null;
+            if (rafIdRef.current !== null) {
+              cancelAnimationFrame(rafIdRef.current);
+              rafIdRef.current = null;
+            }
             setDraft(null);
           }}
         >
@@ -215,15 +262,15 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
             className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-16px)] pb-[env(safe-area-inset-bottom)]"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className="flex flex-col gap-1.5 p-2 rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl">
+            <div className="flex flex-col gap-1.5 p-2 rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl">
               {/* Row 1: Mode Selector + Done/Clear */}
               <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#121215] border border-white/8">
+                <div className="flex-1 min-w-0 flex items-center gap-0.5 p-0.5 rounded-2xl bg-[#EEF0F4] border border-black/10 overflow-x-auto no-scrollbar">
                   {(
                     [
-                      { id: 'freehand', label: 'Freehand', icon: Lasso },
-                      { id: 'rectangle', label: 'Rectangle', icon: Square },
-                      { id: 'ellipse', label: 'Ellipse', icon: Circle },
+                      { id: 'freehand', label: 'Lasso', full: 'Freehand Lasso', icon: Lasso },
+                      { id: 'rectangle', label: 'Box', full: 'Rectangle', icon: Square },
+                      { id: 'ellipse', label: 'Oval', full: 'Ellipse', icon: Circle },
                     ] as const
                   ).map((item) => {
                     const Icon = item.icon;
@@ -232,11 +279,12 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                       <button
                         key={item.id}
                         type="button"
+                        title={item.full}
                         onClick={() => onChangeMode(item.id)}
-                        className={`min-h-[38px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition whitespace-nowrap ${
+                        className={`min-h-[38px] px-2 sm:px-2.5 rounded-xl text-[11px] font-medium flex items-center gap-1 sm:gap-1.5 transition whitespace-nowrap shrink-0 ${
                           isSelected
                             ? 'bg-[#E85D3F] text-white shadow-sm'
-                            : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                            : 'text-[#52525E] hover:text-[#141418]'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -246,12 +294,13 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                   })}
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={onDeselect}
                     title="Clear Selection"
-                    className="min-h-[38px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#9898A6] hover:text-[#F4F4F6] flex items-center gap-1 whitespace-nowrap"
+                    aria-label="Clear selection"
+                    className="min-h-[38px] px-2 sm:px-2.5 rounded-full bg-black/[0.06] hover:bg-black/[0.12] text-xs font-medium text-[#52525E] hover:text-[#141418] flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Clear</span>
@@ -260,21 +309,22 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                   <button
                     type="button"
                     onClick={onDoneEditing}
-                    className="min-h-[38px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                    className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>{selection ? 'Paint Inside' : 'Done'}</span>
+                    <span className="sm:hidden">{selection ? 'Paint' : 'Done'}</span>
+                    <span className="hidden sm:inline">{selection ? 'Paint Inside' : 'Done'}</span>
                   </button>
                 </div>
               </div>
 
               {/* Row 2: Selection Pixel Actions (enabled when a region exists) */}
               {selection && (
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1 border-t border-white/8">
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1 border-t border-black/10">
                   <button
                     type="button"
                     onClick={onInvertSelection}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[11px] font-medium text-[#F4F4F6] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <FlipHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
                     <span>{selection.inverted ? 'Un-invert' : 'Invert'}</span>
@@ -283,7 +333,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                   <button
                     type="button"
                     onClick={onFillSelection}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[11px] font-medium text-[#F4F4F6] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <PaintBucket className="w-3.5 h-3.5 text-[#E85D3F]" />
                     <span>Color Fill</span>
@@ -292,7 +342,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                   <button
                     type="button"
                     onClick={onCopyPasteSelection}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[11px] font-medium text-[#F4F4F6] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <CopyPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
                     <span>Copy &amp; Paste</span>
@@ -301,9 +351,9 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                   <button
                     type="button"
                     onClick={onClearSelectionPixels}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.05] hover:bg-red-500/20 text-[11px] font-medium text-[#F4F4F6] hover:text-red-300 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-red-500/12 text-[11px] font-medium text-[#141418] hover:text-[#DC2626] flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <Eraser className="w-3.5 h-3.5 text-red-400" />
+                    <Eraser className="w-3.5 h-3.5 text-[#DC2626]" />
                     <span>Erase Inside</span>
                   </button>
                 </div>

@@ -1,0 +1,202 @@
+{
+  "entities": {
+    "UserStudioProfile": {
+      "title": "UserStudioProfile",
+      "description": "Private studio preferences and saved color swatches for a signed-in artist.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID owning this studio profile."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Artist display name."
+        },
+        "preferredBrush": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Most recently synced active brush identifier."
+        },
+        "swatches": {
+          "type": "array",
+          "description": "Bounded list of up to 48 hex color swatch strings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the studio profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the studio profile was last synced."
+        }
+      },
+      "required": ["ownerId", "displayName", "preferredBrush", "swatches", "createdAt", "updatedAt"]
+    },
+    "CloudArtwork": {
+      "title": "CloudArtwork",
+      "description": "Metadata and compact preview thumbnail for an artwork synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID owning this artwork."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Artwork title."
+        },
+        "width": {
+          "type": "number",
+          "description": "Canvas width in pixels (64 to 4096)."
+        },
+        "height": {
+          "type": "number",
+          "description": "Canvas height in pixels (64 to 4096)."
+        },
+        "bgMode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "description": "Canvas background color hex string or 'transparent'."
+        },
+        "layerCount": {
+          "type": "number",
+          "description": "Number of synced layers (1 to 64)."
+        },
+        "frameCount": {
+          "type": "number",
+          "description": "Number of animation frames (1 to 120)."
+        },
+        "previewDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120000,
+          "description": "Compact JPEG preview thumbnail data URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when first backed up."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last synced."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "width",
+        "height",
+        "bgMode",
+        "layerCount",
+        "frameCount",
+        "previewDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudArtworkLayer": {
+      "title": "CloudArtworkLayer",
+      "description": "Individual rasterized layer stored under a synced CloudArtwork document.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID owning this layer."
+        },
+        "artworkId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent artwork document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Layer display name."
+        },
+        "orderIndex": {
+          "type": "number",
+          "description": "Stack order index (0 to 128)."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Whether the layer is visible."
+        },
+        "opacity": {
+          "type": "number",
+          "description": "Layer opacity between 0 and 1."
+        },
+        "blendMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Layer blend mode identifier."
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 750000,
+          "description": "Compressed WebP/PNG layer image data URL safely below Firestore 1MB limit."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when layer was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when layer was last synced."
+        }
+      },
+      "required": [
+        "ownerId",
+        "artworkId",
+        "name",
+        "orderIndex",
+        "visible",
+        "opacity",
+        "blendMode",
+        "imageDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserStudioProfile" },
+      "description": "Private artist studio profile and synced preferences owned strictly by userId."
+    },
+    "/users/{userId}/artworks/{artworkId}": {
+      "schema": { "$ref": "#/entities/CloudArtwork" },
+      "description": "Cloud-synced artwork metadata and thumbnail previews scoped strictly to userId."
+    },
+    "/users/{userId}/artworks/{artworkId}/layers/{layerId}": {
+      "schema": { "$ref": "#/entities/CloudArtworkLayer" },
+      "description": "Individual compressed layer images belonging to a cloud-synced artwork."
+    }
+  }
+}

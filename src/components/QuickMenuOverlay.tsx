@@ -109,7 +109,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[2px]"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -129,7 +129,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close QuickMenu"
-          className="absolute -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-[#1C1C21]/95 border border-white/15 shadow-2xl flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] active:scale-95 transition"
+          className="absolute -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/96 border border-black/12 shadow-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] active:scale-95 transition"
         >
           <X className="w-4 h-4" />
         </button>
@@ -150,7 +150,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
                 onClose();
               }}
               style={{ transform: `translate(calc(-50% + ${sx}px), calc(-50% + ${sy}px))` }}
-              className="absolute min-w-[96px] min-h-[44px] px-3 py-2 rounded-2xl bg-[#1C1C21]/96 hover:bg-[#E85D3F] disabled:opacity-35 border border-white/12 shadow-2xl flex items-center justify-center gap-1.5 text-xs font-medium text-[#F4F4F6] hover:text-white transition whitespace-nowrap"
+              className="absolute min-w-[96px] min-h-[44px] px-3 py-2 rounded-2xl bg-white/96 hover:bg-[#E85D3F] disabled:opacity-35 border border-black/12 shadow-xl flex items-center justify-center gap-1.5 text-xs font-medium text-[#141418] hover:text-white transition whitespace-nowrap"
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{slot.label}</span>
@@ -199,7 +199,7 @@ export const CopyPasteMenuOverlay: React.FC<CopyPasteMenuOverlayProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 backdrop-blur-[2px]"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -208,13 +208,13 @@ export const CopyPasteMenuOverlay: React.FC<CopyPasteMenuOverlayProps> = ({
         {...getPanelMotionProps('center')}
         role="dialog"
         aria-label="Copy and Paste menu"
-        className="w-full max-w-sm rounded-2xl bg-[#1C1C21]/96 backdrop-blur-xl border border-white/12 shadow-2xl p-3 space-y-2.5"
+        className="w-full max-w-sm rounded-2xl bg-white/96 backdrop-blur-xl border border-black/12 shadow-2xl p-3 space-y-2.5"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-1">
           <div>
-            <div className="text-xs font-semibold text-[#F4F4F6]">Copy &amp; Paste</div>
-            <div className="text-[10.5px] text-[#A8A8B6]">
+            <div className="text-xs font-semibold text-[#141418]">Copy &amp; Paste</div>
+            <div className="text-[10.5px] text-[#52525E]">
               {hasSelection ? 'Operating on active selection' : 'Operating on active layer'}
             </div>
           </div>
@@ -222,7 +222,7 @@ export const CopyPasteMenuOverlay: React.FC<CopyPasteMenuOverlayProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Copy and Paste menu"
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/10"
+            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -247,7 +247,7 @@ export const CopyPasteMenuOverlay: React.FC<CopyPasteMenuOverlayProps> = ({
                   item.fn();
                   onClose();
                 }}
-                className="min-h-[54px] px-2 py-2 rounded-xl bg-white/[0.05] hover:bg-[#E85D3F] disabled:opacity-35 border border-white/8 flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-[#F4F4F6] hover:text-white transition active:scale-95"
+                className="min-h-[54px] px-2 py-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E85D3F] disabled:opacity-35 border border-black/10 flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-[#141418] hover:text-white transition active:scale-95"
               >
                 <Icon className="w-4 h-4" />
                 <span className="whitespace-nowrap">{item.label}</span>

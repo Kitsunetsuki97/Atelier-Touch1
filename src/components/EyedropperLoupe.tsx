@@ -136,12 +136,12 @@ export const EyedropperLoupe: React.FC<EyedropperLoupeProps> = ({
             transform: flipRight ? 'scaleX(-1)' : undefined,
           }}
         >
-          {/* Matte dark charcoal teardrop body */}
+          {/* Crisp matte light teardrop body with subtle dark rim */}
           <path
             d={teardropPath}
-            fill="#242428"
-            stroke="rgba(255,255,255,0.16)"
-            strokeWidth="1.2"
+            fill="#FFFFFF"
+            stroke="rgba(20,20,24,0.22)"
+            strokeWidth="1.4"
             strokeLinejoin="round"
           />
 
@@ -151,18 +151,18 @@ export const EyedropperLoupe: React.FC<EyedropperLoupeProps> = ({
             cy="54"
             r="41"
             fill={sampledHex}
-            stroke="rgba(0,0,0,0.22)"
+            stroke="rgba(20,20,24,0.16)"
             strokeWidth="1"
           />
         </svg>
 
         {/* Optional Accessibility Color Name readout when Color Notifications are turned on */}
         {sampledInfo && (
-          <div className="mt-1 px-2.5 py-1 rounded-xl bg-[#1C1C21]/95 border border-white/15 text-center shadow-lg">
-            <div className="text-[11px] font-semibold text-[#F4F4F6] whitespace-nowrap">
+          <div className="mt-1 px-2.5 py-1 rounded-xl bg-white/95 border border-black/12 text-center shadow-lg">
+            <div className="text-[11px] font-semibold text-[#141418] whitespace-nowrap">
               {sampledInfo.name}
             </div>
-            <div className="text-[10px] font-mono text-[#9898A6] whitespace-nowrap">
+            <div className="text-[10px] font-mono text-[#52525E] whitespace-nowrap">
               {sampledHex} · {sampledInfo.luminance}%
             </div>
           </div>

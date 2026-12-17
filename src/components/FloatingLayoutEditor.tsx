@@ -94,18 +94,18 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
         {...getPanelMotionProps('center')}
         role="dialog"
         aria-label="Arrange, dock, and resize floating controls"
-        className="pointer-events-auto w-full max-w-[348px] max-h-[88dvh] flex flex-col rounded-2xl bg-[#18181D]/96 backdrop-blur-2xl border border-white/15 shadow-2xl text-[#F4F4F6] overflow-hidden"
+        className="pointer-events-auto w-full max-w-[348px] max-h-[88dvh] flex flex-col rounded-2xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl text-[#141418] overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-black/10 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Move className="w-4 h-4 text-[#E85D3F] shrink-0" />
             <div className="min-w-0">
-              <div className="text-[13px] font-semibold leading-tight truncate">
+              <div className="text-[13px] font-semibold leading-tight truncate text-[#141418]">
                 Adaptive Workspace &amp; Layout
               </div>
-              <div className="text-[10.5px] text-[#A8A8B6] leading-tight">
+              <div className="text-[10.5px] text-[#52525E] leading-tight">
                 Active: {detectedFormFactorLabel} · Drag any glowing widget
               </div>
             </div>
@@ -114,14 +114,14 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
 
         <div className="p-3.5 space-y-3.5 overflow-y-auto" style={{ touchAction: 'pan-y' }}>
           {/* Adaptive Device Profile Switcher (Phone / Tablet / Desktop PWA) */}
-          <div className="space-y-2 pb-3 border-b border-white/10">
+          <div className="space-y-2 pb-3 border-b border-black/10">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#D4D4DE]">Device Layout Mode</span>
-              <span className="text-[10.5px] font-mono text-[#E85D3F]">
+              <span className="text-[11px] font-semibold text-[#3C3C46]">Device Layout Mode</span>
+              <span className="text-[10.5px] font-mono text-[#C84023]">
                 {detectedFormFactorLabel}
               </span>
             </div>
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/30 border border-white/8">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
               {WORKSPACE_MODE_OPTIONS.map((opt) => {
                 const isSelected = workspaceLayoutMode === opt.id;
                 const Icon =
@@ -141,7 +141,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                     className={`min-h-[38px] rounded-lg text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 transition ${
                       isSelected
                         ? 'bg-[#E85D3F] text-white shadow-sm'
-                        : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                        : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -153,15 +153,15 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
             <button
               type="button"
               onClick={onToggleDesktopStudioRail}
-              className="w-full min-h-[36px] px-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/8 flex items-center justify-between text-left transition"
+              className="w-full min-h-[36px] px-2.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-between text-left transition"
             >
-              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#E4E4EC]">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#141418]">
                 <LayoutPanelLeft className="w-3.5 h-3.5 text-[#E85D3F]" />
                 <span>Desktop Quick-Access Rail</span>
               </span>
               <span
                 className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold ${
-                  desktopStudioRail ? 'bg-[#E85D3F] text-white' : 'bg-white/10 text-[#9898A6]'
+                  desktopStudioRail ? 'bg-[#E85D3F] text-white' : 'bg-black/[0.08] text-[#52525E]'
                 }`}
               >
                 {desktopStudioRail ? 'On' : 'Off'}
@@ -170,7 +170,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
           </div>
 
           {/* Widget Selector Tabs */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/30 border border-white/8">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
             {WIDGET_TABS.map((tab) => {
               const isSelected = activeId === tab.id;
               return (
@@ -181,7 +181,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                   className={`min-h-[40px] rounded-lg text-xs font-semibold transition ${
                     isSelected
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
                   }`}
                 >
                   {tab.label}
@@ -193,13 +193,13 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
           {/* 3x3 Visual Screen Dock Pad */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#D4D4DE]">Dock Position</span>
-              <span className="text-[10.5px] font-mono text-[#E85D3F]">
+              <span className="text-[11px] font-semibold text-[#3C3C46]">Dock Position</span>
+              <span className="text-[10.5px] font-mono text-[#C84023]">
                 {DOCK_ANCHOR_LABELS[active.dock]}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-black/28 border border-white/8">
+            <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-[#EEF0F4] border border-black/10">
               {DOCK_GRID.map((cell) => {
                 const isActive = active.dock === cell.anchor;
                 return (
@@ -210,8 +210,8 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                     onClick={() => onUpdateWidget(activeId, { dock: cell.anchor })}
                     className={`min-h-[36px] rounded-lg border text-[11px] font-medium transition active:scale-95 ${
                       isActive
-                        ? 'bg-[#E85D3F]/22 border-[#E85D3F] text-white shadow-sm'
-                        : 'bg-white/[0.04] border-white/8 text-[#9E9EAE] hover:text-[#F4F4F6] hover:bg-white/[0.09]'
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F] text-[#C84023] font-semibold shadow-sm'
+                        : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418] hover:bg-black/[0.04]'
                     }`}
                   >
                     {cell.short}
@@ -224,15 +224,15 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
             <button
               type="button"
               onClick={onToggleSnap}
-              className="w-full min-h-[36px] px-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/8 flex items-center justify-between text-left transition"
+              className="w-full min-h-[36px] px-2.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-between text-left transition"
             >
-              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#E4E4EC]">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#141418]">
                 <Magnet className="w-3.5 h-3.5 text-[#E85D3F]" />
                 <span>Snap to Corners &amp; Edges</span>
               </span>
               <span
                 className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold ${
-                  snapEnabled ? 'bg-[#E85D3F] text-white' : 'bg-white/10 text-[#9898A6]'
+                  snapEnabled ? 'bg-[#E85D3F] text-white' : 'bg-black/[0.08] text-[#52525E]'
                 }`}
               >
                 {snapEnabled ? 'On' : 'Off'}
@@ -241,9 +241,9 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
           </div>
 
           {/* Size Control */}
-          <div className="space-y-2 pt-2.5 border-t border-white/10">
+          <div className="space-y-2 pt-2.5 border-t border-black/10">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#D4D4DE]">Button Size</span>
+              <span className="text-[11px] font-semibold text-[#3C3C46]">Button Size</span>
               <div className="flex items-center gap-1">
                 {SIZE_PRESETS.map((preset) => {
                   const isMatch = Math.abs(active.scale - preset.value) < 0.03;
@@ -255,14 +255,14 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                       className={`w-7 h-6 rounded-md text-[10.5px] font-mono font-semibold transition ${
                         isMatch
                           ? 'bg-[#E85D3F] text-white'
-                          : 'bg-white/[0.06] text-[#A0A0AE] hover:text-white'
+                          : 'bg-black/[0.06] text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
                       {preset.label}
                     </button>
                   );
                 })}
-                <span className="ml-1 min-w-[36px] text-right text-[11px] font-mono tabular-nums text-[#F4F4F6]">
+                <span className="ml-1 min-w-[36px] text-right text-[11px] font-mono tabular-nums text-[#141418]">
                   {scalePct}%
                 </span>
               </div>
@@ -284,7 +284,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
             <button
               type="button"
               onClick={() => onApplyScaleToAll(active.scale)}
-              className="w-full min-h-[34px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/8 text-[11px] font-medium text-[#D6D6E2] transition active:scale-[0.99]"
+              className="w-full min-h-[34px] rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[11px] font-medium text-[#3C3C46] transition active:scale-[0.99]"
             >
               Apply {scalePct}% Size to All Floating Controls
             </button>
@@ -292,11 +292,11 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-t border-white/10 bg-black/20 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-t border-black/10 bg-[#F6F7F9] shrink-0">
           <button
             type="button"
             onClick={onResetLayout}
-            className="min-h-[38px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-[#D0D0DC] flex items-center gap-1.5 transition active:scale-95"
+            className="min-h-[38px] px-3 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-xs font-medium text-[#3C3C46] flex items-center gap-1.5 transition active:scale-95"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>

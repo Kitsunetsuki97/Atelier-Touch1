@@ -13,6 +13,64 @@ export type CanvasPixelEffect =
   | { kind: 'relief-hq'; depth: number; lightAngle: number; gloss: number } // 3D puffy embossed relief
   | { kind: 'oil-paint'; radius: number; intensity: number }; // Kuwahara painterly oil impasto
 
+// Reusable pooled scratch canvas & typed buffers for zero-churn filter previews
+let effectWorkCanvas: HTMLCanvasElement | null = null;
+function getPooledEffectWorkCanvas(w: number, h: number): HTMLCanvasElement {
+  if (!effectWorkCanvas) {
+    effectWorkCanvas = document.createElement('canvas');
+  }
+  if (effectWorkCanvas.width !== w || effectWorkCanvas.height !== h) {
+    effectWorkCanvas.width = w;
+    effectWorkCanvas.height = h;
+  }
+  return effectWorkCanvas;
+}
+
+let blurFloatCap = 0;
+let blurFloatBufA = new Float32Array(0);
+let blurFloatBufB = new Float32Array(0);
+function ensureBlurFloatBuffers(len: number): void {
+  if (len <= blurFloatCap) return;
+  blurFloatCap = len;
+  blurFloatBufA = new Float32Array(len);
+  blurFloatBufB = new Float32Array(len);
+}
+
+let reliefCap = 0;
+let reliefHeightA = new Float32Array(0);
+let reliefHeightB = new Float32Array(0);
+function ensureReliefBuffers(pxCount: number): void {
+  if (pxCount <= reliefCap) return;
+  reliefCap = pxCount;
+  reliefHeightA = new Float32Array(pxCount);
+  reliefHeightB = new Float32Array(pxCount);
+}
+
+let oilOutCap = 0;
+let oilOutBuf = new Uint8ClampedArray(0);
+let oilSatCap = 0;
+let oilSatR = new Float64Array(0);
+let oilSatG = new Float64Array(0);
+let oilSatB = new Float64Array(0);
+let oilSatL = new Float64Array(0);
+let oilSatL2 = new Float64Array(0);
+let oilSatW = new Float64Array(0);
+function ensureOilBuffers(dataLen: number, satLen: number): void {
+  if (dataLen > oilOutCap) {
+    oilOutCap = dataLen;
+    oilOutBuf = new Uint8ClampedArray(dataLen);
+  }
+  if (satLen > oilSatCap) {
+    oilSatCap = satLen;
+    oilSatR = new Float64Array(satLen);
+    oilSatG = new Float64Array(satLen);
+    oilSatB = new Float64Array(satLen);
+    oilSatL = new Float64Array(satLen);
+    oilSatL2 = new Float64Array(satLen);
+    oilSatW = new Float64Array(satLen);
+  }
+}
+
 /**
  * Checks whether an ImageData buffer contains any non-transparent pixels.
  */
@@ -157,12 +215,11 @@ function applyPureJsGaussianBlur(
   const workH = Math.max(2, Math.round(height * downScale));
   const workR = Math.max(1, Math.round(fullRadius * downScale));
 
-  const work = document.createElement('canvas');
-  work.width = workW;
-  work.height = workH;
+  const work = getPooledEffectWorkCanvas(workW, workH);
   const wctx = work.getContext('2d', { willReadFrequently: true });
   if (!wctx) return;
 
+  wctx.clearRect(0, 0, workW, workH);
   wctx.imageSmoothingEnabled = true;
   wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(canvas, 0, 0, workW, workH);
@@ -172,8 +229,9 @@ function applyPureJsGaussianBlur(
   const len = data.length;
 
   // Convert to premultiplied float buffers to avoid dark fringing on transparent edges
-  const bufA = new Float32Array(len);
-  const bufB = new Float32Array(len);
+  ensureBlurFloatBuffers(len);
+  const bufA = blurFloatBufA;
+  const bufB = blurFloatBufB;
   for (let i = 0; i < len; i += 4) {
     const a = data[i + 3] / 255;
     bufA[i] = data[i] * a;
@@ -284,12 +342,11 @@ function applyReliefHqFilter(
   const w = Math.max(4, Math.round(width * downScale));
   const h = Math.max(4, Math.round(height * downScale));
 
-  const work = document.createElement('canvas');
-  work.width = w;
-  work.height = h;
+  const work = getPooledEffectWorkCanvas(w, h);
   const wctx = work.getContext('2d', { willReadFrequently: true });
   if (!wctx) return;
 
+  wctx.clearRect(0, 0, w, h);
   wctx.imageSmoothingEnabled = true;
   wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(canvas, 0, 0, w, h);
@@ -298,8 +355,9 @@ function applyReliefHqFilter(
   const d = img.data;
   const pxCount = w * h;
 
-  const heightA = new Float32Array(pxCount);
-  const heightB = new Float32Array(pxCount);
+  ensureReliefBuffers(pxCount);
+  const heightA = reliefHeightA;
+  const heightB = reliefHeightB;
 
   // Heightfield combines alpha dome + subtle internal luminance relief
   for (let i = 0; i < pxCount; i++) {
@@ -419,29 +477,36 @@ function applyOilPaintFilter(
   const w = Math.max(4, Math.round(width * downScale));
   const h = Math.max(4, Math.round(height * downScale));
 
-  const work = document.createElement('canvas');
-  work.width = w;
-  work.height = h;
+  const work = getPooledEffectWorkCanvas(w, h);
   const wctx = work.getContext('2d', { willReadFrequently: true });
   if (!wctx) return;
 
+  wctx.clearRect(0, 0, w, h);
   wctx.imageSmoothingEnabled = true;
   wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(canvas, 0, 0, w, h);
 
   const img = wctx.getImageData(0, 0, w, h);
   const src = img.data;
-  const out = new Uint8ClampedArray(src.length);
-
-  // Build (w+1)x(h+1) summed-area tables for R, G, B, Lum, Lum^2, and Weight (alpha>0)
   const sw = w + 1;
   const satLen = sw * (h + 1);
-  const satR = new Float64Array(satLen);
-  const satG = new Float64Array(satLen);
-  const satB = new Float64Array(satLen);
-  const satL = new Float64Array(satLen);
-  const satL2 = new Float64Array(satLen);
-  const satW = new Float64Array(satLen);
+  ensureOilBuffers(src.length, satLen);
+  const out = oilOutBuf.subarray(0, src.length);
+  out.fill(0);
+
+  // Build (w+1)x(h+1) summed-area tables for R, G, B, Lum, Lum^2, and Weight (alpha>0)
+  const satR = oilSatR;
+  const satG = oilSatG;
+  const satB = oilSatB;
+  const satL = oilSatL;
+  const satL2 = oilSatL2;
+  const satW = oilSatW;
+  satR.fill(0, 0, sw);
+  satG.fill(0, 0, sw);
+  satB.fill(0, 0, sw);
+  satL.fill(0, 0, sw);
+  satL2.fill(0, 0, sw);
+  satW.fill(0, 0, sw);
 
   for (let y = 1; y <= h; y++) {
     let rowR = 0;
@@ -755,16 +820,26 @@ export function renderPixelEffectPreview(
   const width = sourceCanvas.width;
   const height = sourceCanvas.height;
   if (width === 0 || height === 0) return false;
-  if (targetCanvas.width !== width || targetCanvas.height !== height) {
-    targetCanvas.width = width;
-    targetCanvas.height = height;
+
+  const isColorEffect =
+    effect.kind !== 'blur' && effect.kind !== 'relief-hq' && effect.kind !== 'oil-paint';
+  const maxPreviewDim = isColorEffect ? 1080 : Math.max(width, height);
+  const previewScale = Math.min(1, maxPreviewDim / Math.max(width, height));
+  const pw = Math.max(2, Math.round(width * previewScale));
+  const ph = Math.max(2, Math.round(height * previewScale));
+
+  if (targetCanvas.width !== pw || targetCanvas.height !== ph) {
+    targetCanvas.width = pw;
+    targetCanvas.height = ph;
   }
   const tctx = targetCanvas.getContext('2d', { willReadFrequently: true });
   if (!tctx) return false;
 
   tctx.setTransform(1, 0, 0, 1, 0, 0);
-  tctx.clearRect(0, 0, width, height);
-  tctx.drawImage(sourceCanvas, 0, 0);
+  tctx.clearRect(0, 0, pw, ph);
+  tctx.imageSmoothingEnabled = true;
+  tctx.imageSmoothingQuality = 'high';
+  tctx.drawImage(sourceCanvas, 0, 0, pw, ph);
 
   if (effect.kind === 'blur') {
     applyPureJsGaussianBlur(targetCanvas, effect.radius);
@@ -781,7 +856,7 @@ export function renderPixelEffectPreview(
     return true;
   }
 
-  const srcData = tctx.getImageData(0, 0, width, height);
+  const srcData = tctx.getImageData(0, 0, pw, ph);
   if (!hasVisiblePixels(srcData.data)) return false;
   const nextData = computeColorEffectImageData(srcData, effect);
   tctx.putImageData(nextData, 0, 0);

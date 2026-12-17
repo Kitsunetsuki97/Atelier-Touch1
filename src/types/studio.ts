@@ -65,6 +65,8 @@ export type BrushToolType =
 
 export type ToolType = BrushToolType | 'blend' | 'eraser' | 'fill';
 
+export type ArtistMode = 'beginner' | 'casual' | 'pro' | 'advanced';
+
 export type BrushCategory =
   | 'sketch'
   | 'paint'
@@ -211,8 +213,10 @@ export type PatternPlacementMode = 'follow' | 'flow' | 'fixed';
 export type BlendMode =
   | 'source-over'
   | 'multiply'
+  | 'color-burn'
   | 'screen'
   | 'overlay'
+  | 'soft-light'
   | 'darken'
   | 'lighten'
   | 'color-dodge'
@@ -221,8 +225,10 @@ export type BlendMode =
 export const BLEND_MODE_LABELS: Record<BlendMode, string> = {
   'source-over': 'Normal',
   multiply: 'Multiply',
+  'color-burn': 'Color Burn',
   screen: 'Screen',
   overlay: 'Overlay',
+  'soft-light': 'Soft Light',
   darken: 'Darken',
   lighten: 'Lighten',
   'color-dodge': 'Add / Glow',
@@ -310,6 +316,44 @@ export interface SavedReferenceRecord {
   flipX: boolean;
   grayscale: boolean;
   locked: boolean;
+}
+
+export type PoseSourceId = 'all' | 'posemaniacs' | 'openverse' | 'commons' | 'museum';
+export type PoseModelGender = 'all' | 'female' | 'male' | 'unisex';
+export type PoseModelAttire = 'all' | 'athletic' | 'clothed' | 'costumed' | 'anatomy' | 'sculpture';
+export type PoseSubjectFocus =
+  | 'full_body'
+  | 'action'
+  | 'seated'
+  | 'portrait'
+  | 'hands_feet'
+  | 'animals';
+export type PoseTimerSeconds = 0 | 30 | 60 | 120 | 300;
+
+export interface PoseModelSettings {
+  source: PoseSourceId;
+  gender: PoseModelGender;
+  attire: PoseModelAttire;
+  subject: PoseSubjectFocus;
+  query: string;
+  timerSeconds: PoseTimerSeconds;
+  grayscale: boolean;
+  flipX: boolean;
+  tracePlacement: ReferenceTracePlacement;
+}
+
+export interface OnlinePoseItem {
+  id: string;
+  title: string;
+  sourceId: Exclude<PoseSourceId, 'all'>;
+  sourceLabel: string;
+  thumbUrl: string;
+  imageUrl: string;
+  credit: string;
+  license: string;
+  pageUrl: string;
+  width: number;
+  height: number;
 }
 
 export type RulerUnit = 'px' | '%' | 'heads' | 'in' | 'cm';
@@ -1069,12 +1113,33 @@ export interface ToolSettings {
   eraserStyle?: EraserStyle; // 'hard' | 'soft' | 'kneaded' | 'textured' for Eraser tool
   bristleSpread?: number; // 0 - 1 bristle fanning / spreading under pressure
   wetness?: number; // 0 - 1 dry brush (0) to wet paint mixing & pooling (1)
+  mixSpeed?: number; // 0 - 1 how quickly colors start mixing on canvas (defaults to wetness when unset)
+  mixDryPaint?: boolean; // when true, picks up & blends dried paint on the active layer as well as wet paint
   pigmentMixing?: boolean; // Kubelka-Munk physically-based spectral pigment mixing (Blue + Yellow = Green)
   fillTolerance?: number; // 0 - 120 flood fill edge match tolerance
   patternPlacement?: PatternPlacementMode; // 'follow' (stroke-aligned) | 'flow' (curve-wrap) | 'fixed' (canvas-locked)
   patternScale?: number; // 0.5 - 2.0 geometric pattern cell scale multiplier
   patternAngle?: number; // -90 - 90 degrees geometric pattern angle offset
   shaderParams?: BrushShaderParams; // Phase 4: Exposed Brush Studio shader & custom .abr tip parameters
+}
+
+export function getEffectiveMixSpeed(settings?: Partial<ToolSettings> | null): number {
+  if (!settings) return 0;
+  const raw =
+    typeof settings.mixSpeed === 'number' ? settings.mixSpeed : (settings.wetness ?? 0);
+  return Math.max(0, Math.min(1, raw));
+}
+
+export function isColorMixingBrush(settings?: Partial<ToolSettings> | null): boolean {
+  return getEffectiveMixSpeed(settings) > 0.05;
+}
+
+export function getMixSpeedLabel(mixSpeed: number): string {
+  if (mixSpeed <= 0.05) return 'Off';
+  if (mixSpeed < 0.35) return 'Slow';
+  if (mixSpeed < 0.68) return 'Medium';
+  if (mixSpeed < 0.9) return 'Fast';
+  return 'Instant';
 }
 
 export type BrushTipShapeId =
@@ -1345,7 +1410,13 @@ export interface ViewportTransform {
 
 export type CanvasBgMode = 'transparent' | (string & {});
 
-export type PaperTextureMode = 'smooth' | 'cold-press' | 'sketch' | 'canvas-weave';
+export type PaperTextureMode =
+  | 'smooth'
+  | 'hot-press'
+  | 'cold-press'
+  | 'rough-watercolor'
+  | 'sketch'
+  | 'canvas-weave';
 
 export const PAPER_TEXTURE_PRESETS: {
   id: PaperTextureMode;
@@ -1353,7 +1424,9 @@ export const PAPER_TEXTURE_PRESETS: {
   desc: string;
 }[] = [
   { id: 'smooth', label: 'Smooth', desc: 'Clean Bristol board' },
-  { id: 'cold-press', label: 'Cold-Press', desc: 'Watercolor paper tooth' },
+  { id: 'hot-press', label: 'Hot-Press', desc: 'Silky cotton watercolor' },
+  { id: 'cold-press', label: 'Cold-Press', desc: 'Classic rag paper tooth' },
+  { id: 'rough-watercolor', label: 'Rough Paper', desc: 'Deep valleys & granulation' },
   { id: 'sketch', label: 'Sketch Pad', desc: 'Fine drawing grain' },
   { id: 'canvas-weave', label: 'Canvas Weave', desc: 'Woven linen texture' },
 ];
@@ -1421,6 +1494,7 @@ export type HistoryEntry =
       layer: LayerMeta;
       index: number;
       prevActiveId: string;
+      keepPrevActive?: boolean;
       imageData?: ImageData;
     }
   | {
@@ -1656,6 +1730,7 @@ export interface SavedProjectRecord {
   height: number;
   background: CanvasBgMode;
   paperTexture?: PaperTextureMode;
+  paperTextureStrength?: number;
   activeLayerId: string;
   layers: SavedLayerRecord[];
   layerGroups?: SavedLayerGroupRecord[];
@@ -1721,3 +1796,28 @@ export type BrushLibraryExportPayload =
       };
     };
 
+/** Hard ceiling across all layer kinds (matches Firestore per-artwork layer rules) */
+export const MAX_TOTAL_LAYERS = 64;
+
+/**
+ * Resolution-aware pixel layer limit so illustrators aren't bottlenecked at 12 layers
+ * while keeping Android WebView GPU/RAM usage predictable.
+ * Live Adjustment Layers and Layer Groups do NOT count against this pixel budget.
+ */
+export function getMaxRasterLayers(width: number, height: number): number {
+  const megapixels = (Math.max(1, width) * Math.max(1, height)) / 1_000_000;
+  if (megapixels <= 1.6) return 36;
+  if (megapixels <= 3.6) return 24;
+  return 16;
+}
+
+/** Counts pixel-backed layers (raster & vector), excluding live adjustment layers. */
+export function countRasterLayers(layers: readonly LayerMeta[]): number {
+  let count = 0;
+  for (let i = 0; i < layers.length; i++) {
+    if (layers[i].kind !== 'adjustment') {
+      count += 1;
+    }
+  }
+  return count;
+}

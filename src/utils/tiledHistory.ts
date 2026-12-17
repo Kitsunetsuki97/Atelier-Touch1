@@ -236,6 +236,135 @@ export function captureSparseTilePatchFromSnapshots(
 }
 
 /**
+ * Captures pre-commit ImageData ONLY for 256×256 tiles flagged in `dirtyTileMask`
+ * (or within `dirtyRect` if mask is absent/empty), eliminating massive rectangular readbacks.
+ */
+export function captureTouchedTilesBefore(
+  ctx: CanvasRenderingContext2D,
+  dirtyRect: DirtyRect,
+  canvasWidth: number,
+  canvasHeight: number,
+  dirtyTileMask?: Uint8Array,
+  tileCols?: number,
+  tileRows?: number
+): Map<number, { tx: number; ty: number; x: number; y: number; w: number; h: number; before: ImageData }> {
+  const out = new Map<
+    number,
+    { tx: number; ty: number; x: number; y: number; w: number; h: number; before: ImageData }
+  >();
+  const rx0 = Math.max(0, Math.floor(dirtyRect.x));
+  const ry0 = Math.max(0, Math.floor(dirtyRect.y));
+  const rx1 = Math.min(canvasWidth, Math.ceil(dirtyRect.x + dirtyRect.w));
+  const ry1 = Math.min(canvasHeight, Math.ceil(dirtyRect.y + dirtyRect.h));
+  if (rx1 <= rx0 || ry1 <= ry0) return out;
+
+  const cols = tileCols ?? Math.max(1, Math.ceil(canvasWidth / HISTORY_TILE_SIZE));
+  const rows = tileRows ?? Math.max(1, Math.ceil(canvasHeight / HISTORY_TILE_SIZE));
+  const startTx = Math.max(0, Math.floor(rx0 / HISTORY_TILE_SIZE));
+  const endTx = Math.min(cols - 1, Math.floor((rx1 - 1) / HISTORY_TILE_SIZE));
+  const startTy = Math.max(0, Math.floor(ry0 / HISTORY_TILE_SIZE));
+  const endTy = Math.min(rows - 1, Math.floor((ry1 - 1) / HISTORY_TILE_SIZE));
+
+  let hasMaskedTile = false;
+  if (dirtyTileMask && dirtyTileMask.length >= cols * rows) {
+    for (let ty = startTy; ty <= endTy && !hasMaskedTile; ty++) {
+      const rowOff = ty * cols;
+      for (let tx = startTx; tx <= endTx; tx++) {
+        if (dirtyTileMask[rowOff + tx]) {
+          hasMaskedTile = true;
+          break;
+        }
+      }
+    }
+  }
+
+  for (let ty = startTy; ty <= endTy; ty++) {
+    const tileY0 = Math.max(ry0, ty * HISTORY_TILE_SIZE);
+    const tileY1 = Math.min(ry1, (ty + 1) * HISTORY_TILE_SIZE);
+    const h = tileY1 - tileY0;
+    if (h <= 0) continue;
+
+    for (let tx = startTx; tx <= endTx; tx++) {
+      if (hasMaskedTile && dirtyTileMask && !dirtyTileMask[ty * cols + tx]) {
+        continue;
+      }
+      const tileX0 = Math.max(rx0, tx * HISTORY_TILE_SIZE);
+      const tileX1 = Math.min(rx1, (tx + 1) * HISTORY_TILE_SIZE);
+      const w = tileX1 - tileX0;
+      if (w <= 0) continue;
+
+      const key = ty * cols + tx;
+      out.set(key, {
+        tx,
+        ty,
+        x: tileX0,
+        y: tileY0,
+        w,
+        h,
+        before: ctx.getImageData(tileX0, tileY0, w, h),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Completes a sparse tile patch from pre-captured touched tiles, reading back ONLY those tiles.
+ */
+export function captureSparseTilePatchFromMask(
+  layerId: string,
+  beforeTiles: Map<
+    number,
+    { tx: number; ty: number; x: number; y: number; w: number; h: number; before: ImageData }
+  >,
+  afterCtx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number
+): SparseTilePatch | null {
+  if (beforeTiles.size === 0) return null;
+
+  const tiles: TilePatchItem[] = [];
+  let minX = canvasWidth;
+  let minY = canvasHeight;
+  let maxX = 0;
+  let maxY = 0;
+
+  for (const entry of beforeTiles.values()) {
+    const afterTile = afterCtx.getImageData(entry.x, entry.y, entry.w, entry.h);
+    if (!imageDataDiffers(entry.before, afterTile)) {
+      continue;
+    }
+    tiles.push({
+      tx: entry.tx,
+      ty: entry.ty,
+      x: entry.x,
+      y: entry.y,
+      w: entry.w,
+      h: entry.h,
+      before: entry.before,
+      after: afterTile,
+    });
+    if (entry.x < minX) minX = entry.x;
+    if (entry.y < minY) minY = entry.y;
+    if (entry.x + entry.w > maxX) maxX = entry.x + entry.w;
+    if (entry.y + entry.h > maxY) maxY = entry.y + entry.h;
+  }
+
+  if (tiles.length === 0) return null;
+
+  return {
+    layerId,
+    bounds: {
+      x: minX,
+      y: minY,
+      w: Math.max(1, maxX - minX),
+      h: Math.max(1, maxY - minY),
+    },
+    tiles,
+  };
+}
+
+/**
  * Applies a sparse tile patch (`'before'` for Undo, `'after'` for Redo) directly onto a layer canvas.
  */
 export function applySparseTilePatch(

@@ -143,8 +143,8 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
     <div className={`space-y-2.5 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-xs font-semibold text-[#F4F4F6]">Pressure Curve</div>
-          <div className="text-[10.5px] text-[#9898A6]">
+          <div className="text-xs font-semibold text-[#141418]">Pressure Curve</div>
+          <div className="text-[10.5px] text-[#52525E]">
             Drag handles to tune Galaxy S Pen force response
           </div>
         </div>
@@ -152,7 +152,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
           type="button"
           onClick={() => onChange(DEFAULT_SPEN_CURVE)}
           title="Reset pressure curve to linear"
-          className="min-h-[32px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[11px] text-[#9898A6] hover:text-[#F4F4F6] flex items-center gap-1 transition"
+          className="min-h-[32px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[11px] text-[#52525E] hover:text-[#141418] flex items-center gap-1 transition"
         >
           <RotateCcw className="w-3 h-3" />
           <span>Reset</span>
@@ -160,7 +160,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
       </div>
 
       {/* Interactive Cubic Bezier Pressure Graph */}
-      <div className="rounded-xl bg-[#121215] border border-white/10 p-1.5">
+      <div className="rounded-xl bg-[#F6F7F9] border border-black/12 p-1.5">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
@@ -180,7 +180,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
                 y1={PAD_T}
                 x2={toSvgX(g)}
                 y2={PAD_T + PLOT_H}
-                stroke="rgba(255,255,255,0.08)"
+                stroke="rgba(20,20,24,0.09)"
                 strokeWidth="1"
               />
               <line
@@ -188,7 +188,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
                 y1={toSvgY(g)}
                 x2={PAD_L + PLOT_W}
                 y2={toSvgY(g)}
-                stroke="rgba(255,255,255,0.08)"
+                stroke="rgba(20,20,24,0.09)"
                 strokeWidth="1"
               />
             </React.Fragment>
@@ -200,7 +200,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
             y1={toSvgY(0)}
             x2={toSvgX(1)}
             y2={toSvgY(1)}
-            stroke="rgba(255,255,255,0.16)"
+            stroke="rgba(20,20,24,0.2)"
             strokeWidth="1"
             strokeDasharray="3 3"
           />
@@ -214,7 +214,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
             y1={toSvgY(0)}
             x2={toSvgX(c.x1)}
             y2={toSvgY(c.y1)}
-            stroke="rgba(255,255,255,0.28)"
+            stroke="rgba(20,20,24,0.34)"
             strokeWidth="1"
           />
           <line
@@ -222,7 +222,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
             y1={toSvgY(1)}
             x2={toSvgX(c.x2)}
             y2={toSvgY(c.y2)}
-            stroke="rgba(255,255,255,0.28)"
+            stroke="rgba(20,20,24,0.34)"
             strokeWidth="1"
           />
 
@@ -243,7 +243,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
                 y1={toSvgY(0)}
                 x2={toSvgX(liveSensor.rawPressure)}
                 y2={toSvgY(liveSensor.mappedPressure)}
-                stroke="rgba(56, 189, 248, 0.65)"
+                stroke="rgba(2, 132, 199, 0.7)"
                 strokeWidth="1"
                 strokeDasharray="2 2"
               />
@@ -251,8 +251,8 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
                 cx={toSvgX(liveSensor.rawPressure)}
                 cy={toSvgY(liveSensor.mappedPressure)}
                 r="5"
-                fill="#38BDF8"
-                stroke="#121215"
+                fill="#0284C7"
+                stroke="#FFFFFF"
                 strokeWidth="1.5"
               />
             </g>
@@ -263,8 +263,8 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
             cx={toSvgX(c.x1)}
             cy={toSvgY(c.y1)}
             r={draggingHandle === 'p1' ? 8.5 : 7}
-            fill={draggingHandle === 'p1' ? '#E85D3F' : '#F4F4F6'}
-            stroke="#121215"
+            fill={draggingHandle === 'p1' ? '#E85D3F' : '#141418'}
+            stroke="#FFFFFF"
             strokeWidth="2"
           />
 
@@ -273,8 +273,8 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
             cx={toSvgX(c.x2)}
             cy={toSvgY(c.y2)}
             r={draggingHandle === 'p2' ? 8.5 : 7}
-            fill={draggingHandle === 'p2' ? '#E85D3F' : '#F4F4F6'}
-            stroke="#121215"
+            fill={draggingHandle === 'p2' ? '#E85D3F' : '#141418'}
+            stroke="#FFFFFF"
             strokeWidth="2"
           />
 
@@ -282,7 +282,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
           <text
             x={PAD_L + 2}
             y={PAD_T + 10}
-            fill="rgba(255,255,255,0.45)"
+            fill="rgba(20,20,24,0.55)"
             fontSize="8.5"
             fontFamily="monospace"
           >
@@ -292,7 +292,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
             x={PAD_L + PLOT_W - 2}
             y={PAD_T + PLOT_H - 4}
             textAnchor="end"
-            fill="rgba(255,255,255,0.45)"
+            fill="rgba(20,20,24,0.55)"
             fontSize="8.5"
             fontFamily="monospace"
           >
@@ -313,8 +313,8 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
               onClick={() => onChange({ ...preset.curve })}
               className={`min-h-[34px] px-1.5 rounded-lg border text-[10.5px] font-medium transition whitespace-nowrap ${
                 active
-                  ? 'bg-[#E85D3F]/22 border-[#E85D3F]/65 text-[#F4F4F6]'
-                  : 'bg-[#121215] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                  ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#C84023]'
+                  : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
               }`}
             >
               {preset.label}
@@ -325,7 +325,7 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
 
       {/* Live S Pen Pressure & Tilt Calibration Test Pad */}
       <div
-        className="rounded-xl bg-[#121215] border border-dashed border-white/16 px-3 py-2.5 touch-none select-none cursor-crosshair"
+        className="rounded-xl bg-[#F6F7F9] border border-dashed border-black/18 px-3 py-2.5 touch-none select-none cursor-crosshair"
         onPointerDown={(e) => {
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -343,24 +343,24 @@ export const SPenPressureCurveEditor: React.FC<SPenPressureCurveEditorProps> = (
         }
       >
         <div className="flex items-center justify-between text-[10.5px] mb-1.5">
-          <span className="font-medium text-[#F4F4F6]">
+          <span className="font-medium text-[#141418]">
             {liveSensor.active
               ? liveSensor.pointerType === 'pen'
                 ? 'S Pen Detected'
                 : 'Touch / Mouse Test'
               : 'Press or tilt S Pen here to test'}
           </span>
-          <span className="font-mono tabular-nums text-[#E85D3F]">
+          <span className="font-mono tabular-nums text-[#C84023]">
             {Math.round(liveSensor.mappedPressure * 100)}% Out
           </span>
         </div>
-        <div className="h-2 rounded-full bg-white/10 overflow-hidden mb-1.5">
+        <div className="h-2 rounded-full bg-black/10 overflow-hidden mb-1.5">
           <div
             className="h-full bg-[#E85D3F] transition-[width] duration-75"
             style={{ width: `${Math.round(liveSensor.mappedPressure * 100)}%` }}
           />
         </div>
-        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#9898A6]">
+        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#52525E]">
           <span>Force {Math.round(liveSensor.rawPressure * 100)}%</span>
           <span>Tilt {liveSensor.tiltDeg}°</span>
           <span>Azimuth {liveSensor.azimuthDeg}°</span>

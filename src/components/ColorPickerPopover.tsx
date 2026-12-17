@@ -1,20 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import {
   ArrowLeftRight,
+  Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Disc,
   Flame,
   Grid3X3,
   LayoutGrid,
   LayoutList,
+  Palette,
   Pin,
   Plus,
   Snowflake,
+  Sparkles,
   Trash2,
   Volume2,
 } from 'lucide-react';
+import { PaintMixingDish } from './PaintMixingDish';
 import {
   clamp,
   getColorTemperature,
@@ -27,10 +33,12 @@ import {
 } from '../utils/color';
 import { describeColor } from '../utils/colorNames';
 import { speakAccessibilityText } from '../utils/feedbackAudio';
+import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 
 interface ColorPickerPopoverProps {
   open: boolean;
   onClose: () => void;
+  modeProfile?: ArtistModeProfile;
   color: string;
   previousColor: string;
   recentColors: string[];
@@ -44,14 +52,14 @@ interface ColorPickerPopoverProps {
   onRemoveSwatch: (hex: string) => void;
 }
 
-const WHEEL_SIZE = 196;
+const WHEEL_SIZE = 172;
 const CENTER = WHEEL_SIZE / 2;
 const TEMP_ARC_R = WHEEL_SIZE / 2 - 4;
-const OUTER_R = WHEEL_SIZE / 2 - 12;
-const RING_THICKNESS = 20;
+const OUTER_R = WHEEL_SIZE / 2 - 11;
+const RING_THICKNESS = 18;
 const INNER_R = OUTER_R - RING_THICKNESS;
 // Inscribed square half-size inside the hue ring with comfortable breathing room
-const SQ_HALF = Math.floor((INNER_R - 8) * Math.SQRT1_2);
+const SQ_HALF = Math.floor((INNER_R - 7) * Math.SQRT1_2);
 const SQ_SIZE = SQ_HALF * 2;
 const SQ_LEFT = CENTER - SQ_HALF;
 const SQ_TOP = CENTER - SQ_HALF;
@@ -70,8 +78,57 @@ function canvasAngleRadToHue(rad: number): number {
   return deg;
 }
 
-type PickerTab = 'quick' | 'wheel';
+type PickerTab = 'quick' | 'wheel' | 'mix' | 'saved';
+type HarmonyRule = 'comp' | 'analog' | 'triad' | 'split';
+
 const PICKER_TAB_KEY = 'atelier_color_picker_tab_v1';
+
+function computeHarmonies(hex: string, rule: HarmonyRule): { label: string; hex: string }[] {
+  const base = hexToHsv(hex);
+  const sat = base.s < 0.14 ? 0.58 : base.s;
+  const val = base.v < 0.2 ? 0.65 : base.v;
+  const rot = (deg: number, s = sat, v = val) =>
+    hsvToHex({
+      h: (base.h + deg + 360) % 360,
+      s: clamp(s, 0.08, 1),
+      v: clamp(v, 0.14, 0.99),
+    });
+
+  if (rule === 'comp') {
+    return [
+      { label: 'Tint', hex: rot(0, sat * 0.48, Math.min(0.98, val + 0.18)) },
+      { label: 'Active', hex: hex.toUpperCase() },
+      { label: 'Shade', hex: rot(12, Math.min(1, sat + 0.1), val * 0.62) },
+      { label: 'Complement', hex: rot(180) },
+      { label: 'Soft Comp', hex: rot(180, sat * 0.52, Math.min(0.96, val + 0.12)) },
+    ];
+  }
+  if (rule === 'analog') {
+    return [
+      { label: '-45°', hex: rot(-45) },
+      { label: '-22°', hex: rot(-22) },
+      { label: 'Active', hex: hex.toUpperCase() },
+      { label: '+22°', hex: rot(22) },
+      { label: '+45°', hex: rot(45) },
+    ];
+  }
+  if (rule === 'triad') {
+    return [
+      { label: 'Active', hex: hex.toUpperCase() },
+      { label: 'Triad A', hex: rot(120) },
+      { label: 'Triad A Soft', hex: rot(120, sat * 0.55, Math.min(0.96, val + 0.12)) },
+      { label: 'Triad B', hex: rot(240) },
+      { label: 'Triad B Soft', hex: rot(240, sat * 0.55, Math.min(0.96, val + 0.12)) },
+    ];
+  }
+  return [
+    { label: 'Active', hex: hex.toUpperCase() },
+    { label: 'Split A', hex: rot(150) },
+    { label: 'Split A Light', hex: rot(150, sat * 0.5, Math.min(0.97, val + 0.15)) },
+    { label: 'Split B', hex: rot(210) },
+    { label: 'Split B Light', hex: rot(210, sat * 0.5, Math.min(0.97, val + 0.15)) },
+  ];
+}
 
 // 10 curated studio hues across the spectrum × 5 tones (Tint, Bright, Core, Muted, Deep)
 const QUICK_HUE_DEGREES = [
@@ -141,6 +198,7 @@ const CURRENT_HUE_TONE_STEPS: { label: string; s: number; v: number }[] = [
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   open,
   onClose,
+  modeProfile = ARTIST_MODE_PROFILES.pro,
   color,
   previousColor,
   recentColors,
@@ -156,7 +214,9 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const [pickerTab, setPickerTab] = useState<PickerTab>(() => {
     try {
       const saved = localStorage.getItem(PICKER_TAB_KEY);
-      if (saved === 'wheel' || saved === 'quick') return saved;
+      if (saved === 'wheel' || saved === 'quick' || saved === 'mix' || saved === 'saved') {
+        return saved;
+      }
     } catch {
       // Ignore storage errors
     }
@@ -166,6 +226,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const [hexDraft, setHexDraft] = useState<string>(color);
   const [editingSwatches, setEditingSwatches] = useState(false);
   const [keepOpen, setKeepOpen] = useState(false);
+  const [harmonyRule, setHarmonyRule] = useState<HarmonyRule>('comp');
+  const [swatchPage, setSwatchPage] = useState(0);
 
   const selectAndExit = (hex: string, nextHsv?: HSV) => {
     if (nextHsv) {
@@ -205,6 +267,22 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
       setHsv(hexToHsv(color));
     }
   }, [color]);
+
+  // Ensure active tab stays allowed when Artist Mode changes
+  useEffect(() => {
+    if (!modeProfile.showPaintMixer && pickerTab === 'mix') {
+      setPickerTab('quick');
+    }
+  }, [modeProfile.showPaintMixer, pickerTab]);
+
+  // Reset pagination cleanly when swatch list or card view mode changes
+  const pageSize = colorCardsView ? 6 : 17;
+  const totalSwatchPages = Math.max(1, Math.ceil(swatches.length / pageSize));
+  useEffect(() => {
+    if (swatchPage >= totalSwatchPages) {
+      setSwatchPage(Math.max(0, totalSwatchPages - 1));
+    }
+  }, [swatchPage, totalSwatchPages]);
 
   // Allow instant Escape key dismissal when the color picker is open
   useEffect(() => {
@@ -266,7 +344,6 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     ctx.lineCap = 'round';
     ctx.lineWidth = 3;
 
-    // Warm hemisphere arc (top: -158° to -22°)
     const warmGrad = ctx.createLinearGradient(CENTER - TEMP_ARC_R, 0, CENTER + TEMP_ARC_R, 0);
     warmGrad.addColorStop(0, 'rgba(232, 93, 63, 0.25)');
     warmGrad.addColorStop(0.5, 'rgba(245, 134, 62, 0.92)');
@@ -276,7 +353,6 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     ctx.arc(CENTER, CENTER, TEMP_ARC_R, (-158 * Math.PI) / 180, (-22 * Math.PI) / 180);
     ctx.stroke();
 
-    // Cool hemisphere arc (bottom: 22° to 158°)
     const coolGrad = ctx.createLinearGradient(CENTER - TEMP_ARC_R, 0, CENTER + TEMP_ARC_R, 0);
     coolGrad.addColorStop(0, 'rgba(130, 96, 224, 0.25)');
     coolGrad.addColorStop(0.5, 'rgba(56, 152, 232, 0.92)');
@@ -286,8 +362,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     ctx.arc(CENTER, CENTER, TEMP_ARC_R, (22 * Math.PI) / 180, (158 * Math.PI) / 180);
     ctx.stroke();
 
-    // Subtle neutral horizon tick marks on left and right equator (0° and 180°)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.strokeStyle = 'rgba(20, 20, 24, 0.22)';
     ctx.lineWidth = 1.5;
     for (const deg of [0, 180]) {
       const rad = (deg * Math.PI) / 180;
@@ -326,7 +401,6 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     ctx.save();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Subtle internal ambient wash inside the ring reflecting current color temperature
     ctx.save();
     ctx.scale(dpr, dpr);
     const glowIntensity = Math.abs(tempInfo.score) * 0.22;
@@ -345,13 +419,11 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     }
     ctx.restore();
 
-    // Draw cached temperature-oriented hue ring
     const ring = ensureRingCache();
     ctx.drawImage(ring, 0, 0, canvas.width, canvas.height);
 
     ctx.scale(dpr, dpr);
 
-    // Draw SV square for current hue
     const pureHueHex = hsvToHex({ h: hsv.h, s: 1, v: 1 });
     ctx.save();
     ctx.beginPath();
@@ -374,40 +446,37 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     ctx.fillRect(SQ_LEFT, SQ_TOP, SQ_SIZE, SQ_SIZE);
     ctx.restore();
 
-    // Subtle border around SV square tinted gently by temperature
     ctx.strokeStyle =
       tempInfo.label === 'Warm'
-        ? 'rgba(245, 140, 72, 0.35)'
+        ? 'rgba(232, 93, 63, 0.45)'
         : tempInfo.label === 'Cool'
-        ? 'rgba(84, 168, 240, 0.35)'
-        : 'rgba(255,255,255,0.18)';
+        ? 'rgba(14, 165, 233, 0.45)'
+        : 'rgba(20, 20, 24, 0.18)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(SQ_LEFT + 0.5, SQ_TOP + 0.5, SQ_SIZE - 1, SQ_SIZE - 1, 6);
     ctx.stroke();
 
-    // Hue ring handle
     const rad = hueToCanvasAngleRad(hsv.h);
     const ringMidR = (OUTER_R + INNER_R) / 2;
     const hx = CENTER + Math.cos(rad) * ringMidR;
     const hy = CENTER + Math.sin(rad) * ringMidR;
 
     ctx.beginPath();
-    ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+    ctx.arc(hx, hy, 9, 0, Math.PI * 2);
     ctx.fillStyle = pureHueHex;
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.5;
     ctx.strokeStyle = '#FFFFFF';
     ctx.stroke();
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(0,0,0,0.45)';
     ctx.stroke();
 
-    // SV square handle
     const sx = SQ_LEFT + hsv.s * SQ_SIZE;
     const sy = SQ_TOP + (1 - hsv.v) * SQ_SIZE;
     ctx.beginPath();
-    ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
     ctx.fillStyle = hsvToHex(hsv);
     ctx.fill();
     ctx.lineWidth = 2.5;
@@ -474,10 +543,11 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     setTempShift(0);
   };
 
+  const harmonies = useMemo(() => computeHarmonies(color, harmonyRule), [color, harmonyRule]);
   const isAlreadySaved = swatches.some((s) => s.toUpperCase() === color.toUpperCase());
   const colorDesc = describeColor(color);
-  // Position of the live temperature marker along the Cool (-1) -> Warm (+1) meter
   const tempMarkerPct = clamp(((tempInfo.score + 1) / 2) * 100, 4, 96);
+  const visibleSwatches = swatches.slice(swatchPage * pageSize, (swatchPage + 1) * pageSize);
 
   return (
     <AnimatedPopoverBackdrop
@@ -491,19 +561,19 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         {...getPanelMotionProps('sheet-right')}
         role="dialog"
         aria-label="Color Picker"
-        className="w-full max-w-[348px] sm:w-[296px] rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
+        className="w-full max-w-[360px] sm:w-[332px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Compact handle on mobile */}
         <div className="sm:hidden pt-1.5 pb-0.5 flex justify-center">
-          <div className="w-9 h-1 rounded-full bg-white/20" />
+          <div className="w-9 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Header with Color Naming, Pin toggle & Instant Done/Close */}
-        <div className="flex items-center justify-between gap-1.5 px-3 py-2 border-b border-white/8 shrink-0">
+        <div className="flex items-center justify-between gap-1.5 px-3 py-2 border-b border-black/10 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="flex items-center gap-1 shrink-0">
-              <div className="flex items-center rounded-lg overflow-hidden border border-white/15 h-7">
+              <div className="flex items-center rounded-lg overflow-hidden border border-black/15 h-7">
                 <button
                   type="button"
                   onClick={onSwapColors}
@@ -519,16 +589,16 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 onClick={onSwapColors}
                 aria-label="Swap current and previous color"
                 title="Swap colors (X)"
-                className="w-7 h-7 rounded-lg bg-white/[0.05] hover:bg-white/12 text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition active:scale-90"
+                className="w-7 h-7 rounded-lg bg-black/[0.04] hover:bg-black/[0.1] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition active:scale-90"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
               </button>
             </div>
             <div className="min-w-0">
-              <h2 className="text-[11.5px] font-semibold tracking-tight text-[#F4F4F6] truncate">
+              <h2 className="text-[11.5px] font-semibold tracking-tight text-[#141418] truncate">
                 {colorDesc.name}
               </h2>
-              <p className="text-[9.5px] text-[#9898A6] truncate">{colorDesc.toneSummary}</p>
+              <p className="text-[9.5px] text-[#52525E] truncate">{colorDesc.toneSummary}</p>
             </div>
           </div>
 
@@ -541,7 +611,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 }
                 aria-label={`Speak color name ${colorDesc.name}`}
                 title="Speak color name"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] transition"
               >
                 <Volume2 className="w-3.5 h-3.5" />
               </button>
@@ -554,8 +624,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               title={keepOpen ? 'Pinned open — tap to auto-close on color pick' : 'Pin open to pick multiple colors'}
               className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg transition ${
                 keepOpen
-                  ? 'bg-[#E85D3F]/22 text-[#E85D3F] border border-[#E85D3F]/45'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                  ? 'bg-[#E85D3F]/15 text-[#C84023] border border-[#E85D3F]/45'
+                  : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08]'
               }`}
             >
               <Pin className="w-3.5 h-3.5" />
@@ -572,49 +642,92 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           </div>
         </div>
 
-        {/* Mode Switcher: Quick Palette (Set Hues & Tones) vs Wheel */}
-        <div className="px-3 pt-2 pb-1.5 border-b border-white/8 shrink-0">
-          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-white/[0.04] border border-white/8">
+        {/* Zero-Scroll Tab Switcher: Tones | Wheel | [Mix] | Saved */}
+        <div className="px-3 pt-2 pb-1.5 border-b border-black/10 shrink-0">
+          <div
+            className={`grid gap-1 p-0.5 rounded-xl bg-[#F3F4F6] border border-black/10 ${
+              modeProfile.showPaintMixer ? 'grid-cols-4' : 'grid-cols-3'
+            }`}
+          >
             <button
               type="button"
               onClick={() => selectPickerTab('quick')}
               aria-pressed={pickerTab === 'quick'}
-              className={`min-h-[32px] rounded-lg text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+              className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 pickerTab === 'quick'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                  : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
-              <Grid3X3 className="w-3.5 h-3.5" />
-              <span>Quick Tones</span>
+              <Grid3X3 className="w-3.5 h-3.5 shrink-0" />
+              <span>Tones</span>
             </button>
             <button
               type="button"
               onClick={() => selectPickerTab('wheel')}
               aria-pressed={pickerTab === 'wheel'}
-              className={`min-h-[32px] rounded-lg text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+              className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 pickerTab === 'wheel'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                  : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
-              <Disc className="w-3.5 h-3.5" />
-              <span>Color Wheel</span>
+              <Disc className="w-3.5 h-3.5 shrink-0" />
+              <span>Wheel</span>
+            </button>
+            {modeProfile.showPaintMixer && (
+              <button
+                type="button"
+                onClick={() => selectPickerTab('mix')}
+                aria-pressed={pickerTab === 'mix'}
+                className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                  pickerTab === 'mix'
+                    ? 'bg-[#E85D3F] text-white shadow-sm'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span>Mix</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => selectPickerTab('saved')}
+              aria-pressed={pickerTab === 'saved'}
+              className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                pickerTab === 'saved'
+                  ? 'bg-[#E85D3F] text-white shadow-sm'
+                  : 'text-[#52525E] hover:text-[#141418]'
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5 shrink-0" />
+              <span>Saved</span>
             </button>
           </div>
         </div>
 
-        <div className="overflow-y-auto px-3 py-2.5 space-y-2.5" style={{ touchAction: 'pan-y' }}>
-          {pickerTab === 'quick' ? (
-            /* Quick Color Picker: Curated Set Hues & Tones Matrix + Neutrals + Earth/Skin + Live Hue Ramp */
-            <div className="space-y-3">
-              {/* Live Tones of Active Hue */}
+        {/* Zero-Scroll Active Tab View */}
+        <div className="px-3 py-2.5">
+          {pickerTab === 'mix' && modeProfile.showPaintMixer ? (
+            <PaintMixingDish
+              activeColor={color}
+              isColorSaved={isAlreadySaved}
+              onSaveSwatch={onAddSwatch}
+              onSelectColor={(hex, allowAutoClose) => {
+                setHsv(hexToHsv(hex));
+                onChangeColor(hex);
+                if (allowAutoClose && !keepOpen) {
+                  onClose();
+                }
+              }}
+            />
+          ) : pickerTab === 'quick' ? (
+            /* Quick Color Picker: Active Hue Ramp + Spectrum Grid + Neutrals + Skin/Earth */
+            <div className="space-y-2.5">
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-medium text-[#9898A6]">
-                    Tones of Active Hue
-                  </span>
-                  <span className="text-[10px] font-mono tabular-nums text-[#70707E]">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-medium text-[#52525E]">Active Hue</span>
+                  <span className="text-[10px] font-mono tabular-nums text-[#646472]">
                     {Math.round(hsv.h)}°
                   </span>
                 </div>
@@ -634,8 +747,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                         aria-label={`Select ${step.label} tone (${info.name})`}
                         className={`h-7 rounded-lg border flex items-center justify-center transition active:scale-90 ${
                           isCurrent
-                            ? 'ring-2 ring-white ring-offset-1 ring-offset-[#1C1C21] border-white'
-                            : 'border-white/12 hover:border-white/45'
+                            ? 'ring-2 ring-[#141418] ring-offset-1 ring-offset-white border-[#141418]'
+                            : 'border-black/12 hover:border-black/35'
                         }`}
                         style={{ backgroundColor: hex }}
                       >
@@ -651,15 +764,12 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 </div>
               </div>
 
-              {/* Set Hues × Tones Spectrum Grid */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-medium text-[#9898A6]">
-                    Hues &amp; Tones
-                  </span>
-                  <span className="text-[10px] text-[#70707E]">Tint · Vivid · Muted · Deep</span>
+                  <span className="text-[11px] font-medium text-[#52525E]">Hues &amp; Tones</span>
+                  <span className="text-[10px] text-[#646472]">Tint · Vivid · Muted · Deep</span>
                 </div>
-                <div className="rounded-xl overflow-hidden border border-white/10 bg-[#141418] p-1 space-y-1">
+                <div className="rounded-xl overflow-hidden border border-black/10 bg-[#F3F4F6] p-1 space-y-1">
                   {QUICK_HUE_MATRIX.map((row, rowIdx) => (
                     <div key={QUICK_TONE_ROWS[rowIdx].label} className="grid grid-cols-10 gap-1">
                       {row.map((cell) => {
@@ -674,7 +784,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                             aria-label={`Select ${cell.label}`}
                             className={`aspect-square rounded-[5px] flex items-center justify-center transition active:scale-90 ${
                               isCurrent
-                                ? 'ring-2 ring-white ring-offset-1 ring-offset-[#141418] z-10'
+                                ? 'ring-2 ring-[#141418] ring-offset-1 ring-offset-[#F3F4F6] z-10'
                                 : 'hover:scale-110 hover:z-10'
                             }`}
                             style={{ backgroundColor: cell.hex }}
@@ -693,11 +803,10 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 </div>
               </div>
 
-              {/* Neutrals & Grays */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-medium text-[#9898A6]">Neutrals</span>
-                  <span className="text-[10px] text-[#70707E]">White to Ink</span>
+                  <span className="text-[11px] font-medium text-[#52525E]">Neutrals</span>
+                  <span className="text-[10px] text-[#646472]">White to Ink</span>
                 </div>
                 <div className="grid grid-cols-10 gap-1">
                   {QUICK_NEUTRALS.map((cell) => {
@@ -712,8 +821,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                         aria-label={`Select ${cell.label}`}
                         className={`aspect-square rounded-[6px] border flex items-center justify-center transition active:scale-90 ${
                           isCurrent
-                            ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[#1C1C21] border-white'
-                            : 'border-white/15 hover:border-white/45'
+                            ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-[#E85D3F]'
+                            : 'border-black/15 hover:border-black/40'
                         }`}
                         style={{ backgroundColor: cell.hex }}
                       >
@@ -729,11 +838,10 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 </div>
               </div>
 
-              {/* Earth & Skin Tones */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-medium text-[#9898A6]">Skin &amp; Earth</span>
-                  <span className="text-[10px] text-[#70707E]">Warm naturals</span>
+                  <span className="text-[11px] font-medium text-[#52525E]">Skin &amp; Earth</span>
+                  <span className="text-[10px] text-[#646472]">Warm naturals</span>
                 </div>
                 <div className="grid grid-cols-10 gap-1">
                   {QUICK_EARTH_SKIN.map((cell) => {
@@ -748,8 +856,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                         aria-label={`Select ${cell.label}`}
                         className={`aspect-square rounded-[6px] border flex items-center justify-center transition active:scale-90 ${
                           isCurrent
-                            ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[#1C1C21] border-white'
-                            : 'border-white/12 hover:border-white/45'
+                            ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-[#E85D3F]'
+                            : 'border-black/12 hover:border-black/40'
                         }`}
                         style={{ backgroundColor: cell.hex }}
                       >
@@ -765,335 +873,428 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 </div>
               </div>
             </div>
-          ) : (
-            /* Temperature-Oriented HSV Color Wheel */
-            <div className="flex flex-col items-center">
-              <div className="flex items-center gap-1 text-[10.5px] font-medium text-[#F29A52] mb-0.5">
-                <Flame className="w-3 h-3" />
-                <span>Warm</span>
-              </div>
-
-              <canvas
-                ref={canvasRef}
-                style={{ width: WHEEL_SIZE, height: WHEEL_SIZE, touchAction: 'none' }}
-                className="cursor-crosshair select-none"
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  updateFromPointer(e.clientX, e.clientY, true);
-                }}
-                onPointerMove={(e) => {
-                  if (dragModeRef.current !== 'none') {
-                    updateFromPointer(e.clientX, e.clientY, false);
-                  }
-                }}
-                onPointerUp={() => {
-                  const finishedMode = dragModeRef.current;
-                  dragModeRef.current = 'none';
-                  if (finishedMode === 'square' && !keepOpen) {
-                    onClose();
-                  }
-                }}
-                onPointerCancel={() => {
-                  dragModeRef.current = 'none';
-                }}
-              />
-
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#5BAEEB] mt-0.5">
-                <Snowflake className="w-3 h-3" />
-                <span>Cool</span>
-              </div>
-
-              {/* Live Temperature Meter & Interactive Cool <-> Warm Shift Control */}
-              <div className="mt-3 w-full space-y-2 rounded-xl bg-white/[0.03] border border-white/8 px-3 py-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#9898A6]">Temperature</span>
-                  <span
-                    className="font-mono tabular-nums font-medium"
-                    style={{ color: tempInfo.indicatorHex }}
-                  >
-                    {tempInfo.label} · {tempInfo.kelvin}K
-                  </span>
+          ) : pickerTab === 'wheel' ? (
+            /* Temperature-Oriented HSV Color Wheel + Live Color Harmonies */
+            <div className="space-y-2">
+              <div className="flex flex-col items-center">
+                <div className="flex items-center gap-1 text-[10px] font-semibold text-[#C2410C]">
+                  <Flame className="w-3 h-3" />
+                  <span>Warm</span>
                 </div>
 
-                {/* Current temperature spectrum position bar */}
-                <div className="relative h-1.5 rounded-full bg-gradient-to-r from-[#3898E8] via-[#A1A1AE] to-[#F26B3A]">
-                  <div
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border border-[#121215] shadow"
-                    style={{ left: `${tempMarkerPct}%` }}
-                  />
-                </div>
-
-                {/* Interactive Warm / Cool nudge slider */}
-                <div className="flex items-center gap-2 pt-0.5">
-                  <span className="text-[10px] font-medium text-[#5BAEEB] shrink-0">Cooler</span>
-                  <input
-                    type="range"
-                    min={-100}
-                    max={100}
-                    value={Math.round(tempShift * 100)}
-                    onChange={(e) => handleTemperatureShift(Number(e.target.value) / 100)}
-                    onPointerUp={commitTemperatureShift}
-                    onPointerCancel={commitTemperatureShift}
-                    aria-label="Shift color temperature cooler or warmer"
-                    className="flex-1 studio-slider h-6"
-                  />
-                  <span className="text-[10px] font-medium text-[#F29A52] shrink-0">Warmer</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Hex input + Save Swatch button */}
-          <div className="w-full flex items-center gap-2">
-              <div className="flex-1 flex items-center gap-2 rounded-xl bg-white/[0.05] border border-white/10 px-3 h-9">
-                <span
-                  className="w-4 h-4 rounded-full border border-white/25 shrink-0"
-                  style={{ backgroundColor: color }}
-                />
-                <input
-                  type="text"
-                  value={hexDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setHexDraft(val);
-                    const normalized = normalizeHexInput(val);
-                    if (normalized) onChangeColor(normalized);
+                <canvas
+                  ref={canvasRef}
+                  style={{ width: WHEEL_SIZE, height: WHEEL_SIZE, touchAction: 'none' }}
+                  className="cursor-crosshair select-none"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    updateFromPointer(e.clientX, e.clientY, true);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      const normalized = normalizeHexInput(hexDraft);
-                      if (normalized) {
-                        selectAndExit(normalized);
-                      } else {
-                        onClose();
-                      }
+                  onPointerMove={(e) => {
+                    if (dragModeRef.current !== 'none') {
+                      updateFromPointer(e.clientX, e.clientY, false);
                     }
                   }}
-                  onBlur={() => setHexDraft(color.toUpperCase())}
-                  maxLength={7}
-                  aria-label="Hex color code"
-                  className="w-full bg-transparent text-xs font-mono uppercase tracking-wider text-[#F4F4F6] focus:outline-none"
+                  onPointerUp={() => {
+                    const finishedMode = dragModeRef.current;
+                    dragModeRef.current = 'none';
+                    if (finishedMode === 'square' && !keepOpen) {
+                      onClose();
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    dragModeRef.current = 'none';
+                  }}
                 />
+
+                <div className="flex items-center gap-1 text-[10px] font-semibold text-[#0369A1]">
+                  <Snowflake className="w-3 h-3" />
+                  <span>Cool</span>
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onAddSwatch(color)}
-                disabled={isAlreadySaved}
-                className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 active:scale-95 disabled:opacity-45 text-xs font-medium text-[#F4F4F6] flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-              >
-                {isAlreadySaved ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    Saved
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-3.5 h-3.5" />
-                    Save
-                  </>
-                )}
-              </button>
+              {modeProfile.showColorHarmonies && (
+                <>
+                  {/* Compact Temperature Meter & Cool <-> Warm Shift Control */}
+                  <div className="space-y-1.5 rounded-xl bg-[#F3F4F6] border border-black/10 px-2.5 py-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#52525E]">Temperature</span>
+                      <span
+                        className="font-mono tabular-nums font-medium"
+                        style={{ color: tempInfo.indicatorHex }}
+                      >
+                        {tempInfo.label} · {tempInfo.kelvin}K
+                      </span>
+                    </div>
+
+                    <div className="relative h-1.5 rounded-full bg-gradient-to-r from-[#3898E8] via-[#A1A1AE] to-[#F26B3A]">
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white border border-[#141418] shadow"
+                        style={{ left: `${tempMarkerPct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-semibold text-[#0369A1] shrink-0">Cool</span>
+                      <input
+                        type="range"
+                        min={-100}
+                        max={100}
+                        value={Math.round(tempShift * 100)}
+                        onChange={(e) => handleTemperatureShift(Number(e.target.value) / 100)}
+                        onPointerUp={commitTemperatureShift}
+                        onPointerCancel={commitTemperatureShift}
+                        aria-label="Shift color temperature cooler or warmer"
+                        className="flex-1 studio-slider h-5"
+                      />
+                      <span className="text-[10px] font-semibold text-[#C2410C] shrink-0">Warm</span>
+                    </div>
+                  </div>
+
+                  {/* Live Color Harmonies */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-[#52525E]">
+                        <Sparkles className="w-3 h-3 text-[#E85D3F]" />
+                        <span>Harmonies</span>
+                      </div>
+                      <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#F3F4F6] border border-black/10">
+                        {(
+                          [
+                            { id: 'comp', label: 'Comp' },
+                            { id: 'analog', label: 'Analog' },
+                            { id: 'triad', label: 'Triad' },
+                            { id: 'split', label: 'Split' },
+                          ] as const
+                        ).map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => setHarmonyRule(r.id)}
+                            className={`px-1.5 h-6 rounded-md text-[10px] font-medium transition whitespace-nowrap ${
+                              harmonyRule === r.id
+                                ? 'bg-[#E85D3F] text-white'
+                                : 'text-[#52525E] hover:text-[#141418]'
+                            }`}
+                          >
+                            {r.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {harmonies.map((item) => {
+                        const isCurrent = item.hex.toUpperCase() === color.toUpperCase();
+                        const info = describeColor(item.hex);
+                        return (
+                          <button
+                            key={`${item.label}-${item.hex}`}
+                            type="button"
+                            onClick={() => selectAndExit(item.hex)}
+                            title={`${item.label} · ${info.name} (${item.hex})`}
+                            aria-label={`Select ${item.label} harmony color ${info.name}`}
+                            className={`h-8 rounded-lg border flex items-center justify-center transition active:scale-90 ${
+                              isCurrent
+                                ? 'ring-2 ring-[#141418] ring-offset-1 ring-offset-white border-[#141418]'
+                                : 'border-black/15 hover:border-black/40'
+                            }`}
+                            style={{ backgroundColor: item.hex }}
+                          >
+                            {isCurrent && (
+                              <Check
+                                className="w-3.5 h-3.5"
+                                style={{ color: info.isLight ? '#141418' : '#FFFFFF' }}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
-
-          {/* Recent Colors Strip */}
-          {recentColors.length > 0 && (
-            <div className="pt-2 border-t border-white/8">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[11px] font-medium text-[#9898A6]">Recent</span>
-                <span className="text-[10px] text-[#70707E]">Auto-saved picks</span>
-              </div>
-              <div className="grid grid-cols-8 gap-1.5">
-                {recentColors.map((rc) => {
-                  const isCurrent = rc.toUpperCase() === color.toUpperCase();
-                  const info = describeColor(rc);
-                  return (
-                    <button
-                      key={rc}
-                      type="button"
-                      onClick={() => selectAndExit(rc)}
-                      title={`${info.name} (${rc.toUpperCase()})`}
-                      aria-label={`Select recent color ${info.name}`}
-                      className={`w-full aspect-square rounded-lg border transition active:scale-90 ${
-                        isCurrent
-                          ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[#1C1C21] border-white/50'
-                          : 'border-white/15 hover:border-white/40'
-                      }`}
-                      style={{ backgroundColor: rc }}
+          ) : (
+            /* Saved Tab: [Hex Input] + Recent Colors + Saved Swatches / Named Color Cards (Zero-Scroll) */
+            <div className="space-y-3">
+              {/* Hex input + Save Swatch button */}
+              <div className="w-full flex items-center gap-2">
+                {modeProfile.showHexInput ? (
+                  <div className="flex-1 flex items-center gap-2 rounded-xl bg-[#F3F4F6] border border-black/10 px-3 h-9">
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/20 shrink-0"
+                      style={{ backgroundColor: color }}
                     />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                    <input
+                      type="text"
+                      value={hexDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHexDraft(val);
+                        const normalized = normalizeHexInput(val);
+                        if (normalized) onChangeColor(normalized);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const normalized = normalizeHexInput(hexDraft);
+                          if (normalized) {
+                            selectAndExit(normalized);
+                          } else {
+                            onClose();
+                          }
+                        }
+                      }}
+                      onBlur={() => setHexDraft(color.toUpperCase())}
+                      maxLength={7}
+                      aria-label="Hex color code"
+                      className="w-full bg-transparent text-xs font-mono uppercase tracking-wider text-[#141418] focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex-1 flex items-center gap-2 rounded-xl bg-[#F3F4F6] border border-black/10 px-3 h-9 min-w-0">
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/20 shrink-0"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="text-xs font-medium text-[#141418] truncate">
+                      {colorDesc.name}
+                    </span>
+                  </div>
+                )}
 
-          {/* Saved Custom Color Swatches / Procreate Accessible Color Cards */}
-          <div className="pt-2 border-t border-white/8">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <span className="text-xs font-medium text-[#9898A6]">
-                {colorCardsView ? 'Color Cards' : 'Saved Swatches'} · {swatches.length}
-              </span>
-              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={onToggleColorCardsView}
-                  aria-pressed={colorCardsView}
-                  title={
-                    colorCardsView
-                      ? 'Switch to Compact Swatch Grid'
-                      : 'Switch to Accessible Named Color Cards'
-                  }
-                  className={`min-h-[32px] px-2 rounded-lg text-[11px] font-medium flex items-center gap-1 transition whitespace-nowrap ${
-                    colorCardsView
-                      ? 'bg-[#E85D3F]/22 text-[#F4F4F6] border border-[#E85D3F]/50'
-                      : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/8'
-                  }`}
+                  onClick={() => onAddSwatch(color)}
+                  disabled={isAlreadySaved}
+                  className="h-9 px-3 rounded-xl bg-black/[0.06] hover:bg-black/[0.11] active:scale-95 disabled:opacity-45 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
                 >
-                  {colorCardsView ? (
+                  {isAlreadySaved ? (
                     <>
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      <span>Grid</span>
+                      <Check className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      Saved
                     </>
                   ) : (
                     <>
-                      <LayoutList className="w-3.5 h-3.5" />
-                      <span>Cards</span>
+                      <Plus className="w-3.5 h-3.5" />
+                      Save
                     </>
                   )}
                 </button>
-                {swatches.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setEditingSwatches((v) => !v)}
-                    className="min-h-[32px] text-xs font-medium text-[#9898A6] hover:text-[#F4F4F6] px-2 rounded-lg transition"
-                  >
-                    {editingSwatches ? 'Done' : 'Edit'}
-                  </button>
+              </div>
+
+              {/* Recent Colors Strip */}
+              {recentColors.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[11px] font-medium text-[#52525E]">Recent</span>
+                    <span className="text-[10px] text-[#646472]">Tap to reuse</span>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1.5">
+                    {recentColors.slice(0, 8).map((rc) => {
+                      const isCurrent = rc.toUpperCase() === color.toUpperCase();
+                      const info = describeColor(rc);
+                      return (
+                        <button
+                          key={rc}
+                          type="button"
+                          onClick={() => selectAndExit(rc)}
+                          title={`${info.name} (${rc.toUpperCase()})`}
+                          aria-label={`Select recent color ${info.name}`}
+                          className={`w-full aspect-square rounded-lg border transition active:scale-90 ${
+                            isCurrent
+                              ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-black/30'
+                              : 'border-black/15 hover:border-black/40'
+                          }`}
+                          style={{ backgroundColor: rc }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Saved Swatches / Accessible Color Cards */}
+              <div className="pt-2 border-t border-black/10">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-medium text-[#52525E]">
+                    {colorCardsView ? 'Color Cards' : 'Swatches'} · {swatches.length}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {totalSwatchPages > 1 && (
+                      <div className="flex items-center gap-0.5 mr-1">
+                        <button
+                          type="button"
+                          onClick={() => setSwatchPage((p) => Math.max(0, p - 1))}
+                          disabled={swatchPage === 0}
+                          aria-label="Previous swatches page"
+                          className="w-7 h-7 rounded-lg bg-black/[0.04] hover:bg-black/[0.1] disabled:opacity-30 text-[#52525E] flex items-center justify-center transition"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-[10px] font-mono tabular-nums text-[#52525E] px-1">
+                          {swatchPage + 1}/{totalSwatchPages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSwatchPage((p) => Math.min(totalSwatchPages - 1, p + 1))}
+                          disabled={swatchPage >= totalSwatchPages - 1}
+                          aria-label="Next swatches page"
+                          className="w-7 h-7 rounded-lg bg-black/[0.04] hover:bg-black/[0.1] disabled:opacity-30 text-[#52525E] flex items-center justify-center transition"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onToggleColorCardsView}
+                      aria-pressed={colorCardsView}
+                      title={
+                        colorCardsView
+                          ? 'Switch to Compact Swatch Grid'
+                          : 'Switch to Accessible Named Color Cards'
+                      }
+                      className={`min-h-[30px] px-2 rounded-lg text-[11px] font-medium flex items-center gap-1 transition whitespace-nowrap ${
+                        colorCardsView
+                          ? 'bg-[#E85D3F]/14 text-[#141418] border border-[#E85D3F]/50'
+                          : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                      }`}
+                    >
+                      {colorCardsView ? (
+                        <>
+                          <LayoutGrid className="w-3.5 h-3.5" />
+                          <span>Grid</span>
+                        </>
+                      ) : (
+                        <>
+                          <LayoutList className="w-3.5 h-3.5" />
+                          <span>Cards</span>
+                        </>
+                      )}
+                    </button>
+                    {swatches.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingSwatches((v) => !v)}
+                        className="min-h-[30px] text-xs font-medium text-[#52525E] hover:text-[#141418] px-2 rounded-lg transition"
+                      >
+                        {editingSwatches ? 'Done' : 'Edit'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {colorCardsView ? (
+                  /* Accessible Named Color Cards in 2-Column Zero-Scroll Grid */
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {visibleSwatches.map((swatch) => {
+                      const isSelected = swatch.toUpperCase() === color.toUpperCase();
+                      const info = describeColor(swatch);
+                      return (
+                        <button
+                          key={swatch}
+                          type="button"
+                          onClick={() => {
+                            if (editingSwatches) {
+                              onRemoveSwatch(swatch);
+                            } else {
+                              selectAndExit(swatch);
+                            }
+                          }}
+                          aria-label={
+                            editingSwatches
+                              ? `Remove ${info.name} (${swatch})`
+                              : `Select ${info.name}, ${info.toneSummary}`
+                          }
+                          className={`min-h-[44px] px-2 py-1.5 rounded-xl border flex items-center justify-between gap-1.5 text-left transition active:scale-[0.98] ${
+                            isSelected && !editingSwatches
+                              ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65'
+                              : 'bg-[#F3F4F6] hover:bg-[#ECEEF2] border-black/10'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-6 h-6 rounded-md border border-black/15 shrink-0 flex items-center justify-center"
+                              style={{
+                                backgroundColor: swatch,
+                                color: info.isLight ? '#141418' : '#FFFFFF',
+                              }}
+                            >
+                              {isSelected && !editingSwatches ? (
+                                <Check className="w-3 h-3" />
+                              ) : null}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-[#141418] truncate">
+                                {info.name}
+                              </div>
+                              <div className="text-[9.5px] text-[#52525E] truncate">
+                                {swatch.toUpperCase()}
+                              </div>
+                            </div>
+                          </div>
+                          {editingSwatches && (
+                            <Trash2 className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {visibleSwatches.map((swatch) => {
+                      const isSelected = swatch.toUpperCase() === color.toUpperCase();
+                      const info = describeColor(swatch);
+                      return (
+                        <div key={swatch} className="relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingSwatches) {
+                                onRemoveSwatch(swatch);
+                              } else {
+                                selectAndExit(swatch);
+                              }
+                            }}
+                            title={`${info.name} (${swatch.toUpperCase()})`}
+                            aria-label={
+                              editingSwatches
+                                ? `Remove ${info.name} (${swatch})`
+                                : `Select ${info.name} (${swatch})`
+                            }
+                            className={`w-full aspect-square min-h-[40px] rounded-xl border transition active:scale-95 ${
+                              isSelected && !editingSwatches
+                                ? 'ring-2 ring-[#E85D3F] ring-offset-2 ring-offset-white border-black/30'
+                                : 'border-black/15 hover:border-black/40'
+                            }`}
+                            style={{ backgroundColor: swatch }}
+                          />
+                          {editingSwatches && (
+                            <span className="pointer-events-none absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white border border-black/20 shadow-sm flex items-center justify-center text-[#E85D3F]">
+                              <Trash2 className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {!editingSwatches && (
+                      <button
+                        type="button"
+                        onClick={() => onAddSwatch(color)}
+                        aria-label="Save current color to swatches"
+                        title="Save current color"
+                        className="w-full aspect-square min-h-[40px] rounded-xl border border-dashed border-black/25 hover:border-black/50 flex items-center justify-center text-[#52525E] hover:text-[#141418] active:scale-95 transition"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
-
-            {colorCardsView ? (
-              /* Procreate Accessible Color Cards: Named Swatch Cards for Color-Blind & Low-Vision Artists */
-              <div className="space-y-1.5">
-                {swatches.map((swatch) => {
-                  const isSelected = swatch.toUpperCase() === color.toUpperCase();
-                  const info = describeColor(swatch);
-                  return (
-                    <button
-                      key={swatch}
-                      type="button"
-                      onClick={() => {
-                        if (editingSwatches) {
-                          onRemoveSwatch(swatch);
-                        } else {
-                          selectAndExit(swatch);
-                        }
-                      }}
-                      aria-label={
-                        editingSwatches
-                          ? `Remove ${info.name} (${swatch})`
-                          : `Select ${info.name}, ${info.toneSummary}`
-                      }
-                      className={`w-full min-h-[44px] px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2.5 text-left transition active:scale-[0.99] ${
-                        isSelected && !editingSwatches
-                          ? 'bg-[#E85D3F]/16 border-[#E85D3F]/70'
-                          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="w-7 h-7 rounded-lg border border-white/25 shrink-0 flex items-center justify-center text-[10px] font-bold"
-                          style={{
-                            backgroundColor: swatch,
-                            color: info.isLight ? '#141418' : '#FFFFFF',
-                          }}
-                        >
-                          {isSelected && !editingSwatches ? <Check className="w-3.5 h-3.5" /> : null}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#F4F4F6] truncate">
-                            {info.name}
-                          </div>
-                          <div className="text-[10px] text-[#9898A6] truncate">
-                            {info.toneSummary}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[10px] font-mono tabular-nums text-[#9898A6]">
-                          {swatch.toUpperCase()}
-                        </span>
-                        {editingSwatches && <Trash2 className="w-3.5 h-3.5 text-[#E85D3F]" />}
-                      </div>
-                    </button>
-                  );
-                })}
-
-                {!editingSwatches && (
-                  <button
-                    type="button"
-                    onClick={() => onAddSwatch(color)}
-                    aria-label={`Save ${colorDesc.name} to Color Cards`}
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-dashed border-white/25 hover:border-white/50 flex items-center justify-center gap-1.5 text-xs font-medium text-[#9898A6] hover:text-[#F4F4F6] active:scale-[0.99] transition"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Save {colorDesc.name} Card</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="grid grid-cols-6 gap-1.5">
-                {swatches.map((swatch) => {
-                  const isSelected = swatch.toUpperCase() === color.toUpperCase();
-                  const info = describeColor(swatch);
-                  return (
-                    <div key={swatch} className="relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (editingSwatches) {
-                            onRemoveSwatch(swatch);
-                          } else {
-                            selectAndExit(swatch);
-                          }
-                        }}
-                        title={`${info.name} (${swatch.toUpperCase()})`}
-                        aria-label={
-                          editingSwatches
-                            ? `Remove ${info.name} (${swatch})`
-                            : `Select ${info.name} (${swatch})`
-                        }
-                        className={`w-full aspect-square min-h-[42px] rounded-xl border transition active:scale-95 ${
-                          isSelected && !editingSwatches
-                            ? 'ring-2 ring-[#E85D3F] ring-offset-2 ring-offset-[#1C1C21] border-white/40'
-                            : 'border-white/15 hover:border-white/35'
-                        }`}
-                        style={{ backgroundColor: swatch }}
-                      />
-                      {editingSwatches && (
-                        <span className="pointer-events-none absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#121215] border border-white/25 flex items-center justify-center text-[#E85D3F]">
-                          <Trash2 className="w-3 h-3" />
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {!editingSwatches && (
-                  <button
-                    type="button"
-                    onClick={() => onAddSwatch(color)}
-                    aria-label="Save current color to swatches"
-                    title="Save current color"
-                    className="w-full aspect-square min-h-[42px] rounded-xl border border-dashed border-white/25 hover:border-white/50 flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] active:scale-95 transition"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </motion.div>
     </AnimatedPopoverBackdrop>

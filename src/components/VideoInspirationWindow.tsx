@@ -225,6 +225,7 @@ export const VideoInspirationWindow = forwardRef<
   const currentTimeRef = useRef<number>(0);
   currentTimeRef.current = currentTimeSec;
   const ytApiConnectedRef = useRef<boolean>(false);
+  const ytRetryTimerRef = useRef<number | null>(null);
 
   // YouTube iframe ref & initial start-time seed
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -322,10 +323,14 @@ export const VideoInspirationWindow = forwardRef<
     saveInspirationVideos(videos);
   }, [videos]);
 
-  // Revoke any local object URLs on unmount
+  // Revoke any local object URLs and clear timers on unmount
   const localUrlsRef = useRef<string[]>([]);
   useEffect(() => {
     return () => {
+      if (ytRetryTimerRef.current !== null) {
+        window.clearTimeout(ytRetryTimerRef.current);
+        ytRetryTimerRef.current = null;
+      }
       for (const u of localUrlsRef.current) {
         URL.revokeObjectURL(u);
       }
@@ -481,7 +486,11 @@ export const VideoInspirationWindow = forwardRef<
   const handleYouTubeIframeLoad = useCallback(() => {
     ytApiConnectedRef.current = false;
     handshakeYouTubeIframe();
-    window.setTimeout(() => {
+    if (ytRetryTimerRef.current !== null) {
+      window.clearTimeout(ytRetryTimerRef.current);
+    }
+    ytRetryTimerRef.current = window.setTimeout(() => {
+      ytRetryTimerRef.current = null;
       if (!ytApiConnectedRef.current) handshakeYouTubeIframe();
     }, 600);
   }, [handshakeYouTubeIframe]);
@@ -967,7 +976,7 @@ export const VideoInspirationWindow = forwardRef<
       {minimized && (
         <div
           data-studio-toolbar=""
-          className="fixed z-30 rounded-full bg-[#1C1C21]/95 backdrop-blur-xl border border-white/15 shadow-2xl flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 select-none touch-none max-w-[290px]"
+          className="fixed z-30 rounded-full bg-white/95 backdrop-blur-xl border border-black/15 shadow-2xl flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 select-none touch-none max-w-[290px]"
           style={{ left: box.x, top: box.y }}
           onPointerDown={(e) => startDrag('move', e)}
           onPointerMove={handlePointerMove}
@@ -983,8 +992,8 @@ export const VideoInspirationWindow = forwardRef<
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           </button>
-          <span className="text-xs font-semibold text-[#F4F4F6] truncate">{activeVideo.title}</span>
-          <span className="text-[11px] font-mono tabular-nums text-[#9898A6] shrink-0">
+          <span className="text-xs font-semibold text-[#141418] truncate">{activeVideo.title}</span>
+          <span className="text-[11px] font-mono tabular-nums text-[#646472] shrink-0">
             {formatTimestamp(currentTimeSec)}
           </span>
           <button
@@ -993,7 +1002,7 @@ export const VideoInspirationWindow = forwardRef<
             onClick={() => setMinimized(false)}
             aria-label="Expand inspiration video window"
             title="Expand video player"
-            className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/15 text-[#F4F4F6] flex items-center justify-center transition shrink-0"
+            className="w-8 h-8 rounded-full bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] flex items-center justify-center transition shrink-0"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -1003,7 +1012,7 @@ export const VideoInspirationWindow = forwardRef<
             onClick={onClose}
             aria-label="Close inspiration video window"
             title="Close videos"
-            className="w-8 h-8 rounded-full hover:bg-white/10 text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition shrink-0"
+            className="w-8 h-8 rounded-full hover:bg-black/[0.08] text-[#646472] hover:text-[#141418] flex items-center justify-center transition shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1015,11 +1024,11 @@ export const VideoInspirationWindow = forwardRef<
         data-studio-toolbar=""
         className={`fixed z-30 flex flex-col select-none transition-opacity duration-150 ${
           isDocked
-            ? `bg-[#151519]/98 backdrop-blur-xl ${
+            ? `bg-white/98 backdrop-blur-xl ${
                 dockMode === 'dock-left' ? 'border-r' : 'border-l'
-              } border-white/12 shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]`
-            : `rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border ${
-                positionLocked ? 'border-[#E85D3F]/45' : 'border-white/15'
+              } border-black/12 shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]`
+            : `rounded-2xl bg-white/96 backdrop-blur-xl border ${
+                positionLocked ? 'border-[#E85D3F]/60' : 'border-black/15'
               } shadow-2xl overflow-hidden`
         } ${minimized ? 'pointer-events-none opacity-0 -translate-y-[9999px]' : ''}`}
         style={containerStyle}
@@ -1038,7 +1047,7 @@ export const VideoInspirationWindow = forwardRef<
 
         {/* Top Bar: Drag Handle (when floating & unlocked) + Dock Left / Float / Dock Right / Lock / Drawer */}
         <div
-          className={`h-9 px-2 bg-[#151519] border-b border-white/8 flex items-center justify-between gap-1 shrink-0 touch-none ${
+          className={`h-9 px-2 bg-[#F3F4F6] border-b border-black/10 flex items-center justify-between gap-1 shrink-0 touch-none ${
             !isDocked && !positionLocked ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           }`}
           onPointerDown={(e) => {
@@ -1059,12 +1068,12 @@ export const VideoInspirationWindow = forwardRef<
             {!isDocked && (
               <GripHorizontal
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  positionLocked ? 'text-[#E85D3F]/60' : 'text-[#9898A6]'
+                  positionLocked ? 'text-[#E85D3F]/75' : 'text-[#646472]'
                 }`}
               />
             )}
             {!isNarrow && (
-              <span className="text-[11.5px] font-semibold text-[#F4F4F6] truncate">
+              <span className="text-[11.5px] font-semibold text-[#141418] truncate">
                 {isDocked ? 'Art Videos' : 'Videos'}
               </span>
             )}
@@ -1082,7 +1091,7 @@ export const VideoInspirationWindow = forwardRef<
                   onClick={() => handleSetDockMode('float')}
                   aria-label="Float video window on canvas"
                   title="Undock & float on canvas"
-                  className="w-7 h-7 rounded-lg text-[#D4D4DC] hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+                  className="w-7 h-7 rounded-lg text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
                 >
                   <PictureInPicture2 className="w-3.5 h-3.5" />
                 </button>
@@ -1095,7 +1104,7 @@ export const VideoInspirationWindow = forwardRef<
                     dockMode === 'dock-left' ? 'Move dock to right side' : 'Move dock to left side'
                   }
                   title={dockMode === 'dock-left' ? 'Lock to right side' : 'Lock to left side'}
-                  className="w-7 h-7 rounded-lg bg-[#E85D3F]/18 text-[#E85D3F] hover:bg-[#E85D3F]/28 flex items-center justify-center transition"
+                  className="w-7 h-7 rounded-lg bg-[#E85D3F]/14 text-[#C84023] hover:bg-[#E85D3F]/22 flex items-center justify-center transition"
                 >
                   {dockMode === 'dock-left' ? (
                     <PanelRight className="w-3.5 h-3.5" />
@@ -1111,7 +1120,7 @@ export const VideoInspirationWindow = forwardRef<
                   onClick={() => handleSetDockMode('dock-left')}
                   aria-label="Lock video panel to left side away from canvas"
                   title="Lock to left side (away from canvas)"
-                  className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+                  className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
                 >
                   <PanelLeft className="w-3.5 h-3.5" />
                 </button>
@@ -1120,7 +1129,7 @@ export const VideoInspirationWindow = forwardRef<
                   onClick={() => handleSetDockMode('dock-right')}
                   aria-label="Lock video panel to right side away from canvas"
                   title="Lock to right side (away from canvas)"
-                  className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+                  className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
                 >
                   <PanelRight className="w-3.5 h-3.5" />
                 </button>
@@ -1149,7 +1158,7 @@ export const VideoInspirationWindow = forwardRef<
                   className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                     positionLocked
                       ? 'bg-[#E85D3F] text-white'
-                      : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                      : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.08]'
                   }`}
                 >
                   {positionLocked ? (
@@ -1172,8 +1181,8 @@ export const VideoInspirationWindow = forwardRef<
               title={compactPip ? 'Show playlist & timestamps' : 'Compact video-only view'}
               className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                 !compactPip
-                  ? 'bg-[#E85D3F]/20 text-[#E85D3F]'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                  ? 'bg-[#E85D3F]/14 text-[#C84023]'
+                  : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.08]'
               }`}
             >
               <ListVideo className="w-3.5 h-3.5" />
@@ -1188,8 +1197,8 @@ export const VideoInspirationWindow = forwardRef<
                 title="Window opacity"
                 className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                   showOpacitySlider || windowOpacity < 0.99
-                    ? 'bg-[#E85D3F]/20 text-[#E85D3F]'
-                    : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                    ? 'bg-[#E85D3F]/14 text-[#C84023]'
+                    : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.08]'
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" />
@@ -1202,7 +1211,7 @@ export const VideoInspirationWindow = forwardRef<
                 onClick={() => setMinimized(true)}
                 aria-label="Minimize video window"
                 title="Minimize to compact bar"
-                className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+                className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
               </button>
@@ -1213,7 +1222,7 @@ export const VideoInspirationWindow = forwardRef<
               onClick={onClose}
               aria-label="Close art video window"
               title="Close"
-              className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+              className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1222,8 +1231,8 @@ export const VideoInspirationWindow = forwardRef<
 
         {/* Optional Slim Window Opacity Strip */}
         {!isDocked && showOpacitySlider && (
-          <div className="px-3 py-1.5 bg-[#18181D] border-b border-white/8 flex items-center gap-2.5 shrink-0">
-            <span className="text-[11px] text-[#9898A6] whitespace-nowrap">Opacity</span>
+          <div className="px-3 py-1.5 bg-[#F6F7F9] border-b border-black/10 flex items-center gap-2.5 shrink-0">
+            <span className="text-[11px] text-[#52525E] whitespace-nowrap">Opacity</span>
             <input
               type="range"
               min={35}
@@ -1233,7 +1242,7 @@ export const VideoInspirationWindow = forwardRef<
               aria-label="Video window opacity"
               className="flex-1 studio-slider h-6"
             />
-            <span className="text-[11px] font-mono tabular-nums text-[#E85D3F] w-9 text-right">
+            <span className="text-[11px] font-mono tabular-nums text-[#C84023] w-9 text-right">
               {Math.round(windowOpacity * 100)}%
             </span>
           </div>
@@ -1288,19 +1297,19 @@ export const VideoInspirationWindow = forwardRef<
         </div>
 
         {/* Now-Playing & Quick Transport + One-Tap Timestamp Bar */}
-        <div className="px-2 py-1.5 bg-[#16161B] border-b border-white/8 flex items-center justify-between gap-1.5 shrink-0">
+        <div className="px-2 py-1.5 bg-[#F3F4F6] border-b border-black/10 flex items-center justify-between gap-1.5 shrink-0">
           <div className="min-w-0 flex-1">
-            <div className="text-[11.5px] font-semibold text-[#F4F4F6] truncate">
+            <div className="text-[11.5px] font-semibold text-[#141418] truncate">
               {activeVideo.title}
             </div>
-            <div className="text-[10.5px] text-[#9898A6] truncate">
+            <div className="text-[10.5px] text-[#646472] truncate">
               {!isNarrow && (
                 <>
                   <span>{activeVideo.creator}</span>
                   <span aria-hidden="true"> · </span>
                 </>
               )}
-              <span className="font-mono tabular-nums text-[#D4D4DC]">
+              <span className="font-mono tabular-nums text-[#3C3C46]">
                 {formatTimestamp(currentTimeSec)}
               </span>
             </div>
@@ -1314,8 +1323,8 @@ export const VideoInspirationWindow = forwardRef<
               title={isPlaying ? 'Pause (K)' : 'Play (K)'}
               className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                 isPlaying
-                  ? 'bg-[#E85D3F]/20 text-[#E85D3F]'
-                  : 'text-[#F4F4F6] hover:bg-white/10'
+                  ? 'bg-[#E85D3F]/16 text-[#C84023]'
+                  : 'text-[#141418] hover:bg-black/[0.08]'
               }`}
             >
               {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -1325,7 +1334,7 @@ export const VideoInspirationWindow = forwardRef<
               onClick={() => handleRewindSeconds(5)}
               aria-label="Rewind 5 seconds (J)"
               title="Rewind 5s (J)"
-              className="w-7 h-7 rounded-lg text-[#D4D4DC] hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+              className="w-7 h-7 rounded-lg text-[#3C3C46] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -1334,7 +1343,7 @@ export const VideoInspirationWindow = forwardRef<
               onClick={() => handlePlaceTimestamp()}
               aria-label="Place timestamp at current time (T)"
               title="Place timestamp at current time (T)"
-              className="w-7 h-7 rounded-lg text-[#E85D3F] hover:bg-[#E85D3F]/18 flex items-center justify-center transition"
+              className="w-7 h-7 rounded-lg text-[#E85D3F] hover:bg-[#E85D3F]/14 flex items-center justify-center transition"
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
             </button>
@@ -1346,7 +1355,7 @@ export const VideoInspirationWindow = forwardRef<
                   disabled={videos.length <= 1}
                   aria-label="Previous video"
                   title="Previous video"
-                  className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-white hover:bg-white/10 disabled:opacity-30 flex items-center justify-center transition"
+                  className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] disabled:opacity-30 flex items-center justify-center transition"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -1356,7 +1365,7 @@ export const VideoInspirationWindow = forwardRef<
                   disabled={videos.length <= 1}
                   aria-label="Next video"
                   title="Next video"
-                  className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-white hover:bg-white/10 disabled:opacity-30 flex items-center justify-center transition"
+                  className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] disabled:opacity-30 flex items-center justify-center transition"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -1367,7 +1376,7 @@ export const VideoInspirationWindow = forwardRef<
                     rel="noopener noreferrer"
                     aria-label="Open video on YouTube"
                     title="Open on YouTube"
-                    className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-white hover:bg-white/10 flex items-center justify-center transition"
+                    className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
                   >
                     <ExternalLink className="w-3 h-3" />
                   </a>
@@ -1379,7 +1388,7 @@ export const VideoInspirationWindow = forwardRef<
 
         {/* Local Video Speed & Loop Controls */}
         {activeVideo.kind === 'local' && (
-          <div className="px-2 py-1.5 bg-[#18181D] border-b border-white/8 flex items-center justify-between gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
+          <div className="px-2 py-1.5 bg-[#F6F7F9] border-b border-black/10 flex items-center justify-between gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-0.5">
               {SPEED_OPTIONS.map((spd) => (
                 <button
@@ -1389,7 +1398,7 @@ export const VideoInspirationWindow = forwardRef<
                   className={`h-7 px-1.5 rounded-md text-[10.5px] font-mono tabular-nums font-medium transition shrink-0 ${
                     localSpeed === spd
                       ? 'bg-[#E85D3F] text-white'
-                      : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.08]'
+                      : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
                   }`}
                 >
                   {spd}×
@@ -1403,8 +1412,8 @@ export const VideoInspirationWindow = forwardRef<
               title="Loop video continuously"
               className={`h-7 px-2 rounded-md text-[10.5px] font-medium flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
                 localLoop
-                  ? 'bg-[#E85D3F]/20 text-[#E85D3F] border border-[#E85D3F]/50'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.08]'
+                  ? 'bg-[#E85D3F]/14 text-[#C84023] border border-[#E85D3F]/50'
+                  : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
               }`}
             >
               <Repeat className="w-3 h-3" />
@@ -1416,8 +1425,8 @@ export const VideoInspirationWindow = forwardRef<
         {/* Lower Playlist / Add / Timestamps Tray */}
         {!compactPip && (
           <>
-            <div className="px-2.5 pt-2 pb-1.5 bg-[#18181D] border-b border-white/8 shrink-0">
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/8">
+            <div className="px-2.5 pt-2 pb-1.5 bg-[#F6F7F9] border-b border-black/10 shrink-0">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#E8EAEE] border border-black/8">
                 {(
                   [
                     { id: 'library' as TrayTab, label: 'Playlist', icon: ListVideo },
@@ -1439,7 +1448,7 @@ export const VideoInspirationWindow = forwardRef<
                       className={`min-h-[34px] px-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition whitespace-nowrap shrink-0 ${
                         active
                           ? 'bg-[#E85D3F] text-white shadow-sm'
-                          : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                          : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.05]'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -1451,7 +1460,7 @@ export const VideoInspirationWindow = forwardRef<
             </div>
 
             <div
-              className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5"
+              className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 bg-white"
               style={{ touchAction: 'pan-y' }}
             >
               {activeTab === 'library' && (
@@ -1466,8 +1475,8 @@ export const VideoInspirationWindow = forwardRef<
                           onClick={() => setCategoryFilter(cat.id)}
                           className={`h-8 px-2.5 rounded-lg text-[11px] font-medium transition whitespace-nowrap shrink-0 ${
                             active
-                              ? 'bg-white/15 text-[#F4F4F6]'
-                              : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.06]'
+                              ? 'bg-black/[0.1] text-[#141418]'
+                              : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.05]'
                           }`}
                         >
                           {cat.label}
@@ -1478,7 +1487,7 @@ export const VideoInspirationWindow = forwardRef<
 
                   {filteredVideos.length === 0 ? (
                     <div className="py-6 text-center space-y-2">
-                      <p className="text-xs text-[#9898A6]">
+                      <p className="text-xs text-[#646472]">
                         No saved videos in this category yet.
                       </p>
                       <button
@@ -1504,8 +1513,8 @@ export const VideoInspirationWindow = forwardRef<
                             key={vid.id}
                             className={`group rounded-xl border p-1.5 flex items-center gap-2 transition ${
                               isCurrent
-                                ? 'bg-[#E85D3F]/14 border-[#E85D3F]/55'
-                                : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/8'
+                                ? 'bg-[#E85D3F]/12 border-[#E85D3F]/55'
+                                : 'bg-[#F6F7F9] hover:bg-black/[0.05] border-black/10'
                             }`}
                           >
                             <button
@@ -1513,7 +1522,7 @@ export const VideoInspirationWindow = forwardRef<
                               onClick={() => selectVideo(vid)}
                               className="flex items-center gap-2 flex-1 min-w-0 text-left"
                             >
-                              <div className="w-14 h-9 rounded-lg overflow-hidden bg-[#121216] border border-white/10 shrink-0 relative flex items-center justify-center">
+                              <div className="w-14 h-9 rounded-lg overflow-hidden bg-[#E5E7EB] border border-black/10 shrink-0 relative flex items-center justify-center">
                                 {thumbUrl ? (
                                   <img
                                     src={thumbUrl}
@@ -1525,20 +1534,20 @@ export const VideoInspirationWindow = forwardRef<
                                     className="w-full h-full object-cover"
                                   />
                                 ) : (
-                                  <Film className="w-4 h-4 text-[#9898A6]" />
+                                  <Film className="w-4 h-4 text-[#646472]" />
                                 )}
                                 {isCurrent && (
-                                  <span className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                                  <span className="absolute inset-0 bg-black/40 flex items-center justify-center">
                                     <Play className="w-3 h-3 text-[#E85D3F] fill-[#E85D3F]" />
                                   </span>
                                 )}
                               </div>
 
                               <div className="min-w-0 flex-1">
-                                <div className="text-xs font-semibold text-[#F4F4F6] truncate">
+                                <div className="text-xs font-semibold text-[#141418] truncate">
                                   {vid.title}
                                 </div>
-                                <div className="text-[10.5px] text-[#9898A6] truncate">
+                                <div className="text-[10.5px] text-[#646472] truncate">
                                   {vid.creator}
                                 </div>
                               </div>
@@ -1550,7 +1559,7 @@ export const VideoInspirationWindow = forwardRef<
                                 onClick={() => handleDeleteVideo(vid.id)}
                                 aria-label={`Remove ${vid.title}`}
                                 title="Remove from list"
-                                className="w-7 h-7 rounded-lg text-[#7A7A88] hover:text-[#F87171] hover:bg-white/10 flex items-center justify-center shrink-0 transition"
+                                className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#DC2626] hover:bg-black/[0.06] flex items-center justify-center shrink-0 transition"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1569,7 +1578,7 @@ export const VideoInspirationWindow = forwardRef<
                     <div className="space-y-1">
                       <label
                         htmlFor="yt-inspiration-url"
-                        className="text-xs font-semibold text-[#F4F4F6] flex items-center gap-1.5"
+                        className="text-xs font-semibold text-[#141418] flex items-center gap-1.5"
                       >
                         <Link2 className="w-3.5 h-3.5 text-[#E85D3F]" />
                         <span>Paste YouTube Link</span>
@@ -1580,7 +1589,7 @@ export const VideoInspirationWindow = forwardRef<
                         value={urlInput}
                         onChange={(e) => setUrlInput(e.target.value)}
                         placeholder="https://youtu.be/... or YouTube Shorts"
-                        className="w-full h-10 px-3 rounded-xl bg-[#121215] border border-white/12 text-xs text-[#F4F4F6] placeholder:text-[#6E6E7C] focus:outline-none focus:border-[#E85D3F]"
+                        className="w-full h-10 px-3 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
                       />
                     </div>
 
@@ -1591,14 +1600,14 @@ export const VideoInspirationWindow = forwardRef<
                         onChange={(e) => setTitleInput(e.target.value)}
                         placeholder="Optional title"
                         aria-label="Optional custom video title"
-                        className="h-9 px-2.5 rounded-xl bg-[#121215] border border-white/10 text-xs text-[#F4F4F6] placeholder:text-[#6E6E7C] focus:outline-none focus:border-[#E85D3F]"
+                        className="h-9 px-2.5 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
                       />
 
                       <select
                         value={newCategory}
                         onChange={(e) => setNewCategory(e.target.value as StoredVideoCategory)}
                         aria-label="Video category"
-                        className="h-9 px-2 rounded-xl bg-[#121215] border border-white/10 text-xs text-[#F4F4F6] focus:outline-none focus:border-[#E85D3F]"
+                        className="h-9 px-2 rounded-xl bg-white border border-black/12 text-xs text-[#141418] focus:outline-none focus:border-[#E85D3F]"
                       >
                         <option value="sketching">Sketching</option>
                         <option value="painting">Painting</option>
@@ -1606,7 +1615,7 @@ export const VideoInspirationWindow = forwardRef<
                       </select>
                     </div>
 
-                    {urlError && <p className="text-[11px] text-[#F87171]">{urlError}</p>}
+                    {urlError && <p className="text-[11px] text-[#DC2626]">{urlError}</p>}
 
                     <button
                       type="submit"
@@ -1618,21 +1627,21 @@ export const VideoInspirationWindow = forwardRef<
                     </button>
                   </form>
 
-                  <div className="flex items-center gap-2 text-[11px] text-[#7A7A88]">
-                    <span className="flex-1 h-px bg-white/8" />
+                  <div className="flex items-center gap-2 text-[11px] text-[#646472]">
+                    <span className="flex-1 h-px bg-black/10" />
                     <span>or</span>
-                    <span className="flex-1 h-px bg-white/8" />
+                    <span className="flex-1 h-px bg-black/10" />
                   </div>
 
                   <button
                     type="button"
                     onClick={() => localFileInputRef.current?.click()}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-[#F4F4F6] text-left flex items-center gap-2.5 transition"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#141418] text-left flex items-center gap-2.5 transition"
                   >
                     <Upload className="w-4 h-4 text-[#E85D3F] shrink-0" />
                     <div className="min-w-0">
                       <div className="text-xs font-semibold">Open Video from Device</div>
-                      <div className="text-[10.5px] text-[#9898A6]">
+                      <div className="text-[10.5px] text-[#646472]">
                         MP4, MOV, WebM with speed &amp; loop
                       </div>
                     </div>
@@ -1664,7 +1673,7 @@ export const VideoInspirationWindow = forwardRef<
                         onChange={(e) => setBookmarkTimeInput(e.target.value)}
                         placeholder={formatTimestamp(currentTimeSec)}
                         aria-label="Timestamp (minutes:seconds)"
-                        className="w-16 h-9 px-2 rounded-xl bg-[#121215] border border-white/12 text-xs font-mono tabular-nums text-[#F4F4F6] placeholder:text-[#6E6E7C] focus:outline-none focus:border-[#E85D3F]"
+                        className="w-16 h-9 px-2 rounded-xl bg-white border border-black/12 text-xs font-mono tabular-nums text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
                       />
                       <input
                         type="text"
@@ -1672,26 +1681,26 @@ export const VideoInspirationWindow = forwardRef<
                         onChange={(e) => setBookmarkLabelInput(e.target.value)}
                         placeholder="Note (e.g. Shading)"
                         aria-label="Bookmark label"
-                        className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-[#121215] border border-white/12 text-xs text-[#F4F4F6] placeholder:text-[#6E6E7C] focus:outline-none focus:border-[#E85D3F]"
+                        className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
                       />
                       <button
                         type="submit"
                         aria-label="Add custom timestamp bookmark"
-                        className="h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/15 text-xs font-semibold text-[#F4F4F6] whitespace-nowrap shrink-0 transition"
+                        className="h-9 px-2.5 rounded-xl bg-black/[0.07] hover:bg-black/[0.12] text-xs font-semibold text-[#141418] whitespace-nowrap shrink-0 transition"
                       >
                         Add
                       </button>
                     </div>
-                    {bookmarkError && <p className="text-[11px] text-[#F87171]">{bookmarkError}</p>}
+                    {bookmarkError && <p className="text-[11px] text-[#DC2626]">{bookmarkError}</p>}
                   </form>
 
-                  <p className="text-[11px] text-[#9898A6] leading-snug">
+                  <p className="text-[11px] text-[#646472] leading-snug">
                     Top bar remote or K (Play/Pause), J (-5s), T (Stamp) work without touching this
                     window.
                   </p>
 
                   {!activeVideo.bookmarks || activeVideo.bookmarks.length === 0 ? (
-                    <div className="py-3 text-center text-xs text-[#7A7A88]">
+                    <div className="py-3 text-center text-xs text-[#646472]">
                       No timestamps placed on this video yet.
                     </div>
                   ) : (
@@ -1701,7 +1710,7 @@ export const VideoInspirationWindow = forwardRef<
                         return (
                           <div
                             key={bm.id}
-                            className="rounded-xl bg-white/[0.03] border border-white/8 px-2 py-1.5 flex items-center justify-between gap-1.5"
+                            className="rounded-xl bg-[#F6F7F9] border border-black/10 px-2 py-1.5 flex items-center justify-between gap-1.5"
                           >
                             {isEditing ? (
                               <form
@@ -1711,7 +1720,7 @@ export const VideoInspirationWindow = forwardRef<
                                 }}
                                 className="flex items-center gap-1.5 flex-1 min-w-0"
                               >
-                                <span className="text-[11px] font-mono tabular-nums font-semibold text-[#E85D3F] shrink-0">
+                                <span className="text-[11px] font-mono tabular-nums font-semibold text-[#C84023] shrink-0">
                                   {formatTimestamp(bm.timeSec)}
                                 </span>
                                 <input
@@ -1719,7 +1728,7 @@ export const VideoInspirationWindow = forwardRef<
                                   value={editingBookmarkLabel}
                                   onChange={(e) => setEditingBookmarkLabel(e.target.value)}
                                   autoFocus
-                                  className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#121215] border border-[#E85D3F]/60 text-xs text-[#F4F4F6] focus:outline-none"
+                                  className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-white border border-[#E85D3F]/60 text-xs text-[#141418] focus:outline-none"
                                 />
                                 <button
                                   type="submit"
@@ -1734,12 +1743,12 @@ export const VideoInspirationWindow = forwardRef<
                                 <button
                                   type="button"
                                   onClick={() => handleJumpToTimestamp(bm.timeSec)}
-                                  className="flex items-center gap-2 flex-1 min-w-0 text-left hover:text-white transition"
+                                  className="flex items-center gap-2 flex-1 min-w-0 text-left hover:text-[#141418] transition"
                                 >
-                                  <span className="text-[11px] font-mono tabular-nums font-semibold text-[#E85D3F] shrink-0">
+                                  <span className="text-[11px] font-mono tabular-nums font-semibold text-[#C84023] shrink-0">
                                     {formatTimestamp(bm.timeSec)}
                                   </span>
-                                  <span className="text-xs text-[#E4E4EE] truncate">{bm.label}</span>
+                                  <span className="text-xs text-[#141418] truncate">{bm.label}</span>
                                 </button>
                                 <div className="flex items-center gap-0.5 shrink-0">
                                   <button
@@ -1750,7 +1759,7 @@ export const VideoInspirationWindow = forwardRef<
                                     }}
                                     aria-label={`Rename timestamp ${bm.label}`}
                                     title="Rename timestamp"
-                                    className="w-7 h-7 rounded-lg text-[#7A7A88] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+                                    className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center transition"
                                   >
                                     <Pencil className="w-3 h-3" />
                                   </button>
@@ -1759,7 +1768,7 @@ export const VideoInspirationWindow = forwardRef<
                                     onClick={() => handleDeleteBookmark(bm.id)}
                                     aria-label={`Delete timestamp ${bm.label}`}
                                     title="Delete timestamp"
-                                    className="w-7 h-7 rounded-lg text-[#7A7A88] hover:text-[#F87171] hover:bg-white/10 flex items-center justify-center transition"
+                                    className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#DC2626] hover:bg-black/[0.06] flex items-center justify-center transition"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1793,7 +1802,7 @@ export const VideoInspirationWindow = forwardRef<
               className={`w-1 h-14 rounded-full transition-colors ${
                 activeDragKind === 'dock-resize'
                   ? 'bg-[#E85D3F]'
-                  : 'bg-white/25 group-hover:bg-[#E85D3F]'
+                  : 'bg-black/20 group-hover:bg-[#E85D3F]'
               }`}
             />
           </div>
@@ -1830,7 +1839,7 @@ export const VideoInspirationWindow = forwardRef<
               onPointerDown={(e) => startDrag('resize-sw', e)}
               className="group absolute bottom-0 left-0 w-7 h-7 z-30 flex items-end justify-start p-1.5 cursor-nesw-resize touch-none"
             >
-              <span className="w-2.5 h-2.5 border-l-2 border-b-2 border-white/35 group-hover:border-[#E85D3F] rounded-bl-sm transition-colors" />
+              <span className="w-2.5 h-2.5 border-l-2 border-b-2 border-black/30 group-hover:border-[#E85D3F] rounded-bl-sm transition-colors" />
             </div>
             {/* Bottom-Right corner grip */}
             <div
@@ -1839,7 +1848,7 @@ export const VideoInspirationWindow = forwardRef<
               onPointerDown={(e) => startDrag('resize-se', e)}
               className="group absolute bottom-0 right-0 w-7 h-7 z-30 flex items-end justify-end p-1.5 cursor-nwse-resize touch-none"
             >
-              <span className="w-2.5 h-2.5 border-r-2 border-b-2 border-white/35 group-hover:border-[#E85D3F] rounded-br-sm transition-colors" />
+              <span className="w-2.5 h-2.5 border-r-2 border-b-2 border-black/30 group-hover:border-[#E85D3F] rounded-br-sm transition-colors" />
             </div>
           </>
         )}

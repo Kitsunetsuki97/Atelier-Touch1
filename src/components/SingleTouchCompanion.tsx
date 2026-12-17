@@ -131,13 +131,13 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
         >
       <div
-        className={`rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/14 shadow-2xl overflow-hidden transition-[width] duration-150 ${
+        className={`rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl overflow-hidden transition-[width] duration-150 ${
           collapsed ? 'w-[132px]' : 'w-[218px]'
         }`}
       >
         {/* Draggable Top Bar */}
         <div
-          className="flex items-center justify-between gap-1 px-2 py-1.5 bg-[#141418]/90 border-b border-white/8 cursor-grab active:cursor-grabbing"
+          className="flex items-center justify-between gap-1 px-2 py-1.5 bg-[#F3F4F6] border-b border-black/10 cursor-grab active:cursor-grabbing"
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest('button')) return;
             e.stopPropagation();
@@ -163,8 +163,8 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
           }}
         >
           <div className="flex items-center gap-1.5 min-w-0">
-            <GripHorizontal className="w-3.5 h-3.5 text-[#9898A6] shrink-0" />
-            <span className="text-[11px] font-semibold text-[#F4F4F6] truncate">
+            <GripHorizontal className="w-3.5 h-3.5 text-[#646472] shrink-0" />
+            <span className="text-[11px] font-semibold text-[#141418] truncate">
               {collapsed ? 'Touch' : 'Single Touch'}
             </span>
           </div>
@@ -174,7 +174,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
               type="button"
               onClick={() => setCollapsed((v) => !v)}
               aria-label={collapsed ? 'Expand Single Touch Companion' : 'Collapse Single Touch Companion'}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] transition"
             >
               {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
             </button>
@@ -182,7 +182,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Hide Single Touch Companion"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] transition"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -205,7 +205,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 onPointerLeave={stopRepeat}
                 aria-label="Undo (hold for rapid undo)"
                 title="Undo (hold for rapid undo)"
-                className="min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/12 disabled:opacity-30 text-[#F4F4F6] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
+                className="min-h-[40px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] disabled:opacity-30 text-[#141418] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
               >
                 <Undo2 className="w-3.5 h-3.5" />
                 <span className="text-[9.5px] font-medium">Undo</span>
@@ -223,7 +223,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 onPointerLeave={stopRepeat}
                 aria-label="Redo (hold for rapid redo)"
                 title="Redo (hold for rapid redo)"
-                className="min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/12 disabled:opacity-30 text-[#F4F4F6] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
+                className="min-h-[40px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] disabled:opacity-30 text-[#141418] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
               >
                 <Redo2 className="w-3.5 h-3.5" />
                 <span className="text-[9.5px] font-medium">Redo</span>
@@ -237,7 +237,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 className={`min-h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 active:scale-95 transition ${
                   panModeActive
                     ? 'bg-[#E85D3F] text-white shadow-sm'
-                    : 'bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6]'
+                    : 'bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418]'
                 }`}
               >
                 <Hand className="w-3.5 h-3.5" />
@@ -252,7 +252,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 onClick={() => onZoomStep(0.8)}
                 aria-label="Zoom out"
                 title="Zoom out"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6] flex items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center active:scale-95 transition"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
@@ -261,10 +261,10 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 type="button"
                 onClick={onFitScreen}
                 title="Fit canvas to screen"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6] flex flex-col items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex flex-col items-center justify-center active:scale-95 transition"
               >
                 <Maximize2 className="w-3 h-3 text-[#E85D3F]" />
-                <span className="text-[9.5px] font-mono tabular-nums text-[#9898A6]">
+                <span className="text-[9.5px] font-mono tabular-nums text-[#52525E]">
                   {zoomPercent}%
                 </span>
               </button>
@@ -274,7 +274,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 onClick={() => onZoomStep(1.25)}
                 aria-label="Zoom in"
                 title="Zoom in"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6] flex items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center active:scale-95 transition"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
@@ -287,7 +287,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 onClick={() => onRotateStep(-15)}
                 aria-label="Rotate canvas 15 degrees counter-clockwise"
                 title="Rotate -15°"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6] flex items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center active:scale-95 transition"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -298,8 +298,8 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 title="Reset canvas rotation to 0°"
                 className={`min-h-[38px] rounded-xl font-mono tabular-nums text-[11px] flex items-center justify-center active:scale-95 transition ${
                   rotationDeg !== 0
-                    ? 'bg-[#E85D3F]/20 text-[#E85D3F] border border-[#E85D3F]/50'
-                    : 'bg-white/[0.05] hover:bg-white/12 text-[#9898A6]'
+                    ? 'bg-[#E85D3F]/14 text-[#C84023] border border-[#E85D3F]/50 font-semibold'
+                    : 'bg-[#F3F4F6] hover:bg-black/[0.08] text-[#52525E]'
                 }`}
               >
                 {rotationDeg}°
@@ -310,14 +310,14 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 onClick={() => onRotateStep(15)}
                 aria-label="Rotate canvas 15 degrees clockwise"
                 title="Rotate +15°"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6] flex items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center active:scale-95 transition"
               >
                 <RotateCw className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {/* Row 4: Eyedropper / Copy-Paste / QuickMenu / Fullscreen */}
-            <div className="grid grid-cols-4 gap-1 pt-1 border-t border-white/8">
+            <div className="grid grid-cols-4 gap-1 pt-1 border-t border-black/10">
               <button
                 type="button"
                 onClick={onToggleEyedropper}
@@ -326,7 +326,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 className={`min-h-[38px] rounded-xl flex items-center justify-center active:scale-95 transition ${
                   eyedropperActive
                     ? 'bg-[#E85D3F] text-white'
-                    : 'bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6]'
+                    : 'bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418]'
                 }`}
               >
                 <Pipette className="w-3.5 h-3.5" />
@@ -336,7 +336,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 type="button"
                 onClick={onOpenCopyPaste}
                 title="Copy & Paste Menu"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6] flex items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center active:scale-95 transition"
               >
                 <Clipboard className="w-3.5 h-3.5" />
               </button>
@@ -345,7 +345,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 type="button"
                 onClick={onOpenQuickMenu}
                 title="Open QuickMenu"
-                className="min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-[#E85D3F] flex items-center justify-center active:scale-95 transition"
+                className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#E85D3F] flex items-center justify-center active:scale-95 transition"
               >
                 <Sparkles className="w-3.5 h-3.5" />
               </button>
@@ -357,7 +357,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
                 className={`min-h-[38px] rounded-xl flex items-center justify-center active:scale-95 transition ${
                   panelsHidden
                     ? 'bg-[#E85D3F] text-white'
-                    : 'bg-white/[0.05] hover:bg-white/12 text-[#F4F4F6]'
+                    : 'bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418]'
                 }`}
               >
                 {panelsHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}

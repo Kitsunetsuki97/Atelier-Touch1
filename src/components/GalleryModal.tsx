@@ -137,7 +137,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0, transition: PANEL_ENTER_TRANSITION }}
           exit={{ opacity: 0, y: 12, pointerEvents: 'none', transition: PANEL_EXIT_TRANSITION }}
-          className="fixed inset-0 z-50 bg-[#121215]/95 backdrop-blur-xl flex flex-col"
+          className="fixed inset-0 z-50 bg-[#F3F4F6]/96 backdrop-blur-xl flex flex-col"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {/* Hidden file pickers for PSD & Open Project Packages */}
@@ -179,12 +179,12 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
           />
 
           {/* Top Bar */}
-          <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3.5 border-b border-white/10 pt-[calc(0.875rem+env(safe-area-inset-top))]">
+          <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3.5 bg-white/90 border-b border-black/10 pt-[calc(0.875rem+env(safe-area-inset-top))]">
             <div className="flex items-center gap-2.5">
               <FolderOpen className="w-5 h-5 text-[#E85D3F]" />
-              <h1 className="text-lg font-bold tracking-tight text-[#F4F4F6]">Gallery</h1>
+              <h1 className="text-lg font-bold tracking-tight text-[#141418]">Gallery</h1>
 
-              <div className="flex items-center p-0.5 rounded-xl bg-white/[0.06] border border-white/10 ml-1">
+              <div className="flex items-center p-0.5 rounded-xl bg-[#EEF0F4] border border-black/10 ml-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -194,7 +194,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                     viewTab === 'artworks'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                      : 'text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
                   All ({activeArtworks.length})
@@ -208,7 +208,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                     viewTab === 'vector'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                      : 'text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
                   Vector ({vectorArtworks.length})
@@ -223,7 +223,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap ${
                     viewTab === 'trash'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#A8A8B6] hover:text-[#F4F4F6]'
+                      : 'text-[#52525E] hover:text-[#141418]'
                   }`}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -259,7 +259,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmEmptyTrash(true)}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-red-500/20 border border-white/10 text-red-300 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-rose-700 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Empty Trash</span>
@@ -271,7 +271,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Return to canvas"
-                className="min-h-[42px] min-w-[42px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[#F4F4F6] text-xs font-medium flex items-center justify-center gap-1 transition"
+                className="min-h-[42px] min-w-[42px] px-3 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] text-xs font-medium flex items-center justify-center gap-1 transition"
               >
                 <X className="w-4 h-4" />
                 <span className="hidden sm:inline">Canvas</span>
@@ -281,25 +281,25 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
 
           {/* Phase 3: Search, PSD/Package Interop & Local/Cloud Folder Auto-Sync Bar */}
           {viewTab !== 'trash' && (
-            <div className="px-4 sm:px-6 py-2.5 bg-[#18181D] border-b border-white/8">
+            <div className="px-4 sm:px-6 py-2.5 bg-[#F6F7F9] border-b border-black/10">
               <div className="max-w-5xl mx-auto flex flex-wrap items-center gap-2">
                 {/* Search input */}
-                <div className="flex-1 min-w-[190px] flex items-center gap-2 h-10 px-3 rounded-xl bg-[#121215] border border-white/10 focus-within:border-[#E85D3F]/70 transition">
-                  <Search className="w-4 h-4 text-[#8E8E9E] shrink-0" />
+                <div className="flex-1 min-w-[190px] flex items-center gap-2 h-10 px-3 rounded-xl bg-white border border-black/12 focus-within:border-[#E85D3F]/70 transition">
+                  <Search className="w-4 h-4 text-[#646472] shrink-0" />
                   <input
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search artworks, sizes, or vector…"
                     aria-label="Search gallery artworks"
-                    className="flex-1 min-w-0 bg-transparent text-xs text-[#F4F4F6] placeholder:text-[#767686] focus:outline-none"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear search"
-                      className="text-[#8E8E9E] hover:text-[#F4F4F6]"
+                      className="text-[#646472] hover:text-[#141418]"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -310,9 +310,9 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSortBy((s) => (s === 'recent' ? 'name' : 'recent'))}
-                  className="min-h-[40px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#D6D6E0] flex items-center gap-1.5 transition whitespace-nowrap"
+                  className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#282832] flex items-center gap-1.5 transition whitespace-nowrap"
                 >
-                  <ArrowDownUp className="w-3.5 h-3.5 text-[#9898A6]" />
+                  <ArrowDownUp className="w-3.5 h-3.5 text-[#646472]" />
                   <span>{sortBy === 'recent' ? 'Recent' : 'A–Z'}</span>
                 </button>
 
@@ -321,7 +321,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   type="button"
                   disabled={busyImport !== null}
                   onClick={() => psdInputRef.current?.click()}
-                  className="min-h-[40px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
                   title="Import layered Adobe Photoshop (.psd) file"
                 >
                   <Layers className="w-3.5 h-3.5 text-[#E85D3F]" />
@@ -333,7 +333,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   type="button"
                   disabled={busyImport !== null}
                   onClick={() => pkgInputRef.current?.click()}
-                  className="min-h-[40px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
                   title="Import open project package (.atelier.zip)"
                 >
                   <FileArchive className="w-3.5 h-3.5 text-[#E85D3F]" />
@@ -343,13 +343,13 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                 {/* Auto-Sync Local / Cloud Folder */}
                 {folderSync.supported && (
                   folderSync.connected ? (
-                    <div className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[#E85D3F]/12 border border-[#E85D3F]/35">
+                    <div className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[#E85D3F]/10 border border-[#E85D3F]/35">
                       <FolderSync className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-                      <span className="text-[11.5px] font-medium text-[#F4F4F6] max-w-[130px] truncate">
+                      <span className="text-[11.5px] font-medium text-[#141418] max-w-[130px] truncate">
                         {folderSync.folderName}
                       </span>
                       {folderSync.lastSyncedAt && (
-                        <span className="text-[10.5px] text-[#B8B8C6] hidden sm:inline whitespace-nowrap">
+                        <span className="text-[10.5px] text-[#52525E] hidden sm:inline whitespace-nowrap">
                           · {formatRelativeTime(folderSync.lastSyncedAt)}
                         </span>
                       )}
@@ -358,7 +358,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                         onClick={() => void onSyncNowToFolder()}
                         title="Sync active project to folder now"
                         aria-label="Sync now"
-                        className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-white/10 text-[#F4F4F6] flex items-center justify-center transition"
+                        className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-black/[0.08] text-[#141418] flex items-center justify-center transition"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                       </button>
@@ -367,7 +367,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                         onClick={() => void onDisconnectSyncFolder()}
                         title="Disconnect sync folder"
                         aria-label="Disconnect sync folder"
-                        className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-white/10 text-[#A8A8B6] hover:text-[#F4F4F6] flex items-center justify-center transition"
+                        className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-black/[0.08] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -376,7 +376,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void onConnectSyncFolder()}
-                      className="min-h-[40px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center gap-1.5 transition whitespace-nowrap"
+                      className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap"
                       title="Auto-save human-readable project folders to a local or cloud-synced directory"
                     >
                       <FolderSync className="w-3.5 h-3.5 text-[#E85D3F]" />
@@ -387,7 +387,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
               </div>
 
               {busyImport && (
-                <div className="max-w-5xl mx-auto mt-2 text-xs text-[#E85D3F] font-medium">
+                <div className="max-w-5xl mx-auto mt-2 text-xs text-[#C84023] font-medium">
                   {busyImport}
                 </div>
               )}
@@ -396,11 +396,11 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
 
           {/* Expandable New Canvas Presets & Custom Size Strip */}
           {showNewPresets && (
-            <div className="px-4 sm:px-6 py-4 bg-[#1C1C21] border-b border-white/10">
+            <div className="px-4 sm:px-6 py-4 bg-white border-b border-black/10">
               <div className="max-w-5xl mx-auto space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-[#F4F4F6]">Choose Canvas Size</div>
-                  <span className="text-[11px] text-[#9898A6]">
+                  <div className="text-xs font-semibold text-[#141418]">Choose Canvas Size</div>
+                  <span className="text-[11px] text-[#646472]">
                     Portrait, Square, Widescreen &amp; Phone
                   </span>
                 </div>
@@ -419,19 +419,19 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                           onCreateArtwork(preset);
                           onClose();
                         }}
-                        className="min-h-[68px] px-3 py-2.5 rounded-xl bg-[#121215] hover:bg-white/[0.08] border border-white/10 hover:border-[#E85D3F]/60 flex items-center gap-2.5 text-left transition active:scale-[0.98]"
+                        className="min-h-[68px] px-3 py-2.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.04] border border-black/10 hover:border-[#E85D3F]/60 flex items-center gap-2.5 text-left transition active:scale-[0.98]"
                       >
                         <div className="w-8 h-8 flex items-center justify-center shrink-0">
                           <span
-                            className="rounded-[4px] border border-[#E85D3F]/80 bg-white/[0.06] block"
+                            className="rounded-[4px] border border-[#E85D3F]/80 bg-white block"
                             style={{ width: `${boxW}px`, height: `${boxH}px` }}
                           />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold text-[#F4F4F6] truncate">
+                          <div className="text-xs font-semibold text-[#141418] truncate">
                             {preset.label}
                           </div>
-                          <div className="text-[10.5px] font-mono tabular-nums text-[#9898A6] truncate">
+                          <div className="text-[10.5px] font-mono tabular-nums text-[#646472] truncate">
                             {preset.ratio ? `${preset.ratio} · ` : ''}
                             {preset.width}×{preset.height}
                           </div>
@@ -444,9 +444,9 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                 {/* Custom Pixel Dimensions */}
                 <form
                   onSubmit={handleCreateCustom}
-                  className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/8"
+                  className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/10"
                 >
-                  <span className="text-xs font-medium text-[#C6C6D2] whitespace-nowrap">
+                  <span className="text-xs font-medium text-[#282832] whitespace-nowrap">
                     Custom size
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -458,9 +458,9 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                       value={customWidth}
                       onChange={(e) => setCustomWidth(e.target.value)}
                       aria-label="Custom canvas width in pixels"
-                      className="w-20 h-9 px-2.5 rounded-lg bg-[#121215] border border-white/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#F4F4F6] focus:outline-none"
+                      className="w-20 h-9 px-2.5 rounded-lg bg-[#F6F7F9] border border-black/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#141418] focus:outline-none"
                     />
-                    <span className="text-xs text-[#9898A6]">×</span>
+                    <span className="text-xs text-[#646472]">×</span>
                     <input
                       type="number"
                       min={512}
@@ -469,13 +469,13 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                       value={customHeight}
                       onChange={(e) => setCustomHeight(e.target.value)}
                       aria-label="Custom canvas height in pixels"
-                      className="w-20 h-9 px-2.5 rounded-lg bg-[#121215] border border-white/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#F4F4F6] focus:outline-none"
+                      className="w-20 h-9 px-2.5 rounded-lg bg-[#F6F7F9] border border-black/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#141418] focus:outline-none"
                     />
-                    <span className="text-[11px] font-mono text-[#9898A6]">px</span>
+                    <span className="text-[11px] font-mono text-[#646472]">px</span>
                   </div>
                   <button
                     type="submit"
-                    className="min-h-[36px] px-3.5 rounded-lg bg-white/[0.08] hover:bg-[#E85D3F] text-xs font-semibold text-[#F4F4F6] hover:text-white transition whitespace-nowrap"
+                    className="min-h-[36px] px-3.5 rounded-lg bg-[#141418] hover:bg-[#E85D3F] text-xs font-semibold text-white transition whitespace-nowrap"
                   >
                     Create Custom
                   </button>
@@ -489,19 +489,19 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             {viewTab === 'trash' ? (
               trashedArtworks.length === 0 ? (
                 <div className="max-w-md mx-auto py-16 text-center space-y-2">
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-[#8E8E9E]">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-white border border-black/10 flex items-center justify-center text-[#646472]">
                     <Trash2 className="w-5 h-5" />
                   </div>
-                  <div className="text-sm font-semibold text-[#F4F4F6]">
+                  <div className="text-sm font-semibold text-[#141418]">
                     Recently Deleted is Empty
                   </div>
-                  <p className="text-xs text-[#9898A6]">
+                  <p className="text-xs text-[#646472]">
                     Deleted artworks stay here for 30 days so you can safely restore them anytime.
                   </p>
                 </div>
               ) : (
                 <div className="max-w-5xl mx-auto space-y-3">
-                  <p className="text-xs text-[#9898A6]">
+                  <p className="text-xs text-[#646472]">
                     Artworks in Recently Deleted are automatically removed after 30 days.
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -510,40 +510,40 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                       return (
                         <div
                           key={art.id}
-                          className="rounded-2xl bg-[#1C1C21] border border-white/10 overflow-hidden flex flex-col"
+                          className="rounded-2xl bg-white border border-black/10 shadow-sm overflow-hidden flex flex-col"
                         >
-                          <div className="relative aspect-[4/3] w-full bg-[#121215] overflow-hidden flex items-center justify-center">
+                          <div className="relative aspect-[4/3] w-full bg-[#ECEEF2] overflow-hidden flex items-center justify-center">
                             {art.thumbnailDataUrl ? (
                               <img
                                 src={art.thumbnailDataUrl}
                                 alt={art.title}
-                                className="w-full h-full object-contain bg-[#16161B] opacity-80"
+                                className="w-full h-full object-contain bg-[#F6F7F9] opacity-85"
                               />
                             ) : (
-                              <div className="text-xs text-[#70707E]">
+                              <div className="text-xs text-[#646472]">
                                 {art.width}×{art.height}
                               </div>
                             )}
                             {art.deletedAt && (
-                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#121215]/90 border border-white/15 text-[#F4F4F6] text-[10px] font-mono font-semibold">
+                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-white/95 border border-black/12 text-[#141418] text-[10px] font-mono font-semibold shadow-sm">
                                 {formatDaysLeft(art.deletedAt)}
                               </span>
                             )}
                           </div>
                           <div className="p-3 space-y-2">
                             <div>
-                              <div className="text-xs font-semibold text-[#F4F4F6] truncate">
+                              <div className="text-xs font-semibold text-[#141418] truncate">
                                 {art.title}
                               </div>
-                              <div className="text-[10.5px] font-mono tabular-nums text-[#9898A6] truncate">
+                              <div className="text-[10.5px] font-mono tabular-nums text-[#646472] truncate">
                                 {art.width}×{art.height} · {art.layerCount}L
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 pt-1 border-t border-white/8">
+                            <div className="flex items-center gap-1.5 pt-1 border-t border-black/10">
                               <button
                                 type="button"
                                 onClick={() => onRestoreArtwork(art.id)}
-                                className="flex-1 min-h-[34px] px-2 rounded-lg bg-[#E85D3F]/18 hover:bg-[#E85D3F] border border-[#E85D3F]/50 text-[#F4F4F6] hover:text-white text-[11px] font-semibold flex items-center justify-center gap-1 transition"
+                                className="flex-1 min-h-[34px] px-2 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F] border border-[#E85D3F]/50 text-[#C84023] hover:text-white text-[11px] font-semibold flex items-center justify-center gap-1 transition"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                                 <span>Restore</span>
@@ -565,7 +565,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                                   onClick={() => setConfirmDeleteId(art.id)}
                                   aria-label={`Delete ${art.title} permanently`}
                                   title="Delete permanently"
-                                  className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-red-500/20 text-[#9898A6] hover:text-red-400 flex items-center justify-center transition"
+                                  className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-red-500/12 text-[#646472] hover:text-red-600 flex items-center justify-center transition"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -580,8 +580,8 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
               )
             ) : filteredArtworks.length === 0 ? (
               <div className="max-w-md mx-auto py-16 text-center space-y-2">
-                <div className="text-sm font-semibold text-[#F4F4F6]">No matching artworks</div>
-                <p className="text-xs text-[#9898A6]">
+                <div className="text-sm font-semibold text-[#141418]">No matching artworks</div>
+                <p className="text-xs text-[#646472]">
                   {searchQuery
                     ? `Nothing matched "${searchQuery}". Try another title or clear your search.`
                     : 'No artworks with Vector Ink layers yet. Add a Vector layer from the Layers panel.'}
@@ -597,8 +597,8 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   return (
                     <div
                       key={art.id}
-                      className={`group rounded-2xl bg-[#1C1C21] border overflow-hidden flex flex-col transition ${
-                        isCurrent ? 'border-[#E85D3F]' : 'border-white/10 hover:border-white/25'
+                      className={`group rounded-2xl bg-white border shadow-sm overflow-hidden flex flex-col transition ${
+                        isCurrent ? 'border-[#E85D3F]' : 'border-black/10 hover:border-black/25'
                       }`}
                     >
                       {/* Thumbnail Preview */}
@@ -608,16 +608,16 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                           onOpenArtwork(art.id);
                           onClose();
                         }}
-                        className="relative aspect-[4/3] w-full bg-[#121215] overflow-hidden flex items-center justify-center focus-visible:outline-none"
+                        className="relative aspect-[4/3] w-full bg-[#ECEEF2] overflow-hidden flex items-center justify-center focus-visible:outline-none"
                       >
                         {art.thumbnailDataUrl ? (
                           <img
                             src={art.thumbnailDataUrl}
                             alt={art.title}
-                            className="w-full h-full object-contain bg-[#16161B]"
+                            className="w-full h-full object-contain bg-[#F6F7F9]"
                           />
                         ) : (
-                          <div className="flex flex-col items-center gap-1 text-[#70707E]">
+                          <div className="flex flex-col items-center gap-1 text-[#646472]">
                             <span className="text-xs font-medium">Canvas</span>
                             <span className="text-[10px] font-mono tabular-nums">
                               {art.width}×{art.height}
@@ -648,7 +648,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                               value={draftTitle}
                               onChange={(e) => setDraftTitle(e.target.value)}
                               autoFocus
-                              className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-[#121215] border border-[#E85D3F] text-xs text-[#F4F4F6] focus:outline-none"
+                              className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-[#F6F7F9] border border-[#E85D3F] text-xs text-[#141418] focus:outline-none"
                             />
                             <button
                               type="submit"
@@ -660,10 +660,10 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                           </form>
                         ) : (
                           <div>
-                            <div className="text-xs font-semibold text-[#F4F4F6] truncate">
+                            <div className="text-xs font-semibold text-[#141418] truncate">
                               {art.title}
                             </div>
-                            <div className="text-[10.5px] font-mono tabular-nums text-[#9898A6] truncate">
+                            <div className="text-[10.5px] font-mono tabular-nums text-[#646472] truncate">
                               {art.width}×{art.height} · {art.layerCount}L
                               {art.hasVectorLayers ? ' · Vec' : ''} ·{' '}
                               {formatRelativeTime(art.updatedAt)}
@@ -671,7 +671,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/8">
+                        <div className="flex items-center justify-between gap-1 pt-1 border-t border-black/10">
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
@@ -681,7 +681,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                               }}
                               aria-label={`Rename ${art.title}`}
                               title="Rename"
-                              className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-white/10 text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition"
+                              className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-black/[0.06] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -690,7 +690,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                               onClick={() => onDuplicateArtwork(art.id)}
                               aria-label={`Duplicate ${art.title}`}
                               title="Duplicate"
-                              className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-white/10 text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition"
+                              className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-black/[0.06] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -715,7 +715,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                                   onClick={() => setConfirmDeleteId(art.id)}
                                   aria-label={`Move ${art.title} to Recently Deleted`}
                                   title="Move to Recently Deleted"
-                                  className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-red-500/20 text-[#9898A6] hover:text-red-400 flex items-center justify-center transition"
+                                  className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-red-500/12 text-[#646472] hover:text-red-600 flex items-center justify-center transition"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>

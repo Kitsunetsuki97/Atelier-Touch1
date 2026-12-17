@@ -17,9 +17,9 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={install}
         aria-label="Install Atelier Touch to home screen"
-        className="min-h-[40px] px-3 rounded-xl bg-[#E85D3F]/15 hover:bg-[#E85D3F]/25 border border-[#E85D3F]/40 text-xs font-semibold text-[#F4F4F6] flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+        className="min-h-[40px] px-1.5 text-xs font-semibold text-[#141418] flex items-center gap-1.5 hover:scale-108 transition active:scale-90 whitespace-nowrap shrink-0 drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(20,20,24,0.18)]"
       >
-        <Download className="w-3.5 h-3.5 text-[#E85D3F]" />
+        <Download className="w-4 h-4 text-[#141418]" />
         <span className="hidden sm:inline">Install App</span>
         <span className="sm:hidden">Install</span>
       </button>
@@ -33,39 +33,39 @@ export const PWAInstallButton: React.FC = () => {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           aria-label="Install on iPhone or iPad"
-          className="min-h-[40px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/12 text-xs font-medium text-[#F4F4F6] flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+          className="min-h-[40px] px-1.5 text-xs font-semibold text-[#141418] flex items-center gap-1.5 hover:scale-108 transition active:scale-90 whitespace-nowrap shrink-0 drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(20,20,24,0.18)]"
         >
-          <Download className="w-3.5 h-3.5 text-[#E85D3F]" />
+          <Download className="w-4 h-4 text-[#141418]" />
           Install
         </button>
 
         {showIOSGuide && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm p-4"
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) setShowIOSGuide(false);
             }}
           >
             <div
-              className="w-full max-w-sm rounded-2xl bg-[#1C1C21] border border-white/10 p-5 shadow-2xl"
+              className="w-full max-w-sm rounded-2xl bg-white border border-black/10 p-5 shadow-2xl"
               onPointerDown={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-semibold text-[#F4F4F6]">Add to Home Screen</h3>
+                <h3 className="text-base font-semibold text-[#141418]">Add to Home Screen</h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
                   aria-label="Close instructions"
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6]"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/5"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <p className="mt-2 text-sm text-[#9898A6] leading-relaxed">
-                1. Tap the <strong className="text-[#F4F4F6]">Share</strong> button in Safari.
+              <p className="mt-2 text-sm text-[#52525E] leading-relaxed">
+                1. Tap the <strong className="text-[#141418]">Share</strong> button in Safari.
                 <br />
                 2. Scroll down and tap{' '}
-                <strong className="text-[#F4F4F6]">Add to Home Screen</strong> for full-screen
+                <strong className="text-[#141418]">Add to Home Screen</strong> for full-screen
                 drawing.
               </p>
               <button

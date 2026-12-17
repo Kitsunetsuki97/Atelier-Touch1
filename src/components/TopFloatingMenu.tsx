@@ -1,34 +1,50 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { getPanelMotionProps } from './PanelMotion';
 import {
-  BookOpen,
   BookmarkPlus,
-  ChevronUp,
-  FlipHorizontal2,
-  Frame,
-  Image as ImageIcon,
-  ImagePlus,
+  ChevronLeft,
+  ChevronRight,
   LayoutGrid,
-  Maximize2,
-  MoreHorizontal,
   Pause,
   Play,
-  Plus,
   Redo2,
   RotateCcw,
-  Share2,
-  Sparkles,
+  Settings,
   Undo2,
+  X,
 } from 'lucide-react';
 import { ActionsTab } from './ActionsPopover';
+import { CanvasSetupTab } from './CanvasSetupPopover';
 import { PWAInstallButton } from './PWAInstallButton';
 import { VideoRemoteStatus } from './VideoInspirationWindow';
 import { formatTimestamp } from '../utils/inspirationVideos';
+import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
+import {
+  AnimateFramesArt,
+  CanvasFrameArt,
+  CloudSyncArt,
+  FiltersWandArt,
+  FitCanvasArt,
+  FollowVideoArt,
+  GuidesCompassArt,
+  LiquifySwirlArt,
+  MirrorViewArt,
+  PaperSurfaceArt,
+  PhotoImportArt,
+  PromptsSparkArt,
+  ShapesVectorArt,
+  ShareExportArt,
+  SketchPagesArt,
+  SocialTogetherArt,
+  TimelapseReplayArt,
+  TraceVellumArt,
+  TypographyArt,
+} from './StudioArtIcons';
 
 interface TopFloatingMenuProps {
   visible: boolean;
   menuOpen: boolean;
+  modeProfile?: ArtistModeProfile;
   headerLeftTaken: boolean;
   headerRightTaken: boolean;
   canUndo: boolean;
@@ -37,12 +53,18 @@ interface TopFloatingMenuProps {
   rotationDeg: number;
   referenceVisible: boolean;
   mirrorView: boolean;
+  guidesActive?: boolean;
   pageAssistEnabled?: boolean;
+  animationAssistEnabled?: boolean;
   videosOpen?: boolean;
   videoStatus?: VideoRemoteStatus;
+  cloudSignedIn?: boolean;
+  sketchSparkActive?: boolean;
+  collapsed?: boolean;
   insetLeft?: number;
   insetRight?: number;
   onToggleMenu: () => void;
+  onToggleCollapsed?: (collapsed: boolean) => void;
   onUndo: () => void;
   onRedo: () => void;
   onResetRotation: () => void;
@@ -50,46 +72,38 @@ interface TopFloatingMenuProps {
   onShareImmediately: () => void;
   onAddPhotoLayer: (file: File) => void;
   onOpenReference: () => void;
+  onOpenTextTool?: () => void;
+  onOpenPrecisionTools?: (
+    initialMode?: 'line' | 'curve' | 'rect' | 'ellipse' | 'polygon' | 'gradient'
+  ) => void;
+  onOpenEffects?: () => void;
+  onOpenCanvasSetup?: (tab: CanvasSetupTab) => void;
+  onOpenGuides?: () => void;
+  onOpenTimelapse?: () => void;
+  onOpenCloudSync?: () => void;
   onOpenActionsTab: (tab: ActionsTab) => void;
   onFitScreen: () => void;
   onToggleMirrorView: () => void;
   onTogglePageAssist?: () => void;
+  onToggleAnimationAssist?: () => void;
   onToggleVideos?: () => void;
   onVideoTogglePlayPause?: () => void;
   onVideoRewind?: () => void;
   onVideoPlaceTimestamp?: () => void;
-  onOpenQuickMenu: (anchor: { x: number; y: number }) => void;
+  onOpenSketchSpark?: () => void;
+  onOpenLiquify?: () => void;
+  collabConnected?: boolean;
+  collabPartnerCount?: number;
+  collabUnreadCount?: number;
+  onOpenCollab?: () => void;
+  onOpenQuickMenu?: (anchor: { x: number; y: number }) => void;
+  onOpenHelpGuide?: () => void;
 }
-
-const SpokedWheelIcon: React.FC = () => (
-  <svg viewBox="0 0 26 26" className="w-[21px] h-[21px]" fill="none" aria-hidden="true">
-    <circle cx="13" cy="13" r="6.6" stroke="currentColor" strokeWidth="1.75" />
-    <circle cx="13" cy="13" r="2.1" stroke="currentColor" strokeWidth="1.55" />
-    <path
-      d="M13 6.5v4.2M7.4 16.2l3.6-2.1M18.6 16.2l-3.6-2.1"
-      stroke="currentColor"
-      strokeWidth="1.45"
-      strokeLinecap="round"
-    />
-    {[0, 36, 72, 108, 144, 180, 216, 252, 288, 324].map((deg) => (
-      <line
-        key={deg}
-        x1="13"
-        y1="3.5"
-        x2="13"
-        y2="5.6"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        transform={`rotate(${deg} 13 13)`}
-      />
-    ))}
-  </svg>
-);
 
 export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   visible,
   menuOpen,
+  modeProfile = ARTIST_MODE_PROFILES.pro,
   headerLeftTaken,
   headerRightTaken,
   canUndo,
@@ -98,12 +112,18 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   rotationDeg,
   referenceVisible,
   mirrorView,
+  guidesActive = false,
   pageAssistEnabled = false,
+  animationAssistEnabled = false,
   videosOpen = false,
   videoStatus,
+  cloudSignedIn = false,
+  sketchSparkActive = false,
+  collapsed,
   insetLeft = 0,
   insetRight = 0,
   onToggleMenu,
+  onToggleCollapsed,
   onUndo,
   onRedo,
   onResetRotation,
@@ -111,19 +131,62 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   onShareImmediately,
   onAddPhotoLayer,
   onOpenReference,
+  onOpenTextTool,
+  onOpenPrecisionTools,
+  onOpenEffects,
+  onOpenCanvasSetup,
+  onOpenGuides,
+  onOpenTimelapse,
+  onOpenCloudSync,
   onOpenActionsTab,
   onFitScreen,
   onToggleMirrorView,
   onTogglePageAssist,
+  onToggleAnimationAssist,
   onToggleVideos,
   onVideoTogglePlayPause,
   onVideoRewind,
   onVideoPlaceTimestamp,
-  onOpenQuickMenu,
+  onOpenSketchSpark,
+  onOpenLiquify,
+  collabConnected = false,
+  collabPartnerCount = 0,
+  collabUnreadCount = 0,
+  onOpenCollab,
 }) => {
   const imagePickerRef = useRef<HTMLInputElement | null>(null);
-  const [addChooserOpen, setAddChooserOpen] = useState(false);
-  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
+  const [localCollapsed, setLocalCollapsed] = useState(false);
+  const toolbarCollapsed = collapsed ?? localCollapsed;
+  const setToolbarCollapsed = (next: boolean) => {
+    if (onToggleCollapsed) onToggleCollapsed(next);
+    else setLocalCollapsed(next);
+  };
+  const [activeBubble, setActiveBubble] = useState<'create' | 'video' | 'canvas' | 'social'>('create');
+  const [bubbleAnchor, setBubbleAnchor] = useState<{ x: number; y: number } | null>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const [carouselState, setCarouselState] = useState<{
+    scrollLeft: number;
+    clientWidth: number;
+    canLeft: boolean;
+    canRight: boolean;
+    progress: number;
+    overflows: boolean;
+  }>({
+    scrollLeft: 0,
+    clientWidth: 360,
+    canLeft: false,
+    canRight: false,
+    progress: 0,
+    overflows: false,
+  });
+  const arcDragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startScroll: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressArcClickRef = useRef(false);
   const pillSwipeYRef = useRef<number | null>(null);
   const pillSwipedRef = useRef(false);
   const pullTabYRef = useRef<number | null>(null);
@@ -147,41 +210,85 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
     }
   };
 
-  const startHistoryPress = (dir: 'undo' | 'redo') => {
-    stopHistoryRepeat();
-    if (dir === 'undo') undoCbRef.current();
-    else redoCbRef.current();
-    repeatTimeoutRef.current = window.setTimeout(() => {
-      repeatIntervalRef.current = window.setInterval(() => {
-        if (dir === 'undo') undoCbRef.current();
-        else redoCbRef.current();
-      }, 115);
-    }, 380);
-  };
-
   useEffect(() => {
     return () => stopHistoryRepeat();
   }, []);
 
+  const syncCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const overflows = maxScroll > 8;
+    setCarouselState({
+      scrollLeft: el.scrollLeft,
+      clientWidth: el.clientWidth,
+      canLeft: el.scrollLeft > 6,
+      canRight: el.scrollLeft < maxScroll - 6,
+      progress: maxScroll > 0 ? Math.min(1, Math.max(0, el.scrollLeft / maxScroll)) : 0,
+      overflows,
+    });
+  };
+
   useEffect(() => {
-    if (!menuOpen) {
-      setAddChooserOpen(false);
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onToggleMenu();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen, onToggleMenu]);
+    if (!menuOpen) return;
+    const raf = requestAnimationFrame(() => {
+      if (carouselRef.current) {
+        carouselRef.current.scrollLeft = 0;
+      }
+      syncCarouselScroll();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [menuOpen, activeBubble]);
+
+  const startHistoryPress = (dir: 'undo' | 'redo') => {
+    stopHistoryRepeat();
+    if (dir === 'undo') undoCbRef.current();
+    else redoCbRef.current();
+
+    repeatTimeoutRef.current = window.setTimeout(() => {
+      repeatIntervalRef.current = window.setInterval(() => {
+        if (dir === 'undo') undoCbRef.current();
+        else redoCbRef.current();
+      }, 95);
+    }, 340);
+  };
 
   if (!visible) return null;
 
+  const createActive = referenceVisible || sketchSparkActive;
+  const videoActive = (modeProfile.showAnimationAssist && animationAssistEnabled) || videosOpen;
+  const canvasActive =
+    mirrorView || (modeProfile.showPageAssist && pageAssistEnabled) || guidesActive;
+  const socialLive = collabConnected || collabUnreadCount > 0;
+  const socialActive = (modeProfile.showCloudSync && cloudSignedIn) || socialLive;
+
+  const handleBubbleClick = (
+    bubble: 'create' | 'video' | 'canvas' | 'social',
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    if (pillSwipedRef.current) {
+      pillSwipedRef.current = false;
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    setBubbleAnchor({ x: rect.left + rect.width * 0.5, y: rect.bottom });
+
+    if (menuOpen && activeBubble === bubble) {
+      onToggleMenu();
+    } else if (menuOpen) {
+      setActiveBubble(bubble);
+    } else {
+      setActiveBubble(bubble);
+      onToggleMenu();
+    }
+  };
+
+  // When collapsed via swipe-up, show only a compact pull-down handle at the top center
   if (toolbarCollapsed) {
     return (
       <div
         data-studio-toolbar=""
-        className="fixed top-1 left-1/2 -translate-x-1/2 z-30 pt-[env(safe-area-inset-top)]"
+        className="fixed top-0 left-1/2 -translate-x-1/2 z-30 pt-[env(safe-area-inset-top)] pointer-events-auto"
         style={
           insetLeft > 0 || insetRight > 0
             ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
@@ -205,19 +312,287 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
           onPointerCancel={() => {
             pullTabYRef.current = null;
           }}
-          aria-label="Expand top studio toolbar"
-          title="Tap or swipe down to restore top toolbar"
-          className="px-5 py-2 rounded-full bg-[#1C1C21]/85 hover:bg-[#282830]/95 backdrop-blur-xl border border-white/14 shadow-lg flex items-center justify-center transition active:scale-95"
+          aria-label="Show top toolbar (tap or swipe down)"
+          title="Tap or swipe down to show top toolbar"
+          className="px-6 py-2.5 flex flex-col items-center gap-1 active:scale-95 transition touch-none"
         >
-          <span className="w-10 h-1 rounded-full bg-white/40" />
+          <span
+            className="w-9 h-1.5 rounded-full bg-[#141418] border border-white/90 shadow-[0_2px_6px_rgba(20,20,24,0.25)]"
+            aria-hidden="true"
+          />
         </button>
       </div>
     );
   }
 
+  const closeMenu = () => {
+    if (menuOpen) onToggleMenu();
+  };
+
+  const MONO_DROP =
+    'drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(20,20,24,0.18)]';
+
+  interface PopBubbleItem {
+    key: string;
+    label: string;
+    icon: React.ReactNode;
+    active?: boolean;
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  }
+
+  const getPopItems = (): PopBubbleItem[] => {
+    if (activeBubble === 'create') {
+      const items: PopBubbleItem[] = [];
+      if (onOpenPrecisionTools && modeProfile.showPrecisionShapes) {
+        items.push({
+          key: 'shapes',
+          label: 'Shapes',
+          icon: <ShapesVectorArt className="w-[34px] h-[34px]" />,
+          onClick: () => {
+            closeMenu();
+            onOpenPrecisionTools('line');
+          },
+        });
+      }
+      if (onOpenTextTool) {
+        items.push({
+          key: 'text',
+          label: 'Text',
+          icon: <TypographyArt className="w-[34px] h-[34px]" />,
+          onClick: () => {
+            closeMenu();
+            onOpenTextTool();
+          },
+        });
+      }
+      items.push({
+        key: 'photo',
+        label: 'Photo',
+        icon: <PhotoImportArt className="w-[34px] h-[34px]" />,
+        onClick: () => {
+          closeMenu();
+          imagePickerRef.current?.click();
+        },
+      });
+      items.push({
+        key: 'reference',
+        label: 'Trace',
+        icon: <TraceVellumArt className="w-[34px] h-[34px]" active={referenceVisible} />,
+        active: referenceVisible,
+        onClick: () => {
+          closeMenu();
+          onOpenReference();
+        },
+      });
+      if (onOpenEffects && modeProfile.showLayerEffects) {
+        items.push({
+          key: 'filters',
+          label: 'Filters',
+          icon: <FiltersWandArt className="w-[34px] h-[34px]" />,
+          onClick: () => {
+            closeMenu();
+            onOpenEffects();
+          },
+        });
+      }
+      if (onOpenLiquify && modeProfile.showLiquify) {
+        items.push({
+          key: 'liquify',
+          label: 'Liquify',
+          icon: <LiquifySwirlArt className="w-[34px] h-[34px]" />,
+          onClick: () => {
+            closeMenu();
+            onOpenLiquify();
+          },
+        });
+      }
+      if (onOpenSketchSpark) {
+        items.push({
+          key: 'prompts',
+          label: 'Prompts',
+          icon: <PromptsSparkArt className="w-[34px] h-[34px]" active={sketchSparkActive} />,
+          active: sketchSparkActive,
+          onClick: () => {
+            closeMenu();
+            onOpenSketchSpark();
+          },
+        });
+      }
+      return items;
+    }
+
+    if (activeBubble === 'video') {
+      const items: PopBubbleItem[] = [];
+      if (onToggleVideos) {
+        items.push({
+          key: 'videos',
+          label: 'Videos',
+          icon: <FollowVideoArt className="w-[34px] h-[34px]" active={videosOpen} />,
+          active: videosOpen,
+          onClick: () => {
+            onToggleVideos();
+            closeMenu();
+          },
+        });
+      }
+      if (onOpenTimelapse && modeProfile.showTimelapse) {
+        items.push({
+          key: 'timelapse',
+          label: 'Replay',
+          icon: <TimelapseReplayArt className="w-[34px] h-[34px]" />,
+          onClick: () => {
+            closeMenu();
+            onOpenTimelapse();
+          },
+        });
+      }
+      if (onToggleAnimationAssist && modeProfile.showAnimationAssist) {
+        items.push({
+          key: 'animate',
+          label: 'Animate',
+          icon: <AnimateFramesArt className="w-[34px] h-[34px]" active={animationAssistEnabled} />,
+          active: animationAssistEnabled,
+          onClick: () => {
+            onToggleAnimationAssist();
+            closeMenu();
+          },
+        });
+      }
+      return items;
+    }
+
+    if (activeBubble === 'social') {
+      const socialItems: PopBubbleItem[] = [];
+      if (onOpenCollab) {
+        socialItems.push({
+          key: 'collab',
+          label: collabConnected ? `Live ${Math.max(1, collabPartnerCount)}/2` : 'Together',
+          icon: (
+            <SocialTogetherArt
+              className="w-[34px] h-[34px]"
+              active={collabConnected || collabUnreadCount > 0}
+            />
+          ),
+          active: collabConnected || collabUnreadCount > 0,
+          onClick: () => {
+            closeMenu();
+            onOpenCollab();
+          },
+        });
+      }
+      socialItems.push({
+        key: 'share',
+        label: 'Share',
+        icon: <ShareExportArt className="w-[34px] h-[34px]" />,
+        onClick: () => {
+          closeMenu();
+          onShareImmediately();
+        },
+      });
+      if (onOpenCloudSync && modeProfile.showCloudSync) {
+        socialItems.push({
+          key: 'cloud',
+          label: cloudSignedIn ? 'Synced' : 'Cloud',
+          icon: <CloudSyncArt className="w-[34px] h-[34px]" active={cloudSignedIn} />,
+          active: cloudSignedIn,
+          onClick: () => {
+            closeMenu();
+            onOpenCloudSync();
+          },
+        });
+      }
+      return socialItems;
+    }
+
+    const canvasItems: PopBubbleItem[] = [
+      {
+        key: 'paper',
+        label: 'Paper',
+        icon: <PaperSurfaceArt className="w-[34px] h-[34px]" />,
+        onClick: () => {
+          closeMenu();
+          onOpenCanvasSetup?.('paper');
+        },
+      },
+      {
+        key: 'canvas',
+        label: 'Canvas',
+        icon: <CanvasFrameArt className="w-[34px] h-[34px]" />,
+        onClick: () => {
+          closeMenu();
+          onOpenCanvasSetup?.('canvas');
+        },
+      },
+      {
+        key: 'guides',
+        label: 'Guides',
+        icon: <GuidesCompassArt className="w-[34px] h-[34px]" active={guidesActive} />,
+        active: guidesActive,
+        onClick: () => {
+          closeMenu();
+          onOpenGuides?.();
+        },
+      },
+      {
+        key: 'fit',
+        label: `Fit ${zoomPercent}%`,
+        icon: <FitCanvasArt className="w-[34px] h-[34px]" />,
+        onClick: () => {
+          closeMenu();
+          onFitScreen();
+        },
+      },
+      {
+        key: 'mirror',
+        label: mirrorView ? 'Mirror On' : 'Mirror',
+        icon: <MirrorViewArt className="w-[34px] h-[34px]" active={mirrorView} />,
+        active: mirrorView,
+        onClick: () => {
+          onToggleMirrorView();
+          closeMenu();
+        },
+      },
+    ];
+    if (onTogglePageAssist && modeProfile.showPageAssist) {
+      canvasItems.push({
+        key: 'pages',
+        label: 'Pages',
+        icon: <SketchPagesArt className="w-[34px] h-[34px]" active={pageAssistEnabled} />,
+        active: pageAssistEnabled,
+        onClick: () => {
+          onTogglePageAssist();
+          closeMenu();
+        },
+      });
+    }
+    return canvasItems;
+  };
+
+  const popItems = menuOpen ? getPopItems() : [];
+  const viewportW = typeof window !== 'undefined' ? window.innerWidth : 390;
+  const arcSlotW = 68;
+  const arcGap = 8;
+  const arcStep = arcSlotW + arcGap;
+  const arcSidePad = 24;
+  const maxCarouselW = Math.min(viewportW - 16, 444);
+  const naturalWidth = popItems.length * arcStep - arcGap + arcSidePad * 2;
+  const carouselWidth = Math.min(maxCarouselW, Math.max(240, naturalWidth));
+  const arcDepth = popItems.length <= 2 ? 10 : 28;
+  const rawAnchorX = bubbleAnchor?.x ?? viewportW * 0.5;
+  const clampedCenterX = Math.min(
+    viewportW - carouselWidth * 0.5 - 8,
+    Math.max(carouselWidth * 0.5 + 8, rawAnchorX)
+  );
+  const popTopY = (bubbleAnchor?.y ?? 58) + 6;
+
+  const scrollCarouselBy = (delta: number) => {
+    const el = carouselRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
   return (
     <>
-      {/* Hidden native image picker triggered immediately by Add -> Photo Layer */}
       <input
         ref={imagePickerRef}
         type="file"
@@ -232,10 +607,10 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         }}
       />
 
-      {/* Subtle tap-outside backdrop when the circular ... tray is expanded */}
+      {/* Tap-outside backdrop when bubbles are popped out */}
       {menuOpen && (
         <div
-          className="fixed inset-0 z-20"
+          className="fixed inset-0 z-[35] bg-black/15 backdrop-blur-[1px]"
           onPointerDown={(e) => {
             e.stopPropagation();
             onToggleMenu();
@@ -243,27 +618,28 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         />
       )}
 
-      {/* Top-Left Paired Undo & Redo Pill (hold for rapid stepping) + Rotation Reset */}
-      <div
+      {/* Unified Non-Overlapping Top Bar (Undo/Redo · Create/Video/Canvas/Social Bubbles · Settings & Gallery) */}
+      <header
         data-studio-toolbar=""
-        className={`fixed top-2.5 ${
-          headerLeftTaken ? 'left-[66px] sm:left-[70px]' : 'left-2.5'
-        } z-30 flex items-center gap-1.5 pt-[env(safe-area-inset-top)]`}
-        style={
-          insetLeft > 0
-            ? { left: `${(headerLeftTaken ? 68 : 10) + insetLeft}px` }
-            : undefined
-        }
-        onPointerDown={(e) => e.stopPropagation()}
+        className={`fixed top-2.5 inset-x-0 ${
+          menuOpen ? 'z-40' : 'z-30'
+        } flex items-center justify-between gap-1 pt-[env(safe-area-inset-top)] pointer-events-none`}
+        style={{
+          paddingLeft: `${(headerLeftTaken ? 54 : 8) + insetLeft}px`,
+          paddingRight: `${(headerRightTaken ? 54 : 8) + insetRight}px`,
+        }}
       >
-        <div className="flex items-center p-0.5 rounded-full bg-[#1C1C21]/92 backdrop-blur-xl border border-white/14 shadow-2xl">
+        {/* Top-Left Borderless Undo & Redo (hold for rapid stepping) + Rotation Reset */}
+        <div
+          className="pointer-events-auto flex items-center gap-0.5 sm:gap-1.5 shrink-0"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             disabled={!canUndo}
             aria-label="Undo last stroke (hold for rapid undo)"
             title="Undo (Ctrl+Z) — tap or hold"
             onClick={(e) => {
-              // Keyboard Enter/Space activation (pointer press handled in onPointerDown)
               if (e.detail === 0 && canUndo) onUndo();
             }}
             onPointerDown={(e) => {
@@ -274,12 +650,10 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             onPointerUp={stopHistoryRepeat}
             onPointerLeave={stopHistoryRepeat}
             onPointerCancel={stopHistoryRepeat}
-            className="w-11 h-11 rounded-full flex items-center justify-center text-[#F4F4F6] hover:bg-white/10 disabled:opacity-30 active:scale-95 transition"
+            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 sm:w-11 sm:h-11 flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
           >
-            <Undo2 className="w-[19px] h-[19px]" />
+            <Undo2 className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] sm:w-[21px] sm:h-[21px]" />
           </button>
-
-          <span className="w-px h-5 bg-white/12" aria-hidden="true" />
 
           <button
             type="button"
@@ -297,426 +671,447 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             onPointerUp={stopHistoryRepeat}
             onPointerLeave={stopHistoryRepeat}
             onPointerCancel={stopHistoryRepeat}
-            className="w-11 h-11 rounded-full flex items-center justify-center text-[#F4F4F6] hover:bg-white/10 disabled:opacity-30 active:scale-95 transition"
+            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 sm:w-11 sm:h-11 flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
           >
-            <Redo2 className="w-[19px] h-[19px]" />
+            <Redo2 className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] sm:w-[21px] sm:h-[21px]" />
           </button>
+
+          {rotationDeg !== 0 && (
+            <button
+              type="button"
+              onClick={onResetRotation}
+              aria-label={`Reset canvas rotation from ${rotationDeg} degrees to 0 degrees`}
+              title="Reset canvas rotation to 0°"
+              className={`h-10 sm:h-11 px-1 flex items-center gap-1 text-[11px] font-mono tabular-nums font-semibold text-[#141418] hover:scale-105 active:scale-90 transition whitespace-nowrap ${MONO_DROP}`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>{rotationDeg}°</span>
+            </button>
+          )}
         </div>
 
-        {rotationDeg !== 0 && (
-          <button
-            type="button"
-            onClick={onResetRotation}
-            aria-label={`Reset canvas rotation from ${rotationDeg} degrees to 0 degrees`}
-            title="Reset canvas rotation to 0°"
-            className="min-h-[44px] px-2.5 rounded-full bg-[#1C1C21]/92 backdrop-blur-xl border border-[#E85D3F]/50 shadow-xl flex items-center gap-1 text-[11px] font-mono tabular-nums text-[#E85D3F] hover:bg-[#282830] active:scale-95 transition whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            <span>{rotationDeg}°</span>
-          </button>
-        )}
-      </div>
+        {/* Top-Center Four Borderless Monochrome Studio Triggers: Create · Video · Canvas · Social */}
+        <div
+          className="pointer-events-auto flex items-center justify-center gap-0.5 min-[390px]:gap-1.5 sm:gap-3 min-w-0"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            pillSwipeYRef.current = e.clientY;
+            pillSwipedRef.current = false;
+          }}
+          onPointerUp={(e) => {
+            if (pillSwipeYRef.current !== null && pillSwipeYRef.current - e.clientY > 20) {
+              pillSwipedRef.current = true;
+              if (menuOpen) onToggleMenu();
+              setToolbarCollapsed(true);
+            }
+            pillSwipeYRef.current = null;
+          }}
+          onPointerCancel={() => {
+            pillSwipeYRef.current = null;
+          }}
+        >
+          {(
+            [
+              {
+                id: 'create' as const,
+                label: 'Create',
+                title: 'Create — Shapes, Text, Photo, Trace, Filters, Liquify & Prompts',
+                icon: <ShapesVectorArt className="w-[24px] h-[24px] min-[400px]:w-[26px] min-[400px]:h-[26px] shrink-0" active={createActive} />,
+                hasActive: createActive,
+                accentDot: false,
+              },
+              {
+                id: 'video' as const,
+                label: 'Video',
+                title: 'Video — Videos, Replay & Animate',
+                icon: <AnimateFramesArt className="w-[24px] h-[24px] min-[400px]:w-[26px] min-[400px]:h-[26px] shrink-0" active={videoActive} />,
+                hasActive: videoActive,
+                accentDot: false,
+              },
+              {
+                id: 'canvas' as const,
+                label: 'Canvas',
+                title: 'Canvas — Paper, Size & Flip, Guides, Fit, Mirror & Pages',
+                icon: <CanvasFrameArt className="w-[24px] h-[24px] min-[400px]:w-[26px] min-[400px]:h-[26px] shrink-0" active={canvasActive} />,
+                hasActive: canvasActive,
+                accentDot: false,
+              },
+              {
+                id: 'social' as const,
+                label: 'Social',
+                title: 'Social — Together Live Session, Share & Cloud Sync',
+                icon: <SocialTogetherArt className="w-[24px] h-[24px] min-[400px]:w-[26px] min-[400px]:h-[26px] shrink-0" active={socialActive} />,
+                hasActive: socialActive,
+                accentDot: socialLive,
+              },
+            ]
+          ).map((b) => {
+            const isOpen = menuOpen && activeBubble === b.id;
+            return (
+              <button
+                key={b.id}
+                type="button"
+                onClick={(e) => handleBubbleClick(b.id, e)}
+                aria-label={isOpen ? `Close ${b.label} bubbles` : `Pop out ${b.label} bubbles`}
+                aria-expanded={isOpen}
+                title={b.title}
+                className={`relative h-10 min-w-[34px] min-[390px]:min-w-[38px] min-[400px]:h-11 min-[400px]:min-w-[42px] min-[740px]:px-1 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-90 hover:scale-108 whitespace-nowrap shrink-0 ${
+                  isOpen ? 'scale-110' : ''
+                } ${MONO_DROP}`}
+              >
+                <span className="flex items-center justify-center">
+                  {isOpen ? <X className="w-[20px] h-[20px]" /> : b.icon}
+                </span>
+                <span className="hidden min-[740px]:inline">{b.label}</span>
+                {b.hasActive && !isOpen && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full border border-white/90 ${
+                      b.accentDot ? 'bg-[#E85D3F]' : 'bg-[#141418]'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Top-Center Floating "..." Toggle & Expandable Circular Menu Row */}
-      <div
-        data-studio-toolbar=""
-        className="fixed top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center pt-[env(safe-area-inset-top)] pointer-events-none max-w-[calc(100vw-20px)]"
-        style={
-          insetLeft > 0 || insetRight > 0
-            ? {
-                left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)`,
-                maxWidth: `calc(100vw - ${insetLeft + insetRight + 20}px)`,
-              }
-            : undefined
-        }
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+        {/* Top-Right Borderless Install App + 1-Tap Settings Gear + Multi-Artwork Gallery */}
+        <div
+          className="pointer-events-auto flex items-center gap-0.5 sm:gap-1.5 shrink-0"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="hidden min-[600px]:flex">
+            <PWAInstallButton />
+          </div>
           <button
             type="button"
-            onClick={() => {
-              if (pillSwipedRef.current) {
-                pillSwipedRef.current = false;
-                return;
-              }
-              onToggleMenu();
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              pillSwipeYRef.current = e.clientY;
-              pillSwipedRef.current = false;
-            }}
-            onPointerUp={(e) => {
-              if (pillSwipeYRef.current !== null && pillSwipeYRef.current - e.clientY > 20) {
-                pillSwipedRef.current = true;
-                if (menuOpen) onToggleMenu();
-                setToolbarCollapsed(true);
-              }
-              pillSwipeYRef.current = null;
-            }}
-            onPointerCancel={() => {
-              pillSwipeYRef.current = null;
-            }}
-            aria-label={menuOpen ? 'Close studio menu' : 'Open studio menu (swipe up to minimize top bar)'}
-            aria-expanded={menuOpen}
-            title="Studio Menu — tap to open, swipe up to minimize top bar"
-            className={`relative w-12 h-12 rounded-full backdrop-blur-xl border shadow-2xl flex items-center justify-center transition active:scale-95 shrink-0 ${
-              menuOpen
-                ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                : mirrorView || pageAssistEnabled
-                ? 'bg-[#1C1C21]/92 border-[#E85D3F]/60 text-[#F4F4F6] hover:bg-[#282830]'
-                : 'bg-[#1C1C21]/92 border-white/14 text-[#F4F4F6] hover:bg-[#282830]'
-            }`}
+            onClick={() => onOpenActionsTab('layout')}
+            aria-label="Open Studio Settings — Artist Mode, Layout, Gestures, S Pen & Help"
+            title="Settings — Artist Mode, Layout, Gestures, S Pen & Help"
+            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-11 sm:w-10 flex items-center justify-center text-[#141418] hover:scale-108 active:scale-90 transition shrink-0 ${MONO_DROP}`}
           >
-            <MoreHorizontal className="w-[22px] h-[22px]" />
-            {!menuOpen && (mirrorView || pageAssistEnabled) && (
-              <span
-                aria-hidden="true"
-                className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#E85D3F] border-2 border-[#121215]"
-              />
+            <Settings className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] text-[#141418] shrink-0" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenGallery}
+            aria-label="Open Gallery — create, switch, and organize artworks"
+            title="Gallery — all saved artworks"
+            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-11 sm:w-auto sm:px-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
+          >
+            <LayoutGrid className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] text-[#141418] shrink-0" />
+            <span className="hidden sm:inline">Gallery</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Borderless Hands-Free Video Remote (floats cleanly below the top bar while Videos is open) */}
+      {videosOpen && onVideoTogglePlayPause && onVideoPlaceTimestamp && (
+        <div
+          data-studio-toolbar=""
+          role="group"
+          aria-label="Hands-free video remote controls"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-[58px] left-1/2 -translate-x-1/2 z-30 pt-[env(safe-area-inset-top)] flex items-center gap-2.5"
+          style={
+            insetLeft > 0 || insetRight > 0
+              ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
+              : undefined
+          }
+        >
+          <button
+            type="button"
+            onClick={onVideoTogglePlayPause}
+            aria-label={
+              videoStatus?.isPlaying
+                ? 'Pause video without touching video window (K)'
+                : 'Play video without touching video window (K)'
+            }
+            title={
+              videoStatus?.isPlaying
+                ? 'Pause video (K) — hands-free remote'
+                : 'Play video (K) — hands-free remote'
+            }
+            className={`h-9 px-1.5 flex items-center justify-center gap-1.5 text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
+          >
+            {videoStatus?.isPlaying ? (
+              <Pause className="w-4 h-4 text-[#141418] fill-[#141418] shrink-0" />
+            ) : (
+              <Play className="w-4 h-4 text-[#141418] fill-[#141418] shrink-0" />
+            )}
+            {videoStatus && (
+              <span className="text-[11px] font-mono tabular-nums font-semibold text-[#141418]">
+                {formatTimestamp(videoStatus.currentTimeSec)}
+              </span>
             )}
           </button>
 
-          {/* 1-Tap Videos Launch Button (when closed) OR Hands-Free Video Remote Controls (when open) */}
-          {onToggleVideos && !videosOpen && (
+          {onVideoRewind && (
             <button
               type="button"
-              onClick={onToggleVideos}
-              aria-label="Open Art Inspiration Videos"
-              title="Open Art Inspiration Videos to watch & follow along"
-              className="h-12 px-3 sm:px-3.5 rounded-full bg-[#1C1C21]/92 hover:bg-[#282830] backdrop-blur-xl border border-white/14 shadow-2xl flex items-center gap-1.5 text-xs font-semibold text-[#F4F4F6] active:scale-95 transition whitespace-nowrap shrink-0"
+              onClick={onVideoRewind}
+              aria-label="Rewind video 5 seconds (J)"
+              title="Rewind 5s (J)"
+              className={`w-8 h-8 flex items-center justify-center text-[#141418] hover:scale-110 active:scale-90 transition shrink-0 ${MONO_DROP}`}
             >
-              <Play className="w-4 h-4 text-[#E85D3F] fill-[#E85D3F] shrink-0" />
-              <span>Videos</span>
+              <RotateCcw className="w-4 h-4" />
             </button>
           )}
 
-          {videosOpen && onVideoTogglePlayPause && onVideoPlaceTimestamp && (
-            <div
-              role="group"
-              aria-label="Hands-free video remote controls"
-              className="flex items-center p-0.5 rounded-full bg-[#1C1C21]/92 backdrop-blur-xl border border-[#E85D3F]/45 shadow-2xl shrink-0"
-            >
-              <button
-                type="button"
-                onClick={onVideoTogglePlayPause}
-                aria-label={
-                  videoStatus?.isPlaying
-                    ? 'Pause video without touching video window (K)'
-                    : 'Play video without touching video window (K)'
-                }
-                title={
-                  videoStatus?.isPlaying
-                    ? 'Pause video (K) — hands-free remote'
-                    : 'Play video (K) — hands-free remote'
-                }
-                className={`h-11 ${
-                  videoStatus ? 'px-2.5 sm:px-3' : 'w-11'
-                } rounded-full flex items-center justify-center gap-1.5 text-[#F4F4F6] hover:bg-white/10 active:scale-95 transition whitespace-nowrap shrink-0`}
-              >
-                {videoStatus?.isPlaying ? (
-                  <Pause className="w-4 h-4 text-[#E85D3F] fill-[#E85D3F] shrink-0" />
-                ) : (
-                  <Play className="w-4 h-4 text-[#F4F4F6] fill-[#F4F4F6] shrink-0" />
-                )}
-                {videoStatus && (
-                  <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[#E2E2EC]">
-                    {formatTimestamp(videoStatus.currentTimeSec)}
-                  </span>
-                )}
-              </button>
-
-              {onVideoRewind && (
-                <>
-                  <span className="hidden min-[400px]:block w-px h-5 bg-white/12" aria-hidden="true" />
-                  <button
-                    type="button"
-                    onClick={onVideoRewind}
-                    aria-label="Rewind video 5 seconds (J)"
-                    title="Rewind 5s (J)"
-                    className="hidden min-[400px]:flex w-10 h-11 rounded-full items-center justify-center text-[#D4D4E0] hover:text-white hover:bg-white/10 active:scale-95 transition shrink-0"
-                  >
-                    <RotateCcw className="w-[17px] h-[17px]" />
-                  </button>
-                </>
-              )}
-
-              <span className="w-px h-5 bg-white/12" aria-hidden="true" />
-
-              <button
-                type="button"
-                onClick={onVideoPlaceTimestamp}
-                aria-label="Place timestamp at current video time (T)"
-                title="Place timestamp at current video time (T)"
-                className="h-11 px-2.5 sm:px-3 rounded-full flex items-center justify-center gap-1.5 text-[#E85D3F] hover:bg-[#E85D3F]/18 active:scale-95 transition whitespace-nowrap shrink-0"
-              >
-                <BookmarkPlus className="w-[18px] h-[18px] shrink-0" />
-                <span className="hidden md:inline text-[11px] font-semibold text-[#F4F4F6]">
-                  Stamp
-                </span>
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={onVideoPlaceTimestamp}
+            aria-label="Place timestamp at current video time (T)"
+            title="Place timestamp at current video time (T)"
+            className={`h-9 px-1.5 flex items-center justify-center gap-1 text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
+          >
+            <BookmarkPlus className="w-4 h-4 shrink-0" />
+            <span className="text-[11px] font-semibold text-[#141418]">Stamp</span>
+          </button>
         </div>
+      )}
 
-        {/* Expandable Circular Action Row (Sketches-style floating circles right below ...) */}
-        <AnimatePresence>
-          {menuOpen && (
-            <motion.div
-              {...getPanelMotionProps('top')}
-              className="pointer-events-auto mt-2.5 flex flex-col items-center gap-2"
-            >
-            <div className="flex items-start justify-center gap-3 sm:gap-3.5 px-1">
-              {/* 1. Share Immediately via Native Phone Share Sheet */}
-              <button
-                type="button"
-                onClick={onShareImmediately}
-                aria-label="Share artwork image immediately"
-                title="Share artwork image"
-                className="flex flex-col items-center gap-1 group"
+      {/* Tactile Pop-Out Curved Arc Carousel springing directly from the tapped top bubble */}
+      <AnimatePresence mode="wait">
+        {menuOpen && (
+          <motion.div
+            key={activeBubble}
+            data-studio-toolbar=""
+            role="menu"
+            aria-label={`${activeBubble} bubble arc carousel`}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed z-40 pointer-events-none flex flex-col items-center"
+            style={{
+              width: `${carouselWidth}px`,
+              left: `${clampedCenterX - carouselWidth * 0.5}px`,
+              top: `${popTopY}px`,
+            }}
+            initial={{ opacity: 1 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.14 } }}
+          >
+            <div className="relative w-full">
+              {/* Subtle Monochrome Arc Track Filament behind the floating icons */}
+              <svg
+                aria-hidden="true"
+                viewBox={`0 0 ${carouselWidth} ${68 + arcDepth}`}
+                className="pointer-events-none absolute inset-x-0 top-0 w-full overflow-visible"
+                style={{ height: `${68 + arcDepth}px` }}
+                fill="none"
               >
-                <span className="w-12 h-12 rounded-full bg-[#1C1C21]/95 backdrop-blur-xl border border-white/14 shadow-2xl flex items-center justify-center text-[#F4F4F6] group-hover:bg-[#282830] group-active:scale-95 transition">
-                  <Share2 className="w-[20px] h-[20px]" />
-                </span>
-                <span className="text-[10.5px] font-medium text-[#E8E8F2] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-                  Share
-                </span>
-              </button>
+                <defs>
+                  <linearGradient id="studio-arc-rail" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#141418" stopOpacity="0" />
+                    <stop offset="20%" stopColor="#141418" stopOpacity="0.16" />
+                    <stop offset="50%" stopColor="#141418" stopOpacity="0.38" />
+                    <stop offset="80%" stopColor="#141418" stopOpacity="0.16" />
+                    <stop offset="100%" stopColor="#141418" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d={`M 16 36 Q ${carouselWidth * 0.5} ${36 + arcDepth * 2} ${carouselWidth - 16} 36`}
+                  stroke="url(#studio-arc-rail)"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
 
-              {/* 2. Add Photo Layer or Reference Picture */}
-              <button
-                type="button"
-                onClick={() => setAddChooserOpen((prev) => !prev)}
-                aria-label="Add Photo Layer or Reference Picture"
-                aria-expanded={addChooserOpen}
-                title="Add — Photo Layer or Reference Picture"
-                className="flex flex-col items-center gap-1 group"
-              >
-                <span
-                  className={`w-12 h-12 rounded-full backdrop-blur-xl border shadow-2xl flex items-center justify-center group-active:scale-95 transition ${
-                    addChooserOpen || referenceVisible
-                      ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                      : 'bg-[#1C1C21]/95 border-white/14 text-[#F4F4F6] group-hover:bg-[#282830]'
-                  }`}
-                >
-                  <Plus className="w-[22px] h-[22px]" strokeWidth={2.2} />
-                </span>
-                <span className="text-[10.5px] font-medium text-[#E8E8F2] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-                  Add
-                </span>
-              </button>
-
-              {/* 3. Canvas (Flip, Mirror, Clipboard & Export) */}
-              <button
-                type="button"
-                onClick={() => onOpenActionsTab('canvas')}
-                aria-label="Canvas flip, clipboard, export, and dimensions"
-                title="Canvas — Flip, Mirror, Clipboard & Export"
-                className="flex flex-col items-center gap-1 group"
-              >
-                <span className="w-12 h-12 rounded-full bg-[#1C1C21]/95 backdrop-blur-xl border border-white/14 shadow-2xl flex items-center justify-center text-[#F4F4F6] group-hover:bg-[#282830] group-active:scale-95 transition">
-                  <Frame className="w-[20px] h-[20px]" />
-                </span>
-                <span className="text-[10.5px] font-medium text-[#E8E8F2] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-                  Canvas
-                </span>
-              </button>
-
-              {/* 4. Prefs, Floating Buttons Layout, S Pen & Accessibility */}
-              <button
-                type="button"
-                onClick={() => onOpenActionsTab('prefs')}
-                aria-label="Preferences, floating button layouts, gestures, S Pen, and accessibility"
-                title="Prefs — Layout, Gestures, S Pen & Accessibility"
-                className="flex flex-col items-center gap-1 group"
-              >
-                <span className="w-12 h-12 rounded-full bg-[#1C1C21]/95 backdrop-blur-xl border border-white/14 shadow-2xl flex items-center justify-center text-[#F4F4F6] group-hover:bg-[#282830] group-active:scale-95 transition">
-                  <SpokedWheelIcon />
-                </span>
-                <span className="text-[10.5px] font-medium text-[#E8E8F2] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-                  Prefs
-                </span>
-              </button>
-            </div>
-
-            {/* Add Sub-Chooser: Photo Layer (Device Picker) | Reference Picture */}
-            <AnimatePresence>
-              {addChooserOpen && (
-                <motion.div
-                  {...getPanelMotionProps('top')}
-                  className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#1C1C21]/96 backdrop-blur-xl border border-white/14 shadow-2xl"
-                >
+              {/* Borderless Left Arc Nudge Arrow */}
+              {carouselState.overflows && carouselState.canLeft && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setAddChooserOpen(false);
-                    imagePickerRef.current?.click();
-                  }}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-[#F4F4F6] flex items-center gap-1.5 active:scale-95 transition whitespace-nowrap"
+                  onClick={() => scrollCarouselBy(-arcStep * 2.2)}
+                  aria-label="Spin arc left"
+                  className={`pointer-events-auto absolute left-0.5 top-4 z-20 w-7 h-7 text-[#141418] flex items-center justify-center hover:scale-115 active:scale-90 transition ${MONO_DROP}`}
                 >
-                  <ImagePlus className="w-4 h-4 text-[#E85D3F]" />
-                  <span>Photo Layer</span>
+                  <ChevronLeft className="w-5 h-5" />
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddChooserOpen(false);
-                    onOpenReference();
-                  }}
-                  className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition whitespace-nowrap ${
-                    referenceVisible
-                      ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                      : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-[#F4F4F6]'
-                  }`}
-                >
-                  <ImageIcon
-                    className={`w-4 h-4 ${referenceVisible ? 'text-white' : 'text-[#E85D3F]'}`}
-                  />
-                  <span>Reference</span>
-                </button>
-                </motion.div>
               )}
-            </AnimatePresence>
 
-            {/* Quick Strip: Fit Zoom · Mirror View · QuickMenu */}
-            <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-[#1C1C21]/92 backdrop-blur-xl border border-white/12 shadow-xl">
-              <button
-                type="button"
-                onClick={onFitScreen}
-                title="Fit canvas to screen"
-                className="min-h-[40px] px-3 rounded-full flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#E2E2EC] hover:text-white hover:bg-white/10 active:scale-95 transition whitespace-nowrap"
-              >
-                <Maximize2 className="w-3.5 h-3.5 text-[#A8A8B6]" />
-                <span>{zoomPercent}%</span>
-              </button>
-
-              <span className="w-px h-4 bg-white/12" aria-hidden="true" />
-
-              <button
-                type="button"
-                onClick={onToggleMirrorView}
-                aria-pressed={mirrorView}
-                title="Mirror View — flip canvas preview horizontally without modifying artwork"
-                className={`min-h-[40px] px-3 rounded-full flex items-center gap-1.5 text-[11px] font-medium active:scale-95 transition whitespace-nowrap ${
-                  mirrorView
-                    ? 'bg-[#E85D3F] text-white shadow-sm'
-                    : 'text-[#E2E2EC] hover:text-white hover:bg-white/10'
+              {/* Swipeable & Mouse-Draggable Curved Arc Track */}
+              <div
+                ref={carouselRef}
+                onScroll={syncCarouselScroll}
+                onWheel={(e) => {
+                  if (carouselRef.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    carouselRef.current.scrollLeft += e.deltaY;
+                  }
+                }}
+                onPointerDown={(e) => {
+                  if (e.pointerType !== 'mouse' || !carouselRef.current || !carouselState.overflows) {
+                    return;
+                  }
+                  arcDragRef.current = {
+                    active: true,
+                    pointerId: e.pointerId,
+                    startX: e.clientX,
+                    startScroll: carouselRef.current.scrollLeft,
+                    moved: false,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const drag = arcDragRef.current;
+                  if (!drag?.active || !carouselRef.current) return;
+                  const dx = e.clientX - drag.startX;
+                  if (Math.abs(dx) > 6) drag.moved = true;
+                  if (drag.moved) {
+                    carouselRef.current.scrollLeft = drag.startScroll - dx;
+                  }
+                }}
+                onPointerUp={() => {
+                  if (arcDragRef.current) {
+                    const wasMoved = arcDragRef.current.moved;
+                    arcDragRef.current = null;
+                    if (wasMoved) {
+                      suppressArcClickRef.current = true;
+                      window.setTimeout(() => {
+                        suppressArcClickRef.current = false;
+                      }, 60);
+                    }
+                  }
+                }}
+                onPointerCancel={() => {
+                  arcDragRef.current = null;
+                }}
+                className={`pointer-events-auto w-full flex items-start overflow-x-auto no-scrollbar snap-x snap-proximity pt-2.5 pb-11 select-none ${
+                  carouselState.overflows ? 'justify-start cursor-grab active:cursor-grabbing' : 'justify-center'
                 }`}
-              >
-                <FlipHorizontal2 className="w-3.5 h-3.5" />
-                <span>Mirror</span>
-              </button>
-
-              {onTogglePageAssist && (
-                <>
-                  <span className="w-px h-4 bg-white/12" aria-hidden="true" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onTogglePageAssist();
-                      if (menuOpen) onToggleMenu();
-                    }}
-                    aria-pressed={pageAssistEnabled}
-                    title="Page Assist — multi-page sketchbook & comic storyboard bar"
-                    className={`min-h-[40px] px-3 rounded-full flex items-center gap-1.5 text-[11px] font-medium active:scale-95 transition whitespace-nowrap ${
-                      pageAssistEnabled
-                        ? 'bg-[#E85D3F] text-white shadow-sm'
-                        : 'text-[#E2E2EC] hover:text-white hover:bg-white/10'
-                    }`}
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>Pages</span>
-                  </button>
-                </>
-              )}
-
-              {onToggleVideos && (
-                <>
-                  <span className="w-px h-4 bg-white/12" aria-hidden="true" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleVideos();
-                      if (menuOpen) onToggleMenu();
-                    }}
-                    aria-pressed={videosOpen}
-                    title="Art Inspiration Videos — watch and follow along while drawing"
-                    className={`min-h-[40px] px-3 rounded-full flex items-center gap-1.5 text-[11px] font-medium active:scale-95 transition whitespace-nowrap ${
-                      videosOpen
-                        ? 'bg-[#E85D3F] text-white shadow-sm'
-                        : 'text-[#E2E2EC] hover:text-white hover:bg-white/10'
-                    }`}
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Videos</span>
-                  </button>
-                </>
-              )}
-
-              <span className="w-px h-4 bg-white/12" aria-hidden="true" />
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  onOpenQuickMenu({
-                    x: rect.left + rect.width * 0.5,
-                    y: Math.max(190, rect.bottom + 110),
-                  });
+                style={{
+                  touchAction: 'pan-x',
+                  gap: `${arcGap}px`,
+                  paddingLeft: `${arcSidePad}px`,
+                  paddingRight: `${arcSidePad}px`,
                 }}
-                title="QuickMenu (Q)"
-                className="min-h-[40px] px-3 rounded-full flex items-center gap-1.5 text-[11px] font-medium text-[#E2E2EC] hover:text-white hover:bg-white/10 active:scale-95 transition whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#E85D3F]" />
-                <span>Quick</span>
-              </button>
+                {popItems.map((item, idx) => {
+                  const effectiveTrackW = carouselState.clientWidth || carouselWidth;
 
-              <span className="w-px h-4 bg-white/12" aria-hidden="true" />
+                  let u = 0;
+                  if (carouselState.overflows) {
+                    const itemCenter = arcSidePad + idx * arcStep + arcSlotW * 0.5;
+                    const viewportCenter = carouselState.scrollLeft + effectiveTrackW * 0.5;
+                    const halfSpan = Math.max(116, effectiveTrackW * 0.46);
+                    u = Math.max(-1.3, Math.min(1.3, (itemCenter - viewportCenter) / halfSpan));
+                  } else if (popItems.length > 1) {
+                    const spread = Math.max(1.25, (popItems.length - 1) * 0.5);
+                    u = (idx - (popItems.length - 1) * 0.5) / spread;
+                  }
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (menuOpen) onToggleMenu();
-                  setToolbarCollapsed(true);
-                }}
-                aria-label="Minimize top toolbar"
-                title="Minimize top bar for maximum canvas space"
-                className="min-h-[40px] w-9 rounded-full flex items-center justify-center text-[#A8A8B6] hover:text-white hover:bg-white/10 active:scale-95 transition shrink-0"
-              >
-                <ChevronUp className="w-4 h-4" />
-              </button>
+                  const clampedU = Math.max(-1.15, Math.min(1.15, u));
+                  const arcY = (1 - Math.min(1.18, clampedU * clampedU)) * arcDepth;
+                  const arcRotate = -clampedU * 9.5;
+                  const arcScale = 1.08 - Math.min(1, clampedU * clampedU) * 0.17;
+                  const arcOpacity = Math.max(0.45, 1 - Math.max(0, Math.abs(clampedU) - 0.8) * 0.85);
+                  const isApexFocus = Math.abs(clampedU) < 0.34;
 
-              <PWAInstallButton />
+                  const approxItemX =
+                    clampedCenterX -
+                    carouselWidth * 0.5 +
+                    (idx + 0.5) * (carouselWidth / Math.max(1, Math.min(popItems.length, 5)));
+                  const originX = Math.max(-140, Math.min(140, rawAnchorX - approxItemX));
+
+                  return (
+                    <motion.div
+                      key={item.key}
+                      className="snap-center shrink-0 flex justify-center"
+                      style={{ width: `${arcSlotW}px` }}
+                      initial={{ opacity: 0, scale: 0.25, x: originX, y: -38 }}
+                      animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
+                      exit={{
+                        opacity: 0,
+                        scale: 0.25,
+                        x: originX,
+                        y: -32,
+                        transition: { duration: 0.12 },
+                      }}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 490,
+                        damping: 26,
+                        mass: 0.72,
+                        delay: Math.min(idx, 6) * 0.024,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={item.active}
+                        onClick={(e) => {
+                          if (suppressArcClickRef.current) return;
+                          item.onClick(e);
+                        }}
+                        style={{
+                          transform: `translate3d(0, ${arcY.toFixed(1)}px, 0) scale(${arcScale.toFixed(3)}) rotate(${arcRotate.toFixed(1)}deg)`,
+                          opacity: Number(arcOpacity.toFixed(2)),
+                        }}
+                        className="w-full group flex flex-col items-center gap-1 focus:outline-none will-change-transform"
+                      >
+                        <span
+                          className={`relative w-[48px] h-[48px] flex items-center justify-center transition-transform duration-150 group-hover:scale-115 group-active:scale-90 ${
+                            item.active ? 'scale-110' : isApexFocus ? 'scale-105' : ''
+                          } drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_3px_8px_rgba(20,20,24,0.22)]`}
+                        >
+                          {item.icon}
+                        </span>
+                        <span
+                          className={`text-[10.5px] leading-none tracking-tight whitespace-nowrap transition-opacity ${
+                            item.active
+                              ? 'font-bold text-[#141418]'
+                              : isApexFocus
+                              ? 'font-semibold text-[#141418]'
+                              : 'font-medium text-[#141418]/90'
+                          } drop-shadow-[0_0_2.5px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]`}
+                        >
+                          {item.label}
+                        </span>
+                        {item.active && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-[#141418] border border-white/90"
+                          />
+                        )}
+                      </button>
+                    </motion.div>
+                  );
+                })}
+              </div>
+
+              {/* Borderless Right Arc Nudge Arrow */}
+              {carouselState.overflows && carouselState.canRight && (
+                <button
+                  type="button"
+                  onClick={() => scrollCarouselBy(arcStep * 2.2)}
+                  aria-label="Spin arc right"
+                  className={`pointer-events-auto absolute right-0.5 top-4 z-20 w-7 h-7 text-[#141418] flex items-center justify-center hover:scale-115 active:scale-90 transition ${MONO_DROP}`}
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
             </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
 
-      {/* Top-Right Floating Gallery Circle (sits right beside the circular Layers button) */}
-      <div
-        data-studio-toolbar=""
-        className={`fixed top-2.5 ${
-          headerRightTaken ? 'right-[66px] sm:right-[70px]' : 'right-2.5'
-        } z-30 pt-[env(safe-area-inset-top)]`}
-        style={
-          insetRight > 0
-            ? { right: `${(headerRightTaken ? 68 : 10) + insetRight}px` }
-            : undefined
-        }
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onClick={onOpenGallery}
-          aria-label="Open Artwork Gallery"
-          title="Gallery — switch, create, or manage artworks"
-          className="w-12 h-12 rounded-full bg-[#1C1C21]/92 backdrop-blur-xl border border-white/14 shadow-2xl flex items-center justify-center text-[#F4F4F6] hover:bg-[#282830] active:scale-95 transition"
-        >
-          <LayoutGrid className="w-[20px] h-[20px]" />
-        </button>
-      </div>
+            {/* Borderless Monochrome Arc Position Dots */}
+            {carouselState.overflows && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none -mt-2 flex items-center gap-1.5"
+              >
+                {[0, 0.5, 1].map((stop, i) => {
+                  const activeDot = Math.abs(carouselState.progress - stop) < 0.28;
+                  return (
+                    <span
+                      key={i}
+                      className={`h-1.5 rounded-full border border-white/90 shadow-sm transition-all duration-200 ${
+                        activeDot ? 'w-4 bg-[#141418]' : 'w-1.5 bg-[#141418]/40'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 };

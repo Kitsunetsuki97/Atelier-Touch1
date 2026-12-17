@@ -6,6 +6,7 @@ import {
   Layers,
   Pipette,
   RotateCcw,
+  UserRound,
   X,
   ZoomIn,
   ZoomOut,
@@ -17,12 +18,14 @@ interface ReferenceCompareWindowProps {
   reference: ReferenceImageState;
   onUpdateReference: (partial: Partial<ReferenceImageState>) => void;
   onSampleColor: (hex: string) => void;
+  onOpenOnlinePoses?: () => void;
 }
 
 export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
   reference,
   onUpdateReference,
   onSampleColor,
+  onOpenOnlinePoses,
 }) => {
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number }>(() => {
     const mobile = typeof window !== 'undefined' && window.innerWidth < 640;
@@ -150,7 +153,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
 
   return (
     <div
-      className="fixed z-30 rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/15 shadow-2xl flex flex-col overflow-hidden select-none touch-none"
+      className="fixed z-30 rounded-2xl bg-white/95 backdrop-blur-xl border border-black/15 shadow-2xl flex flex-col overflow-hidden select-none touch-none"
       style={{
         left: box.x,
         top: box.y,
@@ -164,7 +167,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
     >
       {/* Draggable Top Bar */}
       <div
-        className="h-9 px-2 bg-[#16161A] border-b border-white/8 flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing shrink-0"
+        className="h-9 px-2 bg-[#F3F4F6] border-b border-black/10 flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing shrink-0"
         onPointerDown={(e) => {
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -182,8 +185,8 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
         }}
       >
         <div className="flex items-center gap-1 min-w-0">
-          <GripHorizontal className="w-3.5 h-3.5 text-[#9898A6] shrink-0" />
-          <span className="text-[11px] font-semibold text-[#F4F4F6] truncate">Ref</span>
+          <GripHorizontal className="w-3.5 h-3.5 text-[#646472] shrink-0" />
+          <span className="text-[11px] font-semibold text-[#141418] truncate">Ref</span>
         </div>
 
         <div className="flex items-center gap-0.5" onPointerDown={(e) => e.stopPropagation()}>
@@ -195,7 +198,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
               pickMode
                 ? 'bg-[#E85D3F] text-white'
-                : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08]'
             }`}
           >
             <Pipette className="w-3.5 h-3.5" />
@@ -208,8 +211,8 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             aria-label="Toggle reference grayscale"
             className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
               reference.grayscale
-                ? 'bg-[#E85D3F]/25 text-[#E85D3F]'
-                : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                ? 'bg-[#E85D3F]/16 text-[#C84023]'
+                : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08]'
             }`}
           >
             <Contrast className="w-3.5 h-3.5" />
@@ -222,19 +225,31 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             aria-label="Flip reference horizontally"
             className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
               reference.flipX
-                ? 'bg-[#E85D3F]/25 text-[#E85D3F]'
-                : 'text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10'
+                ? 'bg-[#E85D3F]/16 text-[#C84023]'
+                : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08]'
             }`}
           >
             <FlipHorizontal2 className="w-3.5 h-3.5" />
           </button>
+
+          {onOpenOnlinePoses && (
+            <button
+              type="button"
+              onClick={onOpenOnlinePoses}
+              title="Browse online poses"
+              aria-label="Browse online poses"
+              className="w-7 h-7 rounded-lg text-[#E85D3F] hover:bg-[#E85D3F]/14 flex items-center justify-center transition"
+            >
+              <UserRound className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => onUpdateReference({ mode: 'trace', visible: true })}
             title="Switch to Draw On Top (Trace) mode"
             aria-label="Switch reference to trace overlay"
-            className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+            className="w-7 h-7 rounded-lg text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
           >
             <Layers className="w-3.5 h-3.5" />
           </button>
@@ -244,7 +259,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             onClick={() => onUpdateReference({ visible: false })}
             title="Hide compare window"
             aria-label="Hide compare window"
-            className="w-7 h-7 rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+            className="w-7 h-7 rounded-lg text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -254,7 +269,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
       {/* Reference Image Pan / Zoom / Eyedropper Viewport */}
       <div
         ref={viewportDivRef}
-        className={`relative flex-1 bg-[#121215] overflow-hidden flex items-center justify-center ${
+        className={`relative flex-1 bg-[#E9ECEF] overflow-hidden flex items-center justify-center ${
           pickMode ? 'cursor-copy' : 'cursor-grab active:cursor-grabbing'
         }`}
         onPointerDown={(e) => {
@@ -281,6 +296,11 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             origPanY: imgPan.y,
           };
         }}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) < 0.5) return;
+          const step = e.deltaY < 0 ? 0.15 : -0.15;
+          setImgZoom((z) => clamp(Number((z + step).toFixed(2)), 0.5, 5));
+        }}
       >
         <img
           ref={imgRef}
@@ -297,9 +317,9 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
         />
 
         {pickedPreview && (
-          <div className="pointer-events-none absolute top-2 left-2 px-2 py-1 rounded-lg bg-[#1C1C21]/92 border border-white/20 flex items-center gap-1.5 text-[10px] font-mono text-[#F4F4F6] shadow">
+          <div className="pointer-events-none absolute top-2 left-2 px-2 py-1 rounded-lg bg-white/94 border border-black/15 flex items-center gap-1.5 text-[10px] font-mono text-[#141418] shadow">
             <span
-              className="w-3 h-3 rounded-full border border-white/50"
+              className="w-3 h-3 rounded-full border border-black/25"
               style={{ backgroundColor: pickedPreview }}
             />
             <span>{pickedPreview}</span>
@@ -308,14 +328,14 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
 
         {/* Bottom Zoom Mini-Bar */}
         <div
-          className="absolute bottom-1.5 left-1.5 flex items-center gap-0.5 p-0.5 rounded-lg bg-[#1C1C21]/85 border border-white/10"
+          className="absolute bottom-1.5 left-1.5 flex items-center gap-0.5 p-0.5 rounded-lg bg-white/90 backdrop-blur border border-black/12 shadow-sm"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
             type="button"
             onClick={() => setImgZoom((z) => clamp(Number((z - 0.35).toFixed(2)), 0.5, 5))}
             aria-label="Zoom out reference"
-            className="w-7 h-7 rounded-md text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center"
+            className="w-7 h-7 rounded-md text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -327,7 +347,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             }}
             aria-label="Reset reference zoom"
             title="Reset zoom"
-            className="px-1.5 h-7 rounded-md text-[10px] font-mono tabular-nums text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center gap-0.5"
+            className="px-1.5 h-7 rounded-md text-[10px] font-mono tabular-nums text-[#141418] hover:bg-black/[0.08] flex items-center justify-center gap-0.5"
           >
             {imgZoom === 1 && imgPan.x === 0 && imgPan.y === 0 ? (
               '100%'
@@ -339,7 +359,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
             type="button"
             onClick={() => setImgZoom((z) => clamp(Number((z + 0.35).toFixed(2)), 0.5, 5))}
             aria-label="Zoom in reference"
-            className="w-7 h-7 rounded-md text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center"
+            className="w-7 h-7 rounded-md text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -366,7 +386,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
           }}
           className="absolute bottom-0 right-0 w-9 h-9 flex items-end justify-end p-1.5 cursor-nwse-resize touch-none"
         >
-          <span className="w-3 h-3 border-r-2 border-b-2 border-white/45 rounded-br-sm" />
+          <span className="w-3 h-3 border-r-2 border-b-2 border-black/35 rounded-br-sm" />
         </div>
       </div>
     </div>

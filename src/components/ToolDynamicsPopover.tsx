@@ -4,13 +4,11 @@ import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import {
   ArrowLeft,
   ArrowRight,
-  ChevronDown,
   ChevronRight,
   Droplet,
   Eraser,
   LayoutGrid,
   PaintBucket,
-  Palette,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -30,6 +28,8 @@ import {
   TOOL_DESCRIPTIONS,
   ToolSettings,
   ToolType,
+  getEffectiveMixSpeed,
+  getMixSpeedLabel,
 } from '../types/studio';
 import {
   applyBlendSegment,
@@ -44,6 +44,7 @@ import { clamp } from '../utils/color';
 import { mixKubelkaMunkHex } from '../utils/kubelkaMunk';
 import { evaluateSPenPressureCurve } from '../utils/sPenUtils';
 import { MULTI_COLOR_PRESETS } from '../utils/storage';
+import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 import { BRUSH_ICONS } from './BrushLibraryPopover';
 
 const KM_BLUE_YELLOW_SWATCHES = [0, 0.25, 0.5, 0.75, 1].map((t) =>
@@ -128,8 +129,8 @@ const SmudgeSmoothingCurveEditor: React.FC<{
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="text-xs font-semibold text-[#F4F4F6]">Smoothing Curve</div>
-          <div className="text-[10.5px] text-[#9898A6]">
+          <div className="text-xs font-semibold text-[#141418]">Smoothing Curve</div>
+          <div className="text-[10.5px] text-[#52525E]">
             Shape edge falloff &amp; blend transition feel
           </div>
         </div>
@@ -137,14 +138,14 @@ const SmudgeSmoothingCurveEditor: React.FC<{
           type="button"
           onClick={() => onChange({ ...DEFAULT_BLEND_SMOOTHING_CURVE })}
           title="Reset smoothing curve"
-          className="min-h-[28px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[10.5px] text-[#9898A6] hover:text-[#F4F4F6] flex items-center gap-1 transition"
+          className="min-h-[28px] px-2 rounded-lg bg-black/[0.04] hover:bg-black/[0.08] text-[10.5px] text-[#52525E] hover:text-[#141418] flex items-center gap-1 transition"
         >
           <RotateCcw className="w-3 h-3" />
           <span>Reset</span>
         </button>
       </div>
 
-      <div className="rounded-xl bg-[#121215] border border-white/10 p-1">
+      <div className="rounded-xl bg-[#F3F4F6] border border-black/10 p-1">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${CURVE_SVG_W} ${CURVE_SVG_H}`}
@@ -167,7 +168,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
                 y1={CURVE_PAD_T}
                 x2={curveToSvgX(g)}
                 y2={CURVE_PAD_T + CURVE_PLOT_H}
-                stroke="rgba(255,255,255,0.07)"
+                stroke="rgba(20,20,24,0.08)"
                 strokeWidth="1"
               />
               <line
@@ -175,7 +176,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
                 y1={curveToSvgY(g)}
                 x2={CURVE_PAD_L + CURVE_PLOT_W}
                 y2={curveToSvgY(g)}
-                stroke="rgba(255,255,255,0.07)"
+                stroke="rgba(20,20,24,0.08)"
                 strokeWidth="1"
               />
             </React.Fragment>
@@ -186,7 +187,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             y1={curveToSvgY(0)}
             x2={curveToSvgX(1)}
             y2={curveToSvgY(1)}
-            stroke="rgba(255,255,255,0.16)"
+            stroke="rgba(20,20,24,0.2)"
             strokeWidth="1"
             strokeDasharray="3 3"
           />
@@ -198,7 +199,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             y1={curveToSvgY(0)}
             x2={curveToSvgX(c.x1)}
             y2={curveToSvgY(c.y1)}
-            stroke="rgba(255,255,255,0.28)"
+            stroke="rgba(20,20,24,0.32)"
             strokeWidth="1"
           />
           <line
@@ -206,7 +207,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             y1={curveToSvgY(1)}
             x2={curveToSvgX(c.x2)}
             y2={curveToSvgY(c.y2)}
-            stroke="rgba(255,255,255,0.28)"
+            stroke="rgba(20,20,24,0.32)"
             strokeWidth="1"
           />
 
@@ -222,23 +223,23 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             cx={curveToSvgX(c.x1)}
             cy={curveToSvgY(c.y1)}
             r={draggingHandle === 'p1' ? 7.5 : 6}
-            fill={draggingHandle === 'p1' ? '#E85D3F' : '#F4F4F6'}
-            stroke="#121215"
+            fill={draggingHandle === 'p1' ? '#E85D3F' : '#FFFFFF'}
+            stroke="#141418"
             strokeWidth="1.8"
           />
           <circle
             cx={curveToSvgX(c.x2)}
             cy={curveToSvgY(c.y2)}
             r={draggingHandle === 'p2' ? 7.5 : 6}
-            fill={draggingHandle === 'p2' ? '#E85D3F' : '#F4F4F6'}
-            stroke="#121215"
+            fill={draggingHandle === 'p2' ? '#E85D3F' : '#FFFFFF'}
+            stroke="#141418"
             strokeWidth="1.8"
           />
 
           <text
             x={CURVE_PAD_L + 3}
             y={CURVE_PAD_T + 9}
-            fill="rgba(255,255,255,0.42)"
+            fill="rgba(20,20,24,0.52)"
             fontSize="8"
             fontFamily="monospace"
           >
@@ -248,7 +249,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             x={CURVE_PAD_L + CURVE_PLOT_W - 2}
             y={CURVE_PAD_T + CURVE_PLOT_H - 3}
             textAnchor="end"
-            fill="rgba(255,255,255,0.42)"
+            fill="rgba(20,20,24,0.52)"
             fontSize="8"
             fontFamily="monospace"
           >
@@ -268,8 +269,8 @@ const SmudgeSmoothingCurveEditor: React.FC<{
               onClick={() => onChange({ ...preset.curve })}
               className={`min-h-[30px] px-1 rounded-lg border text-[10.5px] font-medium transition whitespace-nowrap ${
                 active
-                  ? 'bg-[#E85D3F]/22 border-[#E85D3F]/65 text-[#F4F4F6]'
-                  : 'bg-[#121215] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                  ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                  : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
               }`}
             >
               {preset.label}
@@ -284,6 +285,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
 interface ToolDynamicsPopoverProps {
   open: boolean;
   onClose: () => void;
+  modeProfile?: ArtistModeProfile;
   activeTool: ToolType;
   customBrushName?: string | null;
   settings: ToolSettings;
@@ -365,6 +367,7 @@ function formatSize(size: number): string {
 export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   open,
   onClose,
+  modeProfile = ARTIST_MODE_PROFILES.pro,
   activeTool,
   customBrushName,
   settings,
@@ -376,7 +379,8 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   onResetAllTools,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [extrasExpanded, setExtrasExpanded] = useState(false);
+  const [brushTab, setBrushTab] = useState<'stroke' | 'paint' | 'color'>('stroke');
+  const [blendTab, setBlendTab] = useState<'mode' | 'curve'>('mode');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [selectedStopIdx, setSelectedStopIdx] = useState(0);
 
@@ -387,6 +391,13 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   const isDrawingBrush = !isFill && !isBlend && !isEraser;
   const supportsBristleSpread = BRISTLE_SPREAD_TOOLS.has(activeTool);
   const supportsWetness = WET_PAINT_TOOLS.has(activeTool);
+  const hasPaintTab = isDrawingBrush;
+  const canMixTab = hasPaintTab && modeProfile.showMixTab;
+  const canColorTab =
+    isDrawingBrush && (modeProfile.showScatterRandomness || modeProfile.showMultiColorTab);
+  const totalBrushTabs = 1 + (canMixTab ? 1 : 0) + (canColorTab ? 1 : 0);
+  const effectiveMixSpeed = getEffectiveMixSpeed(settings);
+  const isBlendingBrush = effectiveMixSpeed > 0.05;
   const supportsStrokeTaper = !isFill && !isBlend;
 
   const showPinnedStrokeViewer = !isFill;
@@ -403,10 +414,16 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   useEffect(() => {
     if (!open) {
       setConfirmResetAll(false);
-    } else if (settings.multiColorEnabled) {
-      setExtrasExpanded(true);
+    } else if (
+      (brushTab === 'paint' && !canMixTab) ||
+      (brushTab === 'color' && !canColorTab)
+    ) {
+      setBrushTab('stroke');
     }
-  }, [open, settings.multiColorEnabled]);
+    if (!modeProfile.showBlendCurveTab && blendTab === 'curve') {
+      setBlendTab('mode');
+    }
+  }, [open, brushTab, canMixTab, canColorTab, modeProfile.showBlendCurveTab, blendTab]);
 
   useEffect(() => {
     if (!open || !showPinnedStrokeViewer) return;
@@ -419,18 +436,18 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle dark checkerboard so Opacity & Eraser are visibly readable across the full range
+    // Subtle light checkerboard so Opacity & Eraser are visibly readable across the full range
     const tile = 8;
     for (let gy = 0; gy < h; gy += tile) {
       for (let gx = 0; gx < w; gx += tile) {
         const even = (gx / tile + gy / tile) % 2 === 0;
-        ctx.fillStyle = even ? '#16161A' : '#1C1C22';
+        ctx.fillStyle = even ? '#F5F6F8' : '#E8EAEE';
         ctx.fillRect(gx, gy, tile, tile);
       }
     }
 
     // Center horizon guide
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = 'rgba(20,20,24,0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(16, h / 2);
@@ -451,8 +468,9 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       const bctx = blendCanvas.getContext('2d', { willReadFrequently: true });
       if (!bctx) return;
 
+      const leftUpper = color.toUpperCase();
       const leftColor =
-        color.toUpperCase() === '#141418' || color.toUpperCase() === '#000000'
+        leftUpper === '#FFFFFF' || leftUpper === '#F4F4F6' || leftUpper === '#ECEEF2'
           ? '#E85D3F'
           : color;
       const rightColor = leftColor.toUpperCase() === '#38BDF8' ? '#F59E0B' : '#38BDF8';
@@ -499,11 +517,14 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     const sctx = scratch.getContext('2d');
     if (!sctx) return;
 
+    const previewUpper = color.toUpperCase();
     const previewColor =
       activeTool === 'eraser'
-        ? '#F4F4F6'
-        : color.toUpperCase() === '#141418'
-        ? '#E6E6EE'
+        ? '#141418'
+        : previewUpper === '#FFFFFF' ||
+          previewUpper === '#F4F4F6' ||
+          previewUpper === '#ECEEF2'
+        ? '#141418'
         : color;
 
     const smoothing = Math.max(0, Math.min(1, settings.smoothing ?? 0.35));
@@ -596,7 +617,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       for (let cy = 0; cy < h; cy += cell) {
         for (let cx = 0; cx < w; cx += cell) {
           const even = (Math.floor(cx / cell) + Math.floor(cy / cell)) % 2 === 0;
-          ctx.fillStyle = even ? '#26262E' : '#1A1A20';
+          ctx.fillStyle = even ? '#F3F4F6' : '#E2E4E9';
           ctx.fillRect(cx, cy, cell, cell);
         }
       }
@@ -692,41 +713,38 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
+        className="w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
+        <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
+          <div className="w-9 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Clean Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/8">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#E85D3F]/18 text-[#E85D3F] flex items-center justify-center shrink-0">
+        <div className="flex items-center justify-between px-3.5 py-2 border-b border-black/10">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#E85D3F]/14 text-[#E85D3F] flex items-center justify-center shrink-0">
               <ActiveIcon className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold tracking-tight text-[#F4F4F6] truncate">
-                {isBlend
-                  ? settings.blendModeType === 'watercolor'
-                    ? 'Water Blend Settings'
-                    : settings.blendModeType === 'soften'
-                    ? 'Blur Settings'
-                    : 'Smudge Settings'
-                  : isEraser
-                  ? `Eraser · ${
-                      (
-                        ERASER_STYLE_PRESETS.find(
-                          (p) => p.id === (settings.eraserStyle ?? 'hard')
-                        ) ?? ERASER_STYLE_PRESETS[0]
-                      ).label
-                    }`
-                  : customBrushName
-                  ? `${customBrushName} · Studio`
-                  : `${activeInfo.label} Settings`}
-              </h2>
-              <p className="text-[11px] text-[#9898A6] truncate">{activeInfo.shortDesc}</p>
-            </div>
+            <h2 className="text-sm font-semibold tracking-tight text-[#141418] truncate">
+              {isBlend
+                ? settings.blendModeType === 'watercolor'
+                  ? 'Water Blend'
+                  : settings.blendModeType === 'soften'
+                  ? 'Blur Tool'
+                  : 'Smudge'
+                : isEraser
+                ? `Eraser · ${
+                    (
+                      ERASER_STYLE_PRESETS.find(
+                        (p) => p.id === (settings.eraserStyle ?? 'hard')
+                      ) ?? ERASER_STYLE_PRESETS[0]
+                    ).label
+                  }`
+                : customBrushName
+                ? customBrushName
+                : activeInfo.label}
+            </h2>
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
@@ -737,7 +755,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 onOpenBrushLibrary();
               }}
               title="Open Brush Toolbox"
-              className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center gap-1 transition whitespace-nowrap"
+              className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] flex items-center gap-1 transition whitespace-nowrap"
             >
               <LayoutGrid className="w-3.5 h-3.5 text-[#E85D3F]" />
               <span>Brushes</span>
@@ -747,130 +765,187 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close brush settings"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+              className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Live Stroke Preview */}
+        {/* Compact Live Stroke Preview */}
         {showPinnedStrokeViewer && (
-          <div className="px-4 pt-2.5 pb-2 border-b border-white/8 bg-[#18181D] shrink-0">
-            <div className="relative rounded-xl bg-[#121215] border border-white/10 overflow-hidden">
+          <div className="px-3.5 pt-2.5 pb-1 shrink-0">
+            <div className="relative rounded-xl bg-[#F3F4F6] border border-black/10 overflow-hidden">
               <canvas
                 ref={previewCanvasRef}
                 width={340}
                 height={88}
-                className="w-full h-[74px] block"
+                className="w-full h-[54px] block"
               />
-              <div className="pointer-events-none absolute top-1.5 right-2 px-1.5 py-0.5 rounded bg-black/55 text-[10px] font-mono tabular-nums text-[#C4C4D0]">
+              <div className="pointer-events-none absolute top-1 right-2 px-1.5 py-0.5 rounded bg-white/90 border border-black/10 text-[10px] font-mono tabular-nums text-[#141418]">
                 {formatSize(settings.size)} · {Math.round(settings.opacity * 100)}%
               </div>
             </div>
           </div>
         )}
 
-        <div className="overflow-y-auto px-4 py-3.5 space-y-4" style={{ touchAction: 'pan-y' }}>
-          {/* Phase 4: Brush Shader Studio launcher for drawing brushes */}
-          {isDrawingBrush && onOpenBrushStudio && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenBrushStudio();
-              }}
-              className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#E85D3F]/14 hover:bg-[#E85D3F]/22 border border-[#E85D3F]/45 flex items-center justify-between gap-2 text-left transition active:scale-[0.99]"
+        {/* Segmented Tab Switcher for Drawing Brushes (Zero Scroll) */}
+        {isDrawingBrush && totalBrushTabs > 1 && (
+          <div className="px-3.5 pt-2 pb-0.5 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Brush setting categories"
+              className={`grid gap-1 p-1 rounded-2xl bg-[#F3F4F6] border border-black/10 ${
+                totalBrushTabs === 3 ? 'grid-cols-3' : 'grid-cols-2'
+              }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#E85D3F]/20 text-[#E85D3F] flex items-center justify-center shrink-0">
-                  <SlidersHorizontal className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#F4F4F6] truncate">
-                    Open Brush Shader Studio
-                  </div>
-                  <div className="text-[10.5px] text-[#A8A8B6] truncate">
-                    Live drawing pad, tip shape, grain, pigment &amp; .ABR packs
-                  </div>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#E85D3F] shrink-0" />
-            </button>
-          )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={brushTab === 'stroke'}
+                onClick={() => setBrushTab('stroke')}
+                className={`min-h-[36px] rounded-xl text-xs font-semibold transition whitespace-nowrap ${
+                  brushTab === 'stroke'
+                    ? 'bg-[#E85D3F] text-white shadow-sm'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                Stroke
+              </button>
+              {canMixTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={brushTab === 'paint'}
+                  onClick={() => setBrushTab('paint')}
+                  className={`min-h-[36px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                    brushTab === 'paint'
+                      ? 'bg-[#E85D3F] text-white shadow-sm'
+                      : 'text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <span>Mix</span>
+                  {isBlendingBrush && brushTab !== 'paint' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              {canColorTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={brushTab === 'color'}
+                  onClick={() => setBrushTab('color')}
+                  className={`min-h-[36px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    brushTab === 'color'
+                      ? 'bg-[#E85D3F] text-white shadow-sm'
+                      : 'text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <span>Color</span>
+                  {settings.multiColorEnabled && brushTab !== 'color' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#E85D3F]" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
-          {/* Blend Tool Mode & Pressure Sensitivity */}
-          {isBlend && (
-            <div className="space-y-3">
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-[#F4F4F6]">Blend Mode</div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {BLEND_TOOL_PRESETS.map((m) => {
-                    const active = (settings.blendModeType ?? 'smudge') === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onUpdateSettings({ blendModeType: m.id })}
-                        className={`p-2.5 rounded-xl border text-left transition ${
-                          active
-                            ? 'bg-[#E85D3F]/18 border-[#E85D3F]/65 text-[#F4F4F6]'
-                            : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold text-[#F4F4F6]">{m.label}</div>
-                        <div className="text-[10px] text-[#9898A6] leading-snug mt-0.5">
-                          {m.desc}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+        {/* Segmented Tab Switcher for Blend Tool (Zero Scroll) */}
+        {isBlend && modeProfile.showBlendCurveTab && (
+          <div className="px-3.5 pt-2 pb-0.5 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Blend setting categories"
+              className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F3F4F6] border border-black/10"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={blendTab === 'mode'}
+                onClick={() => setBlendTab('mode')}
+                className={`min-h-[36px] rounded-xl text-xs font-semibold transition whitespace-nowrap ${
+                  blendTab === 'mode'
+                    ? 'bg-[#E85D3F] text-white shadow-sm'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                Mode &amp; Feel
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={blendTab === 'curve'}
+                onClick={() => setBlendTab('curve')}
+                className={`min-h-[36px] rounded-xl text-xs font-semibold transition whitespace-nowrap ${
+                  blendTab === 'curve'
+                    ? 'bg-[#E85D3F] text-white shadow-sm'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                Pressure Curve
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active Content — Zero Scrolling */}
+        <div className="px-3.5 py-3 space-y-2.5">
+          {/* BLEND TOOL TABS */}
+          {isBlend && blendTab === 'mode' && (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {BLEND_TOOL_PRESETS.map((m) => {
+                  const active = (settings.blendModeType ?? 'smudge') === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ blendModeType: m.id })}
+                      className={`min-h-[46px] px-2 py-1.5 rounded-xl border text-center transition ${
+                        active
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                          : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-[#141418]">{m.label}</div>
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="pt-2.5 border-t border-white/8 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold text-[#F4F4F6]">
-                      Pressure Sensitivity
-                    </div>
-                    <div className="text-[10.5px] text-[#9898A6]">
-                      {(settings.blendPressureEnabled ?? true)
-                        ? 'Light touch blends softly · firm press deepens smear'
-                        : 'Uniform blend strength regardless of press force'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.blendPressureEnabled ?? true}
-                    aria-label="Toggle smudge pressure sensitivity"
-                    onClick={() =>
-                      onUpdateSettings({
-                        blendPressureEnabled: !(settings.blendPressureEnabled ?? true),
-                      })
-                    }
-                    className={`relative shrink-0 w-10 h-5 rounded-full transition-colors duration-200 ${
+              {modeProfile.showAdvancedMixPhysics && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.blendPressureEnabled ?? true}
+                  onClick={() =>
+                    onUpdateSettings({
+                      blendPressureEnabled: !(settings.blendPressureEnabled ?? true),
+                    })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F3F4F6] border border-black/10 flex items-center justify-between text-xs font-medium text-[#141418]"
+                >
+                  <span>Pressure Sensitivity</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold ${
                       (settings.blendPressureEnabled ?? true)
-                        ? 'bg-[#E85D3F]'
-                        : 'bg-white/15'
+                        ? 'bg-[#E85D3F] text-white'
+                        : 'bg-black/10 text-[#52525E]'
                     }`}
                   >
-                    <span
-                      className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${
-                        (settings.blendPressureEnabled ?? true) ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
+                    {(settings.blendPressureEnabled ?? true) ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
 
-                {(settings.blendPressureEnabled ?? true) && (
+              <div className="grid grid-cols-2 gap-3">
+                {modeProfile.showAdvancedMixPhysics && (settings.blendPressureEnabled ?? true) && (
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-medium text-[#C4C4D0]">
-                        Pressure Depth
-                      </span>
-                      <span className="text-xs font-mono tabular-nums text-[#E85D3F] font-semibold">
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Depth</span>
+                      <span className="font-mono tabular-nums text-[#E85D3F]">
                         {Math.round((settings.blendPressure ?? 0.85) * 100)}%
                       </span>
                     </div>
@@ -883,29 +958,21 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                         onUpdateSettings({ blendPressure: Number(e.target.value) / 100 })
                       }
                       aria-label="Blend pressure sensitivity depth"
-                      className="w-full studio-slider h-7"
+                      className="w-full studio-slider h-6"
                     />
                   </div>
                 )}
-              </div>
 
-              <div className="pt-2.5 border-t border-white/8 space-y-2.5">
-                <SmudgeSmoothingCurveEditor
-                  curve={settings.blendSmoothingCurve ?? DEFAULT_BLEND_SMOOTHING_CURVE}
-                  onChange={(blendSmoothingCurve) => onUpdateSettings({ blendSmoothingCurve })}
-                />
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <div>
-                      <div className="text-[11px] font-medium text-[#C4C4D0]">
-                        Stroke Smoothing
-                      </div>
-                      <div className="text-[10px] text-[#9898A6]">
-                        Softens hand jitter &amp; pressure transitions while smudging
-                      </div>
-                    </div>
-                    <span className="text-xs font-mono tabular-nums text-[#E85D3F] font-semibold">
+                <div
+                  className={
+                    modeProfile.showAdvancedMixPhysics && (settings.blendPressureEnabled ?? true)
+                      ? ''
+                      : 'col-span-2'
+                  }
+                >
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E]">Smoothing</span>
+                    <span className="font-mono tabular-nums text-[#E85D3F]">
                       {Math.round((settings.smoothing ?? 0.25) * 100)}%
                     </span>
                   </div>
@@ -918,66 +985,64 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       onUpdateSettings({ smoothing: Number(e.target.value) / 100 })
                     }
                     aria-label="Smudge stroke smoothing"
-                    className="w-full studio-slider h-7"
+                    className="w-full studio-slider h-6"
                   />
                 </div>
               </div>
             </div>
           )}
 
-          {/* Eraser Type Selector */}
+          {isBlend && modeProfile.showBlendCurveTab && blendTab === 'curve' && (
+            <SmudgeSmoothingCurveEditor
+              curve={settings.blendSmoothingCurve ?? DEFAULT_BLEND_SMOOTHING_CURVE}
+              onChange={(blendSmoothingCurve) => onUpdateSettings({ blendSmoothingCurve })}
+            />
+          )}
+
+          {/* ERASER TYPE + CORE STROKE */}
           {isEraser && (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#F4F4F6]">Eraser Type</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {ERASER_STYLE_PRESETS.map((preset) => {
-                  const active = (settings.eraserStyle ?? 'hard') === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => onUpdateSettings({ eraserStyle: preset.id })}
-                      className={`p-2.5 rounded-xl border text-left transition ${
-                        active
-                          ? 'bg-[#E85D3F]/18 border-[#E85D3F]/65 text-[#F4F4F6]'
-                          : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                      }`}
-                    >
-                      <div className="text-xs font-semibold text-[#F4F4F6]">{preset.label}</div>
-                      <div className="text-[10px] text-[#9898A6] leading-snug mt-0.5">
-                        {preset.desc}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ERASER_STYLE_PRESETS.map((preset) => {
+                const active = (settings.eraserStyle ?? 'hard') === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ eraserStyle: preset.id })}
+                    className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-left transition ${
+                      active
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                        : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-[#141418]">{preset.label}</div>
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {/* Fill Edge Tolerance */}
+          {/* FILL EDGE TOLERANCE */}
           {isFill && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-[#F4F4F6]">Edge Tolerance</span>
-                  <p className="text-[10.5px] text-[#9898A6]">
-                    Higher values close soft anti-aliased gaps around line art
-                  </p>
+            <div className="space-y-2.5">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-0.5">
+                  <span className="font-semibold text-[#141418]">Edge Tolerance</span>
+                  <span className="font-mono tabular-nums text-[#E85D3F] font-semibold">
+                    {Math.round(settings.fillTolerance ?? 38)}
+                  </span>
                 </div>
-                <span className="text-xs font-mono tabular-nums text-[#E85D3F] font-semibold">
-                  {Math.round(settings.fillTolerance ?? 38)}
-                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={120}
+                  step={2}
+                  value={Math.round(settings.fillTolerance ?? 38)}
+                  onChange={(e) => onUpdateSettings({ fillTolerance: Number(e.target.value) })}
+                  aria-label="Fill edge tolerance"
+                  className="w-full studio-slider h-6"
+                />
               </div>
-              <input
-                type="range"
-                min={0}
-                max={120}
-                step={2}
-                value={Math.round(settings.fillTolerance ?? 38)}
-                onChange={(e) => onUpdateSettings({ fillTolerance: Number(e.target.value) })}
-                aria-label="Fill edge tolerance"
-                className="w-full studio-slider h-7"
-              />
               <div className="grid grid-cols-3 gap-1.5">
                 {[
                   { label: 'Strict', val: 14 },
@@ -988,10 +1053,10 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                     key={preset.label}
                     type="button"
                     onClick={() => onUpdateSettings({ fillTolerance: preset.val })}
-                    className={`py-1.5 rounded-lg text-[11px] font-medium border transition ${
+                    className={`min-h-[38px] rounded-xl text-xs font-medium border transition ${
                       Math.abs((settings.fillTolerance ?? 38) - preset.val) <= 4
-                        ? 'bg-[#E85D3F]/20 border-[#E85D3F]/55 text-[#F4F4F6]'
-                        : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                        : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
                     }`}
                   >
                     {preset.label}
@@ -1001,19 +1066,14 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
             </div>
           )}
 
-          {/* Core Stroke Feel (only shown for tools that draw continuous strokes) */}
-          {!isFill && !isBlend && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-[#E85D3F]" />
-                <span className="text-xs font-semibold text-[#F4F4F6]">Stroke Feel</span>
-              </div>
-
+          {/* STROKE TAB (Drawing Brushes + Eraser) */}
+          {((isDrawingBrush && brushTab === 'stroke') || isEraser) && (
+            <div className="space-y-2.5">
               {isAirbrush && (
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-semibold text-[#F4F4F6]">Spray Spread</span>
-                    <span className="text-xs font-mono tabular-nums text-[#E85D3F]">
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E]">Spray Spread</span>
+                    <span className="font-mono tabular-nums text-[#E85D3F]">
                       {Math.round(settings.nozzleSpread * 100)}%
                     </span>
                   </div>
@@ -1026,83 +1086,87 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       onUpdateSettings({ nozzleSpread: Number(e.target.value) / 100 })
                     }
                     aria-label="Airbrush nozzle spray spread"
-                    className="w-full studio-slider h-7"
+                    className="w-full studio-slider h-6"
                   />
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-semibold text-[#F4F4F6]">Smoothing</span>
-                    <span className="text-xs font-mono tabular-nums text-[#E85D3F]">
-                      {Math.round((settings.smoothing ?? 0.35) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round((settings.smoothing ?? 0.35) * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ smoothing: Number(e.target.value) / 100 })
-                    }
-                    aria-label="Line curve smoothing"
-                    className="w-full studio-slider h-7"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-semibold text-[#F4F4F6]">StreamLine</span>
-                    <span className="text-xs font-mono tabular-nums text-[#E85D3F]">
-                      {Math.round(settings.streamline * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(settings.streamline * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ streamline: Number(e.target.value) / 100 })
-                    }
-                    aria-label="StreamLine stabilization"
-                    className="w-full studio-slider h-7"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-semibold text-[#F4F4F6]">Rope Stabilization</span>
-                  <span className="text-xs font-mono tabular-nums text-[#E85D3F]">
-                    {computeRopeScreenPx(settings.ropeStabilization ?? 0) > 0
-                      ? `${Math.round((settings.ropeStabilization ?? 0) * 100)}% · ${computeRopeScreenPx(
-                          settings.ropeStabilization ?? 0
-                        )}px`
-                      : 'Off'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round((settings.ropeStabilization ?? 0) * 100)}
-                  onChange={(e) =>
-                    onUpdateSettings({ ropeStabilization: Number(e.target.value) / 100 })
-                  }
-                  aria-label="Rope pull-string stabilization"
-                  className="w-full studio-slider h-7"
-                />
-              </div>
-
-              {supportsStrokeTaper && (
+              {modeProfile.showStrokeSmoothing && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-semibold text-[#F4F4F6]">Taper</span>
-                      <span className="text-xs font-mono tabular-nums text-[#F4F4F6]">
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Smoothing</span>
+                      <span className="font-mono tabular-nums text-[#E85D3F]">
+                        {Math.round((settings.smoothing ?? 0.35) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((settings.smoothing ?? 0.35) * 100)}
+                      onChange={(e) =>
+                        onUpdateSettings({ smoothing: Number(e.target.value) / 100 })
+                      }
+                      aria-label="Line curve smoothing"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">StreamLine</span>
+                      <span className="font-mono tabular-nums text-[#E85D3F]">
+                        {Math.round(settings.streamline * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(settings.streamline * 100)}
+                      onChange={(e) =>
+                        onUpdateSettings({ streamline: Number(e.target.value) / 100 })
+                      }
+                      aria-label="StreamLine stabilization"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {modeProfile.showRopeStabilizer && (
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E]">Rope Tether</span>
+                    <span className="font-mono tabular-nums text-[#E85D3F]">
+                      {computeRopeScreenPx(settings.ropeStabilization ?? 0) > 0
+                        ? `${Math.round((settings.ropeStabilization ?? 0) * 100)}% · ${computeRopeScreenPx(
+                            settings.ropeStabilization ?? 0
+                          )}px`
+                        : 'Off'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round((settings.ropeStabilization ?? 0) * 100)}
+                    onChange={(e) =>
+                      onUpdateSettings({ ropeStabilization: Number(e.target.value) / 100 })
+                    }
+                    aria-label="Rope pull-string stabilization"
+                    className="w-full studio-slider h-6"
+                  />
+                </div>
+              )}
+
+              {supportsStrokeTaper && modeProfile.showTaperControls && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Taper</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
                         {Math.round(settings.taper * 100)}%
                       </span>
                     </div>
@@ -1115,14 +1179,14 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                         onUpdateSettings({ taper: Number(e.target.value) / 100 })
                       }
                       aria-label="Writing taper"
-                      className="w-full studio-slider h-7"
+                      className="w-full studio-slider h-6"
                     />
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-semibold text-[#F4F4F6]">Thinness</span>
-                      <span className="text-xs font-mono tabular-nums text-[#F4F4F6]">
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Thinness</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
                         {Math.round(settings.thinness * 100)}%
                       </span>
                     </div>
@@ -1135,411 +1199,470 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                         onUpdateSettings({ thinness: Number(e.target.value) / 100 })
                       }
                       aria-label="Stroke thinness"
-                      className="w-full studio-slider h-7"
+                      className="w-full studio-slider h-6"
                     />
                   </div>
+                </div>
+              )}
+
+              {isDrawingBrush && onOpenBrushStudio && modeProfile.showBrushStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBrushStudio();
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#E85D3F]/10 hover:bg-[#E85D3F]/18 border border-[#E85D3F]/45 flex items-center justify-between gap-2 text-left transition active:scale-[0.99]"
+                >
+                  <span className="flex items-center gap-2 text-xs font-semibold text-[#141418]">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
+                    <span>Brush Shader Studio</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                </button>
+              )}
+
+              {!isAirbrush &&
+                !modeProfile.showStrokeSmoothing &&
+                !modeProfile.showRopeStabilizer &&
+                !(supportsStrokeTaper && modeProfile.showTaperControls) &&
+                !(isDrawingBrush && onOpenBrushStudio && modeProfile.showBrushStudio) && (
+                  <div className="px-3 py-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 text-[11.5px] text-[#52525E] leading-relaxed">
+                    {isEraser
+                      ? 'Choose Hard, Soft, Airbrush, or Charcoal eraser style above, and adjust size or opacity with the side sliders.'
+                      : 'Adjust brush size and opacity using the side sliders. Switch to Casual or Pro mode in Studio Settings for more brush controls.'}
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* MIX & PAINT TAB (Canvas Color Mixing Speed + Dry Paint + Wetness + Bristle) */}
+          {isDrawingBrush && brushTab === 'paint' && canMixTab && (
+            <div className="space-y-2.5">
+              {/* Clear On-Canvas Color Mixing Speed Control */}
+              <div className="p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="flex items-center gap-1.5 font-semibold text-[#141418]">
+                      <Droplet
+                        className={`w-3.5 h-3.5 ${
+                          isBlendingBrush ? 'text-sky-600' : 'text-[#646472]'
+                        }`}
+                      />
+                      Canvas Mix Speed
+                    </span>
+                    <span
+                      className={`font-mono tabular-nums font-semibold ${
+                        isBlendingBrush ? 'text-sky-700' : 'text-[#52525E]'
+                      }`}
+                    >
+                      {getMixSpeedLabel(effectiveMixSpeed)}
+                      {isBlendingBrush ? ` · ${Math.round(effectiveMixSpeed * 100)}%` : ''}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(effectiveMixSpeed * 100)}
+                    onChange={(e) =>
+                      onUpdateSettings({ mixSpeed: Number(e.target.value) / 100 })
+                    }
+                    aria-label="How quickly colors mix together on canvas"
+                    className="w-full studio-slider h-6"
+                  />
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    { label: 'Off', val: 0 },
+                    { label: 'Slow', val: 0.25 },
+                    { label: 'Fast', val: 0.75 },
+                    { label: 'Instant', val: 1 },
+                  ].map((preset) => {
+                    const active =
+                      preset.val === 0
+                        ? effectiveMixSpeed <= 0.05
+                        : Math.abs(effectiveMixSpeed - preset.val) <= 0.12;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => onUpdateSettings({ mixSpeed: preset.val })}
+                        className={`min-h-[32px] rounded-lg text-[11px] font-medium border transition ${
+                          active
+                            ? preset.val === 0
+                              ? 'bg-black/10 border-black/25 text-[#141418]'
+                              : 'bg-sky-500/15 border-sky-600/50 text-sky-800'
+                            : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Mix Dry Paint vs Wet Only */}
+                {modeProfile.showAdvancedMixPhysics && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(settings.mixDryPaint)}
+                    disabled={!isBlendingBrush}
+                    onClick={() =>
+                      onUpdateSettings({ mixDryPaint: !settings.mixDryPaint })
+                    }
+                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FAFAFC] disabled:opacity-40 border border-black/10 flex items-center justify-between gap-2 text-left transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11.5px] font-semibold text-[#141418]">
+                        Mix Over Dry Paint
+                      </div>
+                      <div className="text-[10px] text-[#52525E]">
+                        {settings.mixDryPaint
+                          ? 'Blends both wet & dry strokes'
+                          : 'Only blends still-wet strokes'}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
+                        settings.mixDryPaint
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-black/10 text-[#52525E]'
+                      }`}
+                    >
+                      {settings.mixDryPaint ? 'Wet & Dry' : 'Wet Only'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* True Pigment Physics */}
+              {modeProfile.showAdvancedMixPhysics && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.pigmentMixing ?? true}
+                  onClick={() =>
+                    onUpdateSettings({ pigmentMixing: !(settings.pigmentMixing ?? true) })
+                  }
+                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[#F3F4F6] border border-black/10 hover:border-black/20 flex items-center justify-between gap-2 text-left transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#141418]">True Pigment Mix</div>
+                    <div className="text-[10px] text-[#52525E]">
+                      {(settings.pigmentMixing ?? true) ? 'Spectral K-M' : 'Standard RGB'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div
+                      className="flex h-3 w-12 rounded overflow-hidden border border-black/15"
+                      aria-hidden="true"
+                    >
+                      {((settings.pigmentMixing ?? true)
+                        ? KM_BLUE_YELLOW_SWATCHES
+                        : RGB_BLUE_YELLOW_SWATCHES
+                      ).map((hex, idx) => (
+                        <span
+                          key={idx}
+                          className="flex-1 h-full"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold ${
+                        (settings.pigmentMixing ?? true)
+                          ? 'bg-[#E85D3F] text-white'
+                          : 'bg-black/10 text-[#52525E]'
+                      }`}
+                    >
+                      {(settings.pigmentMixing ?? true) ? 'On' : 'Off'}
+                    </span>
+                  </div>
+                </button>
+              )}
+
+              {/* Optional Brush Texture Feel: Wetness + Bristle Spread */}
+              {modeProfile.showAdvancedMixPhysics && (supportsWetness || supportsBristleSpread) && (
+                <div className="grid grid-cols-1 gap-2 pt-0.5">
+                  {supportsWetness && (
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="flex items-center gap-1.5 text-[#52525E]">
+                          {(settings.wetness ?? 0) < 0.2 ? (
+                            <Wind className="w-3.5 h-3.5 text-amber-600" />
+                          ) : (
+                            <Droplet className="w-3.5 h-3.5 text-sky-600" />
+                          )}
+                          Paint Wetness
+                        </span>
+                        <span
+                          className={`font-mono tabular-nums font-semibold ${
+                            (settings.wetness ?? 0) < 0.2 ? 'text-amber-700' : 'text-sky-700'
+                          }`}
+                        >
+                          {(settings.wetness ?? 0) < 0.2
+                            ? 'Dry'
+                            : `${Math.round((settings.wetness ?? 0) * 100)}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((settings.wetness ?? 0) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({ wetness: Number(e.target.value) / 100 })
+                        }
+                        aria-label="Paint wetness from dry to wet"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                  )}
+
+                  {supportsBristleSpread && (
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="flex items-center gap-1.5 text-[#52525E]">
+                          <Waves className="w-3.5 h-3.5 text-[#E85D3F]" />
+                          Bristle Spread
+                        </span>
+                        <span className="font-mono tabular-nums text-[#E85D3F]">
+                          {Math.round((settings.bristleSpread ?? 0) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((settings.bristleSpread ?? 0) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({ bristleSpread: Number(e.target.value) / 100 })
+                        }
+                        aria-label="Bristle spread"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )}
 
-          {/* Paint & Bristle Dynamics (ONLY shown on paint / bristle / liquid brushes) */}
-          {(supportsBristleSpread || supportsWetness) && (
-            <div className="pt-3 border-t border-white/8 space-y-3">
-              {supportsBristleSpread && (
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <div className="flex items-center gap-1.5">
-                      <Waves className="w-3.5 h-3.5 text-[#E85D3F]" />
-                      <span className="text-xs font-semibold text-[#F4F4F6]">
-                        Bristle Spread
+          {/* COLOR & TEXTURE TAB */}
+          {isDrawingBrush && brushTab === 'color' && canColorTab && (
+            <div className="space-y-2.5">
+              {modeProfile.showScatterRandomness && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Texture Jitter</span>
+                      <span className="font-mono tabular-nums text-[#E85D3F]">
+                        {Math.round((settings.scatterRandomness ?? 0.25) * 100)}%
                       </span>
                     </div>
-                    <span className="text-xs font-mono tabular-nums text-[#E85D3F]">
-                      {Math.round((settings.bristleSpread ?? 0) * 100)}%
-                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((settings.scatterRandomness ?? 0.25) * 100)}
+                      onChange={(e) =>
+                        onUpdateSettings({ scatterRandomness: Number(e.target.value) / 100 })
+                      }
+                      aria-label="Texture and organic jitter"
+                      className="w-full studio-slider h-6"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round((settings.bristleSpread ?? 0) * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ bristleSpread: Number(e.target.value) / 100 })
-                    }
-                    aria-label="Bristle spread"
-                    className="w-full studio-slider h-7"
-                  />
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="text-[#52525E]">Hue Shift</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round((settings.colorRandomness ?? 0.1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((settings.colorRandomness ?? 0.1) * 100)}
+                      onChange={(e) =>
+                        onUpdateSettings({ colorRandomness: Number(e.target.value) / 100 })
+                      }
+                      aria-label="Hue and gradient variation"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
                 </div>
               )}
 
-              {supportsWetness && (
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <div className="flex items-center gap-1.5">
-                      {(settings.wetness ?? 0) < 0.2 ? (
-                        <Wind className="w-3.5 h-3.5 text-amber-400" />
-                      ) : (
-                        <Droplet className="w-3.5 h-3.5 text-sky-400" />
-                      )}
-                      <span className="text-xs font-semibold text-[#F4F4F6]">Paint Wetness</span>
-                    </div>
-                    <span
-                      className={`text-xs font-mono tabular-nums font-semibold ${
-                        (settings.wetness ?? 0) < 0.2 ? 'text-amber-300' : 'text-sky-300'
-                      }`}
-                    >
-                      {(settings.wetness ?? 0) < 0.2
-                        ? 'Dry'
-                        : `${Math.round((settings.wetness ?? 0) * 100)}% Wet`}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round((settings.wetness ?? 0) * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ wetness: Number(e.target.value) / 100 })
-                    }
-                    aria-label="Paint wetness from dry to wet"
-                    className="w-full studio-slider h-7"
-                  />
-                  <div className="grid grid-cols-3 gap-1.5 mt-1">
-                    {[
-                      { label: 'Dry', val: 0 },
-                      { label: 'Damp', val: 0.45 },
-                      { label: 'Wet', val: 0.85 },
-                    ].map((preset) => {
-                      const active = Math.abs((settings.wetness ?? 0) - preset.val) <= 0.12;
+              {modeProfile.showMultiColorTab && (
+                <button
+                  type="button"
+                  aria-pressed={settings.multiColorEnabled}
+                  onClick={() =>
+                    onUpdateSettings({ multiColorEnabled: !settings.multiColorEnabled })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F3F4F6] border border-black/10 flex items-center justify-between text-xs font-semibold text-[#141418]"
+                >
+                  <span>Multi-Color Stroke</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold ${
+                      settings.multiColorEnabled
+                        ? 'bg-[#E85D3F] text-white'
+                        : 'bg-black/10 text-[#52525E]'
+                    }`}
+                  >
+                    {settings.multiColorEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+
+              {modeProfile.showMultiColorTab && settings.multiColorEnabled && (
+                <div className="space-y-2 rounded-2xl bg-[#F3F4F6] border border-black/10 p-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {MULTI_ORIENTATIONS.map((opt) => {
+                      const active = multiOrientation === opt.id;
+                      const swatchBg = buildOrientationSwatchBg(
+                        multiColors,
+                        opt.id,
+                        multiMode !== 'gradient'
+                      );
                       return (
                         <button
-                          key={preset.label}
+                          key={opt.id}
                           type="button"
-                          onClick={() => onUpdateSettings({ wetness: preset.val })}
-                          className={`py-1.5 rounded-lg text-[11px] font-medium border transition ${
+                          aria-pressed={active}
+                          onClick={() =>
+                            onUpdateSettings({ multiColorOrientation: opt.id })
+                          }
+                          className={`min-h-[36px] px-2 rounded-xl border text-left flex items-center gap-2 transition ${
                             active
-                              ? preset.val === 0
-                                ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
-                                : 'bg-sky-500/20 border-sky-400/60 text-sky-100'
-                              : 'bg-white/[0.03] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
+                              ? 'bg-[#E85D3F]/14 border-[#E85D3F] text-[#141418]'
+                              : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
                           }`}
                         >
-                          {preset.label}
+                          <span
+                            className="w-5 h-3.5 rounded border border-black/15 shrink-0"
+                            style={{ background: swatchBg }}
+                            aria-hidden="true"
+                          />
+                          <span className="text-[10.5px] font-semibold text-[#141418] truncate">
+                            {opt.label}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
 
-                  {/* Kubelka-Munk Physically-Based Pigment Mixing Toggle */}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.pigmentMixing ?? true}
-                    onClick={() =>
-                      onUpdateSettings({ pigmentMixing: !(settings.pigmentMixing ?? true) })
-                    }
-                    className="mt-2.5 w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#121215] border border-white/8 hover:border-white/15 flex items-center justify-between gap-2.5 text-left transition"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#F4F4F6]">
-                        True Pigment Mixing
-                      </div>
-                      <div className="text-[10.5px] text-[#9898A6] leading-snug">
-                        {(settings.pigmentMixing ?? true)
-                          ? 'Spectral Kubelka-Munk · Blue + Yellow = Green'
-                          : 'Standard digital RGB mixing'}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div
-                        className="flex h-3.5 w-14 rounded overflow-hidden border border-white/15"
-                        aria-hidden="true"
-                      >
-                        {((settings.pigmentMixing ?? true)
-                          ? KM_BLUE_YELLOW_SWATCHES
-                          : RGB_BLUE_YELLOW_SWATCHES
-                        ).map((hex, idx) => (
-                          <span
-                            key={idx}
-                            className="flex-1 h-full"
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
-                      </div>
-                      <span
-                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                          (settings.pigmentMixing ?? true) ? 'bg-[#E85D3F]' : 'bg-white/15'
+                  <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-white border border-black/10">
+                    {MULTI_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ multiColorMode: m.id })}
+                        className={`min-h-[30px] px-1 rounded-md text-[10.5px] font-medium transition whitespace-nowrap ${
+                          multiMode === m.id
+                            ? 'bg-[#E85D3F] text-white'
+                            : 'text-[#52525E] hover:text-[#141418]'
                         }`}
                       >
-                        <span
-                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                            (settings.pigmentMixing ?? true) ? 'translate-x-[18px]' : 'translate-x-[3px]'
-                          }`}
-                        />
-                      </span>
-                    </div>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Collapsible Color & Texture Dynamics (keeps main view clean and simple) */}
-          {isDrawingBrush && (
-            <div className="pt-3 border-t border-white/8">
-              <button
-                type="button"
-                onClick={() => setExtrasExpanded((prev) => !prev)}
-                aria-expanded={extrasExpanded}
-                className="w-full min-h-[40px] px-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/8 flex items-center justify-between gap-2 text-left transition"
-              >
-                <span className="flex items-center gap-2 text-xs font-semibold text-[#F4F4F6]">
-                  <Palette className="w-3.5 h-3.5 text-[#E85D3F]" />
-                  <span>Color &amp; Texture Dynamics</span>
-                </span>
-                <span className="flex items-center gap-1.5 text-[10.5px] text-[#9898A6]">
-                  {settings.multiColorEnabled && (
-                    <span className="font-mono text-[#F4A236]">Multi On</span>
-                  )}
-                  {extrasExpanded ? (
-                    <ChevronDown className="w-4 h-4 text-[#F4F4F6]" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-[#F4F4F6]" />
-                  )}
-                </span>
-              </button>
-
-              {extrasExpanded && (
-                <div className="mt-3 space-y-3.5">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-medium text-[#F4F4F6]">Texture Jitter</span>
-                        <span className="text-xs font-mono tabular-nums text-[#E85D3F]">
-                          {Math.round((settings.scatterRandomness ?? 0.25) * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round((settings.scatterRandomness ?? 0.25) * 100)}
-                        onChange={(e) =>
-                          onUpdateSettings({ scatterRandomness: Number(e.target.value) / 100 })
-                        }
-                        aria-label="Texture and organic jitter"
-                        className="w-full studio-slider h-7"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-medium text-[#F4F4F6]">Hue Shift</span>
-                        <span className="text-xs font-mono tabular-nums text-[#F4F4F6]">
-                          {Math.round((settings.colorRandomness ?? 0.1) * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round((settings.colorRandomness ?? 0.1) * 100)}
-                        onChange={(e) =>
-                          onUpdateSettings({ colorRandomness: Number(e.target.value) / 100 })
-                        }
-                        aria-label="Hue and gradient variation"
-                        className="w-full studio-slider h-7"
-                      />
-                    </div>
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
 
-                  {/* Multi-Color / Rainbow Paint */}
-                  <div className="pt-2.5 border-t border-white/8 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-xs font-semibold text-[#F4F4F6]">
-                          Multi-Color Paint
-                        </div>
-                        <div className="text-[10.5px] text-[#9898A6]">
-                          Paint multiple colors along each stroke
-                        </div>
-                      </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {MULTI_COLOR_PRESETS.map((preset) => (
                       <button
+                        key={preset.id}
                         type="button"
-                        onClick={() =>
-                          onUpdateSettings({ multiColorEnabled: !settings.multiColorEnabled })
-                        }
-                        aria-pressed={settings.multiColorEnabled}
-                        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition ${
-                          settings.multiColorEnabled
-                            ? 'bg-[#E85D3F] text-white'
-                            : 'bg-white/[0.06] text-[#9898A6] hover:text-[#F4F4F6]'
-                        }`}
+                        onClick={() => {
+                          onUpdateSettings({ multiColors: [...preset.colors] });
+                          setSelectedStopIdx(0);
+                        }}
+                        className="min-h-[28px] px-2 rounded-lg bg-white hover:bg-[#FAFAFC] border border-black/10 flex items-center gap-1.5 shrink-0 transition"
                       >
-                        {settings.multiColorEnabled ? 'On' : 'Off'}
+                        <span
+                          className="w-4 h-2.5 rounded-sm shrink-0"
+                          style={{
+                            background: `linear-gradient(90deg, ${preset.colors.join(', ')})`,
+                          }}
+                        />
+                        <span className="text-[10.5px] text-[#141418]">{preset.label}</span>
                       </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1 flex-1 overflow-x-auto no-scrollbar">
+                      {multiColors.map((hex, idx) => (
+                        <button
+                          key={`${hex}-${idx}`}
+                          type="button"
+                          onClick={() => setSelectedStopIdx(idx)}
+                          className={`w-6 h-6 rounded-md border-2 shrink-0 transition ${
+                            idx === safeStopIdx
+                              ? 'border-[#141418] scale-105'
+                              : 'border-black/20 hover:border-black/45'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Color ${idx + 1}: ${hex}`}
+                        />
+                      ))}
+                      {multiColors.length < 8 && (
+                        <button
+                          type="button"
+                          onClick={handleAddActiveStop}
+                          title="Add current color"
+                          className="w-6 h-6 rounded-md border border-dashed border-black/25 text-[#52525E] hover:text-[#141418] flex items-center justify-center shrink-0"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
 
-                    {settings.multiColorEnabled && (
-                      <div className="space-y-3 rounded-xl bg-white/[0.03] border border-white/8 p-2.5">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {MULTI_ORIENTATIONS.map((opt) => {
-                            const active = multiOrientation === opt.id;
-                            const swatchBg = buildOrientationSwatchBg(
-                              multiColors,
-                              opt.id,
-                              multiMode !== 'gradient'
-                            );
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() =>
-                                  onUpdateSettings({ multiColorOrientation: opt.id })
-                                }
-                                className={`min-h-[44px] px-2 py-1.5 rounded-xl border text-left flex items-center gap-2 transition ${
-                                  active
-                                    ? 'bg-[#E85D3F]/18 border-[#E85D3F] text-[#F4F4F6]'
-                                    : 'bg-[#121215] border-white/8 text-[#9898A6] hover:text-[#F4F4F6]'
-                                }`}
-                              >
-                                <span
-                                  className="w-7 h-4 rounded-md border border-white/20 shrink-0"
-                                  style={{ background: swatchBg }}
-                                  aria-hidden="true"
-                                />
-                                <span className="min-w-0 leading-tight">
-                                  <span className="block text-[11px] font-semibold text-[#F4F4F6] whitespace-nowrap">
-                                    {opt.label}
-                                  </span>
-                                  <span className="block text-[9.5px] text-[#9898A6] whitespace-nowrap">
-                                    {opt.sublabel}
-                                  </span>
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#121215]">
-                          {MULTI_MODES.map((m) => {
-                            const active = multiMode === m.id;
-                            return (
-                              <button
-                                key={m.id}
-                                type="button"
-                                onClick={() => onUpdateSettings({ multiColorMode: m.id })}
-                                title={m.desc}
-                                className={`min-h-[32px] px-1.5 rounded-md text-[11px] font-medium transition whitespace-nowrap ${
-                                  active
-                                    ? 'bg-[#E85D3F] text-white'
-                                    : 'text-[#9898A6] hover:text-[#F4F4F6]'
-                                }`}
-                              >
-                                {m.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                          {MULTI_COLOR_PRESETS.map((preset) => (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={() => {
-                                onUpdateSettings({ multiColors: [...preset.colors] });
-                                setSelectedStopIdx(0);
-                              }}
-                              className="min-h-[30px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 border border-white/8 flex items-center gap-1.5 shrink-0 transition"
-                            >
-                              <span
-                                className="w-5 h-2.5 rounded-sm shrink-0"
-                                style={{
-                                  background: `linear-gradient(90deg, ${preset.colors.join(', ')})`,
-                                }}
-                              />
-                              <span className="text-[11px] text-[#F4F4F6]">{preset.label}</span>
-                            </button>
-                          ))}
-                        </div>
-
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {multiColors.map((hex, idx) => {
-                              const isSel = idx === safeStopIdx;
-                              return (
-                                <button
-                                  key={`${hex}-${idx}`}
-                                  type="button"
-                                  onClick={() => setSelectedStopIdx(idx)}
-                                  className={`relative w-7 h-7 rounded-lg border-2 transition ${
-                                    isSel
-                                      ? 'border-white scale-105 shadow-md'
-                                      : 'border-white/25 hover:border-white/60'
-                                  }`}
-                                  style={{ backgroundColor: hex }}
-                                  aria-label={`Color ${idx + 1}: ${hex}`}
-                                />
-                              );
-                            })}
-                            {multiColors.length < 8 && (
-                              <button
-                                type="button"
-                                onClick={handleAddActiveStop}
-                                title="Add current color"
-                                className="w-7 h-7 rounded-lg border border-dashed border-white/25 hover:border-[#E85D3F] text-[#9898A6] hover:text-[#F4F4F6] flex items-center justify-center transition"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1.5 mt-2">
-                            <button
-                              type="button"
-                              onClick={() => handleMoveStop(-1)}
-                              disabled={safeStopIdx === 0}
-                              aria-label="Move color earlier"
-                              className="min-h-[34px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 disabled:opacity-30 text-[#F4F4F6] flex items-center"
-                            >
-                              <ArrowLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveStop(1)}
-                              disabled={safeStopIdx >= multiColors.length - 1}
-                              aria-label="Move color later"
-                              className="min-h-[34px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 disabled:opacity-30 text-[#F4F4F6] flex items-center"
-                            >
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleReplaceStopWithActive}
-                              className="flex-1 min-h-[34px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[#F4F4F6] text-[11px] font-medium flex items-center justify-center gap-1.5"
-                            >
-                              <span
-                                className="w-3 h-3 rounded-full border border-white/40"
-                                style={{ backgroundColor: color }}
-                              />
-                              <span>Set #{safeStopIdx + 1}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleRemoveStop}
-                              disabled={multiColors.length <= 2}
-                              aria-label="Remove color"
-                              className="min-h-[34px] px-2 rounded-lg bg-white/[0.05] hover:bg-[#E85D3F]/20 disabled:opacity-30 text-[#9898A6] hover:text-[#E85D3F] flex items-center justify-center"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleMoveStop(-1)}
+                      disabled={safeStopIdx === 0}
+                      aria-label="Move color earlier"
+                      className="min-h-[30px] px-1.5 rounded-lg bg-black/[0.06] disabled:opacity-30 text-[#141418]"
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveStop(1)}
+                      disabled={safeStopIdx >= multiColors.length - 1}
+                      aria-label="Move color later"
+                      className="min-h-[30px] px-1.5 rounded-lg bg-black/[0.06] disabled:opacity-30 text-[#141418]"
+                    >
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleReplaceStopWithActive}
+                      title="Replace selected stop with active color"
+                      className="min-h-[30px] px-2 rounded-lg bg-black/[0.06] text-[#141418] text-[10.5px] font-medium flex items-center gap-1 shrink-0"
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/25"
+                        style={{ backgroundColor: color }}
+                      />
+                      <span>Set</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRemoveStop}
+                      disabled={multiColors.length <= 2}
+                      aria-label="Remove color"
+                      className="min-h-[30px] px-1.5 rounded-lg bg-black/[0.06] disabled:opacity-30 text-[#52525E] hover:text-[#E85D3F]"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   </div>
                 </div>
               )}
@@ -1548,14 +1671,14 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         </div>
 
         {/* Simple Reset Footer */}
-        <div className="px-4 py-2.5 border-t border-white/8 bg-[#18181D] flex items-center gap-2 shrink-0">
+        <div className="px-3.5 py-2 border-t border-black/10 bg-[#F8F9FB] flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
               onResetTool();
               setConfirmResetAll(false);
             }}
-            className="flex-1 min-h-[38px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#F4F4F6] flex items-center justify-center gap-1.5 transition"
+            className="flex-1 min-h-[38px] px-3 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#E85D3F]" />
             <span>Reset {activeInfo.label}</span>
@@ -1575,10 +1698,10 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
               className={`min-h-[38px] px-3 rounded-xl border text-xs font-medium transition whitespace-nowrap ${
                 confirmResetAll
                   ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                  : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/10 text-[#9898A6] hover:text-[#F4F4F6]'
+                  : 'bg-white hover:bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
               }`}
             >
-              {confirmResetAll ? 'Confirm Reset All' : 'Reset All'}
+              {confirmResetAll ? 'Confirm' : 'Reset All'}
             </button>
           )}
         </div>

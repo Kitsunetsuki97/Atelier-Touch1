@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   ClipboardCopy,
   GripHorizontal,
-  Pin,
+  Minus,
   Pipette,
+  Plus,
   Sparkles,
 } from 'lucide-react';
 import { ModifyButtonAction, ToolType } from '../types/studio';
@@ -31,6 +32,7 @@ interface StudioRailSlidersProps {
 
 const MIN_SIZE = 0.5;
 const MAX_SIZE = 500;
+const OPACITY_NOTCHES_KEY = 'atelier_opacity_notches_v1';
 
 function sizeToNormalized(size: number): number {
   const ratio = clamp((size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE), 0, 1);
@@ -50,11 +52,34 @@ function formatRailSize(size: number): string {
   return size < 10 ? size.toFixed(1) : `${Math.round(size)}`;
 }
 
+function loadSavedOpacityNotches(): number[] {
+  try {
+    const raw = window.localStorage.getItem(OPACITY_NOTCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((n) => Math.round(Number(n)))
+      .filter((n) => Number.isFinite(n) && n >= 1 && n <= 100)
+      .slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+function saveSavedOpacityNotches(notches: number[]): void {
+  try {
+    window.localStorage.setItem(OPACITY_NOTCHES_KEY, JSON.stringify(notches.slice(0, 4)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const MODIFY_TITLES: Record<ModifyButtonAction, string> = {
-  eyedropper: 'Quick Action: Eyedropper — tap or drag onto canvas to sample color',
-  quickmenu: 'Quick Action: QuickMenu — tap to open radial shortcuts',
-  copypaste: 'Quick Action: Copy & Paste — tap to open clipboard menu',
-  'clear-layer': 'Quick Action: QuickMenu — tap to open radial shortcuts',
+  eyedropper: 'Eyedropper — tap or drag onto canvas',
+  quickmenu: 'QuickMenu — radial shortcuts',
+  copypaste: 'Copy & Paste menu',
+  'clear-layer': 'QuickMenu — radial shortcuts',
 };
 
 export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
@@ -75,21 +100,24 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   onTapModify,
   onDragModifyEyedropper,
 }) => {
+  const uid = useId();
   const [dragging, setDragging] = useState<'size' | 'opacity' | null>(null);
   const [isContinuousDrag, setIsContinuousDrag] = useState(false);
+  const [calloutKind, setCalloutKind] = useState<'size' | 'opacity' | null>(null);
   const [hudKind, setHudKind] = useState<'size' | 'opacity' | null>(null);
   const [hudVisible, setHudVisible] = useState(false);
-  const hudHideTimerRef = useRef<number | null>(null);
   const [precisionMode, setPrecisionMode] = useState(false);
   const [snappedNotch, setSnappedNotch] = useState<number | null>(null);
-  const [savedNotches, setSavedNotches] = useState<number[]>(() => loadSavedSizeNotches());
-  const [notchToast, setNotchToast] = useState<string | null>(null);
-  const notchToastTimerRef = useRef<number | null>(null);
+  const [savedSizeNotches, setSavedSizeNotches] = useState<number[]>(() => loadSavedSizeNotches());
+  const [savedOpacityNotches, setSavedOpacityNotches] = useState<number[]>(() =>
+    loadSavedOpacityNotches()
+  );
 
+  const hudHideTimerRef = useRef<number | null>(null);
+  const calloutTimerRef = useRef<number | null>(null);
   const sizeTrackRef = useRef<HTMLDivElement | null>(null);
   const opacityTrackRef = useRef<HTMLDivElement | null>(null);
 
-  // Precision slider drag tracking (horizontal pull away from rail = fine control)
   const sliderDragRef = useRef<{
     kind: 'size' | 'opacity';
     startX: number;
@@ -99,11 +127,18 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     moved: boolean;
   } | null>(null);
 
-  // Quick action button drag/tap tracking
   const modifyDownRef = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
-
-  // Sidebar vertical reposition drag tracking
   const repoDragRef = useRef<{ startY: number; startOffset: number } | null>(null);
+
+  const scheduleCalloutHide = (delayMs = 2400) => {
+    if (calloutTimerRef.current !== null) {
+      window.clearTimeout(calloutTimerRef.current);
+    }
+    calloutTimerRef.current = window.setTimeout(() => {
+      setCalloutKind(null);
+      calloutTimerRef.current = null;
+    }, delayMs);
+  };
 
   useEffect(() => {
     let rafId: number | null = null;
@@ -112,6 +147,11 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
         window.clearTimeout(hudHideTimerRef.current);
         hudHideTimerRef.current = null;
       }
+      if (calloutTimerRef.current !== null) {
+        window.clearTimeout(calloutTimerRef.current);
+        calloutTimerRef.current = null;
+      }
+      setCalloutKind(dragging);
       setHudKind(dragging);
       rafId = requestAnimationFrame(() => {
         setHudVisible(true);
@@ -121,7 +161,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       hudHideTimerRef.current = window.setTimeout(() => {
         setHudKind(null);
         hudHideTimerRef.current = null;
-      }, 190);
+      }, 180);
     }
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -130,12 +170,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
 
   useEffect(() => {
     return () => {
-      if (notchToastTimerRef.current !== null) {
-        window.clearTimeout(notchToastTimerRef.current);
-      }
-      if (hudHideTimerRef.current !== null) {
-        window.clearTimeout(hudHideTimerRef.current);
-      }
+      if (hudHideTimerRef.current !== null) window.clearTimeout(hudHideTimerRef.current);
+      if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
     };
   }, []);
 
@@ -144,8 +180,10 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   const effectiveModifyAction: Exclude<ModifyButtonAction, 'clear-layer'> =
     modifyAction === 'clear-layer' ? 'quickmenu' : modifyAction;
 
-  const findNearbyNotch = (norm: number): number | null => {
-    for (const notch of savedNotches) {
+  const opacityPctInt = Math.round(clamp(opacity, 0.01, 1) * 100);
+
+  const findNearbySizeNotch = (norm: number): number | null => {
+    for (const notch of savedSizeNotches) {
       if (Math.abs(sizeToNormalized(notch) - norm) <= 0.032) {
         return notch;
       }
@@ -153,27 +191,47 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     return null;
   };
 
-  const isOnSavedNotch = savedNotches.some((n) => Math.abs(n - size) < 0.6);
+  const findNearbyOpacityNotch = (norm: number): number | null => {
+    for (const notch of savedOpacityNotches) {
+      if (Math.abs(notch / 100 - norm) <= 0.032) {
+        return notch;
+      }
+    }
+    return null;
+  };
+
+  const isOnSavedSizeNotch = savedSizeNotches.some((n) => Math.abs(n - size) < 0.6);
+  const isOnSavedOpacityNotch = savedOpacityNotches.some((n) => Math.abs(n - opacityPctInt) <= 1);
 
   const togglePinCurrentSize = () => {
     if (tool === 'fill') return;
     const rounded = size < 10 ? Math.round(size * 2) / 2 : Math.round(size);
-    const existingIdx = savedNotches.findIndex((n) => Math.abs(n - rounded) < 0.6);
+    const existingIdx = savedSizeNotches.findIndex((n) => Math.abs(n - rounded) < 0.6);
     let next: number[];
-    let msg: string;
     if (existingIdx >= 0) {
-      next = savedNotches.filter((_, idx) => idx !== existingIdx);
-      msg = `Unpinned ${formatRailSize(rounded)}px size notch`;
+      next = savedSizeNotches.filter((_, idx) => idx !== existingIdx);
     } else {
-      const base = savedNotches.length >= 4 ? savedNotches.slice(1) : savedNotches;
+      const base = savedSizeNotches.length >= 4 ? savedSizeNotches.slice(1) : savedSizeNotches;
       next = [...base, rounded].sort((a, b) => a - b);
-      msg = `Pinned ${formatRailSize(rounded)}px size notch`;
     }
-    setSavedNotches(next);
+    setSavedSizeNotches(next);
     saveSavedSizeNotches(next);
-    setNotchToast(msg);
-    if (notchToastTimerRef.current !== null) window.clearTimeout(notchToastTimerRef.current);
-    notchToastTimerRef.current = window.setTimeout(() => setNotchToast(null), 1400);
+    scheduleCalloutHide(2600);
+  };
+
+  const togglePinCurrentOpacity = () => {
+    const existingIdx = savedOpacityNotches.findIndex((n) => Math.abs(n - opacityPctInt) <= 1);
+    let next: number[];
+    if (existingIdx >= 0) {
+      next = savedOpacityNotches.filter((_, idx) => idx !== existingIdx);
+    } else {
+      const base =
+        savedOpacityNotches.length >= 4 ? savedOpacityNotches.slice(1) : savedOpacityNotches;
+      next = [...base, opacityPctInt].sort((a, b) => a - b);
+    }
+    setSavedOpacityNotches(next);
+    saveSavedOpacityNotches(next);
+    scheduleCalloutHide(2600);
   };
 
   const startSliderDrag = (
@@ -182,7 +240,11 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     trackEl: HTMLDivElement | null
   ) => {
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
     if (!trackEl) return;
     const rect = trackEl.getBoundingClientRect();
     const initialNorm = 1 - clamp((e.clientY - rect.top) / rect.height, 0, 1);
@@ -198,12 +260,13 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     setIsContinuousDrag(false);
     setPrecisionMode(false);
     if (kind === 'size') {
-      const snap = findNearbyNotch(initialNorm);
+      const snap = findNearbySizeNotch(initialNorm);
       setSnappedNotch(snap);
       onChangeSize(snap ?? normalizedToSize(initialNorm));
     } else {
-      setSnappedNotch(null);
-      onChangeOpacity(clamp(Math.round(initialNorm * 100) / 100, 0.01, 1));
+      const snap = findNearbyOpacityNotch(initialNorm);
+      setSnappedNotch(snap);
+      onChangeOpacity(snap ? snap / 100 : clamp(Math.round(initialNorm * 100) / 100, 0.01, 1));
     }
   };
 
@@ -217,35 +280,45 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     const rect = trackEl.getBoundingClientRect();
     const horizDist = Math.abs(e.clientX - drag.startX);
 
-    // Pull sideways away from the rail for fine incremental control
-    const isFine = horizDist > 36;
+    // Procreate's signature slide-away precision fine-tuning
+    const isFine = horizDist > 38;
     setPrecisionMode(isFine);
 
     if (isFine) {
       const dy = drag.lastY - e.clientY;
-      const sensitivity = horizDist > 110 ? 0.18 : 0.35;
-      drag.currentNorm = clamp(drag.currentNorm + (dy / Math.max(40, rect.height)) * sensitivity, 0, 1);
+      const sensitivity = horizDist > 115 ? 0.16 : 0.34;
+      drag.currentNorm = clamp(
+        drag.currentNorm + (dy / Math.max(40, rect.height)) * sensitivity,
+        0,
+        1
+      );
     } else {
       drag.currentNorm = 1 - clamp((e.clientY - rect.top) / rect.height, 0, 1);
     }
     drag.lastY = e.clientY;
 
     if (drag.kind === 'size') {
-      const snap = isFine ? null : findNearbyNotch(drag.currentNorm);
+      const snap = isFine ? null : findNearbySizeNotch(drag.currentNorm);
       setSnappedNotch(snap);
       onChangeSize(snap ?? normalizedToSize(drag.currentNorm));
     } else {
-      setSnappedNotch(null);
-      onChangeOpacity(clamp(Math.round(drag.currentNorm * 100) / 100, 0.01, 1));
+      const snap = isFine ? null : findNearbyOpacityNotch(drag.currentNorm);
+      setSnappedNotch(snap);
+      onChangeOpacity(snap ? snap / 100 : clamp(Math.round(drag.currentNorm * 100) / 100, 0.01, 1));
     }
   };
 
   const endSliderDrag = () => {
+    const wasKind = sliderDragRef.current?.kind ?? null;
     sliderDragRef.current = null;
     setDragging(null);
     setIsContinuousDrag(false);
     setPrecisionMode(false);
     setSnappedNotch(null);
+    if (wasKind) {
+      setCalloutKind(wasKind);
+      scheduleCalloutHide(2400);
+    }
   };
 
   const handleSizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -262,6 +335,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       e.preventDefault();
       e.stopPropagation();
       onChangeSize(normalizedToSize(nextNorm));
+      setCalloutKind('size');
+      scheduleCalloutHide(2200);
     }
   };
 
@@ -277,314 +352,419 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       e.preventDefault();
       e.stopPropagation();
       onChangeOpacity(Math.round(next * 100) / 100);
+      setCalloutKind('opacity');
+      scheduleCalloutHide(2200);
     }
   };
 
   const sizePct = sizeToNormalized(size) * 100;
   const opacityPct = clamp(opacity, 0.01, 1) * 100;
   const previewDiameter = clamp(size * viewportScale, 4, 220);
+  const edgePosStyle = dockOffsetPx > 0 ? { [side]: `${6 + dockOffsetPx}px` } : undefined;
+  const calloutSideClass = side === 'left' ? 'left-full ml-3' : 'right-full mr-3';
 
   return (
     <>
-      {/* Slim Brush Sidebar: Reposition Handle, Size (+ Pin Notch), Quick Action & Opacity */}
+      {/* Procreate-Style Edge-Docked Brush Size, Modify & Opacity Sidebar */}
       <aside
         data-studio-toolbar=""
-        aria-label="Brush size, quick action, and opacity sidebar"
+        aria-label="Brush size, modify action, and opacity sidebar"
         className={`fixed ${
-          side === 'right' ? 'right-2.5 sm:right-3.5' : 'left-2.5 sm:left-3.5'
-        } top-1/2 z-30 flex flex-col items-center gap-1.5 py-2 px-1.5 rounded-2xl bg-[#1C1C21]/92 backdrop-blur-xl border border-white/12 shadow-xl`}
+          side === 'right' ? 'right-1.5 sm:right-2.5' : 'left-1.5 sm:left-2.5'
+        } top-1/2 z-30 flex flex-col items-center select-none`}
         style={{
           transform: `translateY(calc(-50% + ${yOffset}px))`,
-          ...(dockOffsetPx > 0 ? { [side]: `${12 + dockOffsetPx}px` } : {}),
+          ...edgePosStyle,
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {/* Movable Sidebar Handle (drag vertically or use Arrow keys to reposition along edge) */}
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label="Drag or use up and down arrows to reposition sidebar"
-          title="Drag up or down to reposition sidebar"
-          className="w-11 h-5 flex items-center justify-center rounded-lg text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.06] cursor-ns-resize touch-none transition"
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              onChangeYOffset(clamp(yOffset - 16, -140, 140));
-            } else if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              onChangeYOffset(clamp(yOffset + 16, -140, 140));
-            } else if (e.key === 'Home') {
-              e.preventDefault();
-              onChangeYOffset(0);
-            }
-          }}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            repoDragRef.current = { startY: e.clientY, startOffset: yOffset };
-          }}
-          onPointerMove={(e) => {
-            const drag = repoDragRef.current;
-            if (!drag) return;
-            const next = clamp(Math.round(drag.startOffset + (e.clientY - drag.startY)), -140, 140);
-            onChangeYOffset(next);
-          }}
-          onPointerUp={() => {
-            repoDragRef.current = null;
-          }}
-          onPointerCancel={() => {
-            repoDragRef.current = null;
-          }}
-        >
-          <GripHorizontal className="w-4 h-3.5" />
-        </div>
+        <div className="relative flex flex-col items-center py-1 px-0.5">
+          {/* Top — Borderless Procreate Tapered Wedge Brush Size Slider */}
+          <div className="relative flex flex-col items-center">
+            <div
+              ref={sizeTrackRef}
+              role="slider"
+              aria-label="Brush size"
+              aria-orientation="vertical"
+              aria-valuemin={MIN_SIZE}
+              aria-valuemax={MAX_SIZE}
+              aria-valuenow={size}
+              aria-valuetext={`${formatRailSize(size)} pixels`}
+              tabIndex={tool === 'fill' ? -1 : 0}
+              className={`relative w-[36px] sm:w-[40px] h-[132px] sm:h-[156px] flex items-center justify-center touch-none cursor-ns-resize ${
+                tool === 'fill' ? 'opacity-30 pointer-events-none' : ''
+              }`}
+              onKeyDown={handleSizeKeyDown}
+              onPointerDown={(e) => startSliderDrag('size', e, sizeTrackRef.current)}
+              onPointerMove={(e) => {
+                if (dragging === 'size') moveSliderDrag(e, sizeTrackRef.current);
+              }}
+              onPointerUp={endSliderDrag}
+              onPointerCancel={endSliderDrag}
+            >
+              {/* Signature Procreate Tapered Wedge Groove (monochrome Light Mode) */}
+              <svg
+                viewBox="0 0 24 140"
+                preserveAspectRatio="none"
+                className="w-[22px] h-full pointer-events-none overflow-visible drop-shadow-[0_2px_5px_rgba(20,20,24,0.18)]"
+                aria-hidden="true"
+              >
+                <defs>
+                  <clipPath id={`${uid}-size-wedge`}>
+                    <path d="M 3 8 C 3 3.5 6.5 1 12 1 C 17.5 1 21 3.5 21 8 L 15.2 135 C 15 137.8 13.7 139 12 139 C 10.3 139 9 137.8 8.8 135 Z" />
+                  </clipPath>
+                  <linearGradient id={`${uid}-size-fill`} x1="0" y1="140" x2="0" y2="0" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#3B3B45" stopOpacity="0.88" />
+                    <stop offset="100%" stopColor="#141418" stopOpacity="0.98" />
+                  </linearGradient>
+                </defs>
+                <g clipPath={`url(#${uid}-size-wedge)`}>
+                  <rect x="0" y="0" width="24" height="140" fill="rgba(255,255,255,0.78)" />
+                  <rect
+                    x="0"
+                    y={140 - (sizePct / 100) * 140}
+                    width="24"
+                    height={(sizePct / 100) * 140}
+                    fill={`url(#${uid}-size-fill)`}
+                  />
+                </g>
+                <path
+                  d="M 3 8 C 3 3.5 6.5 1 12 1 C 17.5 1 21 3.5 21 8 L 15.2 135 C 15 137.8 13.7 139 12 139 C 10.3 139 9 137.8 8.8 135 Z"
+                  fill="none"
+                  stroke="rgba(20,20,24,0.72)"
+                  strokeWidth="1.4"
+                />
+              </svg>
 
-        {/* Brush Size Vertical Slider with Visible Pin-Notch Trigger */}
-        <div className="flex flex-col items-center gap-1">
-          <button
-            type="button"
-            disabled={tool === 'fill'}
-            onClick={togglePinCurrentSize}
-            title={
-              isOnSavedNotch
-                ? `Pinned size notch (${formatRailSize(size)}px) — tap to unpin`
-                : `Tap to pin ${formatRailSize(size)}px as a snap notch`
-            }
-            aria-label={
-              isOnSavedNotch
-                ? `Unpin ${formatRailSize(size)} pixel size notch`
-                : `Pin ${formatRailSize(size)} pixel size notch`
-            }
-            aria-pressed={isOnSavedNotch}
-            className={`min-h-[28px] min-w-[42px] px-1.5 rounded-lg text-[10px] font-mono tabular-nums leading-none flex items-center justify-center gap-0.5 border transition active:scale-90 disabled:opacity-40 ${
-              isOnSavedNotch
-                ? 'text-[#E85D3F] bg-[#E85D3F]/18 border-[#E85D3F]/50 font-semibold'
-                : 'text-[#B4B4C2] bg-white/[0.04] border-white/8 hover:text-[#F4F4F6] hover:bg-white/[0.1]'
-            }`}
-          >
-            <Pin className={`w-2.5 h-2.5 shrink-0 ${isOnSavedNotch ? 'fill-current' : 'opacity-65'}`} />
-            <span>{tool === 'fill' ? '—' : formatRailSize(size)}</span>
-          </button>
+              {/* Saved Procreate Slider Memory Tick Marks (monochrome) */}
+              {savedSizeNotches.map((notch) => {
+                const pct = sizeToNormalized(notch) * 100;
+                const matched = Math.abs(notch - size) < 0.6;
+                return (
+                  <span
+                    key={notch}
+                    aria-hidden="true"
+                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
+                      matched
+                        ? 'w-6 bg-[#141418] shadow-[0_0_2px_rgba(255,255,255,0.98)]'
+                        : 'w-4 bg-[#141418]/80 shadow-[0_0_2px_rgba(255,255,255,0.92)]'
+                    }`}
+                    style={{ bottom: `${pct}%` }}
+                  />
+                );
+              })}
 
-          <div
-            ref={sizeTrackRef}
-            role="slider"
-            aria-label="Brush size"
-            aria-orientation="vertical"
-            aria-valuemin={MIN_SIZE}
-            aria-valuemax={MAX_SIZE}
-            aria-valuenow={size}
-            aria-valuetext={`${formatRailSize(size)} pixels`}
-            tabIndex={tool === 'fill' ? -1 : 0}
-            className={`relative w-11 h-24 sm:h-28 flex items-center justify-center rounded-xl touch-none cursor-ns-resize ${
-              tool === 'fill' ? 'opacity-35 pointer-events-none' : ''
-            }`}
-            onKeyDown={handleSizeKeyDown}
-            onPointerDown={(e) => startSliderDrag('size', e, sizeTrackRef.current)}
-            onPointerMove={(e) => {
-              if (dragging === 'size') moveSliderDrag(e, sizeTrackRef.current);
-            }}
-            onPointerUp={endSliderDrag}
-            onPointerCancel={endSliderDrag}
-          >
-            <div className="relative w-2 h-full rounded-full bg-white/15 overflow-hidden">
+              {/* Procreate Horizontal Monochrome Bar Thumb */}
               <div
-                className={`absolute bottom-0 left-0 right-0 bg-[#E85D3F] rounded-full transition-[height] will-change-[height] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[11px] rounded-full pointer-events-none border border-[#141418]/85 shadow-[0_2px_6px_rgba(20,20,24,0.28)] transition-[bottom,width,transform,background-color] will-change-[bottom,transform] motion-reduce:transition-none ${
                   dragging === 'size' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'duration-100 ease-out'
-                      : 'duration-[55ms] ease-out'
-                    : 'duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      : 'duration-[45ms] ease-out'
+                    : 'duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                } ${
+                  snappedNotch !== null && dragging === 'size'
+                    ? 'w-[30px] bg-[#141418] border-white ring-2 ring-[#141418]/35'
+                    : dragging === 'size'
+                    ? 'w-[30px] bg-white ring-2 ring-[#141418]/25'
+                    : 'w-[26px] bg-white'
                 }`}
-                style={{ height: `${sizePct}%` }}
+                style={{ bottom: `${clamp(sizePct, 3, 97)}%` }}
               />
             </div>
 
-            {/* Saved Size Memory Notch Ticks */}
-            {savedNotches.map((notch) => {
-              const pct = sizeToNormalized(notch) * 100;
-              const matched = Math.abs(notch - size) < 0.6;
-              return (
-                <span
-                  key={notch}
-                  aria-hidden="true"
-                  className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width,background-color] duration-200 ease-out motion-reduce:transition-none ${
-                    matched ? 'w-5 bg-[#E85D3F]' : 'w-4 bg-white/60'
-                  }`}
-                  style={{ bottom: `${pct}%` }}
-                />
-              );
-            })}
-
-            <div
-              className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-5 h-5 rounded-full border-2 border-[#121215] shadow-md pointer-events-none transition-[bottom,transform,background-color,box-shadow] will-change-[bottom,transform] motion-reduce:transition-none ${
-                dragging === 'size' && isContinuousDrag
-                  ? snappedNotch !== null
-                    ? 'duration-100 ease-out'
-                    : 'duration-[55ms] ease-out'
-                  : 'duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
-              } ${
-                snappedNotch !== null
-                  ? 'bg-[#E85D3F] ring-2 ring-[#E85D3F]/50 scale-[1.16]'
-                  : dragging === 'size'
-                  ? 'bg-[#F4F4F6] ring-2 ring-[#E85D3F]/35 scale-110'
-                  : 'bg-[#F4F4F6] scale-100'
-              }`}
-              style={{ bottom: `${sizePct}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Sidebar Quick Action Button (displays clear icon for assigned action) */}
-        <button
-          type="button"
-          aria-label={MODIFY_TITLES[effectiveModifyAction]}
-          aria-pressed={effectiveModifyAction === 'eyedropper' && eyedropperActive}
-          title={MODIFY_TITLES[effectiveModifyAction]}
-          className={`w-11 h-11 rounded-xl border flex items-center justify-center transition active:scale-95 touch-none ${
-            effectiveModifyAction === 'eyedropper' && eyedropperActive
-              ? 'bg-[#E85D3F] border-[#E85D3F] text-white shadow-sm'
-              : 'bg-white/[0.06] hover:bg-white/12 border-white/15 text-[#F4F4F6]'
-          }`}
-          onClick={(e) => {
-            // Supports keyboard Enter/Space activation cleanly
-            if (e.detail === 0) {
-              const rect = e.currentTarget.getBoundingClientRect();
-              onTapModify(rect.left + rect.width / 2, rect.top + rect.height / 2);
-            }
-          }}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            modifyDownRef.current = { x: e.clientX, y: e.clientY, dragged: false };
-          }}
-          onPointerMove={(e) => {
-            const down = modifyDownRef.current;
-            if (!down || down.dragged) return;
-            if (
-              effectiveModifyAction === 'eyedropper' &&
-              Math.hypot(e.clientX - down.x, e.clientY - down.y) > 9
-            ) {
-              down.dragged = true;
-              onDragModifyEyedropper(e.pointerId, e.clientX, e.clientY);
-            }
-          }}
-          onPointerUp={(e) => {
-            e.stopPropagation();
-            const down = modifyDownRef.current;
-            modifyDownRef.current = null;
-            if (down && !down.dragged) {
-              onTapModify(e.clientX, e.clientY);
-            }
-          }}
-          onPointerCancel={() => {
-            modifyDownRef.current = null;
-          }}
-        >
-          {effectiveModifyAction === 'eyedropper' ? (
-            <Pipette className="w-[18px] h-[18px] pointer-events-none" />
-          ) : effectiveModifyAction === 'copypaste' ? (
-            <ClipboardCopy className="w-[18px] h-[18px] pointer-events-none" />
-          ) : (
-            <Sparkles className="w-[18px] h-[18px] text-[#E85D3F] pointer-events-none" />
-          )}
-        </button>
-
-        {/* Opacity Vertical Slider */}
-        <div className="flex flex-col items-center gap-1">
-          <div
-            ref={opacityTrackRef}
-            role="slider"
-            aria-label="Brush opacity"
-            aria-orientation="vertical"
-            aria-valuemin={1}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(opacity * 100)}
-            aria-valuetext={`${Math.round(opacity * 100)} percent`}
-            tabIndex={0}
-            className="relative w-11 h-24 sm:h-28 flex items-center justify-center rounded-xl touch-none cursor-ns-resize"
-            onKeyDown={handleOpacityKeyDown}
-            onPointerDown={(e) => startSliderDrag('opacity', e, opacityTrackRef.current)}
-            onPointerMove={(e) => {
-              if (dragging === 'opacity') moveSliderDrag(e, opacityTrackRef.current);
-            }}
-            onPointerUp={endSliderDrag}
-            onPointerCancel={endSliderDrag}
-          >
-            <div className="relative w-2 h-full rounded-full bg-white/15 overflow-hidden">
+            {/* Borderless Monochrome Side Size Callout + Memory Pin (+ / -) */}
+            {calloutKind === 'size' && tool !== 'fill' && (
               <div
-                className="absolute bottom-0 left-0 right-0 bg-[#F4F4F6] rounded-full"
-                style={{ height: `${opacityPct}%` }}
+                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1.5 whitespace-nowrap transition-[bottom] duration-75 drop-shadow-[0_0_2.5px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.9)]`}
+                style={{
+                  bottom: `${clamp(sizePct, 8, 92)}%`,
+                  transform: 'translateY(50%)',
+                }}
+              >
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[12px] font-mono tabular-nums font-bold text-[#141418]">
+                    {formatRailSize(size)} px
+                  </span>
+                  {(precisionMode || snappedNotch !== null) && (
+                    <span className="text-[9.5px] font-semibold text-[#141418]/85">
+                      {snappedNotch !== null ? 'Saved' : 'Fine'}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={togglePinCurrentSize}
+                  aria-label={isOnSavedSizeNotch ? 'Remove saved size mark' : 'Save size mark'}
+                  title={isOnSavedSizeNotch ? 'Remove saved size' : 'Bookmark this brush size'}
+                  className="w-6 h-6 flex items-center justify-center text-[#141418] hover:scale-115 transition active:scale-90"
+                >
+                  {isOnSavedSizeNotch ? (
+                    <Minus className="w-4 h-4" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Center — Borderless Monochrome Modify Button + Reposition Grip */}
+          <div className="my-2 flex flex-col items-center gap-1">
+            <button
+              type="button"
+              aria-label={MODIFY_TITLES[effectiveModifyAction]}
+              aria-pressed={effectiveModifyAction === 'eyedropper' && eyedropperActive}
+              title={MODIFY_TITLES[effectiveModifyAction]}
+              className="w-[36px] sm:w-[40px] h-[34px] flex items-center justify-center touch-none group focus:outline-none"
+              onClick={(e) => {
+                if (e.detail === 0) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  onTapModify(rect.left + rect.width / 2, rect.top + rect.height / 2);
+                }
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                modifyDownRef.current = { x: e.clientX, y: e.clientY, dragged: false };
+              }}
+              onPointerMove={(e) => {
+                const down = modifyDownRef.current;
+                if (!down || down.dragged) return;
+                if (
+                  effectiveModifyAction === 'eyedropper' &&
+                  Math.hypot(e.clientX - down.x, e.clientY - down.y) > 9
+                ) {
+                  down.dragged = true;
+                  onDragModifyEyedropper(e.pointerId, e.clientX, e.clientY);
+                }
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                const down = modifyDownRef.current;
+                modifyDownRef.current = null;
+                if (down && !down.dragged) {
+                  onTapModify(e.clientX, e.clientY);
+                }
+              }}
+              onPointerCancel={() => {
+                modifyDownRef.current = null;
+              }}
+            >
+              <span
+                className={`flex items-center justify-center text-[#141418] transition group-hover:scale-115 group-active:scale-90 drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(20,20,24,0.18)] ${
+                  effectiveModifyAction === 'eyedropper' && eyedropperActive ? 'scale-120' : ''
+                }`}
+              >
+                {effectiveModifyAction === 'eyedropper' ? (
+                  <Pipette className="w-[18px] h-[18px] pointer-events-none" />
+                ) : effectiveModifyAction === 'copypaste' ? (
+                  <ClipboardCopy className="w-[18px] h-[18px] pointer-events-none" />
+                ) : (
+                  <Sparkles className="w-[18px] h-[18px] pointer-events-none" />
+                )}
+              </span>
+            </button>
+
+            {/* Subtle Reposition Handle to Slide Sidebar Up/Down Along the Edge */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="Drag up or down to reposition brush sidebar"
+              title="Drag to move sidebar up or down"
+              className="w-8 h-3.5 flex items-center justify-center text-[#141418]/70 hover:text-[#141418] cursor-ns-resize touch-none transition drop-shadow-[0_0_2px_rgba(255,255,255,0.98)]"
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  onChangeYOffset(clamp(yOffset - 16, -140, 140));
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  onChangeYOffset(clamp(yOffset + 16, -140, 140));
+                } else if (e.key === 'Home') {
+                  e.preventDefault();
+                  onChangeYOffset(0);
+                }
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore capture errors
+                }
+                repoDragRef.current = { startY: e.clientY, startOffset: yOffset };
+              }}
+              onPointerMove={(e) => {
+                const drag = repoDragRef.current;
+                if (!drag) return;
+                const next = clamp(
+                  Math.round(drag.startOffset + (e.clientY - drag.startY)),
+                  -140,
+                  140
+                );
+                onChangeYOffset(next);
+              }}
+              onPointerUp={() => {
+                repoDragRef.current = null;
+              }}
+              onPointerCancel={() => {
+                repoDragRef.current = null;
+              }}
+            >
+              <GripHorizontal className="w-3.5 h-3.5" />
+            </div>
+          </div>
+
+          {/* Bottom — Procreate Checkered Fade Opacity Slider */}
+          <div className="relative flex flex-col items-center">
+            <div
+              ref={opacityTrackRef}
+              role="slider"
+              aria-label="Brush opacity"
+              aria-orientation="vertical"
+              aria-valuemin={1}
+              aria-valuemax={100}
+              aria-valuenow={opacityPctInt}
+              aria-valuetext={`${opacityPctInt} percent`}
+              tabIndex={0}
+              className="relative w-[36px] sm:w-[40px] h-[118px] sm:h-[138px] flex items-center justify-center touch-none cursor-ns-resize"
+              onKeyDown={handleOpacityKeyDown}
+              onPointerDown={(e) => startSliderDrag('opacity', e, opacityTrackRef.current)}
+              onPointerMove={(e) => {
+                if (dragging === 'opacity') moveSliderDrag(e, opacityTrackRef.current);
+              }}
+              onPointerUp={endSliderDrag}
+              onPointerCancel={endSliderDrag}
+            >
+              {/* Monochrome Transparency Checkerboard Capsule */}
+              <div className="relative w-[16px] h-full rounded-full overflow-hidden border border-[#141418]/75 shadow-[0_0_0_1px_rgba(255,255,255,0.6),0_2px_5px_rgba(20,20,24,0.18)] studio-checkerboard-sm">
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(to top, rgba(255,255,255,0.0) 0%, rgba(20,20,24,0.92) 100%)',
+                  }}
+                />
+                <div
+                  className="absolute top-0 left-0 right-0 bg-white/80 transition-[height] duration-75"
+                  style={{ height: `${100 - opacityPct}%` }}
+                />
+              </div>
+
+              {/* Saved Opacity Memory Tick Marks (monochrome) */}
+              {savedOpacityNotches.map((notch) => {
+                const matched = Math.abs(notch - opacityPctInt) <= 1;
+                return (
+                  <span
+                    key={notch}
+                    aria-hidden="true"
+                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
+                      matched
+                        ? 'w-6 bg-[#141418] shadow-[0_0_2px_rgba(255,255,255,0.98)]'
+                        : 'w-4 bg-[#141418]/80 shadow-[0_0_2px_rgba(255,255,255,0.92)]'
+                    }`}
+                    style={{ bottom: `${notch}%` }}
+                  />
+                );
+              })}
+
+              {/* Procreate Horizontal Monochrome Bar Thumb */}
+              <div
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[11px] rounded-full pointer-events-none border border-[#141418]/85 shadow-[0_2px_6px_rgba(20,20,24,0.28)] transition-[bottom,width,transform,background-color] will-change-[bottom,transform] motion-reduce:transition-none ${
+                  dragging === 'opacity' && isContinuousDrag
+                    ? snappedNotch !== null
+                      ? 'duration-100 ease-out'
+                      : 'duration-[45ms] ease-out'
+                    : 'duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                } ${
+                  snappedNotch !== null && dragging === 'opacity'
+                    ? 'w-[30px] bg-[#141418] border-white ring-2 ring-[#141418]/35'
+                    : dragging === 'opacity'
+                    ? 'w-[30px] bg-white ring-2 ring-[#141418]/25'
+                    : 'w-[26px] bg-white'
+                }`}
+                style={{ bottom: `${clamp(opacityPct, 3, 97)}%` }}
               />
             </div>
-            <div
-              className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-5 h-5 rounded-full bg-[#F4F4F6] border-2 border-[#121215] shadow-md pointer-events-none"
-              style={{ bottom: `${opacityPct}%` }}
-            />
+
+            {/* Borderless Monochrome Side Opacity Callout + Memory Pin (+ / -) */}
+            {calloutKind === 'opacity' && (
+              <div
+                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1.5 whitespace-nowrap transition-[bottom] duration-75 drop-shadow-[0_0_2.5px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.9)]`}
+                style={{
+                  bottom: `${clamp(opacityPct, 8, 92)}%`,
+                  transform: 'translateY(50%)',
+                }}
+              >
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[12px] font-mono tabular-nums font-bold text-[#141418]">
+                    {opacityPctInt}%
+                  </span>
+                  {(precisionMode || snappedNotch !== null) && (
+                    <span className="text-[9.5px] font-semibold text-[#141418]/85">
+                      {snappedNotch !== null ? 'Saved' : 'Fine'}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={togglePinCurrentOpacity}
+                  aria-label={
+                    isOnSavedOpacityNotch ? 'Remove saved opacity mark' : 'Save opacity mark'
+                  }
+                  title={isOnSavedOpacityNotch ? 'Remove saved opacity' : 'Bookmark this opacity'}
+                  className="w-6 h-6 flex items-center justify-center text-[#141418] hover:scale-115 transition active:scale-90"
+                >
+                  {isOnSavedOpacityNotch ? (
+                    <Minus className="w-4 h-4" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            )}
           </div>
-          <span className="text-[10.5px] font-mono tabular-nums text-[#B4B4C2] leading-none">
-            {Math.round(opacity * 100)}%
-          </span>
         </div>
       </aside>
 
-      {/* Center Live Brush Preview HUD while dragging sliders */}
+      {/* Center Live On-Canvas Brush Ring Preview while dragging Size or Opacity */}
       {hudKind && (
         <div
-          className={`pointer-events-none fixed inset-0 z-40 flex items-center justify-center transition-opacity duration-200 ease-out ${
+          className={`pointer-events-none fixed inset-0 z-40 flex items-center justify-center transition-opacity duration-150 ease-out ${
             hudVisible ? 'opacity-100' : 'opacity-0'
           }`}
         >
           <div
-            className={`flex flex-col items-center gap-3 transition-transform duration-200 ease-out ${
-              hudVisible ? 'scale-100' : 'scale-90'
+            className={`rounded-full border-2 overflow-hidden transition-[width,height,border-color,box-shadow,transform] duration-75 ease-out studio-checkerboard-sm ${
+              tool === 'eraser'
+                ? 'border-dashed border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]'
+                : tool === 'blend'
+                ? 'border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]'
+                : snappedNotch !== null
+                ? 'border-white shadow-[0_0_0_2px_rgba(0,0,0,0.85)] scale-[1.03]'
+                : 'border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]'
             }`}
+            style={{
+              width: Math.max(hudKind === 'opacity' ? 48 : 6, previewDiameter),
+              height: Math.max(hudKind === 'opacity' ? 48 : 6, previewDiameter),
+            }}
           >
             <div
-              className={`rounded-full border-2 overflow-hidden transition-[width,height,border-color,box-shadow,transform] duration-100 ease-out studio-checkerboard-sm ${
-                tool === 'eraser'
-                  ? 'border-dashed border-[#FFE0DA] shadow-[0_0_0_1px_rgba(0,0,0,0.65)]'
-                  : tool === 'blend'
-                  ? 'border-[#A5E4FF] shadow-[0_0_0_1px_rgba(0,0,0,0.6),0_0_14px_rgba(125,211,252,0.28)]'
-                  : snappedNotch !== null
-                  ? 'border-[#E85D3F] shadow-[0_0_0_2px_rgba(232,93,63,0.35),0_0_0_1px_rgba(0,0,0,0.6)] scale-[1.03]'
-                  : 'border-white shadow-[0_0_0_1px_rgba(0,0,0,0.6)]'
-              }`}
+              className="w-full h-full rounded-full transition-[background-color,opacity] duration-75 ease-out"
               style={{
-                width: Math.max(hudKind === 'opacity' ? 42 : 6, previewDiameter),
-                height: Math.max(hudKind === 'opacity' ? 42 : 6, previewDiameter),
+                backgroundColor:
+                  tool === 'eraser'
+                    ? 'rgba(255,255,255,0.35)'
+                    : tool === 'blend'
+                    ? 'rgba(125,211,252,0.32)'
+                    : color,
+                opacity: tool === 'eraser' ? Math.max(0.08, opacity * 0.75) : opacity,
               }}
-            >
-              <div
-                className="w-full h-full rounded-full transition-[background-color,opacity] duration-100 ease-out"
-                style={{
-                  backgroundColor:
-                    tool === 'eraser'
-                      ? 'rgba(255,255,255,0.35)'
-                      : tool === 'blend'
-                      ? 'rgba(125,211,252,0.32)'
-                      : color,
-                  opacity: tool === 'eraser' ? Math.max(0.08, opacity * 0.75) : opacity,
-                }}
-              />
-            </div>
-            <div className="px-3.5 py-1.5 rounded-xl bg-[#1C1C21]/92 border border-white/12 shadow-xl backdrop-blur-md text-xs font-mono tabular-nums text-[#F4F4F6]">
-              {hudKind === 'size'
-                ? `Size · ${formatRailSize(size)} px${
-                    snappedNotch !== null ? ' · Pinned' : precisionMode ? ' · Fine' : ''
-                  }`
-                : `Opacity · ${Math.round(opacity * 100)}%${precisionMode ? ' · Fine' : ''}`}
-            </div>
+            />
           </div>
-        </div>
-      )}
-
-      {/* Brief Notch Pin/Remove Confirmation */}
-      {notchToast && !dragging && (
-        <div
-          role="status"
-          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-xl bg-[#1C1C21]/95 border border-white/12 text-xs font-medium text-[#F4F4F6] shadow-xl backdrop-blur-md whitespace-nowrap"
-        >
-          {notchToast}
         </div>
       )}
     </>

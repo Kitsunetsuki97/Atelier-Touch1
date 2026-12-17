@@ -80,6 +80,15 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
     startQuad: TransformQuad;
     moved: boolean;
   } | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startMidX: number;
+    startMidY: number;
+    startDist: number;
+    startAngle: number;
+    startQuad: TransformQuad;
+    moved: boolean;
+  } | null>(null);
   const [activeHandle, setActiveHandle] = useState<number | null>(null);
 
   // In-session Transform Tool Undo / Redo history stack
@@ -161,8 +170,34 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
 
   const screenPts = quad.map(toScreen);
 
+  const beginPinchIfTwoPointers = () => {
+    if (pointersRef.current.size < 2) return;
+    const pts = Array.from(pointersRef.current.values());
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const midX = (p0.x + p1.x) * 0.5;
+    const midY = (p0.y + p1.y) * 0.5;
+    const dist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+    const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+    dragRef.current = null;
+    setActiveHandle(null);
+    pinchRef.current = {
+      startMidX: midX,
+      startMidY: midY,
+      startDist: dist,
+      startAngle: angle,
+      startQuad: latestQuadRef.current.map((p) => ({ ...p })) as TransformQuad,
+      moved: false,
+    };
+  };
+
   const handleMovePointerDown = (e: React.PointerEvent) => {
     e.stopPropagation();
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      beginPinchIfTwoPointers();
+      return;
+    }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = {
       type: 'move',
@@ -176,6 +211,11 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
 
   const handleCornerPointerDown = (idx: number, e: React.PointerEvent) => {
     e.stopPropagation();
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      beginPinchIfTwoPointers();
+      return;
+    }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setActiveHandle(idx);
     dragRef.current = {
@@ -188,7 +228,52 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
     };
   };
 
+  const handleOverlayPointerDown = (e: React.PointerEvent) => {
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      beginPinchIfTwoPointers();
+    }
+  };
+
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      e.stopPropagation();
+      const pts = Array.from(pointersRef.current.values());
+      const p0 = pts[0];
+      const p1 = pts[1];
+      const midX = (p0.x + p1.x) * 0.5;
+      const midY = (p0.y + p1.y) * 0.5;
+      const dist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+      const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+
+      const ps = pinchRef.current;
+      ps.moved = true;
+      const deltaMid = screenDeltaToCanvasDelta(
+        midX - ps.startMidX,
+        midY - ps.startMidY,
+        viewport
+      );
+      const scale = Math.max(0.15, Math.min(6, dist / ps.startDist));
+      const dAngle = angle - ps.startAngle;
+      const cos = Math.cos(dAngle);
+      const sin = Math.sin(dAngle);
+      const center = getQuadCenter(ps.startQuad);
+
+      const next = ps.startQuad.map((p) => {
+        const rx = (p.x - center.x) * scale;
+        const ry = (p.y - center.y) * scale;
+        return {
+          x: center.x + deltaMid.x + rx * cos - ry * sin,
+          y: center.y + deltaMid.y + rx * sin + ry * cos,
+        };
+      }) as TransformQuad;
+      onChangeQuad(next);
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag) return;
     e.stopPropagation();
@@ -276,7 +361,14 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
     onChangeQuad(next);
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pinchRef.current && pointersRef.current.size < 2) {
+      if (pinchRef.current.moved) {
+        pushHistory(latestQuadRef.current);
+      }
+      pinchRef.current = null;
+    }
     if (dragRef.current?.moved) {
       pushHistory(latestQuadRef.current);
     }
@@ -298,9 +390,15 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
   return (
     <div
       className="fixed inset-0 z-30 pointer-events-auto touch-none"
+      onPointerDown={handleOverlayPointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onWheel={(e) => {
+        if (Math.abs(e.deltaY) < 0.5) return;
+        const factor = e.deltaY < 0 ? 1.06 : 0.94;
+        onChangeQuad(scaleQuadUniform(latestQuadRef.current, factor));
+      }}
     >
       {/* Interactive Move Surface + Crisp Perspective Cage SVG */}
       <svg className="absolute inset-0 w-full h-full">
@@ -334,7 +432,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
                 y1={topY}
                 x2={botX}
                 y2={botY}
-                stroke="rgba(255,255,255,0.28)"
+                stroke="rgba(20,20,24,0.22)"
                 strokeWidth="1"
               />
               <line
@@ -342,7 +440,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
                 y1={leftY}
                 x2={rightX}
                 y2={rightY}
-                stroke="rgba(255,255,255,0.28)"
+                stroke="rgba(20,20,24,0.22)"
                 strokeWidth="1"
               />
             </g>
@@ -370,15 +468,15 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
 
       {/* Floating Bottom Transform Control Dock */}
       <div
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-20px)] max-w-md rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl p-3 space-y-2.5 pb-[calc(12px+env(safe-area-inset-bottom))]"
+        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-16px)] max-w-md rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3 space-y-2.5 pb-[calc(12px+env(safe-area-inset-bottom))]"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Non-Destructive Matrix Readout */}
         <div className="flex items-center justify-between px-1 text-[11px] font-mono tabular-nums">
-          <span className="text-[#E85D3F] font-semibold">
+          <span className="text-[#C84023] font-semibold">
             {metrics.isPerspective ? 'Homography 3×3 · Lossless' : 'Matrix · Lossless'}
           </span>
-          <span className="text-[#9898A6]">
+          <span className="text-[#646472]">
             {Math.abs(metrics.scaleX - metrics.scaleY) < 0.02
               ? `${Math.round(metrics.scaleX * 100)}%`
               : `${Math.round(metrics.scaleX * 100)}% × ${Math.round(metrics.scaleY * 100)}%`}
@@ -388,7 +486,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
         </div>
 
         {/* Mode Tabs: Uniform Scale | Free Stretch | Perspective Warp */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.05]">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF0F4]">
           {(
             [
               { id: 'uniform', label: 'Scale' },
@@ -403,7 +501,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
               className={`min-h-[38px] rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                 mode === m.id
                   ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#9898A6] hover:text-[#F4F4F6]'
+                  : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               {m.label}
@@ -412,15 +510,15 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
         </div>
 
         {/* Quick Scale, Rotate, Flip & Transform Undo/Redo Actions */}
-        <div className="flex items-center justify-between gap-1">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center sm:justify-between gap-1 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               disabled={!canUndoTransform}
               onClick={handleTransformUndo}
               aria-label="Undo transform step"
               title="Undo Transform (Ctrl+Z)"
-              className="min-h-[38px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/12 disabled:opacity-30 text-[#F4F4F6] flex items-center justify-center transition"
+              className="min-h-[38px] min-w-[34px] px-2 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] disabled:opacity-30 text-[#141418] flex items-center justify-center transition shrink-0"
             >
               <Undo2 className="w-4 h-4" />
             </button>
@@ -430,18 +528,18 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
               onClick={handleTransformRedo}
               aria-label="Redo transform step"
               title="Redo Transform (Ctrl+Shift+Z)"
-              className="min-h-[38px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/12 disabled:opacity-30 text-[#F4F4F6] flex items-center justify-center transition"
+              className="min-h-[38px] min-w-[34px] px-2 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] disabled:opacity-30 text-[#141418] flex items-center justify-center transition shrink-0"
             >
               <Redo2 className="w-4 h-4" />
             </button>
           </div>
 
-          <span className="w-px h-5 bg-white/10" aria-hidden="true" />
+          <span className="w-px h-5 bg-black/10 shrink-0" aria-hidden="true" />
 
           <button
             type="button"
             onClick={() => applyQuadWithHistory(scaleQuadUniform(quad, 0.9))}
-            className="min-h-[38px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-xs font-mono text-[#F4F4F6]"
+            className="min-h-[38px] px-2 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-xs font-mono text-[#141418] whitespace-nowrap shrink-0"
             title="Scale down 10%"
           >
             -10%
@@ -449,7 +547,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
           <button
             type="button"
             onClick={() => applyQuadWithHistory(scaleQuadUniform(quad, 1.1))}
-            className="min-h-[38px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-xs font-mono text-[#F4F4F6]"
+            className="min-h-[38px] px-2 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-xs font-mono text-[#141418] whitespace-nowrap shrink-0"
             title="Scale up 10%"
           >
             +10%
@@ -458,7 +556,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
             type="button"
             onClick={() => applyQuadWithHistory(rotateQuad(quad, -15))}
             aria-label="Rotate left 15 degrees"
-            className="min-h-[38px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[#F4F4F6] flex items-center justify-center"
+            className="min-h-[38px] min-w-[34px] px-2 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center shrink-0"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -466,7 +564,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
             type="button"
             onClick={() => applyQuadWithHistory(rotateQuad(quad, 15))}
             aria-label="Rotate right 15 degrees"
-            className="min-h-[38px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[#F4F4F6] flex items-center justify-center"
+            className="min-h-[38px] min-w-[34px] px-2 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center shrink-0"
           >
             <RotateCw className="w-4 h-4" />
           </button>
@@ -474,7 +572,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
             type="button"
             onClick={() => handleFlipQuad('h')}
             aria-label="Flip layer horizontally"
-            className="min-h-[38px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[#F4F4F6] flex items-center justify-center"
+            className="min-h-[38px] min-w-[34px] px-2 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center shrink-0"
           >
             <FlipHorizontal2 className="w-4 h-4" />
           </button>
@@ -482,18 +580,18 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
             type="button"
             onClick={() => handleFlipQuad('v')}
             aria-label="Flip layer vertically"
-            className="min-h-[38px] px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[#F4F4F6] flex items-center justify-center"
+            className="min-h-[38px] min-w-[34px] px-2 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex items-center justify-center shrink-0"
           >
             <FlipVertical2 className="w-4 h-4" />
           </button>
         </div>
 
         {/* Cancel / Reset / Apply */}
-        <div className="flex items-center gap-2 pt-0.5">
+        <div className="flex items-center gap-1.5 sm:gap-2 pt-0.5">
           <button
             type="button"
             onClick={onCancel}
-            className="min-h-[44px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[#F4F4F6] text-xs font-medium flex items-center gap-1.5"
+            className="min-h-[44px] px-3 rounded-full bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <X className="w-4 h-4" />
             <span>Cancel</span>
@@ -504,17 +602,18 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
               onReset();
               pushHistory(initialQuadRef.current);
             }}
-            className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[#9898A6] hover:text-[#F4F4F6] text-xs font-medium"
+            className="min-h-[44px] px-2.5 sm:px-3 rounded-full bg-black/[0.06] hover:bg-black/[0.12] text-[#52525E] hover:text-[#141418] text-xs font-medium whitespace-nowrap shrink-0"
           >
             Reset
           </button>
           <button
             type="button"
             onClick={onApply}
-            className="flex-1 min-h-[44px] rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+            className="flex-1 min-w-0 min-h-[44px] px-3 rounded-full bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition whitespace-nowrap"
           >
-            <Check className="w-4 h-4" />
-            <span>Apply Transform</span>
+            <Check className="w-4 h-4 shrink-0" />
+            <span className="min-[380px]:hidden">Apply</span>
+            <span className="hidden min-[380px]:inline">Apply Transform</span>
           </button>
         </div>
       </div>

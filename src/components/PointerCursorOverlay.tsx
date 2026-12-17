@@ -1,4 +1,12 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   FingerPointerConfig,
   InterfacePrefs,
@@ -16,6 +24,7 @@ export interface ActivePointerCursor {
   visible: boolean;
   pointerType?: string;
   isHovering?: boolean;
+  pressure?: number;
   tiltX?: number;
   tiltY?: number;
   twist?: number;
@@ -38,11 +47,33 @@ interface PointerCursorOverlayProps {
   interfacePrefs: InterfacePrefs;
 }
 
-interface SpringRenderState {
+interface CursorModeSnapshot {
+  visible: boolean;
+  isHovering: boolean;
+  pointerType: string;
+  hasRopeGuide: boolean;
+}
+
+interface SpringAnimSnapshot {
   diameter: number;
   tiltBoost: number;
-  toolPulse: number; // 0 -> 1 expanding ripple on tool switch
-  sizeFlash: number; // 1 -> 0 brief accent highlight on size change
+  nibScale: number;
+  pressureScale: number;
+  pressureOpacity: number;
+  touchPulse: number;
+  toolPulse: number;
+  sizeFlash: number;
+}
+
+const EMPTY_MODE: CursorModeSnapshot = {
+  visible: false,
+  isHovering: false,
+  pointerType: '',
+  hasRopeGuide: false,
+};
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
 function prefersReducedMotion(): boolean {
@@ -70,11 +101,23 @@ function getToolDisplayName(tool: ToolType, settings: ToolSettings): string {
   return TOOL_DESCRIPTIONS[tool]?.label ?? tool;
 }
 
+function computeHasRopeGuide(cursor: ActivePointerCursor | null): boolean {
+  return Boolean(
+    cursor &&
+      cursor.visible &&
+      !cursor.isHovering &&
+      cursor.ropeRadiusPx &&
+      cursor.ropeRadiusPx > 1 &&
+      typeof cursor.ropeAnchorX === 'number' &&
+      typeof cursor.ropeAnchorY === 'number'
+  );
+}
+
 /**
  * Isolated, rAF-throttled live brush cursor, S Pen Air View hover ring, and
- * Finger Offset pointer overlay with smooth spring-interpolated size and tool
- * switch transitions. Driven imperatively via ref so pointermove events at
- * 60-120Hz never re-render the main App component tree.
+ * Finger Offset pointer overlay with smooth spring-interpolated size, touch-down
+ * nib scale, live pressure ring, and tool switch transitions. Driven imperatively
+ * via DOM/SVG refs so 60-120Hz pointermove & spring frames cause zero React re-renders.
  */
 export const PointerCursorOverlay = forwardRef<
   PointerCursorOverlayHandle,
@@ -91,14 +134,15 @@ export const PointerCursorOverlay = forwardRef<
   },
   ref
 ) {
-  const [cursor, setCursor] = useState<ActivePointerCursor | null>(null);
+  const [cursorMode, setCursorMode] = useState<CursorModeSnapshot>(EMPTY_MODE);
+  const cursorModeRef = useRef<CursorModeSnapshot>(EMPTY_MODE);
+  const cursorDataRef = useRef<ActivePointerCursor | null>(null);
   const pendingRef = useRef<ActivePointerCursor | null | undefined>(undefined);
   const rafRef = useRef<number | null>(null);
   const cursorVisibleRef = useRef<boolean>(false);
-  cursorVisibleRef.current = Boolean(cursor && cursor.visible);
+  cursorVisibleRef.current = cursorMode.visible;
 
   // Brief centered preview when switching tools while pointer is off-canvas
-  // (e.g. tapping a dock slot, brush library item, or using a tablet)
   const [transientStage, setTransientStage] = useState<'hidden' | 'visible' | 'leaving'>('hidden');
   const [transientBadge, setTransientBadge] = useState<string | null>(null);
   const transientFadeTimerRef = useRef<number | null>(null);
@@ -112,38 +156,95 @@ export const PointerCursorOverlay = forwardRef<
     3,
     Math.min(560, currentToolSetting.size * viewportScale)
   );
-  const rawTiltInfo =
-    cursor && cursor.pointerType === 'pen'
-      ? computeSPenTiltMetrics(cursor.tiltX ?? 0, cursor.tiltY ?? 0)
-      : { tiltDeg: 0, tiltMag: 0, azimuthRad: 0 };
-  const targetTiltBoost =
-    cursor &&
-    cursor.pointerType === 'pen' &&
-    interfacePrefs.sPenTiltEnabled &&
-    rawTiltInfo.tiltMag > 0.03
-      ? 1 + rawTiltInfo.tiltMag * interfacePrefs.sPenTiltStrength * 1.2
-      : 1;
 
-  // Spring physics state kept in refs so the rAF loop runs smoothly without
-  // re-creating effects on every animation frame.
+  // Spring physics state & latest snapshot kept in refs so rAF runs with 0 React re-renders
   const springRef = useRef({
     diameter: targetBaseDiameter,
     diameterVel: 0,
     targetDiameter: targetBaseDiameter,
-    tiltBoost: targetTiltBoost,
+    tiltBoost: 1,
     tiltVel: 0,
-    targetTiltBoost: targetTiltBoost,
+    targetTiltBoost: 1,
+    nibScale: 1,
+    nibScaleVel: 0,
+    targetNibScale: 1,
+    pressureScale: 0.34,
+    pressureScaleVel: 0,
+    targetPressureScale: 0.34,
+    pressureOpacity: 0,
+    pressureOpacityVel: 0,
+    targetPressureOpacity: 0,
+    touchPulseStart: 0,
     toolPulseStart: 0,
     sizeFlashStart: 0,
     lastTime: 0,
   });
-  const springRafRef = useRef<number | null>(null);
-  const [animState, setAnimState] = useState<SpringRenderState>({
+  const animRef = useRef<SpringAnimSnapshot>({
     diameter: targetBaseDiameter,
-    tiltBoost: targetTiltBoost,
+    tiltBoost: 1,
+    nibScale: 1,
+    pressureScale: 0.34,
+    pressureOpacity: 0,
+    touchPulse: 0,
     toolPulse: 0,
     sizeFlash: 0,
   });
+  const springRafRef = useRef<number | null>(null);
+  const prevContactRef = useRef<{ visible: boolean; pressed: boolean }>({
+    visible: false,
+    pressed: false,
+  });
+
+  // Direct DOM / SVG element refs updated at 60-120fps without reconciliation
+  const anchorSvgRef = useRef<SVGSVGElement | null>(null);
+  const nibGroupRef = useRef<SVGGElement | null>(null);
+  const touchPulseRef = useRef<SVGEllipseElement | null>(null);
+  const toolPulseRef = useRef<SVGEllipseElement | null>(null);
+  const tintWashRef = useRef<SVGEllipseElement | null>(null);
+  const blendHaloRef = useRef<SVGEllipseElement | null>(null);
+  const eraserWashRef = useRef<SVGEllipseElement | null>(null);
+  const outerRingRef = useRef<SVGEllipseElement | null>(null);
+  const innerRingRef = useRef<SVGEllipseElement | null>(null);
+  const pressureGroupRef = useRef<SVGGElement | null>(null);
+  const pressureFillRef = useRef<SVGEllipseElement | null>(null);
+  const pressureDarkRef = useRef<SVGEllipseElement | null>(null);
+  const pressureAccentRef = useRef<SVGEllipseElement | null>(null);
+  const azimuthLineRef = useRef<SVGLineElement | null>(null);
+  const fillPulseCircleRef = useRef<SVGCircleElement | null>(null);
+  const crosshairGroupRef = useRef<SVGGElement | null>(null);
+  const fingerLineRef = useRef<SVGLineElement | null>(null);
+  const fingerRingRef = useRef<HTMLDivElement | null>(null);
+  const ropeCircleDarkRef = useRef<SVGCircleElement | null>(null);
+  const ropeCircleAccentRef = useRef<SVGCircleElement | null>(null);
+  const ropeLineDarkRef = useRef<SVGLineElement | null>(null);
+  const ropeLineAccentRef = useRef<SVGLineElement | null>(null);
+  const ropeNibDotRef = useRef<SVGCircleElement | null>(null);
+  const ropeAnchorDotRef = useRef<SVGCircleElement | null>(null);
+  const badgeContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Latest React props kept in ref for imperative rAF access
+  const propsRef = useRef({
+    disabled,
+    activeTool,
+    color,
+    currentToolSetting,
+    fingerPointer,
+    interfacePrefs,
+    transientStage,
+    hoverBadge,
+    transientBadge,
+  });
+  propsRef.current = {
+    disabled,
+    activeTool,
+    color,
+    currentToolSetting,
+    fingerPointer,
+    interfacePrefs,
+    transientStage,
+    hoverBadge,
+    transientBadge,
+  };
 
   const clearTransientTimers = () => {
     if (transientFadeTimerRef.current !== null) {
@@ -156,7 +257,332 @@ export const PointerCursorOverlay = forwardRef<
     }
   };
 
-  const ensureSpringRunning = () => {
+  const syncDomFromRefs = useCallback(() => {
+    const p = propsRef.current;
+    const cursor = cursorDataRef.current;
+    const anim = animRef.current;
+    const mode = cursorModeRef.current;
+
+    const showLiveCursor = Boolean(
+      !p.disabled &&
+        cursor &&
+        cursor.visible &&
+        (p.interfacePrefs.showBrushCursor ||
+          p.fingerPointer.enabled ||
+          mode.hasRopeGuide ||
+          (cursor.pointerType === 'pen' && cursor.isHovering && p.interfacePrefs.sPenHoverPreview)) &&
+        !(p.activeTool === 'fill' && !p.fingerPointer.enabled)
+    );
+    const showTransientCenter = !p.disabled && !showLiveCursor && p.transientStage !== 'hidden';
+    if (!showLiveCursor && !showTransientCenter) return;
+
+    const isEraser = p.activeTool === 'eraser';
+    const isBlend = p.activeTool === 'blend';
+    const isFill = p.activeTool === 'fill';
+
+    const isSPenHover = Boolean(
+      cursor &&
+        cursor.pointerType === 'pen' &&
+        cursor.isHovering &&
+        p.interfacePrefs.sPenHoverPreview
+    );
+
+    const rawTiltInfo =
+      cursor && cursor.pointerType === 'pen'
+        ? computeSPenTiltMetrics(cursor.tiltX ?? 0, cursor.tiltY ?? 0)
+        : { tiltDeg: 0, tiltMag: 0, azimuthRad: 0 };
+    const showTiltEllipse = Boolean(
+      showLiveCursor &&
+        cursor &&
+        cursor.pointerType === 'pen' &&
+        p.interfacePrefs.sPenTiltEnabled &&
+        rawTiltInfo.tiltMag > 0.04
+    );
+    const azimuthDeg = (rawTiltInfo.azimuthRad * 180) / Math.PI;
+
+    const rx = Math.min(280, (anim.diameter / 2) * anim.tiltBoost);
+    const ry = Math.min(280, anim.diameter / 2);
+    const nibScale = showLiveCursor ? anim.nibScale : 1;
+    const pressureRx = Math.max(1.5, rx * anim.pressureScale);
+    const pressureRy = Math.max(1.5, ry * anim.pressureScale);
+    const showPressureRing = showLiveCursor && anim.pressureOpacity > 0.015;
+
+    const activeTipX = showLiveCursor && cursor ? cursor.tipX : window.innerWidth / 2;
+    const activeTipY = showLiveCursor && cursor ? cursor.tipY : window.innerHeight / 2;
+
+    if (anchorSvgRef.current) {
+      anchorSvgRef.current.style.transform = `translate3d(${activeTipX - 1}px, ${activeTipY - 1}px, 0)`;
+    }
+
+    if (nibGroupRef.current) {
+      if (showTiltEllipse) {
+        nibGroupRef.current.setAttribute(
+          'transform',
+          `scale(${nibScale.toFixed(4)}) rotate(${azimuthDeg.toFixed(1)} 0 0)`
+        );
+      } else if (nibScale !== 1) {
+        nibGroupRef.current.setAttribute('transform', `scale(${nibScale.toFixed(4)})`);
+      } else {
+        nibGroupRef.current.removeAttribute('transform');
+      }
+    }
+
+    const pulseStroke = isEraser
+      ? 'rgba(248, 165, 148, 0.9)'
+      : isBlend
+      ? 'rgba(125, 211, 252, 0.9)'
+      : 'rgba(232, 93, 63, 0.9)';
+
+    const touchPulseEase = anim.touchPulse > 0 ? 1 - Math.pow(1 - anim.touchPulse, 3) : 0;
+    if (touchPulseRef.current) {
+      if (showLiveCursor && anim.touchPulse > 0) {
+        const factor = 0.92 + touchPulseEase * 0.38;
+        touchPulseRef.current.style.display = '';
+        touchPulseRef.current.setAttribute('rx', (Math.max(5.5, rx) * factor).toFixed(2));
+        touchPulseRef.current.setAttribute('ry', (Math.max(5.5, ry) * factor).toFixed(2));
+        touchPulseRef.current.setAttribute('stroke', pulseStroke);
+        touchPulseRef.current.setAttribute(
+          'stroke-width',
+          Math.max(0.75, 1.9 * (1 - touchPulseEase)).toFixed(2)
+        );
+        touchPulseRef.current.setAttribute(
+          'stroke-opacity',
+          Math.max(0, (1 - touchPulseEase) * 0.62).toFixed(3)
+        );
+      } else {
+        touchPulseRef.current.style.display = 'none';
+      }
+    }
+
+    const pulseEase = anim.toolPulse > 0 ? 1 - Math.pow(1 - anim.toolPulse, 3) : 0;
+    if (toolPulseRef.current) {
+      if (anim.toolPulse > 0) {
+        const factor = 0.86 + pulseEase * 0.42;
+        toolPulseRef.current.style.display = '';
+        toolPulseRef.current.setAttribute('rx', Math.max(4, rx * factor).toFixed(2));
+        toolPulseRef.current.setAttribute('ry', Math.max(4, ry * factor).toFixed(2));
+        toolPulseRef.current.setAttribute('stroke', pulseStroke);
+        toolPulseRef.current.setAttribute(
+          'stroke-width',
+          Math.max(0.8, 2.2 * (1 - pulseEase)).toFixed(2)
+        );
+        toolPulseRef.current.setAttribute(
+          'stroke-opacity',
+          Math.max(0, (1 - pulseEase) * 0.72).toFixed(3)
+        );
+      } else {
+        toolPulseRef.current.style.display = 'none';
+      }
+    }
+
+    if (fillPulseCircleRef.current) {
+      if (isFill && showTransientCenter && anim.toolPulse > 0) {
+        fillPulseCircleRef.current.style.display = '';
+        fillPulseCircleRef.current.setAttribute('r', (12 + pulseEase * 14).toFixed(2));
+        fillPulseCircleRef.current.setAttribute(
+          'stroke-width',
+          Math.max(0.8, 2 * (1 - pulseEase)).toFixed(2)
+        );
+        fillPulseCircleRef.current.setAttribute(
+          'stroke-opacity',
+          Math.max(0, (1 - pulseEase) * 0.75).toFixed(3)
+        );
+      } else {
+        fillPulseCircleRef.current.style.display = 'none';
+      }
+    }
+
+    const baseColorTintOpacity =
+      isSPenHover && p.interfacePrefs.sPenHoverColorPreview && !isEraser && !isBlend && !isFill
+        ? Math.min(0.28, Math.max(0.08, p.currentToolSetting.opacity * 0.28))
+        : 0;
+    const flashBoost =
+      !isEraser && !isBlend && !isFill
+        ? Math.max(anim.sizeFlash * 0.14, anim.toolPulse > 0 ? (1 - pulseEase) * 0.2 : 0)
+        : 0;
+    const effectiveFillOpacity = Math.min(
+      0.34,
+      showTransientCenter && !isEraser && !isBlend && !isFill
+        ? Math.max(0.18, p.currentToolSetting.opacity * 0.24)
+        : baseColorTintOpacity + flashBoost
+    );
+
+    if (tintWashRef.current) {
+      if (effectiveFillOpacity > 0.005) {
+        tintWashRef.current.style.display = '';
+        tintWashRef.current.setAttribute('rx', rx.toFixed(2));
+        tintWashRef.current.setAttribute('ry', ry.toFixed(2));
+        tintWashRef.current.setAttribute('fill', p.color);
+        tintWashRef.current.setAttribute('fill-opacity', effectiveFillOpacity.toFixed(3));
+      } else {
+        tintWashRef.current.style.display = 'none';
+      }
+    }
+
+    const rxStr = rx.toFixed(2);
+    const ryStr = ry.toFixed(2);
+
+    if (blendHaloRef.current) {
+      blendHaloRef.current.setAttribute('rx', rxStr);
+      blendHaloRef.current.setAttribute('ry', ryStr);
+    }
+    if (eraserWashRef.current) {
+      eraserWashRef.current.setAttribute('rx', rxStr);
+      eraserWashRef.current.setAttribute('ry', ryStr);
+    }
+    if (outerRingRef.current) {
+      outerRingRef.current.setAttribute('rx', rxStr);
+      outerRingRef.current.setAttribute('ry', ryStr);
+    }
+    if (innerRingRef.current) {
+      const primaryStroke = p.interfacePrefs.highContrastCursor
+        ? '#FFFFFF'
+        : isEraser
+        ? 'rgba(255, 224, 218, 0.96)'
+        : isBlend
+        ? 'rgba(165, 228, 255, 0.96)'
+        : isSPenHover
+        ? 'rgba(232, 93, 63, 0.95)'
+        : anim.sizeFlash > 0.15
+        ? 'rgba(255, 244, 240, 0.98)'
+        : 'rgba(255, 255, 255, 0.92)';
+      innerRingRef.current.setAttribute('rx', rxStr);
+      innerRingRef.current.setAttribute('ry', ryStr);
+      innerRingRef.current.setAttribute('stroke', primaryStroke);
+      innerRingRef.current.setAttribute(
+        'stroke-width',
+        p.interfacePrefs.highContrastCursor ? '1.75' : anim.sizeFlash > 0.1 ? '1.45' : '1.15'
+      );
+    }
+
+    if (pressureGroupRef.current) {
+      if (showPressureRing) {
+        const pRxStr = pressureRx.toFixed(2);
+        const pRyStr = pressureRy.toFixed(2);
+        pressureGroupRef.current.style.display = '';
+        pressureGroupRef.current.setAttribute('opacity', anim.pressureOpacity.toFixed(3));
+        if (pressureFillRef.current) {
+          pressureFillRef.current.setAttribute('rx', pRxStr);
+          pressureFillRef.current.setAttribute('ry', pRyStr);
+        }
+        if (pressureDarkRef.current) {
+          pressureDarkRef.current.setAttribute('rx', pRxStr);
+          pressureDarkRef.current.setAttribute('ry', pRyStr);
+        }
+        if (pressureAccentRef.current) {
+          pressureAccentRef.current.setAttribute('rx', pRxStr);
+          pressureAccentRef.current.setAttribute('ry', pRyStr);
+        }
+      } else {
+        pressureGroupRef.current.style.display = 'none';
+      }
+    }
+
+    if (azimuthLineRef.current) {
+      if (showTiltEllipse && p.interfacePrefs.sPenAzimuthEnabled) {
+        azimuthLineRef.current.style.display = '';
+        azimuthLineRef.current.setAttribute('x1', rxStr);
+        azimuthLineRef.current.setAttribute('x2', (rx + 7).toFixed(2));
+      } else {
+        azimuthLineRef.current.style.display = 'none';
+      }
+    }
+
+    if (crosshairGroupRef.current) {
+      if (nibScale !== 1) {
+        crosshairGroupRef.current.setAttribute('transform', `scale(${nibScale.toFixed(4)})`);
+      } else {
+        crosshairGroupRef.current.removeAttribute('transform');
+      }
+    }
+
+    if (showLiveCursor && cursor && p.fingerPointer.enabled && cursor.pointerType !== 'pen') {
+      if (fingerLineRef.current) {
+        fingerLineRef.current.setAttribute('x1', cursor.fingerX.toFixed(1));
+        fingerLineRef.current.setAttribute('y1', cursor.fingerY.toFixed(1));
+        fingerLineRef.current.setAttribute('x2', cursor.tipX.toFixed(1));
+        fingerLineRef.current.setAttribute('y2', cursor.tipY.toFixed(1));
+      }
+      if (fingerRingRef.current) {
+        fingerRingRef.current.style.transform = `translate3d(${cursor.fingerX}px, ${cursor.fingerY}px, 0) scale(${nibScale.toFixed(4)})`;
+      }
+    }
+
+    if (
+      showLiveCursor &&
+      mode.hasRopeGuide &&
+      cursor &&
+      cursor.ropeAnchorX !== undefined &&
+      cursor.ropeAnchorY !== undefined &&
+      cursor.ropeRadiusPx !== undefined
+    ) {
+      const tipXStr = cursor.tipX.toFixed(1);
+      const tipYStr = cursor.tipY.toFixed(1);
+      const anchorXStr = cursor.ropeAnchorX.toFixed(1);
+      const anchorYStr = cursor.ropeAnchorY.toFixed(1);
+      const radiusStr = cursor.ropeRadiusPx.toFixed(1);
+      const ropeDist = Math.hypot(
+        cursor.ropeAnchorX - cursor.tipX,
+        cursor.ropeAnchorY - cursor.tipY
+      );
+      const ropeIsTaut = ropeDist >= cursor.ropeRadiusPx * 0.85;
+
+      if (ropeCircleDarkRef.current) {
+        ropeCircleDarkRef.current.setAttribute('cx', tipXStr);
+        ropeCircleDarkRef.current.setAttribute('cy', tipYStr);
+        ropeCircleDarkRef.current.setAttribute('r', radiusStr);
+      }
+      if (ropeCircleAccentRef.current) {
+        ropeCircleAccentRef.current.setAttribute('cx', tipXStr);
+        ropeCircleAccentRef.current.setAttribute('cy', tipYStr);
+        ropeCircleAccentRef.current.setAttribute('r', radiusStr);
+        ropeCircleAccentRef.current.setAttribute(
+          'stroke',
+          ropeIsTaut ? 'rgba(232, 93, 63, 0.55)' : 'rgba(255, 255, 255, 0.38)'
+        );
+      }
+      const showRopeTether = ropeDist > 1.5;
+      if (ropeLineDarkRef.current) {
+        ropeLineDarkRef.current.style.display = showRopeTether ? '' : 'none';
+        if (showRopeTether) {
+          ropeLineDarkRef.current.setAttribute('x1', tipXStr);
+          ropeLineDarkRef.current.setAttribute('y1', tipYStr);
+          ropeLineDarkRef.current.setAttribute('x2', anchorXStr);
+          ropeLineDarkRef.current.setAttribute('y2', anchorYStr);
+        }
+      }
+      if (ropeLineAccentRef.current) {
+        ropeLineAccentRef.current.style.display = showRopeTether ? '' : 'none';
+        if (showRopeTether) {
+          ropeLineAccentRef.current.setAttribute('x1', tipXStr);
+          ropeLineAccentRef.current.setAttribute('y1', tipYStr);
+          ropeLineAccentRef.current.setAttribute('x2', anchorXStr);
+          ropeLineAccentRef.current.setAttribute('y2', anchorYStr);
+          ropeLineAccentRef.current.setAttribute(
+            'stroke',
+            ropeIsTaut ? '#E85D3F' : 'rgba(244, 244, 246, 0.86)'
+          );
+        }
+      }
+      if (ropeNibDotRef.current) {
+        ropeNibDotRef.current.setAttribute('cx', tipXStr);
+        ropeNibDotRef.current.setAttribute('cy', tipYStr);
+        ropeNibDotRef.current.setAttribute('r', (2.4 * nibScale).toFixed(2));
+      }
+      if (ropeAnchorDotRef.current) {
+        ropeAnchorDotRef.current.setAttribute('cx', anchorXStr);
+        ropeAnchorDotRef.current.setAttribute('cy', anchorYStr);
+      }
+    }
+
+    if (badgeContainerRef.current) {
+      badgeContainerRef.current.style.transform = `translate3d(${activeTipX}px, ${
+        activeTipY + (isFill ? 22 : Math.min(280, ry * nibScale) + 14)
+      }px, 0) translateX(-50%)`;
+    }
+  }, []);
+
+  const ensureSpringRunning = useCallback(() => {
     if (springRafRef.current !== null) return;
     springRef.current.lastTime = performance.now();
 
@@ -172,21 +598,47 @@ export const PointerCursorOverlay = forwardRef<
         s.diameterVel = 0;
         s.tiltBoost = s.targetTiltBoost;
         s.tiltVel = 0;
+        s.nibScale = s.targetNibScale;
+        s.nibScaleVel = 0;
+        s.pressureScale = s.targetPressureScale;
+        s.pressureScaleVel = 0;
+        s.pressureOpacity = s.targetPressureOpacity;
+        s.pressureOpacityVel = 0;
       } else {
-        // Snappy lightly-damped spring (zeta ~ 0.87, settles cleanly in ~170ms)
-        const stiffness = 380;
-        const damping = 34;
-
-        const dAcc = (s.targetDiameter - s.diameter) * stiffness - s.diameterVel * damping;
+        const dAcc = (s.targetDiameter - s.diameter) * 380 - s.diameterVel * 34;
         s.diameterVel += dAcc * dt;
         s.diameter = Math.max(2, s.diameter + s.diameterVel * dt);
 
         const tAcc = (s.targetTiltBoost - s.tiltBoost) * 320 - s.tiltVel * 32;
         s.tiltVel += tAcc * dt;
         s.tiltBoost = Math.max(1, s.tiltBoost + s.tiltVel * dt);
+
+        const nAcc = (s.targetNibScale - s.nibScale) * 440 - s.nibScaleVel * 27;
+        s.nibScaleVel += nAcc * dt;
+        s.nibScale = Math.max(0.35, Math.min(1.45, s.nibScale + s.nibScaleVel * dt));
+
+        const pAcc = (s.targetPressureScale - s.pressureScale) * 380 - s.pressureScaleVel * 25;
+        s.pressureScaleVel += pAcc * dt;
+        s.pressureScale = Math.max(0.14, Math.min(1.35, s.pressureScale + s.pressureScaleVel * dt));
+
+        const oAcc =
+          (s.targetPressureOpacity - s.pressureOpacity) * 340 - s.pressureOpacityVel * 34;
+        s.pressureOpacityVel += oAcc * dt;
+        s.pressureOpacity = clamp01(s.pressureOpacity + s.pressureOpacityVel * dt);
       }
 
-      // Tool-switch expanding echo ripple (280ms ease-out)
+      let touchPulse = 0;
+      if (!reduced && s.touchPulseStart > 0) {
+        const elapsed = now - s.touchPulseStart;
+        if (elapsed < 250) {
+          touchPulse = Math.max(0.001, elapsed / 250);
+        } else {
+          s.touchPulseStart = 0;
+        }
+      } else {
+        s.touchPulseStart = 0;
+      }
+
       let toolPulse = 0;
       if (!reduced && s.toolPulseStart > 0) {
         const elapsed = now - s.toolPulseStart;
@@ -199,7 +651,6 @@ export const PointerCursorOverlay = forwardRef<
         s.toolPulseStart = 0;
       }
 
-      // Brief highlight glow on size changes (240ms fade-out)
       let sizeFlash = 0;
       if (!reduced && s.sizeFlashStart > 0) {
         const elapsed = now - s.sizeFlashStart;
@@ -216,6 +667,14 @@ export const PointerCursorOverlay = forwardRef<
         Math.abs(s.targetDiameter - s.diameter) < 0.12 && Math.abs(s.diameterVel) < 0.4;
       const tSettled =
         Math.abs(s.targetTiltBoost - s.tiltBoost) < 0.003 && Math.abs(s.tiltVel) < 0.01;
+      const nSettled =
+        Math.abs(s.targetNibScale - s.nibScale) < 0.002 && Math.abs(s.nibScaleVel) < 0.015;
+      const pSettled =
+        Math.abs(s.targetPressureScale - s.pressureScale) < 0.002 &&
+        Math.abs(s.pressureScaleVel) < 0.015;
+      const oSettled =
+        Math.abs(s.targetPressureOpacity - s.pressureOpacity) < 0.004 &&
+        Math.abs(s.pressureOpacityVel) < 0.02;
 
       if (dSettled) {
         s.diameter = s.targetDiameter;
@@ -225,15 +684,41 @@ export const PointerCursorOverlay = forwardRef<
         s.tiltBoost = s.targetTiltBoost;
         s.tiltVel = 0;
       }
+      if (nSettled) {
+        s.nibScale = s.targetNibScale;
+        s.nibScaleVel = 0;
+      }
+      if (pSettled) {
+        s.pressureScale = s.targetPressureScale;
+        s.pressureScaleVel = 0;
+      }
+      if (oSettled) {
+        s.pressureOpacity = s.targetPressureOpacity;
+        s.pressureOpacityVel = 0;
+      }
 
-      setAnimState({
+      animRef.current = {
         diameter: s.diameter,
         tiltBoost: s.tiltBoost,
+        nibScale: s.nibScale,
+        pressureScale: s.pressureScale,
+        pressureOpacity: s.pressureOpacity,
+        touchPulse,
         toolPulse,
         sizeFlash,
-      });
+      };
+      syncDomFromRefs();
 
-      if (dSettled && tSettled && toolPulse === 0 && sizeFlash === 0) {
+      if (
+        dSettled &&
+        tSettled &&
+        nSettled &&
+        pSettled &&
+        oSettled &&
+        touchPulse === 0 &&
+        toolPulse === 0 &&
+        sizeFlash === 0
+      ) {
         springRafRef.current = null;
       } else {
         springRafRef.current = requestAnimationFrame(step);
@@ -241,7 +726,125 @@ export const PointerCursorOverlay = forwardRef<
     };
 
     springRafRef.current = requestAnimationFrame(step);
-  };
+  }, [syncDomFromRefs]);
+
+  const updateContactAndTiltSprings = useCallback(
+    (latest: ActivePointerCursor | null) => {
+      const p = propsRef.current;
+      const s = springRef.current;
+
+      const rawTiltInfo =
+        latest && latest.pointerType === 'pen'
+          ? computeSPenTiltMetrics(latest.tiltX ?? 0, latest.tiltY ?? 0)
+          : { tiltDeg: 0, tiltMag: 0, azimuthRad: 0 };
+      const targetTiltBoost =
+        latest &&
+        latest.pointerType === 'pen' &&
+        p.interfacePrefs.sPenTiltEnabled &&
+        rawTiltInfo.tiltMag > 0.03
+          ? 1 + rawTiltInfo.tiltMag * p.interfacePrefs.sPenTiltStrength * 1.2
+          : 1;
+
+      const isPressedNow = Boolean(latest && latest.visible && !latest.isHovering);
+      const normalizedPressure = isPressedNow
+        ? clamp01(typeof latest?.pressure === 'number' && latest.pressure > 0 ? latest.pressure : 0.62)
+        : 0;
+      const targetPressureScale = isPressedNow
+        ? 0.28 + Math.pow(normalizedPressure, 0.85) * 0.72
+        : 0.34;
+      const targetPressureOpacity = isPressedNow ? 1 : 0;
+
+      const isVisibleNow = Boolean(!p.disabled && latest && latest.visible);
+      const wasVisible = prevContactRef.current.visible;
+      const wasPressed = prevContactRef.current.pressed;
+      prevContactRef.current = { visible: isVisibleNow, pressed: isVisibleNow && isPressedNow };
+
+      const tiltDelta = Math.abs(s.targetTiltBoost - targetTiltBoost);
+      const pDelta = Math.abs(s.targetPressureScale - targetPressureScale);
+      const oDelta = Math.abs(s.targetPressureOpacity - targetPressureOpacity);
+      s.targetTiltBoost = targetTiltBoost;
+      s.targetPressureScale = targetPressureScale;
+      s.targetPressureOpacity = targetPressureOpacity;
+      s.targetNibScale = 1;
+
+      if (!isVisibleNow) {
+        s.nibScale = 1;
+        s.nibScaleVel = 0;
+        s.pressureScale = 0.24;
+        s.pressureScaleVel = 0;
+        s.pressureOpacity = 0;
+        s.pressureOpacityVel = 0;
+        s.touchPulseStart = 0;
+        animRef.current = {
+          ...animRef.current,
+          nibScale: 1,
+          pressureScale: 0.24,
+          pressureOpacity: 0,
+          touchPulse: 0,
+        };
+        return;
+      }
+
+      const justTouchedDown = isPressedNow && !wasPressed;
+      const justLiftedToHover = !isPressedNow && wasPressed;
+
+      if (justTouchedDown) {
+        if (prefersReducedMotion()) {
+          s.nibScale = 1;
+          s.nibScaleVel = 0;
+          s.pressureScale = targetPressureScale;
+          s.pressureScaleVel = 0;
+          s.pressureOpacity = 1;
+          s.pressureOpacityVel = 0;
+        } else if (!wasVisible) {
+          s.nibScale = 0.64;
+          s.nibScaleVel = 4.4;
+          s.pressureScale = 0.2;
+          s.pressureScaleVel = 3.8;
+          s.pressureOpacity = 0.15;
+          s.pressureOpacityVel = 4.5;
+          s.touchPulseStart = performance.now();
+        } else {
+          s.nibScale = 0.88;
+          s.nibScaleVel = 2.9;
+          s.pressureScale = 0.24;
+          s.pressureScaleVel = 3.6;
+          s.pressureOpacity = 0.2;
+          s.pressureOpacityVel = 4.5;
+          s.touchPulseStart = performance.now();
+        }
+        ensureSpringRunning();
+        return;
+      }
+
+      if (justLiftedToHover) {
+        if (!prefersReducedMotion()) {
+          s.nibScaleVel += 1.6;
+        }
+        ensureSpringRunning();
+        return;
+      }
+
+      if (pDelta > 0.004 || oDelta > 0.01 || tiltDelta > 0.003) {
+        ensureSpringRunning();
+      }
+    },
+    [ensureSpringRunning]
+  );
+
+  const commitModeSnapshot = useCallback((nextMode: CursorModeSnapshot) => {
+    const prev = cursorModeRef.current;
+    if (
+      prev.visible === nextMode.visible &&
+      prev.isHovering === nextMode.isHovering &&
+      prev.pointerType === nextMode.pointerType &&
+      prev.hasRopeGuide === nextMode.hasRopeGuide
+    ) {
+      return;
+    }
+    cursorModeRef.current = nextMode;
+    setCursorMode(nextMode);
+  }, []);
 
   useImperativeHandle(
     ref,
@@ -253,7 +856,9 @@ export const PointerCursorOverlay = forwardRef<
             rafRef.current = null;
           }
           pendingRef.current = undefined;
-          setCursor((prev) => (prev === null ? prev : null));
+          cursorDataRef.current = null;
+          updateContactAndTiltSprings(null);
+          commitModeSnapshot(EMPTY_MODE);
           return;
         }
         if (next.visible) {
@@ -267,14 +872,30 @@ export const PointerCursorOverlay = forwardRef<
             if (pendingRef.current !== undefined) {
               const latest = pendingRef.current;
               pendingRef.current = undefined;
-              setCursor(latest);
+              cursorDataRef.current = latest;
+              const nextMode: CursorModeSnapshot = latest
+                ? {
+                    visible: Boolean(latest.visible),
+                    isHovering: Boolean(latest.isHovering),
+                    pointerType: latest.pointerType ?? '',
+                    hasRopeGuide: computeHasRopeGuide(latest),
+                  }
+                : EMPTY_MODE;
+              updateContactAndTiltSprings(latest);
+              commitModeSnapshot(nextMode);
+              syncDomFromRefs();
             }
           });
         }
       },
     }),
-    []
+    [commitModeSnapshot, syncDomFromRefs, updateContactAndTiltSprings]
   );
+
+  // Sync DOM attributes after React mounts/updates structural subtrees
+  useLayoutEffect(() => {
+    syncDomFromRefs();
+  });
 
   // Cleanup all animation frames and timers on unmount
   useEffect(() => {
@@ -288,16 +909,19 @@ export const PointerCursorOverlay = forwardRef<
     };
   }, []);
 
-  // Dismiss transient preview if overlay becomes disabled (transform/selection/eyedropper)
+  // Dismiss transient preview & reset springs if overlay becomes disabled
   useEffect(() => {
     if (disabled) {
       clearTransientTimers();
       setTransientStage('hidden');
       setHoverBadge(null);
+      updateContactAndTiltSprings(null);
+    } else if (cursorDataRef.current) {
+      updateContactAndTiltSprings(cursorDataRef.current);
     }
-  }, [disabled]);
+  }, [disabled, updateContactAndTiltSprings]);
 
-  // Smoothly spring diameter & tilt whenever brush size, zoom, or stylus tilt changes
+  // Smoothly spring diameter whenever brush size or zoom changes
   const prevSizeRef = useRef<number>(currentToolSetting.size);
   useEffect(() => {
     const s = springRef.current;
@@ -305,10 +929,7 @@ export const PointerCursorOverlay = forwardRef<
     prevSizeRef.current = currentToolSetting.size;
 
     const diameterDelta = Math.abs(s.targetDiameter - targetBaseDiameter);
-    const tiltDelta = Math.abs(s.targetTiltBoost - targetTiltBoost);
-
     s.targetDiameter = targetBaseDiameter;
-    s.targetTiltBoost = targetTiltBoost;
 
     if (sizeChanged && activeTool !== 'fill') {
       s.sizeFlashStart = performance.now();
@@ -324,10 +945,10 @@ export const PointerCursorOverlay = forwardRef<
       }
     }
 
-    if (diameterDelta > 0.05 || tiltDelta > 0.003 || sizeChanged) {
+    if (diameterDelta > 0.05 || sizeChanged) {
       ensureSpringRunning();
     }
-  }, [activeTool, currentToolSetting.size, disabled, targetBaseDiameter, targetTiltBoost]);
+  }, [activeTool, currentToolSetting.size, disabled, ensureSpringRunning, targetBaseDiameter]);
 
   // Trigger smooth tool-switch morph ripple + transient centered preview if off-canvas
   const prevToolKeyRef = useRef<string>(
@@ -378,27 +999,20 @@ export const PointerCursorOverlay = forwardRef<
     activeTool,
     currentToolSetting,
     disabled,
+    ensureSpringRunning,
     interfacePrefs.showBrushCursor,
     targetBaseDiameter,
   ]);
 
-  const hasRopeGuide = Boolean(
-    cursor &&
-      !cursor.isHovering &&
-      cursor.ropeRadiusPx &&
-      cursor.ropeRadiusPx > 1 &&
-      typeof cursor.ropeAnchorX === 'number' &&
-      typeof cursor.ropeAnchorY === 'number'
-  );
-
   const showLiveCursor = Boolean(
     !disabled &&
-      cursor &&
-      cursor.visible &&
+      cursorMode.visible &&
       (interfacePrefs.showBrushCursor ||
         fingerPointer.enabled ||
-        hasRopeGuide ||
-        (cursor.pointerType === 'pen' && cursor.isHovering && interfacePrefs.sPenHoverPreview)) &&
+        cursorMode.hasRopeGuide ||
+        (cursorMode.pointerType === 'pen' &&
+          cursorMode.isHovering &&
+          interfacePrefs.sPenHoverPreview)) &&
       !(activeTool === 'fill' && !fingerPointer.enabled)
   );
 
@@ -411,46 +1025,17 @@ export const PointerCursorOverlay = forwardRef<
   const isEraser = activeTool === 'eraser';
   const isBlend = activeTool === 'blend';
   const isFill = activeTool === 'fill';
+  const isPressedNow = Boolean(showLiveCursor && !cursorMode.isHovering);
 
   const isSPenHover = Boolean(
-    cursor &&
-      cursor.pointerType === 'pen' &&
-      cursor.isHovering &&
+    cursorMode.visible &&
+      cursorMode.pointerType === 'pen' &&
+      cursorMode.isHovering &&
       interfacePrefs.sPenHoverPreview
-  );
-
-  const rx = Math.min(280, (animState.diameter / 2) * animState.tiltBoost);
-  const ry = Math.min(280, animState.diameter / 2);
-  const azimuthDeg = (rawTiltInfo.azimuthRad * 180) / Math.PI;
-  const showTiltEllipse = Boolean(
-    showLiveCursor &&
-      cursor &&
-      cursor.pointerType === 'pen' &&
-      interfacePrefs.sPenTiltEnabled &&
-      rawTiltInfo.tiltMag > 0.04
   );
 
   const showCursorShape =
     !isFill && (showTransientCenter || interfacePrefs.showBrushCursor || isSPenHover);
-
-  const baseColorTintOpacity =
-    isSPenHover && interfacePrefs.sPenHoverColorPreview && !isEraser && !isBlend && !isFill
-      ? Math.min(0.28, Math.max(0.08, currentToolSetting.opacity * 0.28))
-      : 0;
-  const pulseEase = animState.toolPulse > 0 ? 1 - Math.pow(1 - animState.toolPulse, 3) : 0;
-  const flashBoost =
-    !isEraser && !isBlend && !isFill
-      ? Math.max(
-          animState.sizeFlash * 0.14,
-          animState.toolPulse > 0 ? (1 - pulseEase) * 0.2 : 0
-        )
-      : 0;
-  const effectiveFillOpacity = Math.min(
-    0.34,
-    showTransientCenter && !isEraser && !isBlend && !isFill
-      ? Math.max(0.18, currentToolSetting.opacity * 0.24)
-      : baseColorTintOpacity + flashBoost
-  );
 
   const primaryStroke = interfacePrefs.highContrastCursor
     ? '#FFFFFF'
@@ -460,15 +1045,15 @@ export const PointerCursorOverlay = forwardRef<
     ? 'rgba(165, 228, 255, 0.96)'
     : isSPenHover
     ? 'rgba(232, 93, 63, 0.95)'
-    : animState.sizeFlash > 0.15
-    ? 'rgba(255, 244, 240, 0.98)'
     : 'rgba(255, 255, 255, 0.92)';
 
-  const pulseStroke = isEraser
-    ? 'rgba(248, 165, 148, 0.9)'
+  const pressureStroke = interfacePrefs.highContrastCursor
+    ? '#FFFFFF'
+    : isEraser
+    ? 'rgba(252, 165, 165, 0.95)'
     : isBlend
-    ? 'rgba(125, 211, 252, 0.9)'
-    : 'rgba(232, 93, 63, 0.9)';
+    ? 'rgba(125, 211, 252, 0.95)'
+    : 'rgba(232, 93, 63, 0.95)';
 
   const strokeDash = isEraser
     ? '5 3.5'
@@ -478,18 +1063,6 @@ export const PointerCursorOverlay = forwardRef<
     ? '2.5 3'
     : undefined;
 
-  const ropeDist =
-    hasRopeGuide &&
-    cursor &&
-    cursor.ropeAnchorX !== undefined &&
-    cursor.ropeAnchorY !== undefined
-      ? Math.hypot(cursor.ropeAnchorX - cursor.tipX, cursor.ropeAnchorY - cursor.tipY)
-      : 0;
-  const ropeIsTaut =
-    hasRopeGuide && cursor !== null && ropeDist >= (cursor.ropeRadiusPx ?? 0) * 0.85;
-
-  const activeTipX = showLiveCursor && cursor ? cursor.tipX : window.innerWidth / 2;
-  const activeTipY = showLiveCursor && cursor ? cursor.tipY : window.innerHeight / 2;
   const badgeText = showLiveCursor ? hoverBadge : transientBadge;
 
   return (
@@ -498,138 +1071,144 @@ export const PointerCursorOverlay = forwardRef<
         showTransientCenter && transientStage === 'leaving' ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      {showLiveCursor && cursor && fingerPointer.enabled && cursor.pointerType !== 'pen' && (
+      {showLiveCursor && fingerPointer.enabled && cursorMode.pointerType !== 'pen' && (
         <>
           <svg className="absolute inset-0 w-full h-full">
             <line
-              x1={cursor.fingerX}
-              y1={cursor.fingerY}
-              x2={cursor.tipX}
-              y2={cursor.tipY}
+              ref={fingerLineRef}
+              x1={0}
+              y1={0}
+              x2={0}
+              y2={0}
               stroke="rgba(232, 93, 63, 0.78)"
               strokeWidth="1.25"
               strokeDasharray="4 4"
             />
           </svg>
           <div
-            className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full border border-white/30 bg-white/8"
-            style={{ transform: `translate3d(${cursor.fingerX}px, ${cursor.fingerY}px, 0)` }}
+            ref={fingerRingRef}
+            className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full border border-black/30 bg-black/[0.05] shadow-[0_0_0_1px_rgba(255,255,255,0.65)] will-change-transform"
           />
         </>
       )}
 
       {/* Live Pull-String Rope Stabilization Guide (Nib -> Taut String -> Pointer Handle) */}
-      {showLiveCursor &&
-        hasRopeGuide &&
-        cursor &&
-        cursor.ropeAnchorX !== undefined &&
-        cursor.ropeAnchorY !== undefined &&
-        cursor.ropeRadiusPx !== undefined && (
-          <svg className="absolute inset-0 w-full h-full overflow-visible">
-            <circle
-              cx={cursor.tipX}
-              cy={cursor.tipY}
-              r={cursor.ropeRadiusPx}
-              fill="none"
-              stroke="rgba(0, 0, 0, 0.34)"
-              strokeWidth="2.4"
-              strokeDasharray="4 4"
-            />
-            <circle
-              cx={cursor.tipX}
-              cy={cursor.tipY}
-              r={cursor.ropeRadiusPx}
-              fill="none"
-              stroke={ropeIsTaut ? 'rgba(232, 93, 63, 0.55)' : 'rgba(255, 255, 255, 0.38)'}
-              strokeWidth="1.15"
-              strokeDasharray="4 4"
-            />
-            {ropeDist > 1.5 && (
-              <>
-                <line
-                  x1={cursor.tipX}
-                  y1={cursor.tipY}
-                  x2={cursor.ropeAnchorX}
-                  y2={cursor.ropeAnchorY}
-                  stroke="rgba(0, 0, 0, 0.55)"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <line
-                  x1={cursor.tipX}
-                  y1={cursor.tipY}
-                  x2={cursor.ropeAnchorX}
-                  y2={cursor.ropeAnchorY}
-                  stroke={ropeIsTaut ? '#E85D3F' : 'rgba(244, 244, 246, 0.86)'}
-                  strokeWidth="1.65"
-                  strokeLinecap="round"
-                />
-              </>
-            )}
-            <circle
-              cx={cursor.tipX}
-              cy={cursor.tipY}
-              r="2.4"
-              fill="#FFFFFF"
-              stroke="#121215"
-              strokeWidth="1.2"
-            />
-            <circle
-              cx={cursor.ropeAnchorX}
-              cy={cursor.ropeAnchorY}
-              r="3.8"
-              fill="#E85D3F"
-              stroke="#FFFFFF"
-              strokeWidth="1.5"
-            />
-          </svg>
-        )}
+      {showLiveCursor && cursorMode.hasRopeGuide && (
+        <svg className="absolute inset-0 w-full h-full overflow-visible">
+          <circle
+            ref={ropeCircleDarkRef}
+            cx={0}
+            cy={0}
+            r={1}
+            fill="none"
+            stroke="rgba(0, 0, 0, 0.34)"
+            strokeWidth="2.4"
+            strokeDasharray="4 4"
+          />
+          <circle
+            ref={ropeCircleAccentRef}
+            cx={0}
+            cy={0}
+            r={1}
+            fill="none"
+            stroke="rgba(255, 255, 255, 0.38)"
+            strokeWidth="1.15"
+            strokeDasharray="4 4"
+          />
+          <line
+            ref={ropeLineDarkRef}
+            x1={0}
+            y1={0}
+            x2={0}
+            y2={0}
+            stroke="rgba(0, 0, 0, 0.55)"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            style={{ display: 'none' }}
+          />
+          <line
+            ref={ropeLineAccentRef}
+            x1={0}
+            y1={0}
+            x2={0}
+            y2={0}
+            stroke="rgba(244, 244, 246, 0.86)"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            style={{ display: 'none' }}
+          />
+          <circle
+            ref={ropeNibDotRef}
+            cx={0}
+            cy={0}
+            r={2.4}
+            fill="#FFFFFF"
+            stroke="#121215"
+            strokeWidth="1.2"
+          />
+          <circle
+            ref={ropeAnchorDotRef}
+            cx={0}
+            cy={0}
+            r="3.8"
+            fill="#E85D3F"
+            stroke="#FFFFFF"
+            strokeWidth="1.5"
+          />
+        </svg>
+      )}
 
-      {/* Fixed-origin SVG anchored at (tipX, tipY) so spring radius changes never jitter layout */}
+      {/* Fixed-origin SVG anchored at (tipX, tipY) so spring radius & scale changes never jitter layout */}
       <svg
+        ref={anchorSvgRef}
         width="2"
         height="2"
         viewBox="-1 -1 2 2"
         className="absolute top-0 left-0 overflow-visible will-change-transform"
-        style={{
-          transform: `translate3d(${activeTipX - 1}px, ${activeTipY - 1}px, 0)`,
-        }}
       >
         {showCursorShape && (
-          <g transform={showTiltEllipse ? `rotate(${azimuthDeg.toFixed(1)} 0 0)` : undefined}>
+          <g ref={nibGroupRef}>
+            {/* Crisp touch-down contact spring ripple */}
+            <ellipse
+              ref={touchPulseRef}
+              cx={0}
+              cy={0}
+              rx={4}
+              ry={4}
+              fill="none"
+              style={{ display: 'none' }}
+            />
+
             {/* Expanding echo ripple ring when switching tools */}
-            {animState.toolPulse > 0 && (
-              <ellipse
-                cx={0}
-                cy={0}
-                rx={Math.max(4, rx * (0.86 + pulseEase * 0.42))}
-                ry={Math.max(4, ry * (0.86 + pulseEase * 0.42))}
-                fill="none"
-                stroke={pulseStroke}
-                strokeWidth={Math.max(0.8, 2.2 * (1 - pulseEase))}
-                strokeOpacity={Math.max(0, (1 - pulseEase) * 0.72)}
-              />
-            )}
+            <ellipse
+              ref={toolPulseRef}
+              cx={0}
+              cy={0}
+              rx={4}
+              ry={4}
+              fill="none"
+              style={{ display: 'none' }}
+            />
 
             {/* Subtle color tint wash (S Pen hover preview, transient tool morph, or size flash) */}
-            {effectiveFillOpacity > 0.005 && (
-              <ellipse
-                cx={0}
-                cy={0}
-                rx={rx}
-                ry={ry}
-                fill={color}
-                fillOpacity={effectiveFillOpacity}
-              />
-            )}
+            <ellipse
+              ref={tintWashRef}
+              cx={0}
+              cy={0}
+              rx={4}
+              ry={4}
+              fill={color}
+              style={{ display: 'none' }}
+            />
 
             {/* Subtle soft inner halo for Blend / Smudge / Blur tools */}
             {isBlend && (
               <ellipse
+                ref={blendHaloRef}
                 cx={0}
                 cy={0}
-                rx={rx}
-                ry={ry}
+                rx={4}
+                ry={4}
                 fill="rgba(125, 211, 252, 0.14)"
                 fillOpacity={showTransientCenter ? 0.9 : 0.55}
               />
@@ -637,15 +1216,23 @@ export const PointerCursorOverlay = forwardRef<
 
             {/* Subtle translucent lift wash for Eraser during transient preview */}
             {isEraser && showTransientCenter && (
-              <ellipse cx={0} cy={0} rx={rx} ry={ry} fill="rgba(255, 255, 255, 0.14)" />
+              <ellipse
+                ref={eraserWashRef}
+                cx={0}
+                cy={0}
+                rx={4}
+                ry={4}
+                fill="rgba(255, 255, 255, 0.14)"
+              />
             )}
 
             {/* Outer dark contrast casing */}
             <ellipse
+              ref={outerRingRef}
               cx={0}
               cy={0}
-              rx={rx}
-              ry={ry}
+              rx={4}
+              ry={4}
               fill="none"
               stroke={
                 interfacePrefs.highContrastCursor
@@ -657,54 +1244,86 @@ export const PointerCursorOverlay = forwardRef<
               className="transition-[stroke] duration-150 ease-out"
             />
 
-            {/* Primary inner brush ring */}
+            {/* Primary inner brush nib ring */}
             <ellipse
+              ref={innerRingRef}
               cx={0}
               cy={0}
-              rx={rx}
-              ry={ry}
+              rx={4}
+              ry={4}
               fill="none"
               stroke={primaryStroke}
-              strokeWidth={
-                interfacePrefs.highContrastCursor
-                  ? '1.75'
-                  : animState.sizeFlash > 0.1
-                  ? '1.45'
-                  : '1.15'
-              }
+              strokeWidth={interfacePrefs.highContrastCursor ? '1.75' : '1.15'}
               strokeDasharray={strokeDash}
               className="transition-[stroke] duration-150 ease-out"
             />
 
-            {/* S Pen azimuth indicator tick */}
-            {showTiltEllipse && interfacePrefs.sPenAzimuthEnabled && (
-              <line
-                x1={rx}
-                y1={0}
-                x2={rx + 7}
-                y2={0}
-                stroke="#E85D3F"
-                strokeWidth="1.5"
-                strokeLinecap="round"
+            {/* Spring-animated live pressure ring (blooms on touch-down & tracks stylus/touch force) */}
+            <g ref={pressureGroupRef} style={{ display: 'none' }}>
+              {!isEraser && !isBlend && (
+                <ellipse
+                  ref={pressureFillRef}
+                  cx={0}
+                  cy={0}
+                  rx={4}
+                  ry={4}
+                  fill={color}
+                  fillOpacity={0.14}
+                />
+              )}
+              <ellipse
+                ref={pressureDarkRef}
+                cx={0}
+                cy={0}
+                rx={4}
+                ry={4}
+                fill="none"
+                stroke="rgba(0, 0, 0, 0.48)"
+                strokeWidth="2.4"
               />
-            )}
+              <ellipse
+                ref={pressureAccentRef}
+                cx={0}
+                cy={0}
+                rx={4}
+                ry={4}
+                fill="none"
+                stroke={pressureStroke}
+                strokeWidth="1.25"
+              />
+            </g>
+
+            {/* S Pen azimuth indicator tick */}
+            {cursorMode.pointerType === 'pen' &&
+              interfacePrefs.sPenTiltEnabled &&
+              interfacePrefs.sPenAzimuthEnabled && (
+                <line
+                  ref={azimuthLineRef}
+                  x1={4}
+                  y1={0}
+                  x2={11}
+                  y2={0}
+                  stroke="#E85D3F"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  style={{ display: 'none' }}
+                />
+              )}
           </g>
         )}
 
         {/* Fill tool transient switch diamond reticle */}
         {isFill && showTransientCenter && (
           <g>
-            {animState.toolPulse > 0 && (
-              <circle
-                cx={0}
-                cy={0}
-                r={12 + pulseEase * 14}
-                fill="none"
-                stroke="#E85D3F"
-                strokeWidth={Math.max(0.8, 2 * (1 - pulseEase))}
-                strokeOpacity={Math.max(0, (1 - pulseEase) * 0.75)}
-              />
-            )}
+            <circle
+              ref={fillPulseCircleRef}
+              cx={0}
+              cy={0}
+              r={12}
+              fill="none"
+              stroke="#E85D3F"
+              style={{ display: 'none' }}
+            />
             <rect
               x={-8}
               y={-8}
@@ -729,48 +1348,55 @@ export const PointerCursorOverlay = forwardRef<
           </g>
         )}
 
-        {/* Precision center crosshair (Finger Offset, High Contrast, or S Pen Air View) */}
+        {/* Precision center nib pointer / crosshair (scales smoothly with touch-down spring) */}
         {showLiveCursor &&
-          (fingerPointer.enabled || interfacePrefs.highContrastCursor || isSPenHover) && (
-            <>
-              <line
-                x1={-6}
-                y1={0}
-                x2={6}
-                y2={0}
-                stroke={interfacePrefs.highContrastCursor ? '#000000' : '#E85D3F'}
-                strokeWidth={interfacePrefs.highContrastCursor ? '2.5' : '1'}
-              />
-              <line
-                x1={0}
-                y1={-6}
-                x2={0}
-                y2={6}
-                stroke={interfacePrefs.highContrastCursor ? '#000000' : '#E85D3F'}
-                strokeWidth={interfacePrefs.highContrastCursor ? '2.5' : '1'}
-              />
-              {interfacePrefs.highContrastCursor && (
+          (fingerPointer.enabled || interfacePrefs.highContrastCursor || isSPenHover || isPressedNow) && (
+            <g ref={crosshairGroupRef}>
+              {(fingerPointer.enabled || interfacePrefs.highContrastCursor || isSPenHover) && (
                 <>
-                  <line x1={-5} y1={0} x2={5} y2={0} stroke="#FFFFFF" strokeWidth="1.25" />
-                  <line x1={0} y1={-5} x2={0} y2={5} stroke="#FFFFFF" strokeWidth="1.25" />
+                  <line
+                    x1={-6}
+                    y1={0}
+                    x2={6}
+                    y2={0}
+                    stroke={interfacePrefs.highContrastCursor ? '#000000' : '#E85D3F'}
+                    strokeWidth={interfacePrefs.highContrastCursor ? '2.5' : '1'}
+                  />
+                  <line
+                    x1={0}
+                    y1={-6}
+                    x2={0}
+                    y2={6}
+                    stroke={interfacePrefs.highContrastCursor ? '#000000' : '#E85D3F'}
+                    strokeWidth={interfacePrefs.highContrastCursor ? '2.5' : '1'}
+                  />
+                  {interfacePrefs.highContrastCursor && (
+                    <>
+                      <line x1={-5} y1={0} x2={5} y2={0} stroke="#FFFFFF" strokeWidth="1.25" />
+                      <line x1={0} y1={-5} x2={0} y2={5} stroke="#FFFFFF" strokeWidth="1.25" />
+                    </>
+                  )}
                 </>
               )}
-              <circle cx={0} cy={0} r="1.75" fill="#E85D3F" />
-            </>
+              <circle
+                cx={0}
+                cy={0}
+                r={isPressedNow ? '2.1' : '1.75'}
+                fill="#E85D3F"
+                stroke={isPressedNow ? 'rgba(255, 255, 255, 0.85)' : 'none'}
+                strokeWidth={isPressedNow ? '0.9' : '0'}
+              />
+            </g>
           )}
       </svg>
 
       {/* Compact floating size / tool badge tucked cleanly beneath the animated preview ring */}
       {badgeText && (
         <div
+          ref={badgeContainerRef}
           className="absolute top-0 left-0 will-change-transform"
-          style={{
-            transform: `translate3d(${activeTipX}px, ${
-              activeTipY + (isFill ? 22 : Math.min(280, ry) + 14)
-            }px, 0) translateX(-50%)`,
-          }}
         >
-          <div className="px-2.5 py-1 rounded-lg bg-[#16161B]/90 border border-white/14 backdrop-blur-md shadow-lg text-[11px] font-mono tabular-nums text-[#F4F4F6] whitespace-nowrap">
+          <div className="px-2.5 py-1 rounded-lg bg-white/95 border border-black/12 shadow-lg text-[11px] font-mono tabular-nums text-[#141418] whitespace-nowrap">
             {badgeText}
           </div>
         </div>

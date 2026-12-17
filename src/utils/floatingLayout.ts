@@ -69,7 +69,7 @@ export function getFloatingWidgetStyle(
     case 'bottom-center':
       return {
         position: 'fixed',
-        bottom: 'calc(12px + env(safe-area-inset-bottom))',
+        bottom: 'env(safe-area-inset-bottom, 0px)',
         left: centerX,
         transform: `translateX(-50%) scale(${s})`,
         transformOrigin: 'bottom center',

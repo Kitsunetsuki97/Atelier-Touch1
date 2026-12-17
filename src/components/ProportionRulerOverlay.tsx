@@ -108,7 +108,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, w, barSize);
-        ctx.fillStyle = 'rgba(22, 22, 26, 0.88)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
         ctx.fillRect(0, 0, w, barSize);
 
         // Highlight document span
@@ -141,9 +141,9 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           const inCanvas = canvasPx >= -0.5 && canvasPx <= canvasSize.width + 0.5;
           ctx.strokeStyle = isMajor
             ? inCanvas
-              ? 'rgba(244,244,246,0.65)'
-              : 'rgba(152,152,166,0.35)'
-            : 'rgba(152,152,166,0.28)';
+              ? 'rgba(20,20,24,0.68)'
+              : 'rgba(82,82,94,0.35)'
+            : 'rgba(82,82,94,0.28)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(Math.round(sx) + 0.5, isMajor ? barSize - 9 : barSize - 5);
@@ -151,7 +151,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           ctx.stroke();
 
           if (isMajor) {
-            ctx.fillStyle = inCanvas ? 'rgba(244,244,246,0.85)' : 'rgba(152,152,166,0.45)';
+            ctx.fillStyle = inCanvas ? 'rgba(20,20,24,0.88)' : 'rgba(82,82,94,0.55)';
             ctx.fillText(format(u), sx + 3, 2);
           }
         }
@@ -168,7 +168,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
         }
 
         // Bottom hairline
-        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillStyle = 'rgba(20,20,24,0.12)';
         ctx.fillRect(0, barSize - 1, w, 1);
       }
     }
@@ -182,7 +182,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, barSize, h);
-        ctx.fillStyle = 'rgba(22, 22, 26, 0.88)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
         ctx.fillRect(0, 0, barSize, h);
 
         const docY0 = viewport.y;
@@ -214,9 +214,9 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           const inCanvas = canvasPx >= -0.5 && canvasPx <= canvasSize.height + 0.5;
           ctx.strokeStyle = isMajor
             ? inCanvas
-              ? 'rgba(244,244,246,0.65)'
-              : 'rgba(152,152,166,0.35)'
-            : 'rgba(152,152,166,0.28)';
+              ? 'rgba(20,20,24,0.68)'
+              : 'rgba(82,82,94,0.35)'
+            : 'rgba(82,82,94,0.28)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(isMajor ? barSize - 9 : barSize - 5, Math.round(sy) + 0.5);
@@ -226,7 +226,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           if (isMajor) {
             ctx.save();
             ctx.translate(2, sy + 3);
-            ctx.fillStyle = inCanvas ? 'rgba(244,244,246,0.85)' : 'rgba(152,152,166,0.45)';
+            ctx.fillStyle = inCanvas ? 'rgba(20,20,24,0.88)' : 'rgba(82,82,94,0.55)';
             ctx.fillText(format(u), 0, 0);
             ctx.restore();
           }
@@ -242,7 +242,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           ctx.stroke();
         }
 
-        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillStyle = 'rgba(20,20,24,0.12)';
         ctx.fillRect(barSize - 1, 0, 1, h);
       }
     }
@@ -353,7 +353,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
             ref={leftCanvasRef}
             className="absolute top-0 left-0 w-[22px] h-full block"
           />
-          <div className="absolute top-0 left-0 w-[22px] h-[22px] bg-[#16161A] border-r border-b border-white/15 flex items-center justify-center text-[8px] font-mono text-[#E85D3F]">
+          <div className="absolute top-0 left-0 w-[22px] h-[22px] bg-white/95 border-r border-b border-black/15 flex items-center justify-center text-[8px] font-mono font-semibold text-[#C84023]">
             {ruler.unit === 'heads' ? 'HD' : ruler.unit.toUpperCase()}
           </div>
         </div>
@@ -382,14 +382,14 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
             <div
               className={`w-full h-full rounded-lg border backdrop-blur-md shadow-xl relative overflow-visible ${
                 ruler.snapToRuler
-                  ? 'bg-[#1C1C21]/78 border-[#E85D3F]/80'
-                  : 'bg-[#1C1C21]/72 border-white/25'
+                  ? 'bg-white/88 border-[#E85D3F]/80'
+                  : 'bg-white/84 border-black/22'
               }`}
             >
               {/* Top straightedge highlight line */}
               <div
                 className={`absolute inset-x-0 top-0 h-[2px] rounded-t-lg ${
-                  ruler.snapToRuler ? 'bg-[#E85D3F]' : 'bg-sky-400/75'
+                  ruler.snapToRuler ? 'bg-[#E85D3F]' : 'bg-sky-500/80'
                 }`}
               />
 
@@ -400,14 +400,14 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                 return (
                   <React.Fragment key={`div-${idx}`}>
                     <div
-                      className="absolute top-0 w-px bg-white/80"
+                      className="absolute top-0 w-px bg-[#141418]/75"
                       style={{
                         left: `${frac * 100}%`,
                         height: isEnd ? 44 : 18,
                       }}
                     />
                     <div
-                      className="absolute bottom-0 w-px bg-white/45"
+                      className="absolute bottom-0 w-px bg-[#141418]/40"
                       style={{
                         left: `${frac * 100}%`,
                         height: isEnd ? 0 : 10,
@@ -415,7 +415,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                     />
                     {!isEnd && screenLen / ruler.divisions >= 20 && (
                       <span
-                        className="absolute top-[19px] -translate-x-1/2 text-[9px] font-mono tabular-nums text-white/85"
+                        className="absolute top-[19px] -translate-x-1/2 text-[9px] font-mono tabular-nums text-[#141418]/85"
                         style={{
                           left: `${frac * 100}%`,
                           transform: textFlipped
@@ -429,7 +429,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                     {/* Halfway minor tick between divisions */}
                     {idx < ruler.divisions && screenLen / ruler.divisions >= 28 && (
                       <div
-                        className="absolute top-0 w-px h-2.5 bg-white/40"
+                        className="absolute top-0 w-px h-2.5 bg-[#141418]/38"
                         style={{ left: `${((idx + 0.5) / ruler.divisions) * 100}%` }}
                       />
                     )}
@@ -443,11 +443,11 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                   {[PHI_LOW, PHI_HIGH].map((phi, i) => (
                     <div
                       key={`phi-${i}`}
-                      className="absolute top-0 bottom-0 w-[2px] bg-amber-400/90"
+                      className="absolute top-0 bottom-0 w-[2px] bg-amber-500/90"
                       style={{ left: `${phi * 100}%` }}
                     >
                       <span
-                        className="absolute -bottom-4 left-1/2 -translate-x-1/2 text-[9px] font-mono font-bold text-amber-300 drop-shadow"
+                        className="absolute -bottom-4 left-1/2 -translate-x-1/2 text-[9px] font-mono font-bold text-amber-600 drop-shadow-sm"
                         style={{
                           transform: textFlipped
                             ? 'translateX(-50%) rotate(180deg)'
@@ -481,13 +481,13 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                 origY2: ruler.y2,
               };
             }}
-            className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 min-h-[36px] px-2.5 py-1 rounded-xl bg-[#16161A]/95 border border-white/25 shadow-xl flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#F4F4F6] cursor-grab active:cursor-grabbing touch-none whitespace-nowrap"
+            className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 min-h-[36px] px-2.5 py-1 rounded-xl bg-white/96 border border-black/18 shadow-xl flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#141418] cursor-grab active:cursor-grabbing touch-none whitespace-nowrap"
             style={{ left: midX, top: midY }}
           >
             <Move className="w-3 h-3 text-[#E85D3F] shrink-0" />
             <span>{lenLabel}</span>
-            <span className="text-white/40">·</span>
-            <span className="text-[#9898A6]">{Math.round(angleDeg)}°</span>
+            <span className="text-black/35">·</span>
+            <span className="text-[#52525E]">{Math.round(angleDeg)}°</span>
           </button>
 
           {/* Endpoint 1 Handle */}
@@ -545,7 +545,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           {/* Compact Floating Proportion Ruler Control Bar */}
           {!panelsHidden && (
             <div
-              className="pointer-events-auto fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1 rounded-2xl bg-[#1C1C21]/94 backdrop-blur-xl border border-white/12 shadow-xl max-w-[94vw] overflow-x-auto no-scrollbar"
+              className="pointer-events-auto fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-xl max-w-[94vw] overflow-x-auto no-scrollbar"
               onPointerDown={(e) => e.stopPropagation()}
             >
               <Ruler className="w-3.5 h-3.5 text-[#E85D3F] ml-1.5 mr-0.5 shrink-0" />
@@ -559,7 +559,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                   onUpdateRuler({ divisions: next });
                 }}
                 title="Cycle equal proportion divisions (2, 3, 4, 5, 6, 8, 10)"
-                className="min-h-[34px] px-2 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[11px] font-mono text-[#F4F4F6] whitespace-nowrap transition"
+                className="min-h-[34px] px-2 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[11px] font-mono text-[#141418] whitespace-nowrap transition"
               >
                 ÷{ruler.divisions}
               </button>
@@ -571,8 +571,8 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                 title="Toggle Golden Ratio φ markers (0.382 / 0.618)"
                 className={`min-h-[34px] px-2 rounded-xl text-[11px] font-mono font-semibold whitespace-nowrap transition ${
                   ruler.showGoldenRatio
-                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/50'
-                    : 'bg-white/[0.05] text-[#9898A6] hover:text-[#F4F4F6] border border-transparent'
+                    ? 'bg-amber-500/18 text-amber-700 border border-amber-500/50'
+                    : 'bg-black/[0.05] text-[#52525E] hover:text-[#141418] border border-transparent'
                 }`}
               >
                 φ
@@ -586,7 +586,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                   onUpdateRuler({ unit: UNIT_CYCLE[(idx + 1) % UNIT_CYCLE.length] });
                 }}
                 title="Switch ruler units (Heads, %, px, in, cm)"
-                className="min-h-[34px] px-2 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[11px] font-mono text-[#F4F4F6] whitespace-nowrap transition"
+                className="min-h-[34px] px-2 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[11px] font-mono text-[#141418] whitespace-nowrap transition"
               >
                 {ruler.unit === 'heads' ? 'Heads' : ruler.unit}
               </button>
@@ -599,7 +599,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                 className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition ${
                   ruler.snapToRuler
                     ? 'bg-[#E85D3F] text-white'
-                    : 'bg-white/[0.05] text-[#9898A6] hover:text-[#F4F4F6]'
+                    : 'bg-black/[0.05] text-[#52525E] hover:text-[#141418]'
                 }`}
               >
                 <Magnet className="w-3.5 h-3.5" />
@@ -616,7 +616,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                   onUpdateRuler({ x1: cx - half, y1: cy, x2: cx + half, y2: cy });
                 }}
                 title="Align ruler horizontally"
-                className="min-h-[34px] px-2 rounded-xl bg-white/[0.05] hover:bg-white/12 text-[11px] font-mono text-[#9898A6] hover:text-[#F4F4F6] transition"
+                className="min-h-[34px] px-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.12] text-[11px] font-mono text-[#52525E] hover:text-[#141418] transition"
               >
                 H
               </button>
@@ -629,7 +629,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                   onUpdateRuler({ x1: cx, y1: cy - half, x2: cx, y2: cy + half });
                 }}
                 title="Align ruler vertically"
-                className="min-h-[34px] px-2 rounded-xl bg-white/[0.05] hover:bg-white/12 text-[11px] font-mono text-[#9898A6] hover:text-[#F4F4F6] transition"
+                className="min-h-[34px] px-2 rounded-xl bg-black/[0.05] hover:bg-black/[0.12] text-[11px] font-mono text-[#52525E] hover:text-[#141418] transition"
               >
                 V
               </button>
@@ -638,7 +638,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
                 type="button"
                 onClick={() => onUpdateRuler({ showProportionBar: false, snapToRuler: false })}
                 aria-label="Hide proportion ruler"
-                className="min-h-[34px] min-w-[34px] rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 flex items-center justify-center transition"
+                className="min-h-[34px] min-w-[34px] rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] flex items-center justify-center transition"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

@@ -85,18 +85,18 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-[#1C1C21]/95 backdrop-blur-xl border border-white/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
+        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-white/96 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
+          <div className="w-10 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/8">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-black/10">
           <div className="flex items-center gap-2">
             <Crosshair className="w-4 h-4 text-[#E85D3F]" />
-            <h2 className="text-sm font-semibold tracking-tight text-[#F4F4F6]">
+            <h2 className="text-sm font-semibold tracking-tight text-[#141418]">
               Finger Offset Pointer
             </h2>
           </div>
@@ -107,7 +107,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
               onClick={() => onUpdateFingerPointer({ offsetX: 0, offsetY: -68 })}
               aria-label="Reset pointer offset"
               title="Reset to default offset"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -115,7 +115,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close offset pointer settings"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/10 transition"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition"
             >
               <X className="w-5 h-5" />
             </button>
@@ -130,15 +130,15 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
             aria-pressed={fingerPointer.enabled}
             className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 transition ${
               fingerPointer.enabled
-                ? 'bg-[#E85D3F]/18 border-[#E85D3F]/60 text-[#F4F4F6]'
-                : 'bg-white/[0.03] border-white/10 text-[#9898A6] hover:text-[#F4F4F6]'
+                ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
             }`}
           >
             <div className="text-left">
-              <div className="text-xs font-semibold text-[#F4F4F6]">
+              <div className="text-xs font-semibold text-[#141418]">
                 Offset Drawing Tip Ahead of Finger
               </div>
-              <div className="text-[11px] text-[#9898A6] leading-snug">
+              <div className="text-[11px] text-[#52525E] leading-snug">
                 See exact fine lines unobstructed while drawing by touch
               </div>
             </div>
@@ -146,7 +146,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
               className={`px-3 py-1 rounded-lg text-xs font-semibold shrink-0 ${
                 fingerPointer.enabled
                   ? 'bg-[#E85D3F] text-white'
-                  : 'bg-white/[0.08] text-[#9898A6]'
+                  : 'bg-black/[0.08] text-[#52525E]'
               }`}
             >
               {fingerPointer.enabled ? 'On' : 'Off'}
@@ -156,8 +156,8 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
           {/* True 1:1 Screen-Scale Placement Pad */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-[#F4F4F6]">Drag Tip (1:1 Actual Distance)</span>
-              <span className="font-mono tabular-nums text-[#E85D3F]">
+              <span className="font-medium text-[#141418]">Drag Tip (1:1 Actual Distance)</span>
+              <span className="font-mono tabular-nums text-[#C84023]">
                 X {fingerPointer.offsetX > 0 ? `+${fingerPointer.offsetX}` : fingerPointer.offsetX} · Y{' '}
                 {fingerPointer.offsetY > 0 ? `+${fingerPointer.offsetY}` : fingerPointer.offsetY} · {distance}px
               </span>
@@ -166,7 +166,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
             <div
               ref={padRef}
               style={{ height: PAD_HEIGHT }}
-              className="relative w-full rounded-xl bg-[#121215] border border-white/10 overflow-hidden touch-none cursor-crosshair select-none"
+              className="relative w-full rounded-xl bg-[#F6F7F9] border border-black/12 overflow-hidden touch-none cursor-crosshair select-none"
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 updateFromPad(e);
@@ -179,11 +179,11 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
             >
               {/* Reference axis lines through Finger center */}
               <div
-                className="absolute inset-x-0 h-px bg-white/8 pointer-events-none"
+                className="absolute inset-x-0 h-px bg-black/10 pointer-events-none"
                 style={{ top: ANCHOR_Y }}
               />
               <div
-                className="absolute inset-y-0 w-px bg-white/8 pointer-events-none"
+                className="absolute inset-y-0 w-px bg-black/10 pointer-events-none"
                 style={{ left: anchorX }}
               />
 
@@ -198,7 +198,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
                   y1={ANCHOR_Y}
                   x2={tipX}
                   y2={tipY}
-                  stroke="rgba(232, 93, 63, 0.8)"
+                  stroke="rgba(232, 93, 63, 0.85)"
                   strokeWidth="1.25"
                   strokeDasharray="4 4"
                 />
@@ -208,15 +208,15 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
                   cy={tipY}
                   r={previewRingDiameter / 2}
                   fill="none"
-                  stroke="rgba(0, 0, 0, 0.55)"
-                  strokeWidth="2"
+                  stroke="rgba(255, 255, 255, 0.9)"
+                  strokeWidth="2.2"
                 />
                 <circle
                   cx={tipX}
                   cy={tipY}
                   r={previewRingDiameter / 2}
                   fill="none"
-                  stroke="rgba(255, 255, 255, 0.92)"
+                  stroke="rgba(20, 20, 24, 0.85)"
                   strokeWidth="1"
                 />
                 {/* Crisp center crosshair */}
@@ -236,12 +236,12 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
                   stroke="#E85D3F"
                   strokeWidth="1"
                 />
-                <circle cx={tipX} cy={tipY} r="1.5" fill="#FFFFFF" />
+                <circle cx={tipX} cy={tipY} r="1.5" fill="#141418" />
               </svg>
 
               {/* Finger Anchor */}
               <div
-                className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full border border-white/30 bg-white/8 flex items-center justify-center text-[10px] font-medium text-white/75 pointer-events-none"
+                className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full border border-black/25 bg-black/[0.05] flex items-center justify-center text-[10px] font-medium text-[#52525E] pointer-events-none"
                 style={{ left: anchorX, top: ANCHOR_Y }}
               >
                 Finger
@@ -253,8 +253,8 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
           <div className="space-y-3">
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
-                <span className="font-medium text-[#F4F4F6]">Horizontal Offset (Left / Right)</span>
-                <span className="font-mono tabular-nums text-[#E85D3F]">
+                <span className="font-medium text-[#141418]">Horizontal Offset (Left / Right)</span>
+                <span className="font-mono tabular-nums text-[#C84023]">
                   {fingerPointer.offsetX > 0 ? `+${fingerPointer.offsetX}` : fingerPointer.offsetX} px
                 </span>
               </div>
@@ -274,8 +274,8 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
 
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
-                <span className="font-medium text-[#F4F4F6]">Vertical Offset (Up / Down)</span>
-                <span className="font-mono tabular-nums text-[#E85D3F]">
+                <span className="font-medium text-[#141418]">Vertical Offset (Up / Down)</span>
+                <span className="font-mono tabular-nums text-[#C84023]">
                   {fingerPointer.offsetY > 0 ? `+${fingerPointer.offsetY}` : fingerPointer.offsetY} px
                 </span>
               </div>
@@ -296,7 +296,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
 
           {/* Quick Ergonomic Presets */}
           <div>
-            <div className="text-[11px] font-medium text-[#9898A6] mb-1.5">Quick Presets</div>
+            <div className="text-[11px] font-medium text-[#52525E] mb-1.5">Quick Presets</div>
             <div className="grid grid-cols-3 gap-1.5">
               {OFFSET_PRESETS.map((p) => {
                 const isMatch =
@@ -310,8 +310,8 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
                     }
                     className={`min-h-[38px] px-2 rounded-xl border text-xs font-medium transition whitespace-nowrap ${
                       isMatch
-                        ? 'bg-[#E85D3F]/20 border-[#E85D3F]/65 text-[#F4F4F6]'
-                        : 'bg-white/[0.04] border-white/8 text-[#9898A6] hover:text-[#F4F4F6] hover:bg-white/[0.08]'
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#C84023] font-semibold'
+                        : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
                     }`}
                   >
                     {p.label}
