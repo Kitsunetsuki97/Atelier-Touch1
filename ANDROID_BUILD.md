@@ -1,10 +1,10 @@
 # Building the Native Android APK (Capacitor)
 
-Atelier Touch is pre-configured with **Capacitor** (`com.ateliertouch.studio`), including native Android status bar theming, system back-button handling, native linear haptics, and Android Filesystem/Share PNG export.
+Atelier Touch is pre-configured with **Capacitor 9** (`com.ateliertouch.studio`), including native Android edge-to-edge status bar theming, system back-button handling, native linear haptics, and Android Filesystem/Share PNG export.
 
 ## Prerequisites
-- **Node.js 20+**
-- **Android Studio** (with Android SDK & JDK 17+ installed)
+- **Node.js 24+** (for Capacitor CLI 9)
+- **Android Studio** (with Android 17 / SDK 37, AGP 9.4+, & JDK 21+ installed)
 
 ## 1. Install dependencies & sync the web bundle into `android/`
 ```bash
