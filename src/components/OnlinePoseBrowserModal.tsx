@@ -633,7 +633,7 @@ export const OnlinePoseBrowserModal: React.FC<OnlinePoseBrowserModalProps> = ({
                   type="search"
                   value={searchDraft}
                   onChange={(e) => setSearchDraft(e.target.value)}
-                  placeholder="Search pose keywords (e.g. sword, ballet, running, sitting, hands)..."
+                  placeholder="Search poses (e.g. sword, dance, hands)"
                   className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-[#F6F7F9] border border-black/10 text-xs sm:text-sm text-[#141418] placeholder:text-[#8E8E9E] focus:outline-none focus:border-[#E85D3F]"
                 />
               </div>
@@ -711,6 +711,7 @@ export const OnlinePoseBrowserModal: React.FC<OnlinePoseBrowserModalProps> = ({
                               src={item.thumbUrl}
                               alt={item.title}
                               loading="lazy"
+                              referrerPolicy="no-referrer"
                               onError={() =>
                                 setBrokenIds((prev) => {
                                   const next = new Set(prev);
@@ -746,6 +747,7 @@ export const OnlinePoseBrowserModal: React.FC<OnlinePoseBrowserModalProps> = ({
                   <img
                     src={selectedItem.thumbUrl}
                     alt={selectedItem.title}
+                    referrerPolicy="no-referrer"
                     className={`w-11 h-11 rounded-xl object-cover border border-black/12 shrink-0 bg-[#ECEEF2] ${
                       settings.grayscale ? 'grayscale' : ''
                     } ${settings.flipX ? '-scale-x-100' : ''}`}
