@@ -15,6 +15,24 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+
+    - name: Gather build metadata
+      id: meta
+      run: |
+        BUILT_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+        SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
+        VERSION_NAME="1.0.${{ github.run_number }}"
+        COMMIT_MSG="$(git log -1 --pretty=%s)"
+        echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
+        echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+        echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+        {
+          echo "commit_msg<<EOF_MSG"
+          echo "${COMMIT_MSG}"
+          echo "EOF_MSG"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Setup Bun
       uses: oven-sh/setup-bun@v2
@@ -25,6 +43,12 @@ jobs:
       run: bun install
 
     - name: Build web app
+      env:
+        VITE_GITHUB_REPO: ${{ github.repository }}
+        VITE_APP_COMMIT_SHA: ${{ github.sha }}
+        VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+        VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        VITE_APP_BUILT_AT: ${{ steps.meta.outputs.built_at }}
       run: bun run build
 
     - name: Sync Capacitor Android
@@ -41,15 +65,51 @@ jobs:
 
     - name: Build Debug APK
       working-directory: ./android
-      run: gradle assembleDebug
+      run: gradle assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=${{ steps.meta.outputs.version_name }}
 
-    - name: Publish APK to GitHub Releases
+    - name: Generate version.json
+      env:
+        REPO: ${{ github.repository }}
+        COMMIT_SHA: ${{ github.sha }}
+        SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        BUILD_NUMBER: ${{ github.run_number }}
+        VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        BUILT_AT: ${{ steps.meta.outputs.built_at }}
+        RELEASE_NOTES: ${{ steps.meta.outputs.commit_msg }}
+      run: |
+        node -e '
+          const fs = require("fs");
+          const repo = process.env.REPO;
+          const payload = {
+            repo,
+            commitSha: process.env.COMMIT_SHA,
+            shortSha: process.env.SHORT_SHA,
+            buildNumber: Number(process.env.BUILD_NUMBER),
+            versionName: process.env.VERSION_NAME,
+            builtAt: process.env.BUILT_AT,
+            releaseNotes: (process.env.RELEASE_NOTES || "").trim() || "Latest build from main.",
+            apkUrl: `https://github.com/${repo}/releases/download/latest/app-debug.apk`,
+            releaseUrl: `https://github.com/${repo}/releases/tag/latest`,
+          };
+          fs.writeFileSync("version.json", JSON.stringify(payload, null, 2));
+        '
+
+    - name: Publish APK & update metadata to GitHub Releases
       uses: softprops/action-gh-release@v2
       with:
         tag_name: latest
-        name: Latest Android Build
+        target_commitish: ${{ github.sha }}
+        name: Latest Android Build (v${{ steps.meta.outputs.version_name }})
         body: |
-          Automatic build from commit `${{ github.sha }}`.
-          Download `app-debug.apk` below to install on Android.
-        files: android/app/build/outputs/apk/debug/app-debug.apk
+          ${{ steps.meta.outputs.commit_msg }}
+
+          - **Version:** `${{ steps.meta.outputs.version_name }}`
+          - **Build:** `#${{ github.run_number }}`
+          - **Commit:** `${{ github.sha }}`
+          - **Built:** `${{ steps.meta.outputs.built_at }}`
+
+          Download `app-debug.apk` below to update Atelier Touch on Android.
+        files: |
+          android/app/build/outputs/apk/debug/app-debug.apk
+          version.json
         make_latest: true

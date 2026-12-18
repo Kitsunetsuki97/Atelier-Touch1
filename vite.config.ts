@@ -7,6 +7,13 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    define: {
+      'import.meta.env.VITE_GITHUB_REPO': JSON.stringify(process.env.VITE_GITHUB_REPO ?? ''),
+      'import.meta.env.VITE_APP_COMMIT_SHA': JSON.stringify(process.env.VITE_APP_COMMIT_SHA ?? ''),
+      'import.meta.env.VITE_APP_BUILD_NUMBER': JSON.stringify(process.env.VITE_APP_BUILD_NUMBER ?? ''),
+      'import.meta.env.VITE_APP_VERSION_NAME': JSON.stringify(process.env.VITE_APP_VERSION_NAME ?? ''),
+      'import.meta.env.VITE_APP_BUILT_AT': JSON.stringify(process.env.VITE_APP_BUILT_AT ?? ''),
+    },
     plugins: [
       react(),
       tailwindcss(),

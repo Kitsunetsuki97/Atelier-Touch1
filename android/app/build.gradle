@@ -10,11 +10,13 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 android {
     namespace = "com.ateliertouch.studio"
     compileSdk = rootProject.ext.compileSdkVersion
+    def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 1
+    def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0"
     defaultConfig {
         applicationId "com.ateliertouch.studio"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

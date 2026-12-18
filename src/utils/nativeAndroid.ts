@@ -73,6 +73,40 @@ export function registerAndroidBackButton(onBack: () => boolean): () => void {
 }
 
 /**
+ * Fires `onResume` whenever the native Capacitor app returns to the foreground.
+ */
+export function registerAppResumeListener(onResume: () => void): () => void {
+  if (!isCapacitorNative()) return () => {};
+
+  let disposed = false;
+  let removeHandle: (() => Promise<void>) | null = null;
+
+  CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) {
+      onResume();
+    }
+  })
+    .then((handle) => {
+      if (disposed) {
+        void handle.remove();
+      } else {
+        removeHandle = () => handle.remove();
+      }
+    })
+    .catch(() => {
+      // Ignore if listener registration fails
+    });
+
+  return () => {
+    disposed = true;
+    if (removeHandle) {
+      void removeHandle();
+      removeHandle = null;
+    }
+  };
+}
+
+/**
  * Triggers native linear-motor Android haptics when running inside Capacitor.
  * Returns true if handled natively so callers can skip web navigator.vibrate fallback.
  */

@@ -28,6 +28,7 @@ import { FloatingToolbar } from './components/FloatingToolbar';
 import { GalleryModal } from './components/GalleryModal';
 import { HelpGuideModal } from './components/HelpGuideModal';
 import { LayersPanel } from './components/LayersPanel';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OpeningSplash } from './components/OpeningSplash';
 import { PageAssistBar } from './components/PageAssistBar';
@@ -207,7 +208,14 @@ import {
   initNativeAndroidChrome,
   isCapacitorNative,
   registerAndroidBackButton,
+  registerAppResumeListener,
 } from './utils/nativeAndroid';
+import {
+  AppUpdateInfo,
+  checkForAppUpdate,
+  dismissUpdateKey,
+  getDismissedUpdateKey,
+} from './utils/appUpdater';
 import {
   drawPaperTextureOverlay,
   drawWatercolorPaperTopPass,
@@ -653,6 +661,10 @@ export default function App() {
   const [canvasSetupInitialTab, setCanvasSetupInitialTab] = useState<CanvasSetupTab>('paper');
   const [topBarCollapsed, setTopBarCollapsed] = useState<boolean>(false);
   const [helpGuideOpen, setHelpGuideOpen] = useState<boolean>(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
+  const [updateChecking, setUpdateChecking] = useState<boolean>(false);
+  const [updateStatusMessage, setUpdateStatusMessage] = useState<string>('');
   const [topMenuOpen, setTopMenuOpen] = useState<boolean>(false);
   const [quickMenu, setQuickMenu] = useState<{ open: boolean; anchor: { x: number; y: number } | null }>({
     open: false,
@@ -4056,10 +4068,44 @@ export default function App() {
     return false;
   };
 
+  const runUpdateCheck = useCallback(async (force: boolean, repoOverride?: string) => {
+    setUpdateChecking(true);
+    try {
+      const result = await checkForAppUpdate({ force, repoOverride });
+      if (result.status === 'update-available' && result.update) {
+        setAvailableUpdate(result.update);
+        setUpdateStatusMessage(result.message);
+        const alreadyDismissed =
+          !force && getDismissedUpdateKey() === result.update.updateKey;
+        setUpdateBannerDismissed(alreadyDismissed);
+      } else if (result.status === 'up-to-date') {
+        setAvailableUpdate(null);
+        setUpdateBannerDismissed(false);
+        if (force) setUpdateStatusMessage(result.message);
+      } else if (result.status === 'unconfigured' || result.status === 'error') {
+        if (force) setUpdateStatusMessage(result.message);
+      }
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
     void initNativeAndroidChrome();
-    return registerAndroidBackButton(() => androidBackHandlerRef.current());
-  }, []);
+    const removeBack = registerAndroidBackButton(() => androidBackHandlerRef.current());
+    const removeResume = registerAppResumeListener(() => {
+      void runUpdateCheck(false);
+    });
+    const timer = window.setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+      removeResume();
+      removeBack();
+    };
+  }, [runUpdateCheck]);
 
   const replaceActiveSlotTool = useCallback((nextTool: ToolType) => {
     const currentSlots = dockSlotsRef.current;
@@ -12507,6 +12553,16 @@ export default function App() {
 
       <OfflineIndicator />
 
+      <AppUpdateBanner
+        update={!showOpeningSplash && !updateBannerDismissed ? availableUpdate : null}
+        onDismiss={() => {
+          if (availableUpdate) {
+            dismissUpdateKey(availableUpdate.updateKey);
+          }
+          setUpdateBannerDismissed(true);
+        }}
+      />
+
       {/* Slim Brush Sidebar: Size, Quick Action & Opacity (Left or Right-Hand Interface) */}
       {isLoaded &&
         !transformState &&
@@ -13593,6 +13649,12 @@ export default function App() {
         onOpenHelpGuide={() => {
           closeAllPopovers();
           setHelpGuideOpen(true);
+        }}
+        availableUpdate={availableUpdate}
+        updateChecking={updateChecking}
+        updateStatusMessage={updateStatusMessage}
+        onCheckForUpdates={(repoOverride) => {
+          void runUpdateCheck(true, repoOverride);
         }}
       />
 

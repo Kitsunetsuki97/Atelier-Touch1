@@ -161,6 +161,14 @@ const HELP_ENTRIES: HelpEntry[] = [
     summary:
       'On Android/Capacitor, Atelier Touch opens in immersive full-screen with the status bar and home gesture bar hidden (swipe from the edge to peek them). On the web, install it to your home screen for offline autosave.',
   },
+  {
+    id: 'app-updates',
+    category: 'workspace',
+    title: 'Automatic GitHub App Updates',
+    where: 'On Launch · Settings → Layout → App Updates',
+    summary:
+      'Every push to the main branch builds a newer versioned APK on GitHub Releases and notifies you directly inside the app with an Update Now button so you can install the latest build right over your current app.',
+  },
 
   // ── 2. BRUSHES & DRAWING TOOLS ──────────────────────────────────────────
   {

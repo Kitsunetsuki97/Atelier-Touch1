@@ -4,9 +4,12 @@ import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import {
   Accessibility,
   CircleHelp,
+  Download,
   Hand,
+  Loader2,
   PanelTopClose,
   PenTool,
+  RefreshCw,
   Sliders,
   Sparkles,
   Wrench,
@@ -32,6 +35,12 @@ import {
   ArtistMode,
   ArtistModeProfile,
 } from '../utils/artistModes';
+import {
+  AppUpdateInfo,
+  getBakedGithubRepo,
+  getCurrentBuildInfo,
+  saveConfiguredGithubRepo,
+} from '../utils/appUpdater';
 import { SPenPressureCurveEditor } from './SPenPressureCurveEditor';
 
 interface ActionsPopoverProps {
@@ -49,6 +58,10 @@ interface ActionsPopoverProps {
   onHideTopBar?: () => void;
   onOpenQuickMenu?: () => void;
   onOpenHelpGuide?: () => void;
+  availableUpdate?: AppUpdateInfo | null;
+  updateChecking?: boolean;
+  updateStatusMessage?: string;
+  onCheckForUpdates?: (repoOverride?: string) => void;
 }
 
 export type ActionsTab = 'layout' | 'gestures' | 'spen' | 'access';
@@ -113,6 +126,10 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   onHideTopBar,
   onOpenQuickMenu,
   onOpenHelpGuide,
+  availableUpdate,
+  updateChecking = false,
+  updateStatusMessage = '',
+  onCheckForUpdates,
 }) => {
   const profile = modeProfile ?? ARTIST_MODE_PROFILES[artistMode];
   const availableTabs: { id: ActionsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -125,6 +142,11 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   const [tab, setTab] = useState<ActionsTab>(initialTab ?? 'layout');
   const [spenSub, setSpenSub] = useState<'pressure' | 'tilt' | 'buttons'>('pressure');
   const [accessSub, setAccessSub] = useState<'motor' | 'visual'>('motor');
+  const bakedRepo = getBakedGithubRepo();
+  const buildInfo = getCurrentBuildInfo();
+  const [repoDraft, setRepoDraft] = useState<string>(buildInfo.repo);
+  const [repoEditorOpen, setRepoEditorOpen] = useState<boolean>(false);
+  const [repoError, setRepoError] = useState<string>('');
 
   useEffect(() => {
     if (open && initialTab) {
@@ -308,8 +330,8 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
           </div>
         </div>
 
-        {/* Zero-Scroll Active Tab Body */}
-        <div className="p-3.5 space-y-3">
+        {/* Scrollable Active Tab Body */}
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3" style={{ touchAction: 'pan-y' }}>
           {/* TAB 1: WORKSPACE LAYOUT */}
           {tab === 'layout' && (
             <div className="space-y-2.5">
@@ -418,6 +440,124 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                 >
                   Center Sidebar Vertically
                 </button>
+              )}
+
+              {/* App Updates (GitHub Releases Auto-Delivery) */}
+              {onCheckForUpdates && (
+                <div className="pt-2.5 border-t border-black/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[#141418] leading-tight">
+                        App Updates
+                      </div>
+                      <div className="text-[10px] font-mono text-[#646472] truncate">
+                        {buildInfo.isConfiguredBuild
+                          ? `v${buildInfo.versionName}${buildInfo.shortSha ? ` · ${buildInfo.shortSha}` : ''}`
+                          : 'Local build'}
+                        {buildInfo.repo ? ` · ${buildInfo.repo}` : ''}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={updateChecking}
+                      onClick={() => onCheckForUpdates()}
+                      className="min-h-[34px] px-2.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.07] border border-black/10 text-[11px] font-semibold text-[#141418] flex items-center gap-1.5 shrink-0 transition active:scale-[0.98] disabled:opacity-60"
+                    >
+                      {updateChecking ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D3F]" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      )}
+                      <span>{updateChecking ? 'Checking' : 'Check'}</span>
+                    </button>
+                  </div>
+
+                  {updateStatusMessage && (
+                    <p className="text-[10.5px] leading-snug text-[#52525E]">
+                      {updateStatusMessage}
+                    </p>
+                  )}
+
+                  {availableUpdate && (
+                    <a
+                      href={availableUpdate.apkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#D84E30] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download v{availableUpdate.versionName} APK</span>
+                    </a>
+                  )}
+
+                  {!bakedRepo && (
+                    <div className="space-y-1.5">
+                      {!repoEditorOpen && !buildInfo.repo ? (
+                        <button
+                          type="button"
+                          onClick={() => setRepoEditorOpen(true)}
+                          className="text-[10.5px] font-medium text-[#C84023] hover:underline"
+                        >
+                          Link GitHub repo for updates
+                        </button>
+                      ) : !repoEditorOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRepoDraft(buildInfo.repo);
+                            setRepoError('');
+                            setRepoEditorOpen(true);
+                          }}
+                          className="text-[10.5px] font-medium text-[#646472] hover:text-[#141418] hover:underline"
+                        >
+                          Change GitHub repo
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={repoDraft}
+                            onChange={(e) => {
+                              setRepoDraft(e.target.value);
+                              setRepoError('');
+                            }}
+                            placeholder="owner/repo"
+                            aria-label="GitHub repository owner/repo"
+                            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#F6F7F9] border border-black/12 text-[11px] font-mono text-[#141418] placeholder:text-[#8A8A98] focus:outline-none focus:border-[#E85D3F]/65"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cleaned = repoDraft.trim();
+                              if (!cleaned) {
+                                saveConfiguredGithubRepo('');
+                                setRepoEditorOpen(false);
+                                setRepoError('');
+                                return;
+                              }
+                              const saved = saveConfiguredGithubRepo(cleaned);
+                              if (!saved) {
+                                setRepoError('Use owner/repo or GitHub URL.');
+                                return;
+                              }
+                              setRepoDraft(saved);
+                              setRepoError('');
+                              setRepoEditorOpen(false);
+                              onCheckForUpdates(saved);
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-[#141418] text-white text-[11px] font-semibold shrink-0"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      )}
+                      {repoError && (
+                        <p className="text-[10px] text-[#C84023]">{repoError}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
