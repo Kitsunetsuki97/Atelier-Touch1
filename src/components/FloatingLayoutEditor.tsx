@@ -88,13 +88,13 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center p-4"
+      className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center p-3 pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] pb-[max(10px,env(safe-area-inset-bottom,0px))]"
     >
       <motion.div
         {...getPanelMotionProps('center')}
         role="dialog"
         aria-label="Arrange, dock, and resize floating controls"
-        className="pointer-events-auto w-full max-w-[336px] max-h-[min(76dvh,560px)] flex flex-col rounded-2xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl text-[#141418] overflow-hidden"
+        className="pointer-events-auto w-full max-w-[min(var(--studio-panel-max-w,336px),calc(100vw-20px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] max-h-[min(var(--studio-panel-max-h,76dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-20px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col rounded-2xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl text-[#141418] overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}

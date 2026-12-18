@@ -578,7 +578,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center pb-2.5 px-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16"
+      className="fixed inset-0 z-40 flex items-end justify-center pb-[max(10px,env(safe-area-inset-bottom,0px))] pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-start sm:justify-end sm:p-4 sm:pt-16"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -588,7 +588,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Color Picker"
-        className={`w-full max-w-[340px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[min(var(--studio-panel-max-w,340px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[324px] max-h-[min(var(--studio-panel-max-h,78dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Compact handle on mobile */}

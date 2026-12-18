@@ -725,7 +725,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
         {...fadeProps}
-        className={`fixed bottom-[max(12px,env(safe-area-inset-bottom))] -translate-x-1/2 z-40 w-[min(94vw,436px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 flex flex-col gap-2 ${fadeClassName}`}
+        className={`fixed bottom-[max(10px,env(safe-area-inset-bottom,0px))] -translate-x-1/2 z-40 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),436px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 flex flex-col gap-2 ${fadeClassName}`}
       >
         {/* Row 1: 6 Tactile Liquify Modes */}
         <div className="grid grid-cols-6 gap-1">

@@ -235,7 +235,7 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16 pointer-events-none"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:items-start sm:justify-end sm:p-4 sm:pt-16 pointer-events-none"
     >
       {/* Tap-outside dismiss area (keeps artwork visible above sheet) */}
       <div
@@ -249,7 +249,7 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
-        className={`relative z-10 pointer-events-auto w-full max-w-[356px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`relative z-10 pointer-events-auto w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[324px] max-h-[min(var(--studio-panel-max-h,78dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile sheet drag handle */}

@@ -408,7 +408,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-md flex items-center justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:p-5"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -418,7 +418,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         role="dialog"
         aria-label="Brush Shader Studio"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[800px] max-h-[84dvh] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
+        className="w-full max-w-[min(800px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] max-h-[min(84dvh,calc(100dvh-16px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] [@media(max-height:500px)]:max-h-[calc(100dvh-12px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
       >
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-black/10 shrink-0">

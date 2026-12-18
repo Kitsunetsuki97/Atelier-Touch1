@@ -360,7 +360,9 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   const sizePct = sizeToNormalized(size) * 100;
   const opacityPct = clamp(opacity, 0.01, 1) * 100;
   const previewDiameter = clamp(size * viewportScale, 4, 220);
-  const edgePosStyle = dockOffsetPx > 0 ? { [side]: `${6 + dockOffsetPx}px` } : undefined;
+  const edgePosStyle: React.CSSProperties = {
+    [side]: `calc(env(safe-area-inset-${side}, 0px) + var(--studio-edge-gap, 6px) + ${dockOffsetPx}px)`,
+  };
   const calloutSideClass = side === 'left' ? 'left-full ml-3' : 'right-full mr-3';
 
   return (
@@ -369,9 +371,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       <aside
         data-studio-toolbar=""
         aria-label="Brush size, modify action, and opacity sidebar"
-        className={`fixed ${
-          side === 'right' ? 'right-1.5 sm:right-2.5' : 'left-1.5 sm:left-2.5'
-        } top-1/2 z-30 flex flex-col items-center select-none`}
+        className="fixed top-1/2 z-30 flex flex-col items-center select-none max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-84px)]"
         style={{
           transform: `translateY(calc(-50% + ${yOffset}px))`,
           ...edgePosStyle,
@@ -391,7 +391,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-valuenow={size}
               aria-valuetext={`${formatRailSize(size)} pixels`}
               tabIndex={tool === 'fill' ? -1 : 0}
-              className={`relative w-[36px] sm:w-[40px] h-[132px] sm:h-[156px] flex items-center justify-center touch-none cursor-ns-resize ${
+              style={{ height: 'var(--studio-rail-size-h, 132px)' }}
+              className={`relative w-[34px] min-[400px]:w-[36px] sm:w-[40px] flex items-center justify-center touch-none cursor-ns-resize ${
                 tool === 'fill' ? 'opacity-30 pointer-events-none' : ''
               }`}
               onKeyDown={handleSizeKeyDown}
@@ -512,13 +513,13 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
           </div>
 
           {/* Center — Borderless Monochrome Modify Button + Reposition Grip */}
-          <div className="my-2 flex flex-col items-center gap-1">
+          <div className="my-1.5 [@media(max-height:500px)]:my-0.5 sm:my-2 flex flex-col items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               aria-label={MODIFY_TITLES[effectiveModifyAction]}
               aria-pressed={effectiveModifyAction === 'eyedropper' && eyedropperActive}
               title={MODIFY_TITLES[effectiveModifyAction]}
-              className="w-[36px] sm:w-[40px] h-[34px] flex items-center justify-center touch-none group focus:outline-none"
+              className="w-[34px] min-[400px]:w-[36px] sm:w-[40px] h-[30px] sm:h-[34px] [@media(max-height:500px)]:h-[28px] flex items-center justify-center touch-none group focus:outline-none"
               onClick={(e) => {
                 if (e.detail === 0) {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -628,7 +629,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-valuenow={opacityPctInt}
               aria-valuetext={`${opacityPctInt} percent`}
               tabIndex={0}
-              className="relative w-[36px] sm:w-[40px] h-[118px] sm:h-[138px] flex items-center justify-center touch-none cursor-ns-resize"
+              style={{ height: 'var(--studio-rail-opacity-h, 118px)' }}
+              className="relative w-[34px] min-[400px]:w-[36px] sm:w-[40px] flex items-center justify-center touch-none cursor-ns-resize"
               onKeyDown={handleOpacityKeyDown}
               onPointerDown={(e) => startSliderDrag('opacity', e, opacityTrackRef.current)}
               onPointerMove={(e) => {

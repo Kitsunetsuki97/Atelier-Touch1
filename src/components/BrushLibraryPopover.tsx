@@ -3627,7 +3627,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-end sm:justify-start sm:p-4 bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2 sm:items-end sm:justify-start sm:p-4 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] bg-black/10"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -3646,8 +3646,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Brush Library"
-        className={`relative w-full max-w-[412px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
-          sheetCompact ? 'h-[48dvh] max-h-[min(48dvh,380px)]' : 'h-[70dvh] max-h-[min(74dvh,540px)]'
+        className={`relative w-full max-w-[min(412px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
+          sheetCompact
+            ? 'h-[48dvh] max-h-[min(48dvh,380px)] [@media(max-height:500px)]:h-[72dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-20px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
+            : 'h-[min(70dvh,var(--studio-panel-max-h,74dvh))] max-h-[min(var(--studio-panel-max-h,74dvh),540px)] [@media(max-height:500px)]:h-[86dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
         }`}
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => {

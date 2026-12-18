@@ -179,7 +179,7 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-center sm:p-4 sm:pt-16 bg-transparent"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:items-start sm:justify-center sm:p-4 sm:pt-16 bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -189,7 +189,7 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Canvas and paper settings"
-        className={`w-full max-w-[356px] sm:w-[336px] max-h-[min(76dvh,540px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[336px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0">

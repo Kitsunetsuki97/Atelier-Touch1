@@ -24,6 +24,18 @@
     var(--rainbow-6),
     var(--rainbow-7)
   );
+  /* Display-aware sizing defaults (updated live by adaptiveLayout.ts) */
+  --studio-ui-scale: 1;
+  --studio-display-scale: 1;
+  --studio-btn-size: 42px;
+  --studio-icon-size: 20px;
+  --studio-dock-slot-w: 42px;
+  --studio-dock-slot-h: 58px;
+  --studio-rail-size-h: 132px;
+  --studio-rail-opacity-h: 118px;
+  --studio-edge-gap: 10px;
+  --studio-panel-max-w: 356px;
+  --studio-panel-max-h: 78dvh;
 }
 
 @layer base {
@@ -176,6 +188,58 @@ html[data-a11y-contrast="high"] [role="tab"]:focus-visible {
 [data-studio-toolbar] {
   transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
   will-change: opacity;
+}
+
+/* Display-aware sizing safeguards for modern phones (2020-2026) */
+@media (max-width: 380px) {
+  input[type="range"].studio-slider::-webkit-slider-thumb {
+    width: 19px;
+    height: 19px;
+    margin-top: -6.5px;
+  }
+  input[type="range"].studio-slider::-moz-range-thumb {
+    width: 19px;
+    height: 19px;
+  }
+  html:not([data-a11y-text="large"]):not([data-a11y-text="xlarge"]) {
+    font-size: 95%;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  [role="dialog"]:not([aria-label="Gallery"]),
+  [role="alertdialog"] {
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px) !important;
+  }
+  input[type="range"].studio-slider::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    margin-top: -6px;
+  }
+  input[type="range"].studio-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* Universal safe-area viewport clamping for floating panels & popovers */
+html[data-device-tier="phone-compact"] [role="dialog"],
+html[data-device-tier="phone-standard"] [role="dialog"],
+html[data-device-tier="phone-large"] [role="dialog"],
+html[data-device-tier="phone-landscape"] [role="dialog"] {
+  max-width: min(var(--studio-panel-max-w), calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 12px));
+}
+
+html[data-device-tier="phone-landscape"] [role="dialog"] {
+  max-width: min(440px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px));
+}
+
+/* Keep full-screen modals comfortably wide on tablets & phones */
+html[data-device-tier="phone-compact"] [role="dialog"][aria-modal="true"],
+html[data-device-tier="phone-standard"] [role="dialog"][aria-modal="true"],
+html[data-device-tier="phone-large"] [role="dialog"][aria-modal="true"],
+html[data-device-tier="phone-landscape"] [role="dialog"][aria-modal="true"] {
+  max-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 12px);
 }
 
 /* Procreate Accessibility: Reduce Motion */

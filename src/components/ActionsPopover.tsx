@@ -202,7 +202,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-start sm:p-4 sm:pt-16 bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:items-start sm:justify-start sm:p-4 sm:pt-16 bg-black/10"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -211,7 +211,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
         {...getPanelMotionProps('sheet-left')}
         role="dialog"
         aria-label="Studio settings and preferences"
-        className="w-full max-w-[356px] sm:w-[332px] max-h-[min(78dvh,580px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[332px] max-h-[min(var(--studio-panel-max-h,78dvh),580px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">

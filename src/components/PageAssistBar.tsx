@@ -125,7 +125,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
       {open && (
         <div
           data-studio-toolbar=""
-          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-30 w-[calc(100vw-20px)] max-w-[460px] pointer-events-none flex justify-center"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(var(--studio-dock-slot-h,58px)+20px+env(safe-area-inset-bottom,0px))] [@media(max-height:500px)]:bottom-[calc(var(--studio-dock-slot-h,44px)+8px+env(safe-area-inset-bottom,0px))] z-30 w-[calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))] max-w-[460px] pointer-events-none flex justify-center"
           style={
             insetLeft > 0 || insetRight > 0
               ? {

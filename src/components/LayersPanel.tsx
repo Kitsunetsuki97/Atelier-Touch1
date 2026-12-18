@@ -1145,7 +1145,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-center justify-end p-2.5 sm:p-4 bg-black/10"
+      className="fixed inset-0 z-40 flex items-center justify-end p-2 sm:p-4 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] bg-black/10"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           if (settingsLayer) {
@@ -1733,7 +1733,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Layers"
-        className={`max-h-[min(64dvh,540px)] w-[min(78vw,300px)] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Minimal Header: ? + Layers on left, X on right */}

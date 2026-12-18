@@ -899,7 +899,7 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
         {...fadeProps}
-        className={`fixed bottom-[max(12px,env(safe-area-inset-bottom))] -translate-x-1/2 z-40 w-[min(94vw,436px)] flex flex-col gap-2 ${fadeClassName}`}
+        className={`fixed bottom-[max(10px,env(safe-area-inset-bottom,0px))] -translate-x-1/2 z-40 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),436px)] flex flex-col gap-2 ${fadeClassName}`}
       >
         {/* Expandable Style Sheet (keeps main dock light & joyful, all pro options 1 tap away) */}
         {styleSheetOpen && (

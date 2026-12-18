@@ -63,6 +63,8 @@ interface TopFloatingMenuProps {
   collapsed?: boolean;
   insetLeft?: number;
   insetRight?: number;
+  displayScale?: number;
+  isLandscapePhone?: boolean;
   onToggleMenu: () => void;
   onToggleCollapsed?: (collapsed: boolean) => void;
   onUndo: () => void;
@@ -122,6 +124,8 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   collapsed,
   insetLeft = 0,
   insetRight = 0,
+  displayScale = 1,
+  isLandscapePhone = false,
   onToggleMenu,
   onToggleCollapsed,
   onUndo,
@@ -570,20 +574,21 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
 
   const popItems = menuOpen ? getPopItems() : [];
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 390;
-  const arcSlotW = 68;
-  const arcGap = 8;
+  const isCompactW = viewportW < 385;
+  const arcSlotW = isLandscapePhone ? 58 : isCompactW ? 58 : Math.round(68 * Math.min(1.04, Math.max(0.9, displayScale)));
+  const arcGap = isCompactW || isLandscapePhone ? 4 : 8;
   const arcStep = arcSlotW + arcGap;
-  const arcSidePad = 24;
-  const maxCarouselW = Math.min(viewportW - 16, 444);
+  const arcSidePad = isCompactW ? 14 : 24;
+  const maxCarouselW = Math.min(viewportW - 16, isLandscapePhone ? 420 : 444);
   const naturalWidth = popItems.length * arcStep - arcGap + arcSidePad * 2;
-  const carouselWidth = Math.min(maxCarouselW, Math.max(240, naturalWidth));
-  const arcDepth = popItems.length <= 2 ? 10 : 28;
+  const carouselWidth = Math.min(maxCarouselW, Math.max(220, naturalWidth));
+  const arcDepth = isLandscapePhone ? 12 : popItems.length <= 2 ? 10 : isCompactW ? 20 : 28;
   const rawAnchorX = bubbleAnchor?.x ?? viewportW * 0.5;
   const clampedCenterX = Math.min(
     viewportW - carouselWidth * 0.5 - 8,
     Math.max(carouselWidth * 0.5 + 8, rawAnchorX)
   );
-  const popTopY = (bubbleAnchor?.y ?? 58) + 6;
+  const popTopY = (bubbleAnchor?.y ?? (isLandscapePhone ? 46 : 58)) + (isLandscapePhone ? 2 : 6);
 
   const scrollCarouselBy = (delta: number) => {
     const el = carouselRef.current;
@@ -621,12 +626,12 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
       {/* Unified Non-Overlapping Top Bar (Undo/Redo · Create/Video/Canvas/Social Bubbles · Settings & Gallery) */}
       <header
         data-studio-toolbar=""
-        className={`fixed top-2.5 inset-x-0 ${
+        className={`fixed ${isLandscapePhone ? 'top-1' : 'top-2 min-[400px]:top-2.5'} inset-x-0 ${
           menuOpen ? 'z-40' : 'z-30'
-        } flex items-center justify-between gap-1 pt-[env(safe-area-inset-top)] pointer-events-none`}
+        } flex items-center justify-between gap-0.5 min-[390px]:gap-1 pt-[env(safe-area-inset-top)] pointer-events-none`}
         style={{
-          paddingLeft: `${(headerLeftTaken ? 54 : 8) + insetLeft}px`,
-          paddingRight: `${(headerRightTaken ? 54 : 8) + insetRight}px`,
+          paddingLeft: `calc(env(safe-area-inset-left, 0px) + ${(headerLeftTaken ? 50 : 6) + insetLeft}px)`,
+          paddingRight: `calc(env(safe-area-inset-right, 0px) + ${(headerRightTaken ? 50 : 6) + insetRight}px)`,
         }}
       >
         {/* Top-Left Borderless Undo & Redo (hold for rapid stepping) + Rotation Reset */}
@@ -650,9 +655,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             onPointerUp={stopHistoryRepeat}
             onPointerLeave={stopHistoryRepeat}
             onPointerCancel={stopHistoryRepeat}
-            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 sm:w-11 sm:h-11 flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
+            className={`w-[30px] h-9 min-[380px]:w-[34px] min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-10 sm:w-11 sm:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
           >
-            <Undo2 className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] sm:w-[21px] sm:h-[21px]" />
+            <Undo2 className="w-[17px] h-[17px] min-[390px]:w-[18px] min-[390px]:h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] sm:w-[21px] sm:h-[21px]" />
           </button>
 
           <button
@@ -671,9 +676,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             onPointerUp={stopHistoryRepeat}
             onPointerLeave={stopHistoryRepeat}
             onPointerCancel={stopHistoryRepeat}
-            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 sm:w-11 sm:h-11 flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
+            className={`w-[30px] h-9 min-[380px]:w-[34px] min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-10 sm:w-11 sm:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
           >
-            <Redo2 className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] sm:w-[21px] sm:h-[21px]" />
+            <Redo2 className="w-[17px] h-[17px] min-[390px]:w-[18px] min-[390px]:h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] sm:w-[21px] sm:h-[21px]" />
           </button>
 
           {rotationDeg !== 0 && (
@@ -755,12 +760,12 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                 aria-label={isOpen ? `Close ${b.label} bubbles` : `Pop out ${b.label} bubbles`}
                 aria-expanded={isOpen}
                 title={b.title}
-                className={`relative h-10 min-w-[34px] min-[390px]:min-w-[38px] min-[400px]:h-11 min-[400px]:min-w-[42px] min-[740px]:px-1 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-90 hover:scale-108 whitespace-nowrap shrink-0 ${
+                className={`relative ${isLandscapePhone ? 'h-9 min-w-[36px]' : 'h-9 min-[390px]:h-10 min-w-[32px] min-[385px]:min-w-[36px] min-[400px]:h-11 min-[400px]:min-w-[42px]'} min-[740px]:px-1 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-90 hover:scale-108 whitespace-nowrap shrink-0 ${
                   isOpen ? 'scale-110' : ''
                 } ${MONO_DROP}`}
               >
                 <span className="flex items-center justify-center">
-                  {isOpen ? <X className="w-[20px] h-[20px]" /> : b.icon}
+                  {isOpen ? <X className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px]" /> : b.icon}
                 </span>
                 <span className="hidden min-[740px]:inline">{b.label}</span>
                 {b.hasActive && !isOpen && (
@@ -789,18 +794,18 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             onClick={() => onOpenActionsTab('layout')}
             aria-label="Open Studio Settings — Artist Mode, Layout, Gestures, S Pen & Help"
             title="Settings — Artist Mode, Layout, Gestures, S Pen & Help"
-            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-11 sm:w-10 flex items-center justify-center text-[#141418] hover:scale-108 active:scale-90 transition shrink-0 ${MONO_DROP}`}
+            className={`w-[30px] h-9 min-[380px]:w-[34px] min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-10 sm:w-10 sm:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-108 active:scale-90 transition shrink-0 ${MONO_DROP}`}
           >
-            <Settings className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] text-[#141418] shrink-0" />
+            <Settings className="w-[17px] h-[17px] min-[390px]:w-[18px] min-[390px]:h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] text-[#141418] shrink-0" />
           </button>
           <button
             type="button"
             onClick={onOpenGallery}
             aria-label="Open Gallery — create, switch, and organize artworks"
             title="Gallery — all saved artworks"
-            className={`w-[32px] h-10 min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-11 sm:w-auto sm:px-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
+            className={`w-[30px] h-9 min-[380px]:w-[34px] min-[390px]:w-9 min-[400px]:w-10 min-[400px]:h-10 sm:w-auto sm:h-11 sm:px-1.5 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
           >
-            <LayoutGrid className="w-[18px] h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] text-[#141418] shrink-0" />
+            <LayoutGrid className="w-[17px] h-[17px] min-[390px]:w-[18px] min-[390px]:h-[18px] min-[400px]:w-[19px] min-[400px]:h-[19px] text-[#141418] shrink-0" />
             <span className="hidden sm:inline">Gallery</span>
           </button>
         </div>

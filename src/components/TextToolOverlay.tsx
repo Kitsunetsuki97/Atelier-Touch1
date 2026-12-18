@@ -222,7 +222,7 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
       <div
         data-studio-toolbar=""
         {...fadeProps}
-        className={`pointer-events-auto fixed bottom-[max(12px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] flex flex-col gap-2 ${fadeClassName}`}
+        className={`pointer-events-auto fixed bottom-[max(10px,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),430px)] flex flex-col gap-2 ${fadeClassName}`}
         style={
           insetLeft > 0 || insetRight > 0
             ? {

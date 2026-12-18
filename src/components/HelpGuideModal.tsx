@@ -741,7 +741,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:p-4 bg-black/35 backdrop-blur-sm"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -751,7 +751,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
         role="dialog"
         aria-modal="true"
         aria-label="Studio Help Guide"
-        className="w-full max-w-[440px] sm:max-w-[520px] h-[min(78dvh,640px)] rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[min(440px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:max-w-[520px] h-[min(var(--studio-panel-max-h,78dvh),640px)] [@media(max-height:500px)]:h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}

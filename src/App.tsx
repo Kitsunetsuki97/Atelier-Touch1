@@ -168,6 +168,7 @@ import {
   stampInitialPoint,
 } from './utils/brushEngine';
 import {
+  applyDisplayMetricsCssVars,
   buildAdaptiveFloatingLayout,
   resolveAdaptiveWorkspaceProfile,
 } from './utils/adaptiveLayout';
@@ -878,11 +879,26 @@ export default function App() {
   adaptiveProfileRef.current = adaptiveProfile;
 
   useEffect(() => {
+    applyDisplayMetricsCssVars(adaptiveProfile.metrics);
+  }, [adaptiveProfile.metrics]);
+
+  useEffect(() => {
+    let settleTimer: number | null = null;
     const onResize = () => {
       setViewportDims({ w: window.innerWidth, h: window.innerHeight });
     };
+    const onOrientationChange = () => {
+      onResize();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(onResize, 160);
+    };
     window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onOrientationChange, { passive: true });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onOrientationChange);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -11835,6 +11851,8 @@ export default function App() {
         videoStatus={videoStatus}
         insetLeft={videoDockLeft}
         insetRight={videoDockRight}
+        displayScale={adaptiveProfile.displayScale}
+        isLandscapePhone={adaptiveProfile.metrics.isLandscapePhone}
         onToggleCollapsed={setTopBarCollapsed}
         onToggleMenu={() => {
           if (topMenuOpen) {
@@ -12921,6 +12939,7 @@ export default function App() {
           eyedropperActive={eyedropperMode}
           insetLeft={videoDockLeft}
           insetRight={videoDockRight}
+          displayScale={adaptiveProfile.displayScale}
           onTapDockSlot={(slotIdx) => {
             const targetTool = dockSlotsRef.current[slotIdx];
             if (!targetTool) return;

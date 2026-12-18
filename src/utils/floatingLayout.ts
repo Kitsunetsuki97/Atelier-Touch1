@@ -7,11 +7,13 @@ import { FloatingDockAnchor, FloatingWidgetLayout } from '../types/studio';
 export function getFloatingWidgetStyle(
   layout: FloatingWidgetLayout,
   insetLeft = 0,
-  insetRight = 0
+  insetRight = 0,
+  displayScale = 1
 ): React.CSSProperties {
-  const s = Math.min(1.35, Math.max(0.75, layout.scale || 1));
-  const leftPx = `${10 + insetLeft}px`;
-  const rightPx = `${10 + insetRight}px`;
+  const rawScale = (layout.scale || 1) * (Number.isFinite(displayScale) && displayScale > 0 ? displayScale : 1);
+  const s = Math.min(1.35, Math.max(0.72, rawScale));
+  const leftPx = `calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-left, 0px) + ${insetLeft}px)`;
+  const rightPx = `calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-right, 0px) + ${insetRight}px)`;
   const centerX =
     insetLeft > 0 || insetRight > 0
       ? `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)`
@@ -21,7 +23,7 @@ export function getFloatingWidgetStyle(
     case 'top-left':
       return {
         position: 'fixed',
-        top: 'calc(10px + env(safe-area-inset-top))',
+        top: 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))',
         left: leftPx,
         transform: `scale(${s})`,
         transformOrigin: 'top left',
@@ -29,7 +31,7 @@ export function getFloatingWidgetStyle(
     case 'top-center':
       return {
         position: 'fixed',
-        top: 'calc(10px + env(safe-area-inset-top))',
+        top: 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))',
         left: centerX,
         transform: `translateX(-50%) scale(${s})`,
         transformOrigin: 'top center',
@@ -37,7 +39,7 @@ export function getFloatingWidgetStyle(
     case 'top-right':
       return {
         position: 'fixed',
-        top: 'calc(10px + env(safe-area-inset-top))',
+        top: 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))',
         right: rightPx,
         transform: `scale(${s})`,
         transformOrigin: 'top right',
@@ -61,7 +63,7 @@ export function getFloatingWidgetStyle(
     case 'bottom-left':
       return {
         position: 'fixed',
-        bottom: 'calc(12px + env(safe-area-inset-bottom))',
+        bottom: 'calc(var(--studio-edge-gap, 12px) + env(safe-area-inset-bottom, 0px))',
         left: leftPx,
         transform: `scale(${s})`,
         transformOrigin: 'bottom left',
@@ -77,7 +79,7 @@ export function getFloatingWidgetStyle(
     case 'bottom-right':
       return {
         position: 'fixed',
-        bottom: 'calc(12px + env(safe-area-inset-bottom))',
+        bottom: 'calc(var(--studio-edge-gap, 12px) + env(safe-area-inset-bottom, 0px))',
         right: rightPx,
         transform: `scale(${s})`,
         transformOrigin: 'bottom right',
