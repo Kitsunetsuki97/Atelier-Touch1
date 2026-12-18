@@ -44,12 +44,15 @@ jobs:
 
     - name: Build web app
       env:
+        GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        VITE_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         VITE_GITHUB_REPO: ${{ github.repository }}
         VITE_APP_COMMIT_SHA: ${{ github.sha }}
         VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
         VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         VITE_APP_BUILT_AT: ${{ steps.meta.outputs.built_at }}
       run: bun run build
+
 
     - name: Sync Capacitor Android
       run: bunx cap sync android
