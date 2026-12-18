@@ -6,6 +6,7 @@ import {
   BACKDROP_EXIT_TRANSITION,
   getPanelMotionProps,
 } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   ArrowDown,
   ArrowUp,
@@ -409,6 +410,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
   const [dropDisplayIndex, setDropDisplayIndex] = useState<number | null>(null);
   const hintTimerRef = useRef<number | null>(null);
 
@@ -1318,9 +1320,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
       <motion.aside
         {...getPanelMotionProps('right')}
+        {...fadeProps}
         role="dialog"
         aria-label="Layers"
-        className="max-h-[66dvh] w-[min(78vw,310px)] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className={`max-h-[min(64dvh,540px)] w-[min(78vw,300px)] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Minimal Header: ? + Layers on left, X on right */}

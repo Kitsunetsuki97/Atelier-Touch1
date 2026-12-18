@@ -94,7 +94,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
         {...getPanelMotionProps('center')}
         role="dialog"
         aria-label="Arrange, dock, and resize floating controls"
-        className="pointer-events-auto w-full max-w-[348px] max-h-[88dvh] flex flex-col rounded-2xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl text-[#141418] overflow-hidden"
+        className="pointer-events-auto w-full max-w-[336px] max-h-[min(76dvh,560px)] flex flex-col rounded-2xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl text-[#141418] overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}

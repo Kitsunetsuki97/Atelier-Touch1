@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { ViewportTransform } from '../types/studio';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 
 export interface TextStampConfig {
   text: string;
@@ -73,6 +74,7 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
   const [letterSpacing] = useState<number>(0);
   const [createNewLayer, setCreateNewLayer] = useState<boolean>(true);
   const [styleOpen, setStyleOpen] = useState<boolean>(false);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-30' });
   const [canvasPos, setCanvasPos] = useState<{ x: number; y: number }>({
     x: Math.round(canvasSize.width * 0.5),
     y: Math.round(canvasSize.height * 0.5),
@@ -219,7 +221,8 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
       {/* Bottom Lightweight Lettering Capsule + Expandable Style Sheet */}
       <div
         data-studio-toolbar=""
-        className="pointer-events-auto fixed bottom-[max(12px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,460px)] flex flex-col gap-2"
+        {...fadeProps}
+        className={`pointer-events-auto fixed bottom-[max(12px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] flex flex-col gap-2 ${fadeClassName}`}
         style={
           insetLeft > 0 || insetRight > 0
             ? {
@@ -232,7 +235,7 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
       >
         {/* Expandable Style Popover */}
         {styleOpen && (
-          <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3.5 space-y-3 text-xs max-h-[44dvh] overflow-y-auto">
+          <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3 space-y-2.5 text-xs max-h-[34dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#141418]">Lettering Style</span>
               <button

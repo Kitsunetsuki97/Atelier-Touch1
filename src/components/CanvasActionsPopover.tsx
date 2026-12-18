@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   Compass,
   FlipHorizontal2,
@@ -74,6 +75,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
   onToggleQuickShape,
 }) => {
   const [tab, setTab] = useState<GuideTab>('guides');
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-35' });
 
   useEffect(() => {
     if (!open) return;
@@ -91,16 +93,17 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16 bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16 bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
+        {...fadeProps}
         role="dialog"
         aria-label="Guides and ruler settings"
-        className="w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className={`w-full max-w-[356px] sm:w-[320px] max-h-[min(76dvh,540px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
@@ -166,7 +169,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
           </div>
         </div>
 
-        <div className="p-3.5 space-y-3">
+        <div className="p-3.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
           {/* TAB 1: PERSPECTIVE, GRID & AUTO-SHAPE */}
           {tab === 'guides' && (
             <>

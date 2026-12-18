@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   Contrast,
   Droplets,
@@ -70,6 +71,7 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
   onOpenLiquify,
 }) => {
   const [tab, setTab] = useState<EffectsTab>('quick');
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-35' });
   const [scope, setScope] = useState<'active' | 'all'>('active');
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(0);
@@ -246,7 +248,8 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
 
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="relative z-10 pointer-events-auto w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        {...fadeProps}
+        className={`relative z-10 pointer-events-auto w-full max-w-[356px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile sheet drag handle */}
@@ -416,8 +419,8 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
           </div>
         )}
 
-        {/* Active Tab Content — Zero Scrolling Needed */}
-        <div className="p-3.5 space-y-3">
+        {/* Active Tab Content — Scrollable when screen is short */}
+        <div className="p-3.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
           {/* TAB 1: QUICK 1-TAP EFFECTS + BLUR + LIQUIFY */}
           {tab === 'quick' && (
             <>

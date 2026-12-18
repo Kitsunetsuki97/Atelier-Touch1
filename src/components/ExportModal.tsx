@@ -195,7 +195,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('bottom')}
-        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white border border-black/12 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white border border-black/12 shadow-2xl overflow-hidden flex flex-col max-h-[82dvh]"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}

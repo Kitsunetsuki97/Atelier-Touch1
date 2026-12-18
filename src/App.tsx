@@ -5,7 +5,11 @@ import { User, onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import { ActionsPopover, ActionsTab } from './components/ActionsPopover';
 import { AdjustmentLayerEditor } from './components/AdjustmentLayerEditor';
-import { AnimationAssistBar, AnimationOnionConfig } from './components/AnimationAssistBar';
+import {
+  AnimationAssistBar,
+  AnimationOnionConfig,
+  AnimationPlaybackEffect,
+} from './components/AnimationAssistBar';
 import { BrushLibraryPopover } from './components/BrushLibraryPopover';
 import { BrushStudioModal } from './components/BrushStudioModal';
 import { CanvasActionsPopover } from './components/CanvasActionsPopover';
@@ -823,6 +827,8 @@ export default function App() {
   const [animationBgPinned, setAnimationBgPinned] = useState<boolean>(false);
   const animationBgPinnedRef = useRef<boolean>(false);
   animationBgPinnedRef.current = animationBgPinned;
+  const [animationPlaybackEffect, setAnimationPlaybackEffect] =
+    useState<AnimationPlaybackEffect | null>(null);
   const [animationOnion, setAnimationOnion] = useState<AnimationOnionConfig>({
     enabled: true,
     frameCount: 2,
@@ -4404,7 +4410,7 @@ export default function App() {
   );
 
   const startTransformForLayer = useCallback(
-    (layerId: string, returnToLayerId?: string | null) => {
+    (layerId: string, returnToLayerId?: string | null, initialMode: TransformSubMode = 'uniform') => {
       transformReturnLayerIdRef.current =
         returnToLayerId && returnToLayerId !== layerId ? returnToLayerId : null;
       const targetLayer = layersRef.current.find((l) => l.id === layerId);
@@ -4467,7 +4473,7 @@ export default function App() {
         bounds,
         initialQuad,
         quad: startQuad,
-        mode: 'uniform',
+        mode: initialMode,
       });
       renderTransformPreviewCanvas(bounds, startQuad);
     },
@@ -9155,6 +9161,22 @@ export default function App() {
     [scheduleComposite]
   );
 
+  const handleReverseAnimationFrames = useCallback(() => {
+    const cur = layersRef.current;
+    if (cur.length <= 1) return;
+    const next =
+      animationBgPinnedRef.current && cur.length > 1
+        ? [cur[0], ...cur.slice(1).reverse()]
+        : [...cur].reverse();
+    layersRef.current = next;
+    setLayers(next);
+    setThumbnailVersion((v) => v + 1);
+    stackCacheVersionRef.current += 1;
+    scheduleComposite();
+    scheduleAutosave();
+    showToast('Reversed animation frame order');
+  }, [scheduleAutosave, scheduleComposite, showToast]);
+
   const handleClearLayer = useCallback(
     (id: string) => {
       const targetLayer = layersRef.current.find((l) => l.id === id);
@@ -10708,7 +10730,7 @@ export default function App() {
   );
 
   const pasteCanvasAsNewLayer = useCallback(
-    (sourceCanvas: HTMLCanvasElement, layerLabel: string) => {
+    (sourceCanvas: HTMLCanvasElement, layerLabel: string): string | null => {
       const { width, height } = canvasSizeRef.current;
       const maxRaster = getMaxRasterLayers(width, height);
       if (
@@ -10716,12 +10738,12 @@ export default function App() {
         layersRef.current.length >= MAX_TOTAL_LAYERS
       ) {
         showToast(`Max ${maxRaster} paint layers reached`);
-        return;
+        return null;
       }
       const newId = createId('layer');
       const fresh = createOffscreenCanvas(width, height);
       const fctx = fresh.getContext('2d', { willReadFrequently: true });
-      if (!fctx) return;
+      if (!fctx) return null;
       fctx.drawImage(sourceCanvas, 0, 0, width, height);
       const imgData = fctx.getImageData(0, 0, width, height);
 
@@ -10738,11 +10760,11 @@ export default function App() {
       };
 
       layerCanvasesRef.current.set(newId, fresh);
-      setLayers((prev) => {
-        const next = [...prev];
-        next.splice(insertIndex, 0, newLayer);
-        return next;
-      });
+      const nextLayers = [...layersRef.current];
+      nextLayers.splice(insertIndex, 0, newLayer);
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      activeLayerIdRef.current = newId;
       setActiveLayerId(newId);
 
       pushHistory({
@@ -10755,6 +10777,7 @@ export default function App() {
       setThumbnailVersion((v) => v + 1);
       scheduleComposite();
       scheduleAutosave();
+      return newId;
     },
     [pushHistory, scheduleAutosave, scheduleComposite, showToast]
   );
@@ -10828,6 +10851,66 @@ export default function App() {
       handleDuplicateLayer(activeLayerIdRef.current);
     }
   }, [handleCopyPasteSelection, handleDuplicateLayer]);
+
+  const handleTransformSelection = useCallback(
+    (initialMode: TransformSubMode) => {
+      const sel = selectionRegionRef.current;
+      const sourceLayerId = activeLayerIdRef.current;
+      const sourceLayer = layersRef.current.find((l) => l.id === sourceLayerId);
+      if (!sel || !sourceLayer) return;
+      if (!sourceLayer.visible) {
+        showToast('Active layer is hidden');
+        return;
+      }
+
+      const { width, height } = canvasSizeRef.current;
+      const maxRaster = getMaxRasterLayers(width, height);
+      if (
+        countRasterLayers(layersRef.current) >= maxRaster ||
+        layersRef.current.length >= MAX_TOTAL_LAYERS
+      ) {
+        showToast(`Max ${maxRaster} paint layers reached`);
+        return;
+      }
+
+      const srcCanvas = layerCanvasesRef.current.get(sourceLayerId);
+      if (!srcCanvas) return;
+
+      const extracted = createOffscreenCanvas(width, height);
+      const ectx = extracted.getContext('2d');
+      if (!ectx) {
+        releaseCanvas(extracted);
+        return;
+      }
+      ectx.save();
+      applySelectionClip(ectx, sel, width, height);
+      ectx.drawImage(srcCanvas, 0, 0);
+      ectx.restore();
+
+      if (findLayerContentBounds(extracted).isEmpty) {
+        releaseCanvas(extracted);
+        showToast('Nothing painted inside selection');
+        return;
+      }
+
+      // Lift pixels out of source layer cleanly (undoable)
+      handleClearSelectionPixels();
+      setSelectionRegion(null);
+      setSelectionToolActive(false);
+
+      const newLayerId = pasteCanvasAsNewLayer(extracted, 'Selection Transform');
+      releaseCanvas(extracted);
+      if (newLayerId) {
+        startTransformForLayer(newLayerId, sourceLayerId, initialMode);
+      }
+    },
+    [
+      handleClearSelectionPixels,
+      pasteCanvasAsNewLayer,
+      showToast,
+      startTransformForLayer,
+    ]
+  );
 
   const handleInsertPhotoLayer = useCallback(
     (file: File) => {
@@ -11836,7 +11919,23 @@ export default function App() {
         <canvas
           ref={displayCanvasRef}
           className="absolute inset-0 block w-full h-full pointer-events-none"
+          style={
+            animationPlaybackEffect
+              ? {
+                  opacity: animationPlaybackEffect.opacity,
+                  transform: animationPlaybackEffect.transform,
+                  transformOrigin: 'center center',
+                }
+              : undefined
+          }
         />
+        {animationPlaybackEffect && animationPlaybackEffect.flashOpacity > 0.01 && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none bg-white"
+            style={{ opacity: animationPlaybackEffect.flashOpacity }}
+          />
+        )}
 
         {/* Non-Destructive Guides Overlay: Symmetry, 2D Grid, and 1/2/3-Point / Isometric Perspective */}
         {(symmetry !== 'off' || showGrid || perspective.mode !== 'off') && (
@@ -12143,12 +12242,18 @@ export default function App() {
         canvasSize={canvasSize}
         viewport={viewport}
         stageRect={{ left: stageRect.left, top: stageRect.top }}
+        hasClipboard={hasClipboard}
         onChangeMode={setSelectionMode}
         onChangeSelection={setSelectionRegion}
         onInvertSelection={handleInvertSelection}
         onFillSelection={handleFillSelection}
         onClearSelectionPixels={handleClearSelectionPixels}
         onCopyPasteSelection={handleCopyPasteSelection}
+        onCutSelection={handleCut}
+        onCopySelection={handleCopy}
+        onPasteSelection={handlePaste}
+        onMoveResizeSelection={() => handleTransformSelection('uniform')}
+        onStretchSelection={() => handleTransformSelection('freeform')}
         onDoneEditing={() => setSelectionToolActive(false)}
         onDeselect={handleDeselect}
       />
@@ -12161,6 +12266,13 @@ export default function App() {
         >
           <Lasso className="w-3.5 h-3.5 text-[#C84023] shrink-0" />
           <span>{selectionRegion.inverted ? 'Inverted Mask' : 'Selection Active'}</span>
+          <button
+            type="button"
+            onClick={() => handleTransformSelection('uniform')}
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F]/22 border border-[#E85D3F]/40 text-[#C84023] text-[11px] font-semibold transition"
+          >
+            Move / Resize
+          </button>
           <button
             type="button"
             onClick={() => setSelectionToolActive(true)}
@@ -13057,6 +13169,11 @@ export default function App() {
         onSwapColors={handleSwapColors}
         onAddSwatch={handleAddSwatch}
         onRemoveSwatch={handleRemoveSwatch}
+        multiColorEnabled={currentToolSetting.multiColorEnabled}
+        multiColorMode={currentToolSetting.multiColorMode}
+        multiColorOrientation={currentToolSetting.multiColorOrientation}
+        multiColors={currentToolSetting.multiColors}
+        onUpdateMultiColor={(patch) => handleUpdateToolDynamics(patch)}
       />
 
       {/* Drawing Settings (Brush Studio) */}
@@ -13543,8 +13660,12 @@ export default function App() {
           onAddFrame={handleAddAnimationFrame}
           onDuplicateFrame={handleDuplicateAnimationFrame}
           onDeleteFrame={handleDeleteAnimationFrame}
+          onClearFrame={handleClearLayer}
+          onReorderFrame={handleReorderLayer}
+          onReverseFrames={handleReverseAnimationFrames}
           onChangeOnionConfig={handleChangeAnimationOnion}
           onToggleBgPin={handleToggleAnimationBgPin}
+          onPlaybackEffect={setAnimationPlaybackEffect}
           onNotify={showToast}
           onClose={handleToggleAnimationAssist}
         />

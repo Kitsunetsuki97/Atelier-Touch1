@@ -4,6 +4,7 @@ import { Check, RotateCcw, X } from 'lucide-react';
 import { StabilizerMode, TOOL_DESCRIPTIONS, ToolType } from '../types/studio';
 import { computeRopeScreenPx } from '../utils/brushEngine';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 
 interface StabilizerPopoverProps {
   open: boolean;
@@ -73,6 +74,7 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
   onResetCurrent,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
 
   useEffect(() => {
     if (!open) return;
@@ -250,9 +252,10 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-bottom-right')}
+        {...fadeProps}
         role="dialog"
         aria-label="Stroke Stabilizer"
-        className="w-full max-w-[344px] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden"
+        className={`w-full max-w-[328px] max-h-[min(74dvh,500px)] flex flex-col rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -275,7 +278,7 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
           </button>
         </div>
 
-        <div className="p-3.5 space-y-3">
+        <div className="p-3.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
           {/* Compact Live Jitter Preview */}
           <div className="relative rounded-xl overflow-hidden border border-black/10 bg-[#F6F7F9]">
             <canvas

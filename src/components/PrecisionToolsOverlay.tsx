@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { ViewportTransform } from '../types/studio';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   CanvasPoint,
   CurveAnchorNode,
@@ -106,6 +107,7 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
   const [mode, setMode] = useState<PrecisionToolMode>(initialMode);
   const [draft, setDraft] = useState<PrecisionDraftGeometry | null>(null);
   const [styleSheetOpen, setStyleSheetOpen] = useState<boolean>(false);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-30' });
   const [style, setStyle] = useState<PrecisionToolStyle>({
     strokeEnabled: true,
     strokeColor: activeColor,
@@ -820,7 +822,7 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
           left: `calc(50% + ${(insetLeft - insetRight) / 2}px)`,
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
-        className="fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl"
+        className={`fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl ${fadeClassName}`}
       >
         <button
           type="button"
@@ -896,11 +898,12 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
           left: `calc(50% + ${(insetLeft - insetRight) / 2}px)`,
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
-        className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] -translate-x-1/2 z-40 w-[min(94vw,470px)] flex flex-col gap-2"
+        {...fadeProps}
+        className={`fixed bottom-[max(12px,env(safe-area-inset-bottom))] -translate-x-1/2 z-40 w-[min(94vw,436px)] flex flex-col gap-2 ${fadeClassName}`}
       >
         {/* Expandable Style Sheet (keeps main dock light & joyful, all pro options 1 tap away) */}
         {styleSheetOpen && (
-          <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3.5 space-y-3 text-xs text-[#141418] max-h-[42dvh] overflow-y-auto">
+          <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3 space-y-2.5 text-xs text-[#141418] max-h-[34dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[#141418]">
                 {getPrecisionToolLabel(mode)} Style

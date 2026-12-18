@@ -13,6 +13,7 @@ import { ViewportTransform } from '../types/studio';
 import { decomposeQuadMetrics } from '../utils/nonDestructiveTransform';
 import { LayerBounds, QuadPoint, TransformQuad } from '../utils/perspectiveTransform';
 import { canvasToClientPoint, screenDeltaToCanvasDelta } from '../utils/viewport';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 
 export type TransformSubMode = 'uniform' | 'freeform' | 'perspective';
 
@@ -90,6 +91,10 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
     moved: boolean;
   } | null>(null);
   const [activeHandle, setActiveHandle] = useState<number | null>(null);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({
+    externalActive: activeHandle !== null,
+    fadeOpacityClass: 'opacity-30',
+  });
 
   // In-session Transform Tool Undo / Redo history stack
   const cloneQuad = (q: TransformQuad): TransformQuad =>
@@ -468,7 +473,8 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
 
       {/* Floating Bottom Transform Control Dock */}
       <div
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-16px)] max-w-md rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3 space-y-2.5 pb-[calc(12px+env(safe-area-inset-bottom))]"
+        {...fadeProps}
+        className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,430px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 space-y-2 pb-[calc(10px+env(safe-area-inset-bottom))] ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Non-Destructive Matrix Readout */}

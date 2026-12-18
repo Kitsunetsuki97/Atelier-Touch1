@@ -189,7 +189,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
         {...getPanelMotionProps('sheet-left')}
         role="dialog"
         aria-label="Studio settings and preferences"
-        className="w-full max-w-[388px] sm:w-[344px] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[356px] sm:w-[332px] max-h-[min(78dvh,580px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">

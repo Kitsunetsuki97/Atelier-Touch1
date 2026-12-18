@@ -2,17 +2,23 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Circle,
+  ClipboardPaste,
+  Copy,
   CopyPlus,
   Eraser,
   FlipHorizontal,
   Lasso,
+  Maximize2,
+  Move,
   PaintBucket,
+  Scissors,
   Square,
   X,
 } from 'lucide-react';
 import { SelectionRegion, SelectionToolMode, ViewportTransform } from '../types/studio';
 import { selectionToOutlineSvgPath } from '../utils/selectionMask';
 import { clientToCanvasPoint, viewportToCssTransform } from '../utils/viewport';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 
 interface SelectionOverlayProps {
   active: boolean;
@@ -21,12 +27,18 @@ interface SelectionOverlayProps {
   canvasSize: { width: number; height: number };
   viewport: ViewportTransform;
   stageRect: { left: number; top: number };
+  hasClipboard?: boolean;
   onChangeMode: (mode: SelectionToolMode) => void;
   onChangeSelection: (region: SelectionRegion | null) => void;
   onInvertSelection: () => void;
   onFillSelection: () => void;
   onClearSelectionPixels: () => void;
   onCopyPasteSelection: () => void;
+  onCutSelection?: () => void;
+  onCopySelection?: () => void;
+  onPasteSelection?: () => void;
+  onMoveResizeSelection?: () => void;
+  onStretchSelection?: () => void;
   onDoneEditing: () => void;
   onDeselect: () => void;
 }
@@ -38,16 +50,26 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
   canvasSize,
   viewport,
   stageRect,
+  hasClipboard = false,
   onChangeMode,
   onChangeSelection,
   onInvertSelection,
   onFillSelection,
   onClearSelectionPixels,
   onCopyPasteSelection,
+  onCutSelection,
+  onCopySelection,
+  onPasteSelection,
+  onMoveResizeSelection,
+  onStretchSelection,
   onDoneEditing,
   onDeselect,
 }) => {
   const [draft, setDraft] = useState<SelectionRegion | null>(null);
+  const { fadeClassName } = useCanvasAdjustFade({
+    externalActive: draft !== null,
+    fadeOpacityClass: 'opacity-25 pointer-events-none',
+  });
   const draftRef = useRef<SelectionRegion | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const dragRef = useRef<{
@@ -259,7 +281,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
         >
           {/* Floating Bottom Procreate Selection Control Bar */}
           <div
-            className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-16px)] pb-[env(safe-area-inset-bottom)]"
+            className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[min(94vw,520px)] pb-[env(safe-area-inset-bottom)] ${fadeClassName}`}
             onPointerDown={(e) => e.stopPropagation()}
           >
             <div className="flex flex-col gap-1.5 p-2 rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl">
@@ -318,44 +340,105 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
                 </div>
               </div>
 
-              {/* Row 2: Selection Pixel Actions (enabled when a region exists) */}
-              {selection && (
+              {/* Row 2: Selection Transform, Clipboard & Pixel Actions */}
+              {(selection || (hasClipboard && onPasteSelection)) && (
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1 border-t border-black/10">
-                  <button
-                    type="button"
-                    onClick={onInvertSelection}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <FlipHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>{selection.inverted ? 'Un-invert' : 'Invert'}</span>
-                  </button>
+                  {selection && onMoveResizeSelection && (
+                    <button
+                      type="button"
+                      onClick={onMoveResizeSelection}
+                      title="Lift selection to move, resize, rotate, or flip"
+                      className="min-h-[38px] px-2.5 rounded-lg bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition"
+                    >
+                      <Move className="w-3.5 h-3.5" />
+                      <span>Move / Resize</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={onFillSelection}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <PaintBucket className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>Color Fill</span>
-                  </button>
+                  {selection && onStretchSelection && (
+                    <button
+                      type="button"
+                      onClick={onStretchSelection}
+                      title="Lift selection to stretch freely"
+                      className="min-h-[38px] px-2.5 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F]/22 text-[#C84023] border border-[#E85D3F]/35 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Stretch</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={onCopyPasteSelection}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <CopyPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>Copy &amp; Paste</span>
-                  </button>
+                  {selection && onCutSelection && (
+                    <button
+                      type="button"
+                      onClick={onCutSelection}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Scissors className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Cut</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={onClearSelectionPixels}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-red-500/12 text-[11px] font-medium text-[#141418] hover:text-[#DC2626] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <Eraser className="w-3.5 h-3.5 text-[#DC2626]" />
-                    <span>Erase Inside</span>
-                  </button>
+                  {selection && onCopySelection && (
+                    <button
+                      type="button"
+                      onClick={onCopySelection}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Copy</span>
+                    </button>
+                  )}
+
+                  {hasClipboard && onPasteSelection && (
+                    <button
+                      type="button"
+                      onClick={onPasteSelection}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Paste</span>
+                    </button>
+                  )}
+
+                  {selection && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onCopyPasteSelection}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <CopyPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        <span>Duplicate</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onInvertSelection}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <FlipHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        <span>{selection.inverted ? 'Un-invert' : 'Invert'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onFillSelection}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] text-[11px] font-medium text-[#141418] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <PaintBucket className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        <span>Fill</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onClearSelectionPixels}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-red-500/12 text-[11px] font-medium text-[#141418] hover:text-[#DC2626] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <Eraser className="w-3.5 h-3.5 text-[#DC2626]" />
+                        <span>Erase</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>

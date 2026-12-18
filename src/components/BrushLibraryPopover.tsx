@@ -3646,8 +3646,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Brush Library"
-        className={`relative w-full max-w-[440px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
-          sheetCompact ? 'h-[50dvh] max-h-[390px]' : 'h-[72dvh] max-h-[560px]'
+        className={`relative w-full max-w-[412px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
+          sheetCompact ? 'h-[48dvh] max-h-[min(48dvh,380px)]' : 'h-[70dvh] max-h-[min(74dvh,540px)]'
         }`}
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => {

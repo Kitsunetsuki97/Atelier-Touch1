@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ViewportTransform } from '../types/studio';
 import { clientToCanvasPoint } from '../utils/viewport';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 
 export type LiquifyMode = 'push' | 'twirl-cw' | 'twirl-ccw' | 'pinch' | 'expand' | 'restore';
 
@@ -128,6 +129,11 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
   const [undoDepth, setUndoDepth] = useState<number>(0);
   const [hasWarped, setHasWarped] = useState<boolean>(false);
   const [cursorScreen, setCursorScreen] = useState<{ x: number; y: number } | null>(null);
+  const [isSculpting, setIsSculpting] = useState<boolean>(false);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({
+    externalActive: isSculpting,
+    fadeOpacityClass: 'opacity-25',
+  });
 
   // Original pristine snapshot & displacement field mesh
   const origImageDataRef = useRef<ImageData | null>(null);
@@ -565,6 +571,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
       lastCanvasY: pt.y,
       didModify: true,
     };
+    setIsSculpting(true);
 
     if (mode !== 'push') {
       applyLiquifyDab(pt.x, pt.y, 0, 0, mode);
@@ -612,6 +619,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
     e.stopPropagation();
     stopHoldLoop();
     draggingRef.current = null;
+    setIsSculpting(false);
     if (e.pointerType !== 'mouse') {
       setCursorScreen(null);
     }
@@ -654,7 +662,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
           left: `calc(50% + ${(insetLeft - insetRight) / 2}px)`,
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
-        className="fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl"
+        className={`fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl ${fadeClassName}`}
       >
         <button
           type="button"
@@ -716,7 +724,8 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
           left: `calc(50% + ${(insetLeft - insetRight) / 2}px)`,
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
-        className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] -translate-x-1/2 z-40 w-[min(94vw,470px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 flex flex-col gap-2.5"
+        {...fadeProps}
+        className={`fixed bottom-[max(12px,env(safe-area-inset-bottom))] -translate-x-1/2 z-40 w-[min(94vw,436px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 flex flex-col gap-2 ${fadeClassName}`}
       >
         {/* Row 1: 6 Tactile Liquify Modes */}
         <div className="grid grid-cols-6 gap-1">

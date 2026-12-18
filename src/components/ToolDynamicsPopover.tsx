@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   ArrowLeft,
   ArrowRight,
@@ -383,6 +384,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   const [blendTab, setBlendTab] = useState<'mode' | 'curve'>('mode');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [selectedStopIdx, setSelectedStopIdx] = useState(0);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
 
   const isFill = activeTool === 'fill';
   const isBlend = activeTool === 'blend';
@@ -713,7 +715,8 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        {...fadeProps}
+        className={`w-full max-w-[356px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
@@ -891,7 +894,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         )}
 
         {/* Active Content — Zero Scrolling */}
-        <div className="px-3.5 py-3 space-y-2.5">
+        <div className="px-3.5 py-3 space-y-2.5 flex-1 min-h-0 overflow-y-auto">
           {/* BLEND TOOL TABS */}
           {isBlend && blendTab === 'mode' && (
             <div className="space-y-2.5">

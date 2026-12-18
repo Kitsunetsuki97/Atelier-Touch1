@@ -139,7 +139,7 @@ export const SketchSparkModal: React.FC<SketchSparkModalProps> = ({
         role="dialog"
         aria-label="Sketch Spark drawing prompts and mood palettes"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] max-h-[86dvh] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[420px] max-h-[80dvh] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Mobile grab handle */}
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0">

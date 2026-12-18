@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   ArrowLeftRight,
   Bookmark,
@@ -34,6 +35,8 @@ import {
 import { describeColor } from '../utils/colorNames';
 import { speakAccessibilityText } from '../utils/feedbackAudio';
 import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
+import { MultiColorMode, MultiColorOrientation } from '../types/studio';
+import { MULTI_COLOR_PRESETS, RAINBOW_COLORS } from '../utils/storage';
 
 interface ColorPickerPopoverProps {
   open: boolean;
@@ -50,6 +53,16 @@ interface ColorPickerPopoverProps {
   onSwapColors: () => void;
   onAddSwatch: (hex: string) => void;
   onRemoveSwatch: (hex: string) => void;
+  multiColorEnabled?: boolean;
+  multiColorMode?: MultiColorMode;
+  multiColorOrientation?: MultiColorOrientation;
+  multiColors?: string[];
+  onUpdateMultiColor?: (patch: {
+    multiColorEnabled?: boolean;
+    multiColorMode?: MultiColorMode;
+    multiColorOrientation?: MultiColorOrientation;
+    multiColors?: string[];
+  }) => void;
 }
 
 const WHEEL_SIZE = 172;
@@ -78,7 +91,7 @@ function canvasAngleRadToHue(rad: number): number {
   return deg;
 }
 
-type PickerTab = 'quick' | 'wheel' | 'mix' | 'saved';
+type PickerTab = 'quick' | 'wheel' | 'mix' | 'rainbow' | 'saved';
 type HarmonyRule = 'comp' | 'analog' | 'triad' | 'split';
 
 const PICKER_TAB_KEY = 'atelier_color_picker_tab_v1';
@@ -210,11 +223,22 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   onSwapColors,
   onAddSwatch,
   onRemoveSwatch,
+  multiColorEnabled = false,
+  multiColorMode = 'gradient',
+  multiColorOrientation = 'horizontal',
+  multiColors = RAINBOW_COLORS,
+  onUpdateMultiColor,
 }) => {
   const [pickerTab, setPickerTab] = useState<PickerTab>(() => {
     try {
       const saved = localStorage.getItem(PICKER_TAB_KEY);
-      if (saved === 'wheel' || saved === 'quick' || saved === 'mix' || saved === 'saved') {
+      if (
+        saved === 'wheel' ||
+        saved === 'quick' ||
+        saved === 'mix' ||
+        saved === 'rainbow' ||
+        saved === 'saved'
+      ) {
         return saved;
       }
     } catch {
@@ -228,6 +252,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const [keepOpen, setKeepOpen] = useState(false);
   const [harmonyRule, setHarmonyRule] = useState<HarmonyRule>('comp');
   const [swatchPage, setSwatchPage] = useState(0);
+  const [selectedStopIdx, setSelectedStopIdx] = useState(0);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
 
   const selectAndExit = (hex: string, nextHsv?: HSV) => {
     if (nextHsv) {
@@ -559,9 +585,10 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
+        {...fadeProps}
         role="dialog"
         aria-label="Color Picker"
-        className="w-full max-w-[360px] sm:w-[332px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className={`w-full max-w-[340px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Compact handle on mobile */}
@@ -642,18 +669,18 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           </div>
         </div>
 
-        {/* Zero-Scroll Tab Switcher: Tones | Wheel | [Mix] | Saved */}
+        {/* Zero-Scroll Tab Switcher: Tones | Wheel | [Mix] | Rainbow | Saved */}
         <div className="px-3 pt-2 pb-1.5 border-b border-black/10 shrink-0">
           <div
             className={`grid gap-1 p-0.5 rounded-xl bg-[#F3F4F6] border border-black/10 ${
-              modeProfile.showPaintMixer ? 'grid-cols-4' : 'grid-cols-3'
+              modeProfile.showPaintMixer ? 'grid-cols-5' : 'grid-cols-4'
             }`}
           >
             <button
               type="button"
               onClick={() => selectPickerTab('quick')}
               aria-pressed={pickerTab === 'quick'}
-              className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+              className={`min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                 pickerTab === 'quick'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
@@ -666,7 +693,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               type="button"
               onClick={() => selectPickerTab('wheel')}
               aria-pressed={pickerTab === 'wheel'}
-              className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+              className={`min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                 pickerTab === 'wheel'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
@@ -680,7 +707,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 type="button"
                 onClick={() => selectPickerTab('mix')}
                 aria-pressed={pickerTab === 'mix'}
-                className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                className={`min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                   pickerTab === 'mix'
                     ? 'bg-[#E85D3F] text-white shadow-sm'
                     : 'text-[#52525E] hover:text-[#141418]'
@@ -692,9 +719,33 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
             )}
             <button
               type="button"
+              onClick={() => selectPickerTab('rainbow')}
+              aria-pressed={pickerTab === 'rainbow'}
+              aria-label="Rainbow and multicolor brush"
+              className={`relative min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                pickerTab === 'rainbow'
+                  ? 'bg-[#E85D3F] text-white shadow-sm'
+                  : 'text-[#52525E] hover:text-[#141418]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Rainbow</span>
+              {multiColorEnabled && pickerTab !== 'rainbow' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 w-2 h-2 rounded-full border border-white"
+                  style={{
+                    background:
+                      'linear-gradient(135deg, #FF4D4D, #FFD93D, #4CD964, #38BDF8, #D946EF)',
+                  }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => selectPickerTab('saved')}
               aria-pressed={pickerTab === 'saved'}
-              className={`min-h-[34px] rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+              className={`min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                 pickerTab === 'saved'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
@@ -706,8 +757,226 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           </div>
         </div>
 
-        {/* Zero-Scroll Active Tab View */}
-        <div className="px-3 py-2.5">
+        {/* Scrollable Active Tab View */}
+        <div className="px-3 py-2.5 flex-1 min-h-0 overflow-y-auto">
+          {pickerTab === 'rainbow' ? (
+            <div className="space-y-2.5">
+              {/* Master Rainbow / Multicolor Toggle */}
+              <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#F6F7F9] border border-black/10">
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-semibold text-[#141418]">
+                    Rainbow / Multicolor
+                  </div>
+                  <div className="text-[10px] text-[#52525E]">
+                    {multiColorEnabled
+                      ? 'Strokes paint through the palette below'
+                      : 'Off — painting with single active color'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateMultiColor?.({ multiColorEnabled: !multiColorEnabled })
+                  }
+                  aria-pressed={multiColorEnabled}
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] font-semibold transition shrink-0 ${
+                    multiColorEnabled
+                      ? 'bg-[#E85D3F] text-white shadow-sm'
+                      : 'bg-black/[0.08] hover:bg-black/[0.14] text-[#141418]'
+                  }`}
+                >
+                  {multiColorEnabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {/* Live Gradient Preview Bar */}
+              <div
+                className="h-7 rounded-xl border border-black/12 shadow-inner transition-opacity"
+                style={{
+                  opacity: multiColorEnabled ? 1 : 0.45,
+                  background: `linear-gradient(${
+                    multiColorOrientation === 'horizontal' ? '90deg' : '180deg'
+                  }, ${(multiColors.length >= 2 ? multiColors : RAINBOW_COLORS).join(', ')})`,
+                }}
+              />
+
+              {/* Quick Presets */}
+              <div className="space-y-1">
+                <div className="text-[10.5px] font-medium text-[#52525E]">Presets</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {MULTI_COLOR_PRESETS.map((preset) => {
+                    const isMatch =
+                      multiColors.length === preset.colors.length &&
+                      preset.colors.every((c, idx) => c.toUpperCase() === multiColors[idx]?.toUpperCase());
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateMultiColor?.({
+                            multiColorEnabled: true,
+                            multiColors: [...preset.colors],
+                          })
+                        }
+                        className={`p-1.5 rounded-xl border text-left transition active:scale-[0.98] ${
+                          isMatch && multiColorEnabled
+                            ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
+                            : 'bg-[#F6F7F9] border-black/10 hover:border-black/25'
+                        }`}
+                      >
+                        <div
+                          className="h-3.5 rounded-md border border-black/10 mb-1"
+                          style={{
+                            background: `linear-gradient(90deg, ${preset.colors.join(', ')})`,
+                          }}
+                        />
+                        <div className="text-[10px] font-semibold text-[#141418] truncate">
+                          {preset.label}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Blend Style & Direction */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="space-y-1">
+                  <div className="text-[10px] font-medium text-[#52525E]">Blend Style</div>
+                  <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-[#EEF0F4] border border-black/10">
+                    {(
+                      [
+                        { id: 'gradient', label: 'Soft' },
+                        { id: 'ribbon', label: 'Bands' },
+                        { id: 'cycle', label: 'Step' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateMultiColor?.({
+                            multiColorEnabled: true,
+                            multiColorMode: m.id,
+                          })
+                        }
+                        className={`min-h-[28px] rounded-md text-[10px] font-semibold transition ${
+                          multiColorMode === m.id
+                            ? 'bg-[#E85D3F] text-white'
+                            : 'text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[10px] font-medium text-[#52525E]">Direction</div>
+                  <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-lg bg-[#EEF0F4] border border-black/10">
+                    {(
+                      [
+                        { id: 'horizontal', label: 'Along' },
+                        { id: 'vertical', label: 'Across' },
+                      ] as const
+                    ).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateMultiColor?.({
+                            multiColorEnabled: true,
+                            multiColorOrientation: o.id,
+                          })
+                        }
+                        className={`min-h-[28px] rounded-md text-[10px] font-semibold transition ${
+                          multiColorOrientation === o.id
+                            ? 'bg-[#E85D3F] text-white'
+                            : 'text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Editable Palette Stops */}
+              <div className="space-y-1.5 pt-1 border-t border-black/10">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-medium text-[#52525E]">
+                    Colors ({multiColors.length}/8)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const safeIdx = Math.min(selectedStopIdx, multiColors.length - 1);
+                        const next = [...multiColors];
+                        next[safeIdx] = color.toUpperCase();
+                        onUpdateMultiColor?.({ multiColorEnabled: true, multiColors: next });
+                      }}
+                      title="Replace selected stop with current color"
+                      className="h-6 px-2 rounded-md bg-black/[0.06] hover:bg-black/[0.12] text-[10px] font-medium text-[#141418] transition"
+                    >
+                      Set to Active
+                    </button>
+                    {multiColors.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const safeIdx = Math.min(selectedStopIdx, multiColors.length - 1);
+                          const next = multiColors.filter((_, i) => i !== safeIdx);
+                          setSelectedStopIdx(Math.max(0, safeIdx - 1));
+                          onUpdateMultiColor?.({ multiColors: next });
+                        }}
+                        title="Remove selected color stop"
+                        aria-label="Remove selected color stop"
+                        className="h-6 w-6 rounded-md bg-black/[0.06] hover:bg-red-500/15 text-[#52525E] hover:text-[#DC2626] flex items-center justify-center transition"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {multiColors.map((hex, idx) => {
+                    const active = idx === Math.min(selectedStopIdx, multiColors.length - 1);
+                    return (
+                      <button
+                        key={`${hex}-${idx}`}
+                        type="button"
+                        onClick={() => setSelectedStopIdx(idx)}
+                        aria-label={`Color stop ${idx + 1}: ${hex}`}
+                        className={`w-7 h-7 rounded-lg border transition active:scale-95 ${
+                          active
+                            ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-black/30'
+                            : 'border-black/15 hover:border-black/40'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    );
+                  })}
+                  {multiColors.length < 8 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = [...multiColors, color.toUpperCase()];
+                        setSelectedStopIdx(next.length - 1);
+                        onUpdateMultiColor?.({ multiColorEnabled: true, multiColors: next });
+                      }}
+                      title="Add current color"
+                      aria-label="Add current color to multicolor palette"
+                      className="w-7 h-7 rounded-lg border border-dashed border-black/25 hover:border-black/50 flex items-center justify-center text-[#52525E] hover:text-[#141418] transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
           {pickerTab === 'mix' && modeProfile.showPaintMixer ? (
             <PaintMixingDish
               activeColor={color}

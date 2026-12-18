@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   Contrast,
   Eye,
@@ -43,6 +44,7 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const preferredModeRef = useRef<ReferenceMode>('compare');
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-35' });
 
   const triggerUpload = (mode?: ReferenceMode) => {
     if (mode) preferredModeRef.current = mode;
@@ -67,7 +69,8 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="w-full max-w-[376px] sm:w-[332px] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        {...fadeProps}
+        className={`w-full max-w-[356px] sm:w-[320px] max-h-[min(76dvh,520px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <input
@@ -101,7 +104,7 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
           </button>
         </div>
 
-        <div className="p-3.5 space-y-3">
+        <div className="p-3.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
           {!reference ? (
             <div className="grid grid-cols-1 gap-2">
               <button

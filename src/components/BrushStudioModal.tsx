@@ -418,7 +418,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         role="dialog"
         aria-label="Brush Shader Studio"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[820px] max-h-[92dvh] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
+        className="w-full max-w-[800px] max-h-[84dvh] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
       >
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-black/10 shrink-0">

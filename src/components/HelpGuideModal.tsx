@@ -156,10 +156,10 @@ const HELP_ENTRIES: HelpEntry[] = [
   {
     id: 'pwa-install',
     category: 'workspace',
-    title: 'Install Studio App (Offline PWA)',
-    where: 'Top-Right Install Button (when supported)',
+    title: 'Full-Screen App Mode (Android & PWA)',
+    where: 'Automatic on Launch · Top-Right Install Button (Web)',
     summary:
-      'Installs Atelier Touch to your home screen or desktop so it launches full-screen and continues working offline with local autosave.',
+      'On Android/Capacitor, Atelier Touch opens in immersive full-screen with the status bar and home gesture bar hidden (swipe from the edge to peek them). On the web, install it to your home screen for offline autosave.',
   },
 
   // ── 2. BRUSHES & DRAWING TOOLS ──────────────────────────────────────────
@@ -313,6 +313,14 @@ const HELP_ENTRIES: HelpEntry[] = [
     summary:
       'By default, picking a tone closes the picker so you can paint immediately. Tap the Pin icon to keep it open while testing multiple colors or mixing.',
   },
+  {
+    id: 'rainbow-color',
+    category: 'color',
+    title: 'Rainbow & Multicolor Brush',
+    where: 'Colors Panel → Rainbow Tab',
+    summary:
+      'Paint vibrant multi-hue strokes straight from the Colors menu. Toggle Rainbow on, pick presets like Rainbow, Sunset, Ocean, Aurora, or Pastel, switch between Soft, Bands, or Step styles and Along or Across direction, and add, replace, or remove up to 8 color stops.',
+  },
 
   // ── 4. LAYERS, GROUPS & MASKS ───────────────────────────────────────────
   {
@@ -398,10 +406,11 @@ const HELP_ENTRIES: HelpEntry[] = [
   {
     id: 'selection-tool',
     category: 'layers',
-    title: 'Selection Tool',
+    title: 'Selection Tool (Lasso, Cut, Copy, Move & Stretch)',
     where: 'Layers Panel · Keyboard M',
     summary:
-      'Isolate parts of your artwork with Freehand Lasso, Rectangle, or Ellipse selections. Invert, clear, cut, copy, fill, or transform only inside the marching ants.',
+      'Isolate parts of your artwork with Freehand Lasso, Box, or Oval selections. Cut, Copy, Paste, Duplicate, Invert, Fill, or Erase inside the mask—or tap Move / Resize and Stretch to lift the selected pixels straight into interactive Transform controls.',
+    tip: 'After tapping Paint Inside, the top Selection Active banner also offers a quick Move / Resize button.',
   },
 
   // ── 5. CREATE, SHAPES & EFFECTS ─────────────────────────────────────────
@@ -604,10 +613,11 @@ const HELP_ENTRIES: HelpEntry[] = [
   {
     id: 'animation-assist',
     category: 'video',
-    title: 'Animation Assist Timeline',
+    title: 'Animation Assist, Timing & Effects',
     where: 'Video Bubble → Animate',
     summary:
-      'Animate frame by frame using your layers as frames—complete with colored Onion Skinning, FPS controls, loop/ping-pong playback, and clip export.',
+      'Animate frame by frame with Onion Skinning (red/green tint, opacity, 1–3 frames), Pin Layer 1 BG, Loop / Ping-Pong / Once playback, Step Prev/Next buttons, a frame scrubber, Per-Frame Hold Timing (1×–4× on 1s–4s), Move Left/Right reordering, Reverse Order, Clear Frame, Duplicate, and video export.',
+    tip: 'Open the Sparkles (Effects) button to preview and export Fade In, Fade Out, Fade In & Out, Crossfade, Flash, Shake, Zoom Pulse, Slide Left, and Slide Right with adjustable Strength and Smoothness.',
   },
 
   // ── 8. GESTURES, S PEN & ACCESSIBILITY ──────────────────────────────────
@@ -733,7 +743,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
         role="dialog"
         aria-modal="true"
         aria-label="Studio Help Guide"
-        className="w-full max-w-[440px] sm:max-w-[540px] h-[82dvh] sm:h-[78dvh] rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[440px] sm:max-w-[520px] h-[min(78dvh,640px)] rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}

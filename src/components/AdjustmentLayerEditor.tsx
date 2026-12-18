@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { motion } from 'motion/react';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import { ArrowLeftRight, RotateCcw, Sliders, X } from 'lucide-react';
 import {
   ADJUSTMENT_GRADIENT_PRESETS,
@@ -59,6 +60,10 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({
+    externalActive: draggingIdx !== null,
+    fadeOpacityClass: 'opacity-35',
+  });
 
   if (!open || !layer || !layer.adjustment) return null;
 
@@ -132,15 +137,16 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open && Boolean(layer?.adjustment)}
-      className="fixed inset-0 z-50 flex items-center justify-end p-3 sm:p-4 bg-black/20"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:justify-end p-2.5 sm:p-4 bg-transparent"
       onPointerDown={onClose}
     >
       <motion.section
         {...getPanelMotionProps('right')}
+        {...fadeProps}
         role="dialog"
         aria-label="Live GPU Adjustment Layer"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-[min(88vw,312px)] max-h-[82dvh] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className={`w-full max-w-[320px] sm:w-[300px] max-h-[min(76dvh,540px)] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-black/10 shrink-0">

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import { Compass, Download, Frame, Sparkles, X } from 'lucide-react';
 import {
   CANVAS_BG_PRESETS,
@@ -144,6 +145,7 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   onUpscaleCanvas2x,
 }) => {
   const [tab, setTab] = useState<CanvasSetupTab>(initialTab);
+  const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-35' });
 
   useEffect(() => {
     if (open) {
@@ -177,16 +179,17 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-center sm:p-4 sm:pt-16 bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-center sm:p-4 sm:pt-16 bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <motion.div
         {...getPanelMotionProps('top')}
+        {...fadeProps}
         role="dialog"
         aria-label="Canvas and paper settings"
-        className="w-full max-w-[388px] sm:w-[356px] max-h-[82dvh] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className={`w-full max-w-[356px] sm:w-[336px] max-h-[min(76dvh,540px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0">

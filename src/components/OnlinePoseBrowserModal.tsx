@@ -297,7 +297,7 @@ export const OnlinePoseBrowserModal: React.FC<OnlinePoseBrowserModalProps> = ({
         {...getPanelMotionProps('center')}
         onPaste={handleWindowPaste}
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[1040px] h-[92dvh] md:h-[min(86dvh,760px)] rounded-t-3xl md:rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[980px] h-[86dvh] md:h-[min(82dvh,720px)] rounded-t-3xl md:rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-black/10 shrink-0">

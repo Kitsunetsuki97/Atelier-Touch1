@@ -149,7 +149,7 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-3xl max-h-[90dvh] rounded-2xl bg-white border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-3xl max-h-[82dvh] rounded-2xl bg-white border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
