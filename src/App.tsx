@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Check, Contrast, Eye, FlipHorizontal2, Lasso, MessageCircle, RotateCcw, Users, Wind } from 'lucide-react';
+import { Check, Contrast, Eye, FlipHorizontal2, Lasso, MessageCircle, RotateCcw, Users } from 'lucide-react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import { ActionsPopover, ActionsTab } from './components/ActionsPopover';
@@ -45,7 +45,7 @@ import { ReferenceCompareWindow } from './components/ReferenceCompareWindow';
 import { ReferencePopover } from './components/ReferencePopover';
 import { SelectionOverlay } from './components/SelectionOverlay';
 import { SingleTouchCompanion } from './components/SingleTouchCompanion';
-import { RopeStabilizerIcon, StabilizerPopover } from './components/StabilizerPopover';
+import { StabilizerPopover } from './components/StabilizerPopover';
 import { StudioRailSliders } from './components/StudioRailSliders';
 import { PrecisionToolsOverlay } from './components/PrecisionToolsOverlay';
 import { TextStampConfig, TextToolOverlay } from './components/TextToolOverlay';
@@ -715,7 +715,7 @@ export default function App() {
   );
   const [layoutEditMode, setLayoutEditMode] = useState<boolean>(false);
   const [selectedLayoutWidget, setSelectedLayoutWidget] = useState<FloatingWidgetId>('layers');
-  const [snapDockEnabled, setSnapDockEnabled] = useState<boolean>(true);
+  const [snapDockEnabled, setSnapDockEnabled] = useState<boolean>(false);
   const [brushLibraryOpen, setBrushLibraryOpen] = useState<boolean>(false);
   const [brushStudioOpen, setBrushStudioOpen] = useState<boolean>(false);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
@@ -4024,6 +4024,56 @@ export default function App() {
     }));
     showToast(`Reset layout & sizes for ${profile.label}`);
   }, [showToast]);
+
+  const handleApplyStandardLayoutPreset = useCallback(
+    (preset: 'classic' | 'thumb' | 'left' | 'top') => {
+      setFloatingLayout((prev) => {
+        const sLayers = prev.layers.scale || 1;
+        const sColors = prev.colors.scale || 1;
+        const sDock = prev.dock.scale || 1;
+        const sAssist = prev.assist.scale || 1;
+        if (preset === 'classic') {
+          return {
+            layers: { dock: 'top-right', x: 0.92, y: 0.08, scale: sLayers },
+            colors: { dock: 'bottom-right', x: 0.92, y: 0.9, scale: sColors },
+            assist: { dock: 'top-center', x: 0.5, y: 0.08, scale: sAssist },
+            dock: { dock: 'bottom-center', x: 0.5, y: 0.92, scale: sDock },
+          };
+        }
+        if (preset === 'left') {
+          return {
+            layers: { dock: 'bottom-left', x: 0.1, y: 0.86, scale: sLayers },
+            colors: { dock: 'top-left', x: 0.12, y: 0.08, scale: sColors },
+            assist: { dock: 'top-center', x: 0.5, y: 0.08, scale: sAssist },
+            dock: { dock: 'bottom-center', x: 0.5, y: 0.92, scale: sDock },
+          };
+        }
+        if (preset === 'top') {
+          return {
+            layers: { dock: 'top-left', x: 0.1, y: 0.08, scale: sLayers },
+            colors: { dock: 'top-right', x: 0.9, y: 0.08, scale: sColors },
+            assist: { dock: 'top-center', x: 0.5, y: 0.08, scale: sAssist },
+            dock: { dock: 'bottom-center', x: 0.5, y: 0.92, scale: sDock },
+          };
+        }
+        // 'thumb' — default right-hand one-handed phone reach
+        return {
+          layers: { dock: 'bottom-right', x: 0.9, y: 0.86, scale: sLayers },
+          colors: { dock: 'top-right', x: 0.88, y: 0.08, scale: sColors },
+          assist: { dock: 'top-center', x: 0.5, y: 0.08, scale: sAssist },
+          dock: { dock: 'bottom-center', x: 0.5, y: 0.92, scale: sDock },
+        };
+      });
+      const labels: Record<typeof preset, string> = {
+        classic: 'Classic',
+        thumb: 'Thumb Zone',
+        left: 'Left-Handed',
+        top: 'Top Corners',
+      };
+      showToast(`Layout · ${labels[preset]}`);
+    },
+    [showToast]
+  );
 
   const handleChangeWorkspaceMode = useCallback(
     (mode: WorkspaceLayoutMode) => {
@@ -13056,91 +13106,6 @@ export default function App() {
         />
       )}
 
-      {/* Bottom-Right Floating Action Stack: Stroke Stabilizer + Contextual Dry Paint */}
-      {isLoaded &&
-        !panelsHidden &&
-        !floatingControlsHidden &&
-        !transformState &&
-        !selectionToolActive &&
-        !textToolOpen &&
-        !precisionToolsOpen &&
-        !liquifyOpen &&
-        !layoutEditMode &&
-        (hasWetPaint ||
-          (artistModeProfile.showStrokeSmoothing &&
-            activeTool !== 'fill' &&
-            activeTool !== 'blend' &&
-            activeTool !== 'speechBubble')) && (
-          <div
-            data-studio-toolbar=""
-            className={`fixed right-[calc(var(--studio-edge-gap,8px)+env(safe-area-inset-right,0px))] ${
-              floatingLayout.colors.dock === 'bottom-right' ||
-              floatingLayout.layers.dock === 'bottom-right'
-                ? 'bottom-[calc(var(--studio-dock-slot-h,70px)+136px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(var(--studio-dock-slot-h,72px)+136px+env(safe-area-inset-bottom,0px))]'
-                : 'bottom-[calc(var(--studio-dock-slot-h,70px)+16px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(16px+env(safe-area-inset-bottom,0px))]'
-            } z-30 flex flex-col items-center gap-2 touch-none`}
-            style={{
-              ...(videoDockRight > 0
-                ? { right: `calc(var(--studio-edge-gap, 8px) + ${videoDockRight}px + env(safe-area-inset-right, 0px))` }
-                : undefined),
-              transform:
-                uiScales.steady !== 1
-                  ? `scale(${Math.min(1.65, Math.max(0.75, uiScales.steady))})`
-                  : undefined,
-              transformOrigin: 'bottom right',
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {artistModeProfile.showStrokeSmoothing &&
-              activeTool !== 'fill' &&
-              activeTool !== 'blend' &&
-              activeTool !== 'speechBubble' && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !stabilizerOpen;
-                  closeAllPopovers();
-                  setStabilizerOpen(next);
-                }}
-                aria-label="Stroke Stabilizer — StreamLine and Rope Stabilization"
-                aria-expanded={stabilizerOpen}
-                title={`Stroke Stabilizer · StreamLine ${Math.round(
-                  currentToolSetting.streamline * 100
-                )}% · Rope ${Math.round((currentToolSetting.ropeStabilization ?? 0) * 100)}%`}
-                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full border shadow-lg flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
-                  stabilizerOpen
-                    ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                    : (currentToolSetting.ropeStabilization ?? 0) > 0.01
-                    ? 'bg-white/95 border-[#E85D3F]/65 text-[#D94A2C] hover:bg-white'
-                    : 'bg-white/95 border-black/12 text-[#3F3F4A] hover:text-[#141418] hover:bg-white'
-                }`}
-              >
-                <RopeStabilizerIcon className="w-4 h-4" />
-                <span className="text-[7.5px] font-semibold leading-none tracking-wide uppercase">
-                  {(currentToolSetting.ropeStabilization ?? 0) > 0.01
-                    ? `R${Math.round((currentToolSetting.ropeStabilization ?? 0) * 100)}`
-                    : 'Steady'}
-                </span>
-              </button>
-            )}
-
-            {hasWetPaint && (
-              <button
-                type="button"
-                onClick={handleDryPaint}
-                aria-label="Wet paint active — tap to dry paint on canvas"
-                title="Wet Paint Active — tap to instantly dry wet strokes on canvas"
-                className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full border shadow-lg flex flex-col items-center justify-center gap-0.5 transition active:scale-95 bg-sky-50 border-sky-500/60 text-sky-700 hover:bg-sky-100"
-              >
-                <Wind className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
-                <span className="text-[8.5px] font-semibold leading-none tracking-wide uppercase">
-                  Dry!
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-
       {/* Interactive Arrange, Dock & Size Editor for Floating Controls */}
       {!transformState && !selectionToolActive && !panelsHidden && (
         <FloatingLayoutEditor
@@ -13155,6 +13120,7 @@ export default function App() {
           onSelectWidget={setSelectedLayoutWidget}
           onUpdateWidget={handleUpdateWidgetLayout}
           onApplyScaleToTargets={handleApplyScaleToTargets}
+          onApplyStandardPreset={handleApplyStandardLayoutPreset}
           onToggleSnap={() => setSnapDockEnabled((v) => !v)}
           onChangeWorkspaceMode={handleChangeWorkspaceMode}
           onToggleDesktopStudioRail={handleToggleDesktopStudioRail}
@@ -13998,13 +13964,20 @@ export default function App() {
         open={quickMenu.open}
         anchor={quickMenu.anchor}
         hasClipboard={hasClipboard}
+        hasWetPaint={hasWetPaint}
+        floatingControlsHidden={floatingControlsHidden}
+        ropeStabilization={currentToolSetting.ropeStabilization ?? 0}
+        selectionActive={selectionToolActive}
         onClose={() => setQuickMenu({ open: false, anchor: null })}
-        onFlipHorizontal={() => flipAllLayers('horizontal')}
+        onOpenStabilizer={() => {
+          closeAllPopovers();
+          setStabilizerOpen(true);
+        }}
+        onToggleSelection={handleToggleSelectionTool}
+        onToggleFloatingControlsHidden={() => setFloatingControlsHidden((prev) => !prev)}
+        onDryPaint={handleDryPaint}
         onCopy={handleCopy}
         onPaste={handlePaste}
-        onNewLayer={handleAddLayer}
-        onClearLayer={() => handleClearLayer(activeLayerIdRef.current)}
-        onFitCanvas={() => fitCanvasToViewport(canvasSize.width, canvasSize.height)}
       />
 
       {/* Procreate Three-Finger Swipe Down Copy & Paste Menu */}

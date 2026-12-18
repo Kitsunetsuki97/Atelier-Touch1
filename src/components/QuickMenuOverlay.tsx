@@ -10,40 +10,49 @@ import {
   Clipboard,
   ClipboardCopy,
   CopyPlus,
-  Eraser,
-  FlipHorizontal2,
+  Eye,
+  EyeOff,
+  Lasso,
   Layers,
-  Maximize2,
-  Plus,
   Scissors,
+  Wind,
   X,
 } from 'lucide-react';
 import { clamp } from '../utils/color';
+import { RopeStabilizerIcon } from './StabilizerPopover';
 
 interface QuickMenuOverlayProps {
   open: boolean;
   anchor: { x: number; y: number } | null;
   hasClipboard: boolean;
+  hasWetPaint: boolean;
+  floatingControlsHidden: boolean;
+  ropeStabilization: number;
+  selectionActive: boolean;
   onClose: () => void;
-  onFlipHorizontal: () => void;
+  onOpenStabilizer: () => void;
+  onToggleSelection: () => void;
+  onToggleFloatingControlsHidden: () => void;
+  onDryPaint: () => void;
   onCopy: () => void;
   onPaste: () => void;
-  onNewLayer: () => void;
-  onClearLayer: () => void;
-  onFitCanvas: () => void;
 }
 
 export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   open,
   anchor,
   hasClipboard,
+  hasWetPaint,
+  floatingControlsHidden,
+  ropeStabilization,
+  selectionActive,
   onClose,
-  onFlipHorizontal,
+  onOpenStabilizer,
+  onToggleSelection,
+  onToggleFloatingControlsHidden,
+  onDryPaint,
   onCopy,
   onPaste,
-  onNewLayer,
-  onClearLayer,
-  onFitCanvas,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -56,55 +65,81 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
-  const cx = clamp(anchor ? anchor.x : vw / 2, 148, vw - 148);
-  const cy = clamp(anchor ? anchor.y : vh / 2, 138, vh - 138);
+  const radius = clamp(Math.round(Math.min(vw, vh) * 0.25), 82, 98);
+  const padX = Math.min(vw / 2, radius + 58);
+  const padY = Math.min(vh / 2, radius + 42);
+  const cx = clamp(anchor ? anchor.x : vw / 2, padX, Math.max(padX, vw - padX));
+  const cy = clamp(anchor ? anchor.y : vh / 2, padY, Math.max(padY, vh - padY));
+
+  const ropePct = Math.round((ropeStabilization ?? 0) * 100);
+  const ropeActive = ropeStabilization > 0.01;
 
   const slots = [
     {
-      label: 'Flip Canvas',
-      icon: FlipHorizontal2,
+      key: 'steady',
+      label: ropeActive ? `R${ropePct}%` : 'Steady',
+      icon: RopeStabilizerIcon,
       angleDeg: -90,
       disabled: false,
-      action: onFlipHorizontal,
+      activeTone: ropeActive ? 'accent' : 'default',
+      ariaLabel: ropeActive
+        ? `Stroke Stabilizer (${ropePct}% rope active)`
+        : 'Open Stroke Stabilizer',
+      action: onOpenStabilizer,
     },
     {
+      key: 'copy',
       label: 'Copy',
       icon: ClipboardCopy,
       angleDeg: -30,
       disabled: false,
+      activeTone: 'default',
+      ariaLabel: 'Copy selection or layer',
       action: onCopy,
     },
     {
+      key: 'paste',
       label: 'Paste',
       icon: Clipboard,
       angleDeg: 30,
       disabled: !hasClipboard,
+      activeTone: 'default',
+      ariaLabel: 'Paste from clipboard',
       action: onPaste,
     },
     {
-      label: 'New Layer',
-      icon: Plus,
+      key: 'dry',
+      label: 'Dry Paint',
+      icon: Wind,
       angleDeg: 90,
-      disabled: false,
-      action: onNewLayer,
+      disabled: !hasWetPaint,
+      activeTone: hasWetPaint ? 'sky' : 'default',
+      ariaLabel: hasWetPaint ? 'Dry wet paint on canvas' : 'No wet paint to dry',
+      action: onDryPaint,
     },
     {
-      label: 'Clear Layer',
-      icon: Eraser,
+      key: 'hide-ui',
+      label: floatingControlsHidden ? 'Show UI' : 'Hide UI',
+      icon: floatingControlsHidden ? Eye : EyeOff,
       angleDeg: 150,
       disabled: false,
-      action: onClearLayer,
+      activeTone: floatingControlsHidden ? 'dark' : 'default',
+      ariaLabel: floatingControlsHidden
+        ? 'Show floating toolbars and controls'
+        : 'Hide floating buttons except Layers and Colors',
+      action: onToggleFloatingControlsHidden,
     },
     {
-      label: 'Fit Screen',
-      icon: Maximize2,
+      key: 'lasso',
+      label: 'Lasso',
+      icon: Lasso,
       angleDeg: 210,
       disabled: false,
-      action: onFitCanvas,
+      activeTone: selectionActive ? 'accent' : 'default',
+      ariaLabel: selectionActive ? 'Close Lasso selection tool' : 'Open Lasso selection tool',
+      action: onToggleSelection,
     },
-  ];
-
-  const radius = 94;
+  ] as const;
 
   return (
     <AnimatedPopoverBackdrop
@@ -119,7 +154,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
         animate={{ opacity: 1, scale: 1, transition: PANEL_ENTER_TRANSITION }}
         exit={{ opacity: 0, scale: 0.9, transition: PANEL_EXIT_TRANSITION }}
         role="dialog"
-        aria-label="QuickMenu radial shortcuts"
+        aria-label="Extras radial quick menu"
         className="fixed"
         style={{ left: cx, top: cy }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -128,7 +163,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close QuickMenu"
+          aria-label="Close Extras menu"
           className="absolute -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/96 border border-black/12 shadow-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] active:scale-95 transition"
         >
           <X className="w-4 h-4" />
@@ -140,17 +175,26 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
           const sx = Math.cos(rad) * radius;
           const sy = Math.sin(rad) * radius;
           const Icon = slot.icon;
+          const toneClass =
+            slot.activeTone === 'accent'
+              ? 'bg-[#E85D3F] border-[#E85D3F] text-white hover:bg-[#d85033]'
+              : slot.activeTone === 'sky'
+              ? 'bg-sky-50 border-sky-500/60 text-sky-700 hover:bg-sky-500 hover:text-white'
+              : slot.activeTone === 'dark'
+              ? 'bg-[#141418] border-[#141418] text-white hover:bg-[#2a2a33]'
+              : 'bg-white/96 border-black/12 text-[#141418] hover:bg-[#E85D3F] hover:text-white';
           return (
             <button
-              key={slot.label}
+              key={slot.key}
               type="button"
               disabled={slot.disabled}
+              aria-label={slot.ariaLabel}
               onClick={() => {
                 slot.action();
                 onClose();
               }}
               style={{ transform: `translate(calc(-50% + ${sx}px), calc(-50% + ${sy}px))` }}
-              className="absolute min-w-[96px] min-h-[44px] px-3 py-2 rounded-2xl bg-white/96 hover:bg-[#E85D3F] disabled:opacity-35 border border-black/12 shadow-xl flex items-center justify-center gap-1.5 text-xs font-medium text-[#141418] hover:text-white transition whitespace-nowrap"
+              className={`absolute min-w-[92px] sm:min-w-[98px] min-h-[44px] px-3 py-2 rounded-2xl disabled:opacity-35 border shadow-xl flex items-center justify-center gap-1.5 text-xs font-medium transition whitespace-nowrap active:scale-95 ${toneClass}`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{slot.label}</span>

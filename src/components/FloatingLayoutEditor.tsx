@@ -37,6 +37,7 @@ interface FloatingLayoutEditorProps {
   onSelectWidget: (id: FloatingWidgetId) => void;
   onUpdateWidget: (id: FloatingWidgetId, partial: Partial<FloatingWidgetLayout>) => void;
   onApplyScaleToTargets: (targets: ResizableControlId[], scale: number) => void;
+  onApplyStandardPreset: (preset: 'classic' | 'thumb' | 'left' | 'top') => void;
   onToggleSnap: () => void;
   onChangeWorkspaceMode: (mode: WorkspaceLayoutMode) => void;
   onToggleDesktopStudioRail: () => void;
@@ -56,7 +57,6 @@ const RESIZABLE_CONTROLS: { id: ResizableControlId; label: string }[] = [
   { id: 'layers', label: 'Layers' },
   { id: 'colors', label: 'Colors' },
   { id: 'dock', label: 'Tool Bar' },
-  { id: 'steady', label: 'Steady' },
 ];
 
 const ALL_CONTROL_IDS: ResizableControlId[] = RESIZABLE_CONTROLS.map((c) => c.id);
@@ -92,6 +92,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
   onSelectWidget,
   onUpdateWidget,
   onApplyScaleToTargets,
+  onApplyStandardPreset,
   onToggleSnap,
   onChangeWorkspaceMode,
   onToggleDesktopStudioRail,
@@ -158,7 +159,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
   };
 
   const selectionSummary = allSelected
-    ? 'All 6 selected'
+    ? `All ${ALL_CONTROL_IDS.length} selected`
     : selectedSizeTargets.length === 1
     ? `${RESIZABLE_CONTROLS.find((c) => c.id === selectedSizeTargets[0])?.label ?? '1'} only`
     : `${selectedSizeTargets.length} selected`;
@@ -333,6 +334,31 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
               })}
             </div>
 
+            {/* 1-Tap Standard Layouts */}
+            <div className="space-y-1.5 pt-1">
+              <span className="text-[10.5px] font-semibold text-[#52525E]">Standard Layouts</span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'thumb' as const, label: 'Thumb', title: 'Right-hand thumb reach' },
+                    { id: 'classic' as const, label: 'Classic', title: 'Layers top-right, colors bottom-right' },
+                    { id: 'left' as const, label: 'Left', title: 'Left-handed thumb reach' },
+                    { id: 'top' as const, label: 'Top', title: 'Layers top-left, colors top-right' },
+                  ]
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={preset.title}
+                    onClick={() => onApplyStandardPreset(preset.id)}
+                    className="min-h-[34px] px-1 rounded-lg bg-white hover:bg-[#E85D3F]/10 hover:border-[#E85D3F] border border-black/10 text-[10.5px] font-semibold text-[#3C3C46] hover:text-[#C84023] transition active:scale-95"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={onToggleSnap}
@@ -340,7 +366,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
             >
               <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#141418]">
                 <Magnet className="w-3.5 h-3.5 text-[#E85D3F]" />
-                <span>Snap to Corners &amp; Edges</span>
+                <span>Auto-Snap When Dragging</span>
               </span>
               <span
                 className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold ${
@@ -350,6 +376,11 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                 {snapEnabled ? 'On' : 'Off'}
               </span>
             </button>
+            {!snapEnabled && (
+              <p className="text-[10px] text-[#646472] leading-snug px-0.5">
+                Free drag is active — buttons stay exactly where you drop them.
+              </p>
+            )}
           </div>
 
           {/* Adaptive Device Profile Switcher (Phone / Tablet / Desktop PWA) */}

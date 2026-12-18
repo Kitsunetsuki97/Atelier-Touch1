@@ -78,9 +78,9 @@ function saveSavedOpacityNotches(notches: number[]): void {
 
 const MODIFY_TITLES: Record<ModifyButtonAction, string> = {
   eyedropper: 'Eyedropper — tap or drag onto canvas',
-  quickmenu: 'QuickMenu — radial shortcuts',
+  quickmenu: 'Extras — Steady, Lasso, Dry, Copy/Paste & Hide UI',
   copypaste: 'Copy & Paste menu',
-  'clear-layer': 'QuickMenu — radial shortcuts',
+  'clear-layer': 'Extras — Steady, Lasso, Dry, Copy/Paste & Hide UI',
 };
 
 export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({

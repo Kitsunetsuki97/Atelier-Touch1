@@ -295,6 +295,7 @@ export const ToolSilhouetteIcon: React.FC<{
       width="26"
       height="38"
       viewBox="0 0 26 38"
+      preserveAspectRatio="xMidYMax meet"
       fill="none"
       className={className ?? 'shrink-0'}
       aria-hidden="true"
@@ -822,6 +823,7 @@ export const UtilitySilhouetteIcon: React.FC<{
       width="26"
       height="38"
       viewBox="0 0 26 38"
+      preserveAspectRatio="xMidYMax meet"
       fill="none"
       className={className ?? 'shrink-0'}
       aria-hidden="true"

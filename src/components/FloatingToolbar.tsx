@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, ChevronUp, Eye, EyeOff, Layers as LayersIcon, Pipette, Plus } from 'lucide-react';
+import { Check, ChevronUp, Eye, Layers as LayersIcon, Pipette, Plus } from 'lucide-react';
 import {
   BlendToolMode,
   BrushToolType,
@@ -285,8 +285,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       const x = Math.min(0.94, Math.max(0.06, e.clientX / vw));
       const y = Math.min(0.93, Math.max(0.07, e.clientY / vh));
       onUpdateWidgetLayout(id, { dock: 'free', x, y });
-      const snapAnchor = detectNearestDockAnchor(e.clientX, e.clientY, vw, vh, snapDockEnabled);
-      setDragSnapPreview({ id, anchor: snapAnchor });
+      if (snapDockEnabled) {
+        const snapAnchor = detectNearestDockAnchor(e.clientX, e.clientY, vw, vh, true);
+        setDragSnapPreview({ id, anchor: snapAnchor });
+      } else {
+        setDragSnapPreview(null);
+      }
     },
     onPointerUpCapture: (e: React.PointerEvent<HTMLElement>) => {
       const drag = editDragRef.current;
@@ -307,7 +311,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         const vh = Math.max(1, window.innerHeight);
         const x = Math.min(0.94, Math.max(0.06, e.clientX / vw));
         const y = Math.min(0.93, Math.max(0.07, e.clientY / vh));
-        const dock = detectNearestDockAnchor(e.clientX, e.clientY, vw, vh, snapDockEnabled);
+        const dock = snapDockEnabled
+          ? detectNearestDockAnchor(e.clientX, e.clientY, vw, vh, true)
+          : 'free';
         onUpdateWidgetLayout(id, { dock, x, y });
       }
     },
@@ -445,33 +451,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           </span>
         </button>
 
-        {/* Toggle underneath Layers: hides all floating buttons except Layers & Colors */}
-        <button
-          type="button"
-          onClick={onToggleFloatingControlsHidden}
-          aria-label={
-            floatingControlsHidden
-              ? 'Show floating toolbars and controls'
-              : 'Hide floating buttons except Layers and Colors'
-          }
-          aria-pressed={floatingControlsHidden}
-          title={
-            floatingControlsHidden
-              ? 'Show floating controls'
-              : 'Hide other floating buttons (keep Layers & Colors)'
-          }
-          className={`w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
-            floatingControlsHidden
-              ? 'scale-110 text-[#141418]'
-              : 'text-[#141418]/85 hover:text-[#141418] hover:scale-105'
-          }`}
-        >
-          {floatingControlsHidden ? (
+        {/* Restore button shown only while floating controls are hidden so users can never get locked out */}
+        {floatingControlsHidden && (
+          <button
+            type="button"
+            onClick={onToggleFloatingControlsHidden}
+            aria-label="Show floating toolbars and controls"
+            aria-pressed={true}
+            title="Show floating controls"
+            className="w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 scale-110 text-[#141418]"
+          >
             <Eye className="w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
-          ) : (
-            <EyeOff className="w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
-          )}
-        </button>
+          </button>
+        )}
       </div>
 
       {/* Borderless Floating Color Swatches Button (No Outer Box) */}
@@ -706,11 +698,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
               const verticalShiftClass = dockAtBottom
                 ? isSlotActive
-                  ? '-translate-y-[2px] scale-[1.06]'
-                  : 'translate-y-[8px] sm:translate-y-[10px] hover:translate-y-[3px]'
+                  ? 'translate-y-[8px] scale-[1.12] origin-bottom'
+                  : 'translate-y-[18px] sm:translate-y-[20px] hover:translate-y-[12px] origin-bottom'
                 : isSlotActive
-                ? '-translate-y-2 scale-[1.06]'
-                : 'hover:-translate-y-1';
+                ? '-translate-y-2 scale-[1.08] origin-bottom'
+                : 'hover:-translate-y-1 origin-bottom';
 
               return (
                 <button
