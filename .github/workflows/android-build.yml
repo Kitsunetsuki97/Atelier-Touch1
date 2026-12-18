@@ -23,10 +23,12 @@ jobs:
       run: |
         BUILT_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
         SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
+        VERSION_CODE="$(( ${{ github.run_number }} + 10 ))"
         VERSION_NAME="1.0.${{ github.run_number }}"
         COMMIT_MSG="$(git log -1 --pretty=%s)"
         echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
         echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+        echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
         echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
         {
           echo "commit_msg<<EOF_MSG"
@@ -48,7 +50,7 @@ jobs:
         VITE_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         VITE_GITHUB_REPO: ${{ github.repository }}
         VITE_APP_COMMIT_SHA: ${{ github.sha }}
-        VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+        VITE_APP_BUILD_NUMBER: ${{ steps.meta.outputs.version_code }}
         VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         VITE_APP_BUILT_AT: ${{ steps.meta.outputs.built_at }}
       run: bun run build
@@ -66,16 +68,77 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v4
 
+    - name: Cache persistent debug keystore
+      uses: actions/cache@v4
+      with:
+        path: ~/.android/debug.keystore
+        key: android-debug-keystore-v1
+
+    - name: Prepare signing keystore
+      id: signing
+      env:
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      run: |
+        if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/signing.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          echo "use_secret=true" >> "$GITHUB_OUTPUT"
+          echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
+          echo "Using persistent GitHub Secret keystore for APK signing."
+        else
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Created cached debug keystore (~/.android/debug.keystore)."
+          else
+            echo "Restored cached debug keystore (~/.android/debug.keystore)."
+          fi
+          echo "use_secret=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Build Debug APK
       working-directory: ./android
-      run: gradle assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=${{ steps.meta.outputs.version_name }}
+      env:
+        USE_SECRET: ${{ steps.signing.outputs.use_secret }}
+        KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+        STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+      run: |
+        if [ "$USE_SECRET" = "true" ]; then
+          ACTUAL_KEY_PASS="${KEY_PASS:-$STORE_PASS}"
+          gradle assembleDebug \
+            -PappVersionCode="$VERSION_CODE" \
+            -PappVersionName="$VERSION_NAME" \
+            -PsigningStoreFile="$KEYSTORE_PATH" \
+            -PsigningStorePassword="$STORE_PASS" \
+            -PsigningKeyAlias="$KEY_ALIAS" \
+            -PsigningKeyPassword="$ACTUAL_KEY_PASS"
+        else
+          gradle assembleDebug \
+            -PappVersionCode="$VERSION_CODE" \
+            -PappVersionName="$VERSION_NAME"
+        fi
 
     - name: Generate version.json
       env:
         REPO: ${{ github.repository }}
         COMMIT_SHA: ${{ github.sha }}
         SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
-        BUILD_NUMBER: ${{ github.run_number }}
+        BUILD_NUMBER: ${{ steps.meta.outputs.version_code }}
         VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         BUILT_AT: ${{ steps.meta.outputs.built_at }}
         RELEASE_NOTES: ${{ steps.meta.outputs.commit_msg }}
@@ -107,7 +170,7 @@ jobs:
           ${{ steps.meta.outputs.commit_msg }}
 
           - **Version:** `${{ steps.meta.outputs.version_name }}`
-          - **Build:** `#${{ github.run_number }}`
+          - **Build:** `#${{ steps.meta.outputs.version_code }}`
           - **Commit:** `${{ github.sha }}`
           - **Built:** `${{ steps.meta.outputs.built_at }}`
 

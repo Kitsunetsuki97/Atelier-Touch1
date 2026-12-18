@@ -12,9 +12,11 @@ android {
     compileSdk = rootProject.ext.compileSdkVersion
     def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 1
     def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0"
+    def hasPersistentKeystore = project.hasProperty('signingStoreFile') && project.property('signingStoreFile').toString().trim().length() > 0 && file(project.property('signingStoreFile').toString()).exists()
     defaultConfig {
         applicationId "com.ateliertouch.studio"
         minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode appVersionCode
         versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -24,7 +26,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasPersistentKeystore) {
+            persistentDebug {
+                storeFile file(project.property('signingStoreFile').toString())
+                storePassword project.property('signingStorePassword').toString()
+                keyAlias project.property('signingKeyAlias').toString()
+                keyPassword project.property('signingKeyPassword').toString()
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (hasPersistentKeystore) {
+                signingConfig signingConfigs.persistentDebug
+            }
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
