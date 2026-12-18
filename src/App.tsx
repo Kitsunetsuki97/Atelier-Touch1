@@ -25,6 +25,7 @@ import { GalleryModal } from './components/GalleryModal';
 import { HelpGuideModal } from './components/HelpGuideModal';
 import { LayersPanel } from './components/LayersPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OpeningSplash } from './components/OpeningSplash';
 import { PageAssistBar } from './components/PageAssistBar';
 import {
   ActivePointerCursor,
@@ -633,7 +634,10 @@ export default function App() {
   const artworkTitleRef = useRef<string>(artworkTitle);
   artworkTitleRef.current = artworkTitle;
   const [galleryOpen, setGalleryOpen] = useState<boolean>(false);
+  const [galleryInitialNewPresets, setGalleryInitialNewPresets] = useState<boolean>(false);
   const [galleryArtworks, setGalleryArtworks] = useState<GalleryArtworkSummary[]>([]);
+  const [showOpeningSplash, setShowOpeningSplash] = useState<boolean>(true);
+  const awaitingFirstCanvasSelectionRef = useRef<boolean>(false);
 
   const [interfacePrefs, setInterfacePrefs] = useState<InterfacePrefs>(() => loadInterfacePrefs());
   const interfacePrefsRef = useRef<InterfacePrefs>(interfacePrefs);
@@ -2652,6 +2656,7 @@ export default function App() {
 
   const flushAutosave = useCallback(
     async (force = false) => {
+      if (awaitingFirstCanvasSelectionRef.current) return;
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -2742,10 +2747,26 @@ export default function App() {
     let cancelled = false;
 
     const init = async () => {
-      const saved = await loadProjectFromIndexedDB();
+      const galleryList = await listGalleryArtworks();
       if (cancelled) return;
+      setGalleryArtworks(galleryList);
+
+      const activeSaved = galleryList
+        .filter((a) => !a.deletedAt)
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      const mostRecent = activeSaved[0] ?? null;
+
+      let saved = null;
+      if (mostRecent) {
+        setActiveArtworkId(mostRecent.id);
+        artworkIdRef.current = mostRecent.id;
+        setArtworkId(mostRecent.id);
+        saved = await loadProjectFromIndexedDB(mostRecent.id);
+        if (cancelled) return;
+      }
 
       if (saved && saved.layers.length > 0) {
+        awaitingFirstCanvasSelectionRef.current = false;
         const { width, height } = saved;
         const map = new Map<string, HTMLCanvasElement>();
         const metas: LayerMeta[] = [];
@@ -2926,6 +2947,11 @@ export default function App() {
         }));
         fitCanvasToViewport(width, height);
         scheduleComposite();
+        if (activeSaved.length === 0) {
+          awaitingFirstCanvasSelectionRef.current = true;
+          setGalleryInitialNewPresets(true);
+          setGalleryOpen(true);
+        }
       }
       setIsLoaded(true);
     };
@@ -10949,13 +10975,17 @@ export default function App() {
     closeAllPopovers();
     setSelectionToolActive(false);
     await refreshGalleryList();
+    setGalleryInitialNewPresets(false);
     setGalleryOpen(true);
   }, [closeAllPopovers, refreshGalleryList]);
 
   const handleOpenArtworkFromGallery = useCallback(
     async (targetId: string) => {
-      if (targetId === artworkIdRef.current) return;
-      await flushAutosave(true);
+      if (targetId === artworkIdRef.current && !awaitingFirstCanvasSelectionRef.current) return;
+      if (!awaitingFirstCanvasSelectionRef.current) {
+        await flushAutosave(true);
+      }
+      awaitingFirstCanvasSelectionRef.current = false;
       const saved = await loadProjectFromIndexedDB(targetId);
       if (!saved || saved.layers.length === 0) return;
 
@@ -11118,7 +11148,10 @@ export default function App() {
   const handleImportPsdFile = useCallback(
     async (file: File) => {
       try {
-        await flushAutosave(true);
+        if (!awaitingFirstCanvasSelectionRef.current) {
+          await flushAutosave(true);
+        }
+        awaitingFirstCanvasSelectionRef.current = false;
         const buf = await file.arrayBuffer();
         const doc = decodePsdDocument(buf, file.name);
         const newArtId = createId('art');
@@ -11220,7 +11253,10 @@ export default function App() {
   const handleImportOpenPackageFile = useCallback(
     async (file: File) => {
       try {
-        await flushAutosave(true);
+        if (!awaitingFirstCanvasSelectionRef.current) {
+          await flushAutosave(true);
+        }
+        awaitingFirstCanvasSelectionRef.current = false;
         const buf = await file.arrayBuffer();
         const { manifest, layerBlobs, maskBlobs } = await importOpenProjectPackageZip(buf);
         const { width, height } = manifest;
@@ -11444,9 +11480,13 @@ export default function App() {
 
   const handleCreateGalleryArtwork = useCallback(
     async (preset: CanvasPreset) => {
-      await flushAutosave(true);
+      if (!awaitingFirstCanvasSelectionRef.current) {
+        await flushAutosave(true);
+      }
+      awaitingFirstCanvasSelectionRef.current = false;
+      const activeCount = galleryArtworks.filter((a) => !a.deletedAt).length;
       const nextArtId = createId('art');
-      const nextTitle = `Artwork ${galleryArtworks.length + 1}`;
+      const nextTitle = `Artwork ${activeCount + 1}`;
       setActiveArtworkId(nextArtId);
       artworkIdRef.current = nextArtId;
       artworkTitleRef.current = nextTitle;
@@ -11456,8 +11496,14 @@ export default function App() {
       setSelectionToolActive(false);
       setReference(null);
       handleCreateNewCanvas(preset);
+      window.setTimeout(() => {
+        void flushAutosave(true).then(async () => {
+          const list = await listGalleryArtworks();
+          setGalleryArtworks(list);
+        });
+      }, 0);
     },
-    [flushAutosave, galleryArtworks.length, handleCreateNewCanvas]
+    [flushAutosave, galleryArtworks, handleCreateNewCanvas]
   );
 
   const handleDuplicateGalleryArtwork = useCallback(
@@ -11507,12 +11553,16 @@ export default function App() {
 
   const handleRestoreGalleryArtwork = useCallback(
     async (targetId: string) => {
+      const wasAwaitingFirst = awaitingFirstCanvasSelectionRef.current;
       await restoreProjectFromTrashInIndexedDB(targetId);
       const list = await listGalleryArtworks();
       setGalleryArtworks(list);
+      if (wasAwaitingFirst) {
+        await handleOpenArtworkFromGallery(targetId);
+      }
       showToast('Artwork restored');
     },
-    [showToast]
+    [handleOpenArtworkFromGallery, showToast]
   );
 
   const handlePermanentlyDeleteGalleryArtwork = useCallback(
@@ -13715,10 +13765,15 @@ export default function App() {
       {/* Procreate Multi-Artwork Gallery */}
       <GalleryModal
         open={galleryOpen}
+        initialNewCanvas={galleryInitialNewPresets}
         artworks={galleryArtworks}
         activeArtworkId={artworkId}
         folderSync={folderSync}
-        onClose={() => setGalleryOpen(false)}
+        onClose={() => {
+          awaitingFirstCanvasSelectionRef.current = false;
+          setGalleryInitialNewPresets(false);
+          setGalleryOpen(false);
+        }}
         onOpenArtwork={handleOpenArtworkFromGallery}
         onCreateArtwork={handleCreateGalleryArtwork}
         onDuplicateArtwork={handleDuplicateGalleryArtwork}
@@ -13862,6 +13917,13 @@ export default function App() {
         onExportOpenPackage={handleExportOpenPackage}
         onCreateNewCanvas={handleCreateNewCanvas}
         onUpscaleCanvas2x={handleUpscaleCanvas2x}
+      />
+
+      {/* Centered Fade-In Opening Animation */}
+      <OpeningSplash
+        visible={showOpeningSplash}
+        reduceMotion={interfacePrefs.reduceMotion}
+        onComplete={() => setShowOpeningSplash(false)}
       />
       </div>
     </MotionConfig>
