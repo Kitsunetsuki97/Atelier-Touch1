@@ -70,6 +70,7 @@ interface LayersPanelProps {
   onToggleClippingMask: (id: string) => void;
   onChangeBlendMode: (id: string, blendMode: BlendMode) => void;
   onReorderLayer: (fromIndex: number, toIndex: number) => void;
+  onUndo?: () => void;
   onDeleteLayer: (id: string) => void;
   onClearLayer: (id: string) => void;
   onRenameLayer: (id: string, name: string) => void;
@@ -375,6 +376,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   onToggleClippingMask,
   onChangeBlendMode,
   onReorderLayer,
+  onUndo,
   onDeleteLayer,
   onClearLayer,
   onRenameLayer,
@@ -412,25 +414,70 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
   const [dropDisplayIndex, setDropDisplayIndex] = useState<number | null>(null);
+  const [dropMode, setDropMode] = useState<'before' | 'after' | 'merge'>('before');
+  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
+  const [dragInsertSlot, setDragInsertSlot] = useState<number | null>(null);
+  const [dragRowHeight, setDragRowHeight] = useState<number>(106);
+  const [dragGhostRect, setDragGhostRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [pendingMergeConfirm, setPendingMergeConfirm] = useState<{
+    sourceId: string;
+    targetId: string;
+    sourceName: string;
+    targetName: string;
+  } | null>(null);
+  const [canUndoMerge, setCanUndoMerge] = useState(false);
   const hintTimerRef = useRef<number | null>(null);
 
+  const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeTouchRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const longPressTimerRef = useRef<number | null>(null);
   const eyeSoloTimerRef = useRef<number | null>(null);
   const eyeSoloTriggeredRef = useRef<boolean>(false);
+  const layersRef = useRef<LayerMeta[]>(layers);
+  layersRef.current = layers;
+  const onReorderLayerRef = useRef(onReorderLayer);
+  onReorderLayerRef.current = onReorderLayer;
+
   const dragReorderRef = useRef<{
     active: boolean;
     pointerId: number;
     layerId: string;
     startDisplayIndex: number;
-    targetDisplayIndex: number;
+    insertSlot: number;
+    mode: 'before' | 'after' | 'merge';
+    mergeTargetId: string | null;
+    rowHeight: number;
+    grabOffsetY: number;
+    ghostLeft: number;
+    ghostWidth: number;
+    startScrollTop: number;
+    rowSnapshots: { idx: number; layer: LayerMeta; top: number; bottom: number; height: number }[];
     justFinished: boolean;
   }>({
     active: false,
     pointerId: -1,
     layerId: '',
     startDisplayIndex: -1,
-    targetDisplayIndex: -1,
+    insertSlot: -1,
+    mode: 'before',
+    mergeTargetId: null,
+    rowHeight: 106,
+    grabOffsetY: 53,
+    ghostLeft: 0,
+    ghostWidth: 280,
+    startScrollTop: 0,
+    rowSnapshots: [],
     justFinished: false,
   });
 
@@ -456,10 +503,32 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     }
   };
 
-  const flashHint = (msg: string) => {
+  const resetDragState = () => {
+    dragReorderRef.current.active = false;
+    dragReorderRef.current.mergeTargetId = null;
+    if (listScrollRef.current) {
+      listScrollRef.current.style.overflowY = 'auto';
+      listScrollRef.current.style.touchAction = 'pan-y';
+    }
+    setDraggingLayerId(null);
+    setDropDisplayIndex(null);
+    setDropMode('before');
+    setMergeTargetId(null);
+    setDragInsertSlot(null);
+    setDragGhostRect(null);
+  };
+
+  const flashHint = (msg: string, showUndo = false) => {
     setGestureHint(msg);
+    setCanUndoMerge(showUndo);
     if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
-    hintTimerRef.current = window.setTimeout(() => setGestureHint(null), 1800);
+    hintTimerRef.current = window.setTimeout(
+      () => {
+        setGestureHint(null);
+        setCanUndoMerge(false);
+      },
+      showUndo ? 4500 : 1800
+    );
   };
 
   useEffect(() => {
@@ -473,9 +542,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
       setSelectMode(false);
       setSelectedIds([]);
       setPinchHighlightIds([]);
-      setDraggingLayerId(null);
-      setDropDisplayIndex(null);
-      dragReorderRef.current.active = false;
+      setPendingMergeConfirm(null);
+      setCanUndoMerge(false);
+      resetDragState();
       rowPointersRef.current.clear();
     }
     return () => {
@@ -513,7 +582,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || editingName) return;
-      if (settingsLayerId) {
+      if (pendingMergeConfirm) {
+        setPendingMergeConfirm(null);
+      } else if (settingsLayerId) {
         setSettingsLayerId(null);
       } else {
         onClose();
@@ -521,7 +592,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, editingName, settingsLayerId, onClose]);
+  }, [open, editingName, pendingMergeConfirm, settingsLayerId, onClose]);
 
   const visibleLayersCount = layers.filter((l) => l.visible).length;
   const displayLayers = [...layers].reverse();
@@ -555,22 +626,335 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     onMergeLayers(selectedIds, `Merged ${selectedIds.length} layers`);
     setSelectMode(false);
     setSelectedIds([]);
-    flashHint(`Merged ${selectedIds.length} layers`);
+    flashHint(`Merged ${selectedIds.length} layers`, Boolean(onUndo));
   };
 
-  const computeDropDisplayIndex = (clientY: number): number => {
-    let bestIdx = 0;
-    for (let i = 0; i < displayLayers.length; i++) {
-      const el = rowRefs.current.get(displayLayers[i].id);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const midY = rect.top + rect.height * 0.5;
-      if (clientY >= midY) {
-        bestIdx = i;
+  const evaluateDragTarget = (clientY: number) => {
+    const {
+      startDisplayIndex,
+      layerId,
+      startScrollTop,
+      rowSnapshots,
+    } = dragReorderRef.current;
+    const sourceLayer = layersRef.current.find((l) => l.id === layerId);
+
+    if (rowSnapshots.length === 0) {
+      return {
+        displayIndex: startDisplayIndex,
+        insertSlot: startDisplayIndex,
+        mode: 'before' as const,
+        mergeTargetId: null as string | null,
+      };
+    }
+
+    const scrollDelta = (listScrollRef.current?.scrollTop ?? 0) - startScrollTop;
+    const rowBoxes = rowSnapshots.map((s) => ({
+      idx: s.idx,
+      layer: s.layer,
+      top: s.top - scrollDelta,
+      bottom: s.bottom - scrollDelta,
+      height: s.height,
+    }));
+
+    const firstBox = rowBoxes[0];
+    if (clientY <= firstBox.top) {
+      return {
+        displayIndex: firstBox.idx,
+        insertSlot: 0,
+        mode: 'before' as const,
+        mergeTargetId: null as string | null,
+      };
+    }
+
+    const lastBox = rowBoxes[rowBoxes.length - 1];
+    if (clientY >= lastBox.bottom) {
+      return {
+        displayIndex: lastBox.idx,
+        insertSlot: rowBoxes.length - 1,
+        mode: 'after' as const,
+        mergeTargetId: null as string | null,
+      };
+    }
+
+    // Find which unshifted row slot the pointer is over
+    let hovered = rowBoxes[0];
+    let bestDist = Infinity;
+    for (const box of rowBoxes) {
+      if (clientY >= box.top && clientY <= box.bottom) {
+        hovered = box;
+        bestDist = 0;
+        break;
+      }
+      const center = box.top + box.height * 0.5;
+      const dist = Math.abs(clientY - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        hovered = box;
       }
     }
-    return bestIdx;
+
+    // If still hovering the dragged layer's original vertical slot, keep at start
+    if (hovered.idx === startDisplayIndex) {
+      return {
+        displayIndex: startDisplayIndex,
+        insertSlot: startDisplayIndex,
+        mode: 'before' as const,
+        mergeTargetId: null as string | null,
+      };
+    }
+
+    const relY = (clientY - hovered.top) / Math.max(1, hovered.height);
+    const canMerge =
+      modeProfile.showLayerTransformAndMerge &&
+      Boolean(sourceLayer) &&
+      sourceLayer?.kind !== 'adjustment' &&
+      hovered.layer.kind !== 'adjustment' &&
+      hovered.layer.id !== layerId;
+
+    // Generous middle zone for direct drop-to-merge, top/bottom edges for reorder above/below
+    if (canMerge && relY >= 0.27 && relY <= 0.73) {
+      return {
+        displayIndex: hovered.idx,
+        insertSlot: startDisplayIndex,
+        mode: 'merge' as const,
+        mergeTargetId: hovered.layer.id,
+      };
+    }
+
+    const mode: 'before' | 'after' = relY < 0.5 ? 'before' : 'after';
+    let insertSlot = hovered.idx;
+    if (mode === 'before') {
+      insertSlot = hovered.idx > startDisplayIndex ? hovered.idx - 1 : hovered.idx;
+    } else {
+      insertSlot = hovered.idx > startDisplayIndex ? hovered.idx : hovered.idx + 1;
+    }
+    insertSlot = Math.max(0, Math.min(rowBoxes.length - 1, insertSlot));
+
+    return {
+      displayIndex: hovered.idx,
+      insertSlot,
+      mode,
+      mergeTargetId: null as string | null,
+    };
   };
+
+  const applyDragPointerMove = (clientY: number) => {
+    const drag = dragReorderRef.current;
+    if (!drag.active) return;
+
+    // Move floating ghost copy smoothly with pointer
+    setDragGhostRect({
+      top: clientY - drag.grabOffsetY,
+      left: drag.ghostLeft,
+      width: drag.ghostWidth,
+      height: drag.rowHeight,
+    });
+
+    // Gentle edge auto-scroll inside the layers drawer
+    const scroller = listScrollRef.current;
+    if (scroller) {
+      const sRect = scroller.getBoundingClientRect();
+      if (clientY < sRect.top + 48) {
+        scroller.scrollTop -= Math.min(14, (sRect.top + 48 - clientY) * 0.28);
+      } else if (clientY > sRect.bottom - 48) {
+        scroller.scrollTop += Math.min(14, (clientY - (sRect.bottom - 48)) * 0.28);
+      }
+    }
+
+    const evaluated = evaluateDragTarget(clientY);
+    if (
+      evaluated.insertSlot !== drag.insertSlot ||
+      evaluated.mode !== drag.mode ||
+      evaluated.mergeTargetId !== drag.mergeTargetId
+    ) {
+      drag.insertSlot = evaluated.insertSlot;
+      drag.mode = evaluated.mode;
+      drag.mergeTargetId = evaluated.mergeTargetId;
+      setDropDisplayIndex(evaluated.displayIndex);
+      setDropMode(evaluated.mode);
+      setMergeTargetId(evaluated.mergeTargetId);
+      setDragInsertSlot(evaluated.insertSlot);
+    }
+  };
+
+  const finishDragReorder = () => {
+    if (!dragReorderRef.current.active) return;
+    const {
+      startDisplayIndex,
+      insertSlot,
+      mode,
+      mergeTargetId: targetId,
+      layerId: sourceId,
+    } = dragReorderRef.current;
+    const currentLayers = layersRef.current;
+    dragReorderRef.current.justFinished = true;
+    resetDragState();
+
+    if (mode === 'merge' && targetId && targetId !== sourceId) {
+      const sourceLayer = currentLayers.find((l) => l.id === sourceId);
+      const targetLayer = currentLayers.find((l) => l.id === targetId);
+      if (sourceLayer && targetLayer) {
+        setPendingMergeConfirm({
+          sourceId: sourceLayer.id,
+          targetId: targetLayer.id,
+          sourceName: sourceLayer.name,
+          targetName: targetLayer.name,
+        });
+      }
+    } else if (
+      startDisplayIndex >= 0 &&
+      insertSlot >= 0 &&
+      startDisplayIndex !== insertSlot
+    ) {
+      const fromActual = currentLayers.length - 1 - startDisplayIndex;
+      const toActual = currentLayers.length - 1 - insertSlot;
+      if (fromActual >= 0 && toActual >= 0 && fromActual !== toActual) {
+        onReorderLayerRef.current(fromActual, toActual);
+        flashHint('Reordered layer');
+      }
+    }
+
+    window.setTimeout(() => {
+      dragReorderRef.current.justFinished = false;
+    }, 100);
+  };
+
+  // Attach non-passive touch listeners immediately when the scrollable list mounts
+  // so Android WebView / iOS Safari allow e.preventDefault() to lock scrolling once a hold begins.
+  useEffect(() => {
+    if (!listScrollEl) return;
+
+    const findTouch = (list: TouchList, id: number): Touch | null => {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].identifier === id) return list[i];
+      }
+      return null;
+    };
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (ev.touches.length === 1) {
+        const t = ev.touches[0];
+        activeTouchRef.current = {
+          id: t.identifier,
+          startX: t.clientX,
+          startY: t.clientY,
+        };
+      } else {
+        // Multi-touch (pinch-to-merge): do not track as single-finger hold
+        activeTouchRef.current = null;
+      }
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (dragReorderRef.current.active) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const activeId = activeTouchRef.current?.id;
+        const touch =
+          (activeId !== undefined ? findTouch(ev.touches, activeId) : null) ??
+          ev.touches[0];
+        if (touch) {
+          applyDragPointerMove(touch.clientY);
+        }
+        return;
+      }
+
+      const tracked = activeTouchRef.current;
+      if (!tracked) return;
+      const touch = findTouch(ev.touches, tracked.id);
+      if (!touch) return;
+
+      const moved = Math.hypot(
+        touch.clientX - tracked.startX,
+        touch.clientY - tracked.startY
+      );
+      // Cancel pending hold only if user intentionally swipes to scroll
+      if (moved > 14 && longPressTimerRef.current !== null) {
+        clearLongPress();
+      }
+    };
+
+    const onTouchEnd = (ev: TouchEvent) => {
+      clearLongPress();
+      const activeId = activeTouchRef.current?.id;
+      const endedActive =
+        activeId === undefined ||
+        findTouch(ev.changedTouches, activeId) !== null ||
+        ev.touches.length === 0;
+
+      if (dragReorderRef.current.active && endedActive) {
+        ev.preventDefault();
+        activeTouchRef.current = null;
+        rowPointersRef.current.clear();
+        finishDragReorder();
+      } else if (ev.touches.length === 0) {
+        activeTouchRef.current = null;
+      }
+    };
+
+    const onTouchCancel = () => {
+      clearLongPress();
+      activeTouchRef.current = null;
+      if (dragReorderRef.current.active) {
+        rowPointersRef.current.clear();
+        resetDragState();
+      }
+    };
+
+    listScrollEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    listScrollEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    listScrollEl.addEventListener('touchend', onTouchEnd, { passive: false });
+    listScrollEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    return () => {
+      listScrollEl.removeEventListener('touchstart', onTouchStart);
+      listScrollEl.removeEventListener('touchmove', onTouchMove);
+      listScrollEl.removeEventListener('touchend', onTouchEnd);
+      listScrollEl.removeEventListener('touchcancel', onTouchCancel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listScrollEl]);
+
+  useEffect(() => {
+    if (!draggingLayerId) return;
+    const onWinMove = (ev: PointerEvent) => {
+      if (!dragReorderRef.current.active || ev.pointerId !== dragReorderRef.current.pointerId) {
+        return;
+      }
+      if (ev.pointerType !== 'touch') {
+        ev.preventDefault();
+        applyDragPointerMove(ev.clientY);
+      }
+    };
+    const onWinUp = (ev: PointerEvent) => {
+      if (!dragReorderRef.current.active || ev.pointerId !== dragReorderRef.current.pointerId) {
+        return;
+      }
+      rowPointersRef.current.delete(ev.pointerId);
+      activeTouchRef.current = null;
+      finishDragReorder();
+    };
+    const onWinCancel = (ev: PointerEvent) => {
+      if (!dragReorderRef.current.active || ev.pointerId !== dragReorderRef.current.pointerId) {
+        return;
+      }
+      // On Android WebView/Chrome, spurious pointercancel fires during scroll handoff
+      // even though the finger is still pressed down. Let touchend/touchcancel finish it.
+      if (ev.pointerType === 'touch' && activeTouchRef.current !== null) {
+        return;
+      }
+      rowPointersRef.current.delete(ev.pointerId);
+      resetDragState();
+    };
+    window.addEventListener('pointermove', onWinMove, { passive: false });
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinCancel);
+    return () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinCancel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingLayerId]);
 
   const handleRowPointerDown = (
     layerId: string,
@@ -580,6 +964,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     if (selectMode) return;
     if ((e.target as HTMLElement).closest('button, input')) return;
 
+    const startClientY = e.clientY;
     rowPointersRef.current.set(e.pointerId, {
       layerId,
       startX: e.clientX,
@@ -593,21 +978,73 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
       const pointerId = e.pointerId;
       longPressTimerRef.current = window.setTimeout(() => {
         if (rowPointersRef.current.size !== 1) return;
+        const rowEl = rowRefs.current.get(layerId);
+        const rect = rowEl?.getBoundingClientRect();
+        const rowHeight = rect?.height || 106;
+        const grabOffsetY = rect ? Math.max(12, Math.min(rowHeight - 12, startClientY - rect.top)) : rowHeight * 0.5;
+        const ghostLeft = rect?.left ?? 0;
+        const ghostWidth = rect?.width ?? 280;
+        const startScrollTop = listScrollRef.current?.scrollTop ?? 0;
+        const revSnapshotLayers = [...layersRef.current].reverse();
+        const rowSnapshots: {
+          idx: number;
+          layer: LayerMeta;
+          top: number;
+          bottom: number;
+          height: number;
+        }[] = [];
+        for (let i = 0; i < revSnapshotLayers.length; i++) {
+          const el = rowRefs.current.get(revSnapshotLayers[i].id);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          rowSnapshots.push({
+            idx: i,
+            layer: revSnapshotLayers[i],
+            top: r.top,
+            bottom: r.bottom,
+            height: r.height,
+          });
+        }
+
+        // Lock scrolling synchronously on the DOM node before React re-renders
+        // so Android WebView cannot turn the active hold into a scroll gesture.
+        if (listScrollRef.current) {
+          listScrollRef.current.style.overflowY = 'hidden';
+          listScrollRef.current.style.touchAction = 'none';
+        }
         setSettingsLayerId(null);
         dragReorderRef.current = {
           active: true,
           pointerId,
           layerId,
           startDisplayIndex: displayIdx,
-          targetDisplayIndex: displayIdx,
+          insertSlot: displayIdx,
+          mode: 'before',
+          mergeTargetId: null,
+          rowHeight,
+          grabOffsetY,
+          ghostLeft,
+          ghostWidth,
+          startScrollTop,
+          rowSnapshots,
           justFinished: false,
         };
+        setDragRowHeight(rowHeight);
         setDraggingLayerId(layerId);
         setDropDisplayIndex(displayIdx);
+        setDropMode('before');
+        setMergeTargetId(null);
+        setDragInsertSlot(displayIdx);
+        setDragGhostRect({
+          top: startClientY - grabOffsetY,
+          left: ghostLeft,
+          width: ghostWidth,
+          height: rowHeight,
+        });
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          navigator.vibrate(12);
+          navigator.vibrate(14);
         }
-      }, 220);
+      }, 200);
     } else if (rowPointersRef.current.size === 2 && modeProfile.showLayerTransformAndMerge) {
       clearLongPress();
       const pts = Array.from(rowPointersRef.current.values());
@@ -634,11 +1071,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
     if (dragReorderRef.current.active && dragReorderRef.current.pointerId === e.pointerId) {
       e.preventDefault();
-      const targetIdx = computeDropDisplayIndex(e.clientY);
-      if (targetIdx !== dragReorderRef.current.targetDisplayIndex) {
-        dragReorderRef.current.targetDisplayIndex = targetIdx;
-        setDropDisplayIndex(targetIdx);
-      }
+      applyDragPointerMove(e.clientY);
       return;
     }
 
@@ -647,7 +1080,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     tracked.x = e.clientX;
     tracked.y = e.clientY;
 
-    if (Math.hypot(e.clientX - tracked.startX, e.clientY - tracked.startY) > 12) {
+    if (Math.hypot(e.clientX - tracked.startX, e.clientY - tracked.startY) > 14) {
       clearLongPress();
     }
 
@@ -667,32 +1100,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         onMergeLayers(pinchMergeRef.current.rangeIds, `Merged ${count} layers`);
         setPinchHighlightIds([]);
         setSettingsLayerId(null);
-        flashHint(`Pinch-merged ${count} layers`);
+        flashHint(`Pinch-merged ${count} layers`, Boolean(onUndo));
       }
     }
-  };
-
-  const finishDragReorder = () => {
-    if (!dragReorderRef.current.active) return;
-    const { startDisplayIndex, targetDisplayIndex } = dragReorderRef.current;
-    dragReorderRef.current.active = false;
-    dragReorderRef.current.justFinished = true;
-    setDraggingLayerId(null);
-    setDropDisplayIndex(null);
-
-    if (
-      startDisplayIndex >= 0 &&
-      targetDisplayIndex >= 0 &&
-      startDisplayIndex !== targetDisplayIndex
-    ) {
-      const fromActual = layers.length - 1 - startDisplayIndex;
-      const toActual = layers.length - 1 - targetDisplayIndex;
-      onReorderLayer(fromActual, toActual);
-      flashHint('Reordered layer');
-    }
-    window.setTimeout(() => {
-      dragReorderRef.current.justFinished = false;
-    }, 80);
   };
 
   const handleRowPointerUp = (layerId: string, e: React.PointerEvent<HTMLDivElement>) => {
@@ -1381,8 +1791,9 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               for Alpha Lock. Paper color, texture &amp; guides live in Canvas at the top bar.
             </p>
             <p className="leading-relaxed text-[11.5px] text-[#646472]">
-              Gestures: Hold &amp; drag any layer up or down to reorder · Swipe right for Alpha Lock
-              · Pinch two layers together to merge.
+              Gestures: Hold &amp; drag a layer above or below another to reorder · Drop directly onto a
+              layer to merge (with confirmation &amp; Undo) · Swipe right for Alpha Lock · Pinch two
+              layers to merge.
             </p>
           </div>
         )}
@@ -1429,18 +1840,30 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
         {/* Scrollable Drawer Body */}
         <div
-          className="flex-1 overflow-y-auto"
-          style={{ touchAction: draggingLayerId ? 'none' : 'pan-y' }}
-          onPointerMove={handleRowPointerMove}
-          onPointerUp={() => {
-            if (dragReorderRef.current.active) finishDragReorder();
+          ref={(el) => {
+            listScrollRef.current = el;
+            if (el !== listScrollEl) setListScrollEl(el);
           }}
-          onPointerCancel={() => {
+          className="flex-1 overflow-y-auto overflow-x-hidden"
+          style={{
+            touchAction: draggingLayerId ? 'none' : 'pan-y',
+            overflowY: draggingLayerId ? 'hidden' : 'auto',
+            WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
+          }}
+          onPointerMove={handleRowPointerMove}
+          onPointerUp={(e) => {
+            if (dragReorderRef.current.active && e.pointerType !== 'touch') {
+              finishDragReorder();
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (e.pointerType === 'touch' && activeTouchRef.current !== null) {
+              return;
+            }
             clearLongPress();
             if (dragReorderRef.current.active) {
-              dragReorderRef.current.active = false;
-              setDraggingLayerId(null);
-              setDropDisplayIndex(null);
+              resetDragState();
             }
           }}
         >
@@ -1527,6 +1950,37 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             const isSelected = selectedIds.includes(layer.id);
             const isPinchTarget = pinchHighlightIds.includes(layer.id);
             const isDragging = draggingLayerId === layer.id;
+            const dragStartIdx = dragReorderRef.current.startDisplayIndex;
+            const isMergeTarget =
+              draggingLayerId !== null &&
+              draggingLayerId !== layer.id &&
+              dropMode === 'merge' &&
+              mergeTargetId === layer.id;
+
+            let rowShiftY = 0;
+            if (
+              draggingLayerId !== null &&
+              dropMode !== 'merge' &&
+              dragInsertSlot !== null &&
+              dragStartIdx >= 0
+            ) {
+              if (isDragging) {
+                rowShiftY = (dragInsertSlot - dragStartIdx) * dragRowHeight;
+              } else if (
+                dragInsertSlot > dragStartIdx &&
+                displayIdx > dragStartIdx &&
+                displayIdx <= dragInsertSlot
+              ) {
+                rowShiftY = -dragRowHeight;
+              } else if (
+                dragInsertSlot < dragStartIdx &&
+                displayIdx >= dragInsertSlot &&
+                displayIdx < dragStartIdx
+              ) {
+                rowShiftY = dragRowHeight;
+              }
+            }
+
             const isDropTarget =
               draggingLayerId !== null &&
               draggingLayerId !== layer.id &&
@@ -1678,14 +2132,55 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     if (el) rowRefs.current.set(layer.id, el);
                     else rowRefs.current.delete(layer.id);
                   }}
+                  style={
+                    draggingLayerId !== null
+                      ? {
+                          transform: `translate3d(0, ${rowShiftY}px, 0)`,
+                          transition: 'transform 170ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          zIndex: isMergeTarget ? 20 : isDragging ? 0 : 10,
+                        }
+                      : undefined
+                  }
                   className={`relative border-b border-black/10 ${
                     groupMeta ? 'border-l-[3px] border-l-[#E85D3F]/55' : ''
-                  } ${isDropTarget ? 'ring-2 ring-inset ring-[#E85D3F]' : ''}`}
+                  } ${
+                    isMergeTarget
+                      ? 'ring-2 ring-inset ring-[#E85D3F] bg-[#E85D3F]/14 rounded-xl'
+                      : isDragging
+                      ? 'bg-[#E85D3F]/[0.06] ring-1 ring-inset ring-dashed ring-[#E85D3F]/55'
+                      : ''
+                  }`}
                 >
+                  {isMergeTarget && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1.5 right-2.5 z-30 px-2 py-0.5 rounded-full bg-[#E85D3F] text-white text-[10px] font-semibold shadow-sm flex items-center gap-1"
+                    >
+                      <Merge className="w-2.5 h-2.5" />
+                      <span>Release to Merge</span>
+                    </span>
+                  )}
+
+                  {isDropTarget && dropMode === 'before' && dragInsertSlot !== dragStartIdx && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-3 right-3 -top-[2px] h-[3px] rounded-full bg-[#E85D3F] z-30"
+                    />
+                  )}
+                  {isDropTarget && dropMode === 'after' && dragInsertSlot !== dragStartIdx && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-3 right-3 -bottom-[2px] h-[3px] rounded-full bg-[#E85D3F] z-30"
+                    />
+                  )}
+
                   <div
                     onPointerDown={(e) => handleRowPointerDown(layer.id, displayIdx, e)}
                     onPointerUp={(e) => handleRowPointerUp(layer.id, e)}
                     onPointerCancel={(e) => {
+                      if (e.pointerType === 'touch' && activeTouchRef.current !== null) {
+                        return;
+                      }
                       clearLongPress();
                       rowPointersRef.current.delete(e.pointerId);
                       if (rowPointersRef.current.size < 2) setPinchHighlightIds([]);
@@ -1700,9 +2195,11 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     }}
                     className={`relative min-h-[106px] ${
                       groupMeta ? 'pl-4 pr-4' : 'px-5'
-                    } py-3 flex items-center gap-3.5 cursor-pointer select-none transition-all ${
+                    } py-3 flex items-center gap-3.5 cursor-pointer select-none transition-opacity duration-150 ${
                       isDragging
-                        ? 'bg-[#ECEEF2] scale-[0.985] shadow-xl ring-2 ring-[#E85D3F]/80 z-10'
+                        ? 'opacity-25'
+                        : isMergeTarget
+                        ? 'bg-[#E85D3F]/10'
                         : isPinchTarget
                         ? 'bg-[#E85D3F]/16'
                         : selectMode && isSelected
@@ -1959,14 +2456,159 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             );
           })}
 
-          {/* Subtle Transient Gesture / Reorder Toast */}
+          {/* Subtle Transient Gesture / Reorder / Undo Merge Bar */}
           {(gestureHint || draggingLayerId) && (
-            <div className="px-5 py-3 text-center text-xs font-medium text-[#C84023]">
-              {draggingLayerId ? 'Drag up or down to reorder layer' : gestureHint}
+            <div className="px-4 py-2.5 flex items-center justify-center gap-2 text-xs font-medium text-[#C84023]">
+              <span>
+                {draggingLayerId
+                  ? dropMode === 'merge'
+                    ? 'Release to merge these layers'
+                    : 'Slide above or below to move · Hold over a layer to merge'
+                  : gestureHint}
+              </span>
+              {!draggingLayerId && canUndoMerge && onUndo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUndo();
+                    setGestureHint(null);
+                    setCanUndoMerge(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-[#2a2a34] text-white text-[11px] font-semibold transition active:scale-95"
+                >
+                  Undo
+                </button>
+              )}
             </div>
           )}
         </div>
       </motion.aside>
+
+      {/* Floating Ghost Layer Card Following Pointer During Hold-to-Drag */}
+      {draggingLayerId && dragGhostRect && (() => {
+        const ghostLayer = layers.find((l) => l.id === draggingLayerId);
+        if (!ghostLayer) return null;
+        return (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              top: dragGhostRect.top,
+              left: dragGhostRect.left,
+              width: dragGhostRect.width,
+              height: dragGhostRect.height,
+            }}
+            className={`pointer-events-none z-[85] px-5 py-3 flex items-center gap-3.5 rounded-[18px] bg-white/80 backdrop-blur-md border-2 ${
+              dropMode === 'merge' ? 'border-[#E85D3F]' : 'border-[#E85D3F]/65'
+            } shadow-[0_18px_40px_rgba(20,20,24,0.28)] scale-[1.03] opacity-85`}
+          >
+            <div className="w-11 flex items-center justify-center shrink-0 text-[#E85D3F]">
+              {dropMode === 'merge' ? (
+                <Merge className="w-5 h-5" />
+              ) : (
+                <Move className="w-5 h-5" />
+              )}
+            </div>
+            {ghostLayer.kind === 'adjustment' ? (
+              <div className="w-[70px] h-[70px] rounded-[11px] shrink-0 border border-[#E85D3F]/45 bg-[#F4F0FA] flex flex-col items-center justify-center gap-0.5 px-1">
+                <SlidersHorizontal className="w-5 h-5 text-[#E85D3F]" />
+                <span className="text-[9.5px] font-semibold text-[#141418] truncate w-full text-center">
+                  {ADJUSTMENT_TYPE_LABELS[ghostLayer.adjustment?.type ?? 'curves']}
+                </span>
+              </div>
+            ) : (
+              <LayerThumb
+                layerId={ghostLayer.id}
+                background={background}
+                visible={ghostLayer.visible}
+                clipped={false}
+                layerCanvases={layerCanvases}
+                version={thumbnailVersion}
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-semibold text-[#141418] truncate">
+                {ghostLayer.name}
+              </div>
+              <div className="text-[11px] font-medium text-[#C84023]">
+                {dropMode === 'merge' ? 'Drop to merge' : 'Moving layer…'}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Merge Layers Confirmation Modal */}
+      <AnimatePresence>
+        {pendingMergeConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: BACKDROP_ENTER_TRANSITION }}
+            exit={{ opacity: 0, pointerEvents: 'none', transition: BACKDROP_EXIT_TRANSITION }}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/25 backdrop-blur-[2px]"
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) setPendingMergeConfirm(null);
+            }}
+          >
+            <motion.div
+              {...getPanelMotionProps('center')}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="merge-confirm-title"
+              aria-describedby="merge-confirm-desc"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-full max-w-[300px] rounded-[22px] bg-white/98 backdrop-blur-xl border border-black/12 shadow-2xl p-5 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#E85D3F]/14 text-[#E85D3F] flex items-center justify-center shrink-0">
+                  <Merge className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="merge-confirm-title"
+                    className="text-[16px] font-bold text-[#141418] leading-snug"
+                  >
+                    Merge Layers?
+                  </h3>
+                  <p
+                    id="merge-confirm-desc"
+                    className="mt-1 text-[12.5px] leading-relaxed text-[#52525E]"
+                  >
+                    Merge <span className="font-semibold text-[#141418]">{pendingMergeConfirm.sourceName}</span>{' '}
+                    with <span className="font-semibold text-[#141418]">{pendingMergeConfirm.targetName}</span>?
+                    You can undo this anytime.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingMergeConfirm(null)}
+                  className="min-h-[42px] px-3 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[13px] font-semibold text-[#282832] transition active:scale-[0.98]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pending = pendingMergeConfirm;
+                    setPendingMergeConfirm(null);
+                    onMergeLayers(
+                      [pending.targetId, pending.sourceId],
+                      `Merged ${pending.sourceName} & ${pending.targetName}`
+                    );
+                    flashHint('Layers merged', Boolean(onUndo));
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#D84E30] text-white text-[13px] font-semibold shadow-sm transition active:scale-[0.98]"
+                >
+                  Merge
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </AnimatedPopoverBackdrop>
   );
 };

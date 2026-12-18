@@ -8559,19 +8559,29 @@ export default function App() {
 
   const handleReorderLayer = useCallback(
     (fromIndex: number, toIndex: number) => {
-      setLayers((prev) => {
-        const next = [...prev];
-        const [moved] = next.splice(fromIndex, 1);
-        next.splice(toIndex, 0, moved);
-        if (next[0]?.clipped) {
-          next[0] = { ...next[0], clipped: false };
-        }
-        return next;
-      });
+      const next = [...layersRef.current];
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= next.length ||
+        toIndex >= next.length ||
+        fromIndex === toIndex
+      ) {
+        return;
+      }
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      if (next[0]?.clipped) {
+        next[0] = { ...next[0], clipped: false };
+      }
+      layersRef.current = next;
+      setLayers(next);
       pushHistory({ type: 'layer-reorder', fromIndex, toIndex });
+      setThumbnailVersion((v) => v + 1);
+      scheduleComposite();
       scheduleAutosave();
     },
-    [pushHistory, scheduleAutosave]
+    [pushHistory, scheduleAutosave, scheduleComposite]
   );
 
   const handleDeleteLayer = useCallback(
@@ -13511,6 +13521,7 @@ export default function App() {
         onToggleClippingMask={handleToggleClippingMask}
         onChangeBlendMode={handleChangeBlendMode}
         onReorderLayer={handleReorderLayer}
+        onUndo={handleUndo}
         onDeleteLayer={handleDeleteLayer}
         onClearLayer={handleClearLayer}
         onRenameLayer={handleRenameLayer}

@@ -48,6 +48,7 @@ interface GitHubReleaseAsset {
   name?: string;
   browser_download_url?: string;
   size?: number;
+  updated_at?: string;
 }
 
 interface GitHubReleasePayload {
@@ -176,10 +177,6 @@ function parseReleaseMetadata(data: GitHubReleasePayload, repo: string): AppUpda
   const body = typeof data.body === 'string' ? data.body : '';
   const assets = Array.isArray(data.assets) ? data.assets : [];
 
-  const apkAsset = assets.find(
-    (asset) => typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.apk')
-  );
-
   // Extract structured fields emitted by .github/workflows/android-build.yml
   const commitMatch =
     body.match(/\*\*Commit:\*\*\s*`([0-9a-f]{7,40})`/i) ??
@@ -187,7 +184,7 @@ function parseReleaseMetadata(data: GitHubReleasePayload, repo: string): AppUpda
   const buildMatch = body.match(/\*\*Build:\*\*\s*`?#?(\d+)`?/i);
   const versionMatch =
     body.match(/\*\*Version:\*\*\s*`([^`]+)`/i) ??
-    (typeof data.name === 'string' ? data.name.match(/\(v([^)]+)\)/i) : null);
+    (typeof data.name === 'string' ? data.name.match(/v(\d+\.\d+\.\d+)/i) : null);
   const builtMatch = body.match(/\*\*Built:\*\*\s*`([^`]+)`/i);
 
   const commitSha = commitMatch ? commitMatch[1].trim() : '';
@@ -200,6 +197,16 @@ function parseReleaseMetadata(data: GitHubReleasePayload, repo: string): AppUpda
     (builtMatch ? builtMatch[1].trim() : '') ||
     (typeof data.published_at === 'string' ? data.published_at : '');
 
+  const apkAssets = assets.filter(
+    (asset) => typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.apk')
+  );
+  const expectedApkName = `atelier-touch-version-${versionName}.apk`.toLowerCase();
+  const apkAsset =
+    apkAssets.find((asset) => (asset.name ?? '').toLowerCase() === expectedApkName) ??
+    [...apkAssets].sort(
+      (a, b) => Date.parse(b.updated_at ?? '') - Date.parse(a.updated_at ?? '')
+    )[0];
+
   // Extract human-friendly release notes (first meaningful line before metadata bullets)
   const noteLines = body
     .split(/\r?\n/)
@@ -209,6 +216,7 @@ function parseReleaseMetadata(data: GitHubReleasePayload, repo: string): AppUpda
         line.length > 0 &&
         !line.startsWith('- **') &&
         !line.toLowerCase().startsWith('download `app-debug.apk`') &&
+        !line.toLowerCase().startsWith('download `atelier-touch') &&
         !line.toLowerCase().startsWith('automatic build from commit')
     );
 
@@ -219,7 +227,7 @@ function parseReleaseMetadata(data: GitHubReleasePayload, repo: string): AppUpda
       : `https://github.com/${repo}/releases/tag/latest`;
   const apkUrl =
     apkAsset?.browser_download_url ||
-    `https://github.com/${repo}/releases/download/latest/app-debug.apk`;
+    `https://github.com/${repo}/releases/download/latest/atelier-touch-version-${versionName}.apk`;
 
   const updateKey = commitSha || `${versionName}-${buildNumber || builtAt || 'latest'}`;
 

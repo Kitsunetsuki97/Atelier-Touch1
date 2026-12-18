@@ -25,11 +25,13 @@ jobs:
         SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
         VERSION_CODE="$(( ${{ github.run_number }} + 10 ))"
         VERSION_NAME="1.0.${{ github.run_number }}"
+        APK_NAME="atelier-touch-version-${VERSION_NAME}.apk"
         COMMIT_MSG="$(git log -1 --pretty=%s)"
         echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
         echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
         echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
         echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+        echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
         {
           echo "commit_msg<<EOF_MSG"
           echo "${COMMIT_MSG}"
@@ -133,6 +135,13 @@ jobs:
             -PappVersionName="$VERSION_NAME"
         fi
 
+    - name: Package versioned APK
+      env:
+        APK_NAME: ${{ steps.meta.outputs.apk_name }}
+      run: |
+        cp "android/app/build/outputs/apk/debug/app-debug.apk" "${APK_NAME}"
+        ls -lh "${APK_NAME}"
+
     - name: Generate version.json
       env:
         REPO: ${{ github.repository }}
@@ -140,12 +149,14 @@ jobs:
         SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
         BUILD_NUMBER: ${{ steps.meta.outputs.version_code }}
         VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        APK_NAME: ${{ steps.meta.outputs.apk_name }}
         BUILT_AT: ${{ steps.meta.outputs.built_at }}
         RELEASE_NOTES: ${{ steps.meta.outputs.commit_msg }}
       run: |
         node -e '
           const fs = require("fs");
           const repo = process.env.REPO;
+          const apkName = process.env.APK_NAME;
           const payload = {
             repo,
             commitSha: process.env.COMMIT_SHA,
@@ -153,19 +164,31 @@ jobs:
             buildNumber: Number(process.env.BUILD_NUMBER),
             versionName: process.env.VERSION_NAME,
             builtAt: process.env.BUILT_AT,
+            apkFileName: apkName,
             releaseNotes: (process.env.RELEASE_NOTES || "").trim() || "Latest build from main.",
-            apkUrl: `https://github.com/${repo}/releases/download/latest/app-debug.apk`,
+            apkUrl: `https://github.com/${repo}/releases/download/latest/${apkName}`,
             releaseUrl: `https://github.com/${repo}/releases/tag/latest`,
           };
           fs.writeFileSync("version.json", JSON.stringify(payload, null, 2));
         '
+
+    - name: Remove previous APK assets from latest release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        OLD_ASSETS=$(gh release view latest --repo "$REPO" --json assets --jq '.assets[].name | select(endswith(".apk"))' 2>/dev/null || true)
+        for ASSET in $OLD_ASSETS; do
+          echo "Removing old asset: $ASSET"
+          gh release delete-asset latest "$ASSET" --repo "$REPO" --yes || true
+        done
 
     - name: Publish APK & update metadata to GitHub Releases
       uses: softprops/action-gh-release@v2
       with:
         tag_name: latest
         target_commitish: ${{ github.sha }}
-        name: Latest Android Build (v${{ steps.meta.outputs.version_name }})
+        name: Atelier Touch v${{ steps.meta.outputs.version_name }}
         body: |
           ${{ steps.meta.outputs.commit_msg }}
 
@@ -174,8 +197,8 @@ jobs:
           - **Commit:** `${{ github.sha }}`
           - **Built:** `${{ steps.meta.outputs.built_at }}`
 
-          Download `app-debug.apk` below to update Atelier Touch on Android.
+          Download `${{ steps.meta.outputs.apk_name }}` below to update Atelier Touch on Android.
         files: |
-          android/app/build/outputs/apk/debug/app-debug.apk
+          ${{ steps.meta.outputs.apk_name }}
           version.json
         make_latest: true
