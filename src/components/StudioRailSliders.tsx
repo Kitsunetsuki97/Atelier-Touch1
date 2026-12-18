@@ -20,6 +20,7 @@ interface StudioRailSlidersProps {
   visible: boolean;
   side: 'left' | 'right';
   dockOffsetPx?: number;
+  uiScale?: number;
   yOffset: number;
   modifyAction: ModifyButtonAction;
   eyedropperActive: boolean;
@@ -91,6 +92,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   visible,
   side,
   dockOffsetPx = 0,
+  uiScale = 1,
   yOffset,
   modifyAction,
   eyedropperActive,
@@ -373,7 +375,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
         aria-label="Brush size, modify action, and opacity sidebar"
         className="fixed top-1/2 z-30 flex flex-col items-center select-none max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-84px)]"
         style={{
-          transform: `translateY(calc(-50% + ${yOffset}px))`,
+          transform: `translateY(calc(-50% + ${yOffset}px)) scale(${Math.min(1.65, Math.max(0.75, uiScale))})`,
+          transformOrigin: side === 'right' ? 'center right' : 'center left',
           ...edgePosStyle,
         }}
         onPointerDown={(e) => e.stopPropagation()}

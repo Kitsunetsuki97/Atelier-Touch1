@@ -115,6 +115,7 @@ import {
   FloatingLayoutConfig,
   FloatingWidgetId,
   FloatingWidgetLayout,
+  ResizableControlId,
   GalleryArtworkSummary,
   HistoryEntry,
   InterfacePrefs,
@@ -878,9 +879,19 @@ export default function App() {
   const adaptiveProfileRef = useRef(adaptiveProfile);
   adaptiveProfileRef.current = adaptiveProfile;
 
+  const uiScales = interfacePrefs.uiScales ?? { topbar: 1, sliders: 1, steady: 1 };
+
   useEffect(() => {
     applyDisplayMetricsCssVars(adaptiveProfile.metrics);
   }, [adaptiveProfile.metrics]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.style.setProperty('--studio-topbar-scale', String(uiScales.topbar ?? 1));
+    root.style.setProperty('--studio-rail-scale', String(uiScales.sliders ?? 1));
+    root.style.setProperty('--studio-steady-scale', String(uiScales.steady ?? 1));
+  }, [uiScales.topbar, uiScales.sliders, uiScales.steady]);
 
   useEffect(() => {
     let settleTimer: number | null = null;
@@ -3963,18 +3974,41 @@ export default function App() {
     []
   );
 
-  const handleApplyScaleToAllWidgets = useCallback(
-    (scale: number) => {
-      const clamped = Math.min(1.35, Math.max(0.75, scale));
-      setFloatingLayout((prev) => ({
-        layers: { ...prev.layers, scale: clamped },
-        colors: { ...prev.colors, scale: clamped },
-        dock: { ...prev.dock, scale: clamped },
-        assist: { ...prev.assist, scale: clamped },
-      }));
-      showToast(`All floating buttons set to ${Math.round(clamped * 100)}%`);
+  const handleApplyScaleToTargets = useCallback(
+    (targets: ResizableControlId[], scale: number) => {
+      const clamped = Math.min(1.65, Math.max(0.75, Math.round(scale * 100) / 100));
+      const floatingTargets = targets.filter(
+        (id): id is 'layers' | 'colors' | 'dock' =>
+          id === 'layers' || id === 'colors' || id === 'dock'
+      );
+      if (floatingTargets.length > 0) {
+        setFloatingLayout((prev) => {
+          const next = { ...prev };
+          for (const id of floatingTargets) {
+            next[id] = { ...prev[id], scale: clamped };
+          }
+          if (floatingTargets.length === 3) {
+            next.assist = { ...prev.assist, scale: clamped };
+          }
+          return next;
+        });
+      }
+      const prefTargets = targets.filter(
+        (id): id is 'topbar' | 'sliders' | 'steady' =>
+          id === 'topbar' || id === 'sliders' || id === 'steady'
+      );
+      if (prefTargets.length > 0) {
+        setInterfacePrefs((prev) => {
+          const current = prev.uiScales ?? { topbar: 1, sliders: 1, steady: 1 };
+          const nextScales = { ...current };
+          for (const id of prefTargets) {
+            nextScales[id] = clamped;
+          }
+          return { ...prev, uiScales: nextScales };
+        });
+      }
     },
-    [showToast]
+    []
   );
 
   const handleResetFloatingLayout = useCallback(() => {
@@ -3984,7 +4018,11 @@ export default function App() {
       interfacePrefsRef.current.rightHandInterface
     );
     setFloatingLayout(adaptiveLayout);
-    showToast(`Reset layout for ${profile.label}`);
+    setInterfacePrefs((prev) => ({
+      ...prev,
+      uiScales: { topbar: 1, sliders: 1, steady: 1 },
+    }));
+    showToast(`Reset layout & sizes for ${profile.label}`);
   }, [showToast]);
 
   const handleChangeWorkspaceMode = useCallback(
@@ -11852,6 +11890,7 @@ export default function App() {
         insetLeft={videoDockLeft}
         insetRight={videoDockRight}
         displayScale={adaptiveProfile.displayScale}
+        uiScale={uiScales.topbar}
         isLandscapePhone={adaptiveProfile.metrics.isLandscapePhone}
         onToggleCollapsed={setTopBarCollapsed}
         onToggleMenu={() => {
@@ -12607,6 +12646,7 @@ export default function App() {
           visible={!panelsHidden && !floatingControlsHidden}
           side={interfacePrefs.rightHandInterface ? 'right' : 'left'}
           dockOffsetPx={interfacePrefs.rightHandInterface ? videoDockRight : videoDockLeft}
+          uiScale={uiScales.sliders}
           yOffset={interfacePrefs.sidebarYOffset}
           modifyAction={interfacePrefs.modifyAction}
           eyedropperActive={eyedropperMode}
@@ -13033,17 +13073,22 @@ export default function App() {
             activeTool !== 'speechBubble')) && (
           <div
             data-studio-toolbar=""
-            className={`fixed right-[calc(10px+env(safe-area-inset-right,0px))] ${
+            className={`fixed right-[calc(var(--studio-edge-gap,8px)+env(safe-area-inset-right,0px))] ${
               floatingLayout.colors.dock === 'bottom-right' ||
               floatingLayout.layers.dock === 'bottom-right'
-                ? 'bottom-[calc(134px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(76px+env(safe-area-inset-bottom,0px))]'
-                : 'bottom-[calc(72px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(12px+env(safe-area-inset-bottom,0px))]'
+                ? 'bottom-[calc(var(--studio-dock-slot-h,70px)+136px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(var(--studio-dock-slot-h,72px)+136px+env(safe-area-inset-bottom,0px))]'
+                : 'bottom-[calc(var(--studio-dock-slot-h,70px)+16px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(16px+env(safe-area-inset-bottom,0px))]'
             } z-30 flex flex-col items-center gap-2 touch-none`}
-            style={
-              videoDockRight > 0
-                ? { right: `calc(10px + ${videoDockRight}px + env(safe-area-inset-right, 0px))` }
-                : undefined
-            }
+            style={{
+              ...(videoDockRight > 0
+                ? { right: `calc(var(--studio-edge-gap, 8px) + ${videoDockRight}px + env(safe-area-inset-right, 0px))` }
+                : undefined),
+              transform:
+                uiScales.steady !== 1
+                  ? `scale(${Math.min(1.65, Math.max(0.75, uiScales.steady))})`
+                  : undefined,
+              transformOrigin: 'bottom right',
+            }}
             onPointerDown={(e) => e.stopPropagation()}
           >
             {artistModeProfile.showStrokeSmoothing &&
@@ -13101,6 +13146,7 @@ export default function App() {
         <FloatingLayoutEditor
           open={layoutEditMode}
           layout={floatingLayout}
+          uiScales={uiScales}
           selectedWidget={selectedLayoutWidget}
           snapEnabled={snapDockEnabled}
           workspaceLayoutMode={interfacePrefs.workspaceLayoutMode ?? 'auto'}
@@ -13108,7 +13154,7 @@ export default function App() {
           desktopStudioRail={interfacePrefs.desktopStudioRail ?? true}
           onSelectWidget={setSelectedLayoutWidget}
           onUpdateWidget={handleUpdateWidgetLayout}
-          onApplyScaleToAll={handleApplyScaleToAllWidgets}
+          onApplyScaleToTargets={handleApplyScaleToTargets}
           onToggleSnap={() => setSnapDockEnabled((v) => !v)}
           onChangeWorkspaceMode={handleChangeWorkspaceMode}
           onToggleDesktopStudioRail={handleToggleDesktopStudioRail}

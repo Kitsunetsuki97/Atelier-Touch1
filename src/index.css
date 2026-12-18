@@ -25,16 +25,19 @@
     var(--rainbow-7)
   );
   /* Display-aware sizing defaults (updated live by adaptiveLayout.ts) */
-  --studio-ui-scale: 1;
-  --studio-display-scale: 1;
-  --studio-btn-size: 42px;
-  --studio-icon-size: 20px;
-  --studio-dock-slot-w: 42px;
-  --studio-dock-slot-h: 58px;
-  --studio-rail-size-h: 132px;
-  --studio-rail-opacity-h: 118px;
-  --studio-edge-gap: 10px;
-  --studio-panel-max-w: 356px;
+  --studio-ui-scale: 1.06;
+  --studio-display-scale: 1.06;
+  --studio-topbar-scale: 1;
+  --studio-rail-scale: 1;
+  --studio-steady-scale: 1;
+  --studio-btn-size: 44px;
+  --studio-icon-size: 22px;
+  --studio-dock-slot-w: 50px;
+  --studio-dock-slot-h: 70px;
+  --studio-rail-size-h: 158px;
+  --studio-rail-opacity-h: 140px;
+  --studio-edge-gap: 6px;
+  --studio-panel-max-w: 368px;
   --studio-panel-max-h: 78dvh;
 }
 

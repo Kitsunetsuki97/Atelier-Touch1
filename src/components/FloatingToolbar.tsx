@@ -429,13 +429,13 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-label={`Layers panel (${layersCount} layers)`}
           aria-expanded={layersOpen}
           title={`Layers (${layersCount}) — hold to arrange`}
-          className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
+          className={`relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center transition-transform active:scale-90 ${
             layersOpen ? 'scale-110 text-[#141418]' : 'text-[#141418]/90 hover:text-[#141418] hover:scale-105'
           }`}
         >
-          <LayersIcon className="w-[23px] h-[23px] sm:w-[25px] sm:h-[25px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+          <LayersIcon className="w-[26px] h-[26px] sm:w-[28px] sm:h-[28px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
           <span
-            className={`absolute bottom-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9.5px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
+            className={`absolute bottom-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
               layersOpen
                 ? 'bg-white text-[#141418] ring-1 ring-[#141418]'
                 : 'bg-[#141418] text-white ring-1 ring-white/90'
@@ -460,16 +460,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               ? 'Show floating controls'
               : 'Hide other floating buttons (keep Layers & Colors)'
           }
-          className={`w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center transition-transform active:scale-90 ${
+          className={`w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
             floatingControlsHidden
               ? 'scale-110 text-[#141418]'
               : 'text-[#141418]/85 hover:text-[#141418] hover:scale-105'
           }`}
         >
           {floatingControlsHidden ? (
-            <Eye className="w-[20px] h-[20px] sm:w-[21px] sm:h-[21px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+            <Eye className="w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
           ) : (
-            <EyeOff className="w-[20px] h-[20px] sm:w-[21px] sm:h-[21px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+            <EyeOff className="w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
           )}
         </button>
       </div>
@@ -647,17 +647,17 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               aria-label="Open Color Picker"
               aria-expanded={colorOpen}
               title="Colors — Quick Tones, Color Wheel & Swatches (hold to arrange)"
-              className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
+              className={`relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center transition-transform active:scale-90 ${
                 colorOpen ? 'scale-110' : 'hover:scale-105'
               }`}
             >
-              <span className="relative flex items-center justify-center w-9 h-9 pointer-events-none">
+              <span className="relative flex items-center justify-center w-10 h-10 pointer-events-none">
                 <span
-                  className="absolute right-0.5 bottom-0.5 w-3.5 h-3.5 rounded-full border border-white ring-1 ring-black/25 shadow"
+                  className="absolute right-0 bottom-0 w-4 h-4 rounded-full border-[1.5px] border-white ring-1 ring-black/25 shadow"
                   style={{ backgroundColor: previousColor }}
                 />
                 <span
-                  className="relative -translate-x-0.5 -translate-y-0.5 w-7 h-7 rounded-full border-2 border-white ring-1 ring-black/30 shadow-[0_3px_10px_rgba(20,20,24,0.28)]"
+                  className="relative -translate-x-0.5 -translate-y-0.5 w-8 h-8 rounded-full border-2 border-white ring-1 ring-black/30 shadow-[0_3px_10px_rgba(20,20,24,0.28)]"
                   style={{ backgroundColor: color }}
                 />
               </span>
@@ -706,8 +706,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
               const verticalShiftClass = dockAtBottom
                 ? isSlotActive
-                  ? 'translate-y-[2px] scale-[1.06]'
-                  : 'translate-y-[16px] sm:translate-y-[18px] hover:translate-y-[10px]'
+                  ? '-translate-y-[2px] scale-[1.06]'
+                  : 'translate-y-[8px] sm:translate-y-[10px] hover:translate-y-[3px]'
                 : isSlotActive
                 ? '-translate-y-2 scale-[1.06]'
                 : 'hover:-translate-y-1';
@@ -820,7 +820,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 }
               }}
             >
-              <Pipette className="w-[22px] h-[22px] shrink-0 pointer-events-none drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+              <Pipette className="w-[24px] h-[24px] sm:w-[26px] sm:h-[26px] shrink-0 pointer-events-none drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
             </button>
           </div>
         </nav>

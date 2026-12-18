@@ -11,7 +11,7 @@ export function getFloatingWidgetStyle(
   displayScale = 1
 ): React.CSSProperties {
   const rawScale = (layout.scale || 1) * (Number.isFinite(displayScale) && displayScale > 0 ? displayScale : 1);
-  const s = Math.min(1.35, Math.max(0.72, rawScale));
+  const s = Math.min(1.7, Math.max(0.72, rawScale));
   const leftPx = `calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-left, 0px) + ${insetLeft}px)`;
   const rightPx = `calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-right, 0px) + ${insetRight}px)`;
   const centerX =

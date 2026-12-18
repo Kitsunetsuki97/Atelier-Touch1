@@ -1658,10 +1658,18 @@ export interface FloatingWidgetLayout {
   dock: FloatingDockAnchor;
   x: number; // normalized 0..1 when dock === 'free'
   y: number; // normalized 0..1 when dock === 'free'
-  scale: number; // 0.75..1.35
+  scale: number; // 0.75..1.65
 }
 
 export type FloatingLayoutConfig = Record<FloatingWidgetId, FloatingWidgetLayout>;
+
+export type ResizableControlId = 'topbar' | 'sliders' | 'layers' | 'colors' | 'dock' | 'steady';
+
+export interface UiElementScales {
+  topbar: number; // 0.75..1.65
+  sliders: number; // 0.75..1.65
+  steady: number; // 0.75..1.65
+}
 
 export interface InterfacePrefs {
   rightHandInterface: boolean;
@@ -1708,6 +1716,7 @@ export interface InterfacePrefs {
   // Phase 4: Adaptive Workspace Layouts (Android Phone, Tablet & Desktop PWA)
   workspaceLayoutMode?: WorkspaceLayoutMode;
   desktopStudioRail?: boolean;
+  uiScales?: UiElementScales;
 }
 
 export interface GalleryArtworkSummary {

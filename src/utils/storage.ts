@@ -912,6 +912,7 @@ export const DEFAULT_INTERFACE_PREFS: InterfacePrefs = {
   sPenHaptics: true,
   workspaceLayoutMode: 'auto',
   desktopStudioRail: true,
+  uiScales: { topbar: 1, sliders: 1, steady: 1 },
 };
 
 export function getActiveArtworkId(): string {
@@ -1566,6 +1567,12 @@ export function loadInterfacePrefs(): InterfacePrefs {
     const merged: InterfacePrefs = {
       ...DEFAULT_INTERFACE_PREFS,
       ...(parsed && typeof parsed === 'object' ? parsed : {}),
+    };
+    const rawScales = parsed && typeof parsed === 'object' ? parsed.uiScales : null;
+    merged.uiScales = {
+      topbar: Number.isFinite(rawScales?.topbar) ? Math.min(1.65, Math.max(0.75, Number(rawScales.topbar))) : 1,
+      sliders: Number.isFinite(rawScales?.sliders) ? Math.min(1.65, Math.max(0.75, Number(rawScales.sliders))) : 1,
+      steady: Number.isFinite(rawScales?.steady) ? Math.min(1.65, Math.max(0.75, Number(rawScales.steady))) : 1,
     };
     // Upgrade untouched legacy stiff 1:1 linear default to Natural Paper calibration
     const c = merged.sPenPressureCurve;
