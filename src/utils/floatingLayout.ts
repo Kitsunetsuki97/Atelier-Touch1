@@ -14,16 +14,23 @@ export function getFloatingWidgetStyle(
   const s = Math.min(1.7, Math.max(0.72, rawScale));
   const leftPx = `calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-left, 0px) + ${insetLeft}px)`;
   const rightPx = `calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-right, 0px) + ${insetRight}px)`;
-  const centerX =
-    insetLeft > 0 || insetRight > 0
-      ? `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)`
-      : '50%';
+
+  const clampedX = Number.isFinite(layout.x) ? Math.min(1, Math.max(0, layout.x)) : 0.5;
+  const clampedY = Number.isFinite(layout.y) ? Math.min(1, Math.max(0, layout.y)) : 0.5;
+  const xOriginPct = (clampedX * 100).toFixed(2);
+  const yOriginPct = (clampedY * 100).toFixed(2);
+  const edgePadH = `calc(var(--studio-edge-gap, 8px) + env(safe-area-inset-left, 0px) + ${insetLeft}px)`;
+  const edgePadRight = `calc(var(--studio-edge-gap, 8px) + env(safe-area-inset-right, 0px) + ${insetRight}px)`;
+  const slideLeft = `calc(${edgePadH} + (100% - (${edgePadH}) - (${edgePadRight})) * ${clampedX.toFixed(4)})`;
+  const edgePadTop = 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))';
+  const edgePadBottom = 'calc(var(--studio-edge-gap, 12px) + env(safe-area-inset-bottom, 0px))';
+  const slideTop = `calc(${edgePadTop} + (100% - (${edgePadTop}) - (${edgePadBottom})) * ${clampedY.toFixed(4)})`;
 
   switch (layout.dock) {
     case 'top-left':
       return {
         position: 'fixed',
-        top: 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))',
+        top: edgePadTop,
         left: leftPx,
         transform: `scale(${s})`,
         transformOrigin: 'top left',
@@ -31,15 +38,15 @@ export function getFloatingWidgetStyle(
     case 'top-center':
       return {
         position: 'fixed',
-        top: 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))',
-        left: centerX,
-        transform: `translateX(-50%) scale(${s})`,
-        transformOrigin: 'top center',
+        top: edgePadTop,
+        left: slideLeft,
+        transform: `translateX(-${xOriginPct}%) scale(${s})`,
+        transformOrigin: `${xOriginPct}% 0%`,
       };
     case 'top-right':
       return {
         position: 'fixed',
-        top: 'calc(var(--studio-edge-gap, 10px) + env(safe-area-inset-top, 0px))',
+        top: edgePadTop,
         right: rightPx,
         transform: `scale(${s})`,
         transformOrigin: 'top right',
@@ -47,23 +54,23 @@ export function getFloatingWidgetStyle(
     case 'left-center':
       return {
         position: 'fixed',
-        top: '50%',
+        top: slideTop,
         left: leftPx,
-        transform: `translateY(-50%) scale(${s})`,
-        transformOrigin: 'center left',
+        transform: `translateY(-${yOriginPct}%) scale(${s})`,
+        transformOrigin: `0% ${yOriginPct}%`,
       };
     case 'right-center':
       return {
         position: 'fixed',
-        top: '50%',
+        top: slideTop,
         right: rightPx,
-        transform: `translateY(-50%) scale(${s})`,
-        transformOrigin: 'center right',
+        transform: `translateY(-${yOriginPct}%) scale(${s})`,
+        transformOrigin: `100% ${yOriginPct}%`,
       };
     case 'bottom-left':
       return {
         position: 'fixed',
-        bottom: 'calc(var(--studio-edge-gap, 12px) + env(safe-area-inset-bottom, 0px))',
+        bottom: edgePadBottom,
         left: leftPx,
         transform: `scale(${s})`,
         transformOrigin: 'bottom left',
@@ -72,22 +79,22 @@ export function getFloatingWidgetStyle(
       return {
         position: 'fixed',
         bottom: 'env(safe-area-inset-bottom, 0px)',
-        left: centerX,
-        transform: `translateX(-50%) scale(${s})`,
-        transformOrigin: 'bottom center',
+        left: slideLeft,
+        transform: `translateX(-${xOriginPct}%) scale(${s})`,
+        transformOrigin: `${xOriginPct}% 100%`,
       };
     case 'bottom-right':
       return {
         position: 'fixed',
-        bottom: 'calc(var(--studio-edge-gap, 12px) + env(safe-area-inset-bottom, 0px))',
+        bottom: edgePadBottom,
         right: rightPx,
         transform: `scale(${s})`,
         transformOrigin: 'bottom right',
       };
     case 'free':
     default: {
-      const xPct = (Math.min(0.94, Math.max(0.06, layout.x)) * 100).toFixed(2);
-      const yPct = (Math.min(0.93, Math.max(0.07, layout.y)) * 100).toFixed(2);
+      const xPct = (Math.min(0.94, Math.max(0.06, clampedX)) * 100).toFixed(2);
+      const yPct = (Math.min(0.93, Math.max(0.07, clampedY)) * 100).toFixed(2);
       return {
         position: 'fixed',
         left: `${xPct}%`,
@@ -97,6 +104,20 @@ export function getFloatingWidgetStyle(
       };
     }
   }
+}
+
+/**
+ * Returns true when an anchor locks a widget flush to a single edge where it can slide freely.
+ */
+export function isEdgeSlideAnchor(
+  anchor: FloatingDockAnchor
+): anchor is 'top-center' | 'bottom-center' | 'left-center' | 'right-center' {
+  return (
+    anchor === 'top-center' ||
+    anchor === 'bottom-center' ||
+    anchor === 'left-center' ||
+    anchor === 'right-center'
+  );
 }
 
 /**
@@ -111,36 +132,34 @@ export function detectNearestDockAnchor(
 ): FloatingDockAnchor {
   if (!snapEnabled) return 'free';
 
-  const edgeX = Math.min(72, viewportW * 0.16);
-  const edgeY = Math.min(76, viewportH * 0.14);
+  const edgeX = Math.min(64, viewportW * 0.14);
+  const edgeY = Math.min(68, viewportH * 0.12);
 
   const nearLeft = clientX <= edgeX;
   const nearRight = clientX >= viewportW - edgeX;
   const nearTop = clientY <= edgeY;
   const nearBottom = clientY >= viewportH - edgeY;
-  const nearMidX = Math.abs(clientX - viewportW * 0.5) <= Math.min(90, viewportW * 0.2);
-  const nearMidY = Math.abs(clientY - viewportH * 0.5) <= Math.min(95, viewportH * 0.18);
 
   if (nearTop && nearLeft) return 'top-left';
   if (nearTop && nearRight) return 'top-right';
-  if (nearTop && nearMidX) return 'top-center';
+  if (nearTop) return 'top-center';
   if (nearBottom && nearLeft) return 'bottom-left';
   if (nearBottom && nearRight) return 'bottom-right';
-  if (nearBottom && nearMidX) return 'bottom-center';
-  if (nearLeft && nearMidY) return 'left-center';
-  if (nearRight && nearMidY) return 'right-center';
+  if (nearBottom) return 'bottom-center';
+  if (nearLeft) return 'left-center';
+  if (nearRight) return 'right-center';
 
   return 'free';
 }
 
 export const DOCK_ANCHOR_LABELS: Record<FloatingDockAnchor, string> = {
   'top-left': 'Top Left',
-  'top-center': 'Top Center',
+  'top-center': 'Top Edge',
   'top-right': 'Top Right',
   'left-center': 'Left Edge',
   'right-center': 'Right Edge',
   'bottom-left': 'Bottom Left',
-  'bottom-center': 'Bottom Center',
+  'bottom-center': 'Bottom Edge',
   'bottom-right': 'Bottom Right',
   free: 'Free Float',
 };

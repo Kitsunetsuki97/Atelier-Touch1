@@ -7,11 +7,9 @@ import {
   Download,
   Hand,
   Loader2,
-  PanelTopClose,
   PenTool,
   RefreshCw,
   Sliders,
-  Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
@@ -49,14 +47,14 @@ interface ActionsPopoverProps {
   onClose: () => void;
   artistMode?: ArtistMode;
   modeProfile?: ArtistModeProfile;
+  cleanMode?: boolean;
+  onToggleCleanMode?: () => void;
   onChangeArtistMode?: (mode: ArtistMode) => void;
   fingerPointerEnabled: boolean;
   prefs: InterfacePrefs;
   onOpenFingerOffset: () => void;
   onOpenLayoutEditor: () => void;
   onUpdatePrefs: (partial: Partial<InterfacePrefs>) => void;
-  onHideTopBar?: () => void;
-  onOpenQuickMenu?: () => void;
   onOpenHelpGuide?: () => void;
   availableUpdate?: AppUpdateInfo | null;
   updateChecking?: boolean;
@@ -117,14 +115,14 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   onClose,
   artistMode = 'pro',
   modeProfile,
+  cleanMode = false,
+  onToggleCleanMode,
   onChangeArtistMode,
   fingerPointerEnabled,
   prefs,
   onOpenFingerOffset,
   onOpenLayoutEditor,
   onUpdatePrefs,
-  onHideTopBar,
-  onOpenQuickMenu,
   onOpenHelpGuide,
   availableUpdate,
   updateChecking = false,
@@ -335,16 +333,56 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
           {/* TAB 1: WORKSPACE LAYOUT */}
           {tab === 'layout' && (
             <div className="space-y-2.5">
+              {onToggleCleanMode && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={cleanMode}
+                  onClick={onToggleCleanMode}
+                  className={`w-full min-h-[52px] px-3 py-2 rounded-2xl border flex items-center justify-between gap-3 text-left transition active:scale-[0.98] ${
+                    cleanMode
+                      ? 'bg-[#E85D3F]/12 border-[#E85D3F]/60 text-[#141418]'
+                      : 'bg-[#F6F7F9] hover:bg-black/[0.05] border-black/10 text-[#141418]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold leading-tight">Clean Mode</div>
+                    <div className="text-[10.5px] text-[#52525E] leading-snug mt-0.5">
+                      {cleanMode ? 'Showing simple essentials only' : 'Hide advanced tools & menus'}
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${
+                      cleanMode ? 'bg-[#E85D3F]' : 'bg-black/15'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                        cleanMode ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onOpenLayoutEditor();
                 }}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-between text-xs font-medium text-[#141418] transition"
+                className="w-full min-h-[52px] px-3 py-2 rounded-2xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-between gap-3 text-left transition active:scale-[0.98]"
               >
-                <span>Arrange Floating Buttons</span>
-                <span className="px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold bg-[#E85D3F]/15 text-[#C84023]">
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[#141418] leading-tight">
+                    Resize &amp; Arrange Toolbars
+                  </div>
+                  <div className="text-[10.5px] text-[#52525E] leading-snug mt-0.5">
+                    Scale trays or move them along edges
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold bg-[#E85D3F]/15 text-[#C84023] shrink-0">
                   Edit
                 </span>
               </button>
@@ -370,47 +408,10 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                 )}
               </div>
 
-              {(onHideTopBar || (profile.showQuickMenu && onOpenQuickMenu)) && (
-                <div
-                  className={`grid gap-1.5 ${
-                    onHideTopBar && profile.showQuickMenu && onOpenQuickMenu
-                      ? 'grid-cols-2'
-                      : 'grid-cols-1'
-                  }`}
-                >
-                  {onHideTopBar && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onHideTopBar();
-                      }}
-                      className="min-h-[42px] px-2.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-[#141418] transition active:scale-[0.98] whitespace-nowrap"
-                    >
-                      <PanelTopClose className="w-3.5 h-3.5 text-[#52525E] shrink-0" />
-                      <span>Hide Top Bar</span>
-                    </button>
-                  )}
-                  {profile.showQuickMenu && onOpenQuickMenu && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenQuickMenu();
-                      }}
-                      className="min-h-[42px] px-2.5 rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-[#141418] transition active:scale-[0.98] whitespace-nowrap"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-                      <span>Open QuickMenu</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
               {profile.showQuickMenu && (
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-semibold text-[#52525E]">
-                    Sidebar Quick Button
+                    Side Extras Button
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {QUICK_ACTION_OPTIONS.map((opt) => (

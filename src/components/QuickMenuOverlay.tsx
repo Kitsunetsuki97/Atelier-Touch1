@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AnimatedPopoverBackdrop,
@@ -7,28 +7,51 @@ import {
   getPanelMotionProps,
 } from './PanelMotion';
 import {
+  BookOpen,
   Clipboard,
   ClipboardCopy,
   CopyPlus,
+  Droplets,
   Eye,
   EyeOff,
+  Film,
+  FlipHorizontal2,
+  Frame,
+  ImagePlus,
   Lasso,
   Layers,
+  Maximize2,
+  Play,
   Scissors,
+  ScrollText,
+  Shapes,
+  Sparkles,
+  Type,
+  Wand2,
   Wind,
   X,
 } from 'lucide-react';
 import { clamp } from '../utils/color';
 import { RopeStabilizerIcon } from './StabilizerPopover';
+import { CanvasSetupTab } from './CanvasSetupPopover';
+import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 
 interface QuickMenuOverlayProps {
   open: boolean;
   anchor: { x: number; y: number } | null;
+  modeProfile?: ArtistModeProfile;
   hasClipboard: boolean;
   hasWetPaint: boolean;
   floatingControlsHidden: boolean;
   ropeStabilization: number;
   selectionActive: boolean;
+  mirrorView?: boolean;
+  referenceVisible?: boolean;
+  pageAssistEnabled?: boolean;
+  animationAssistEnabled?: boolean;
+  videosOpen?: boolean;
+  sketchSparkActive?: boolean;
+  zoomPercent?: number;
   onClose: () => void;
   onOpenStabilizer: () => void;
   onToggleSelection: () => void;
@@ -36,16 +59,53 @@ interface QuickMenuOverlayProps {
   onDryPaint: () => void;
   onCopy: () => void;
   onPaste: () => void;
+  onAddPhotoLayer?: (file: File) => void;
+  onOpenCanvasSetup?: (tab: CanvasSetupTab) => void;
+  onFitScreen?: () => void;
+  onToggleMirrorView?: () => void;
+  onTogglePageAssist?: () => void;
+  onOpenReference?: () => void;
+  onOpenTextTool?: () => void;
+  onOpenPrecisionTools?: (
+    initialMode?: 'line' | 'curve' | 'rect' | 'ellipse' | 'polygon' | 'gradient'
+  ) => void;
+  onOpenEffects?: () => void;
+  onOpenLiquify?: () => void;
+  onOpenSketchSpark?: () => void;
+  onToggleVideos?: () => void;
+  onOpenTimelapse?: () => void;
+  onToggleAnimationAssist?: () => void;
+}
+
+type RadialGroup = 'quick' | 'canvas' | 'create' | 'video';
+
+interface RadialSlot {
+  key: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  disabled?: boolean;
+  activeTone?: 'default' | 'accent' | 'sky' | 'dark';
+  ariaLabel: string;
+  keepOpen?: boolean;
+  action: () => void;
 }
 
 export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   open,
   anchor,
+  modeProfile = ARTIST_MODE_PROFILES.pro,
   hasClipboard,
   hasWetPaint,
   floatingControlsHidden,
   ropeStabilization,
   selectionActive,
+  mirrorView = false,
+  referenceVisible = false,
+  pageAssistEnabled = false,
+  animationAssistEnabled = false,
+  videosOpen = false,
+  sketchSparkActive = false,
+  zoomPercent = 100,
   onClose,
   onOpenStabilizer,
   onToggleSelection,
@@ -53,7 +113,30 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   onDryPaint,
   onCopy,
   onPaste,
+  onAddPhotoLayer,
+  onOpenCanvasSetup,
+  onFitScreen,
+  onToggleMirrorView,
+  onTogglePageAssist,
+  onOpenReference,
+  onOpenTextTool,
+  onOpenPrecisionTools,
+  onOpenEffects,
+  onOpenLiquify,
+  onOpenSketchSpark,
+  onToggleVideos,
+  onOpenTimelapse,
+  onToggleAnimationAssist,
 }) => {
+  const [group, setGroup] = useState<RadialGroup>('quick');
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setGroup('quick');
+    }
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -67,20 +150,18 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
   const radius = clamp(Math.round(Math.min(vw, vh) * 0.25), 82, 98);
   const padX = Math.min(vw / 2, radius + 58);
-  const padY = Math.min(vh / 2, radius + 42);
+  const padY = Math.min(vh / 2, radius + 54);
   const cx = clamp(anchor ? anchor.x : vw / 2, padX, Math.max(padX, vw - padX));
-  const cy = clamp(anchor ? anchor.y : vh / 2, padY, Math.max(padY, vh - padY));
+  const cy = clamp(anchor ? anchor.y : vh / 2, padY, Math.max(padY, vh - padY - 36));
 
   const ropePct = Math.round((ropeStabilization ?? 0) * 100);
   const ropeActive = ropeStabilization > 0.01;
 
-  const slots = [
+  const quickSlots: RadialSlot[] = [
     {
       key: 'steady',
       label: ropeActive ? `R${ropePct}%` : 'Steady',
       icon: RopeStabilizerIcon,
-      angleDeg: -90,
-      disabled: false,
       activeTone: ropeActive ? 'accent' : 'default',
       ariaLabel: ropeActive
         ? `Stroke Stabilizer (${ropePct}% rope active)`
@@ -91,9 +172,6 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       key: 'copy',
       label: 'Copy',
       icon: ClipboardCopy,
-      angleDeg: -30,
-      disabled: false,
-      activeTone: 'default',
       ariaLabel: 'Copy selection or layer',
       action: onCopy,
     },
@@ -101,9 +179,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       key: 'paste',
       label: 'Paste',
       icon: Clipboard,
-      angleDeg: 30,
       disabled: !hasClipboard,
-      activeTone: 'default',
       ariaLabel: 'Paste from clipboard',
       action: onPaste,
     },
@@ -111,7 +187,6 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       key: 'dry',
       label: 'Dry Paint',
       icon: Wind,
-      angleDeg: 90,
       disabled: !hasWetPaint,
       activeTone: hasWetPaint ? 'sky' : 'default',
       ariaLabel: hasWetPaint ? 'Dry wet paint on canvas' : 'No wet paint to dry',
@@ -121,8 +196,6 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       key: 'hide-ui',
       label: floatingControlsHidden ? 'Show UI' : 'Hide UI',
       icon: floatingControlsHidden ? Eye : EyeOff,
-      angleDeg: 150,
-      disabled: false,
       activeTone: floatingControlsHidden ? 'dark' : 'default',
       ariaLabel: floatingControlsHidden
         ? 'Show floating toolbars and controls'
@@ -133,13 +206,200 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       key: 'lasso',
       label: 'Lasso',
       icon: Lasso,
-      angleDeg: 210,
-      disabled: false,
       activeTone: selectionActive ? 'accent' : 'default',
       ariaLabel: selectionActive ? 'Close Lasso selection tool' : 'Open Lasso selection tool',
       action: onToggleSelection,
     },
-  ] as const;
+  ];
+
+  const canvasSlots: RadialSlot[] = [
+    ...(onOpenCanvasSetup
+      ? [
+          {
+            key: 'paper',
+            label: 'Paper',
+            icon: ScrollText,
+            ariaLabel: 'Paper texture & background',
+            action: () => onOpenCanvasSetup('paper'),
+          },
+          {
+            key: 'canvas',
+            label: 'Canvas',
+            icon: Frame,
+            ariaLabel: 'Canvas size & flip',
+            action: () => onOpenCanvasSetup('canvas'),
+          },
+        ]
+      : []),
+    ...(onFitScreen
+      ? [
+          {
+            key: 'fit',
+            label: `Fit ${zoomPercent}%`,
+            icon: Maximize2,
+            ariaLabel: 'Fit canvas to screen',
+            action: onFitScreen,
+          },
+        ]
+      : []),
+    ...(onToggleMirrorView
+      ? [
+          {
+            key: 'mirror',
+            label: mirrorView ? 'Mirror On' : 'Mirror',
+            icon: FlipHorizontal2,
+            activeTone: mirrorView ? ('dark' as const) : ('default' as const),
+            ariaLabel: 'Toggle mirror view',
+            action: onToggleMirrorView,
+          },
+        ]
+      : []),
+    ...(onAddPhotoLayer
+      ? [
+          {
+            key: 'photo',
+            label: 'Photo',
+            icon: ImagePlus,
+            ariaLabel: 'Import photo layer',
+            keepOpen: true,
+            action: () => {
+              photoInputRef.current?.click();
+            },
+          },
+        ]
+      : []),
+    ...(onTogglePageAssist && modeProfile.showPageAssist
+      ? [
+          {
+            key: 'pages',
+            label: 'Pages',
+            icon: BookOpen,
+            activeTone: pageAssistEnabled ? ('accent' as const) : ('default' as const),
+            ariaLabel: 'Toggle sketchbook pages',
+            action: onTogglePageAssist,
+          },
+        ]
+      : []),
+  ];
+
+  const createSlots: RadialSlot[] = [
+    ...(onOpenReference
+      ? [
+          {
+            key: 'trace',
+            label: 'Trace',
+            icon: Layers,
+            activeTone: referenceVisible ? ('dark' as const) : ('default' as const),
+            ariaLabel: 'Open trace reference',
+            action: onOpenReference,
+          },
+        ]
+      : []),
+    ...(onOpenTextTool
+      ? [
+          {
+            key: 'text',
+            label: 'Text',
+            icon: Type,
+            ariaLabel: 'Add text layer',
+            action: onOpenTextTool,
+          },
+        ]
+      : []),
+    ...(onOpenPrecisionTools && modeProfile.showPrecisionShapes
+      ? [
+          {
+            key: 'shapes',
+            label: 'Shapes',
+            icon: Shapes,
+            ariaLabel: 'Precision shapes & lines',
+            action: () => onOpenPrecisionTools('line'),
+          },
+        ]
+      : []),
+    ...(onOpenEffects && modeProfile.showLayerEffects
+      ? [
+          {
+            key: 'filters',
+            label: 'Filters',
+            icon: Wand2,
+            ariaLabel: 'Layer filters & effects',
+            action: onOpenEffects,
+          },
+        ]
+      : []),
+    ...(onOpenLiquify && modeProfile.showLiquify
+      ? [
+          {
+            key: 'liquify',
+            label: 'Liquify',
+            icon: Droplets,
+            ariaLabel: 'Liquify warp tool',
+            action: onOpenLiquify,
+          },
+        ]
+      : []),
+    ...(onOpenSketchSpark
+      ? [
+          {
+            key: 'prompts',
+            label: 'Prompts',
+            icon: Sparkles,
+            activeTone: sketchSparkActive ? ('accent' as const) : ('default' as const),
+            ariaLabel: 'Drawing prompts',
+            action: onOpenSketchSpark,
+          },
+        ]
+      : []),
+  ];
+
+  const videoSlots: RadialSlot[] = [
+    ...(onToggleVideos
+      ? [
+          {
+            key: 'videos',
+            label: 'Videos',
+            icon: Play,
+            activeTone: videosOpen ? ('dark' as const) : ('default' as const),
+            ariaLabel: 'Toggle video window',
+            action: onToggleVideos,
+          },
+        ]
+      : []),
+    ...(onOpenTimelapse && modeProfile.showTimelapse
+      ? [
+          {
+            key: 'replay',
+            label: 'Replay',
+            icon: Film,
+            ariaLabel: 'Open timelapse replay',
+            action: onOpenTimelapse,
+          },
+        ]
+      : []),
+    ...(onToggleAnimationAssist && modeProfile.showAnimationAssist
+      ? [
+          {
+            key: 'animate',
+            label: 'Animate',
+            icon: Layers,
+            activeTone: animationAssistEnabled ? ('accent' as const) : ('default' as const),
+            ariaLabel: 'Toggle animation assist',
+            action: onToggleAnimationAssist,
+          },
+        ]
+      : []),
+  ];
+
+  const groups: { id: RadialGroup; label: string; slots: RadialSlot[] }[] = [
+    { id: 'quick', label: 'Quick', slots: quickSlots },
+    ...(canvasSlots.length > 0 ? [{ id: 'canvas' as const, label: 'Canvas', slots: canvasSlots }] : []),
+    ...(createSlots.length > 0 ? [{ id: 'create' as const, label: 'Create', slots: createSlots }] : []),
+    ...(videoSlots.length > 0 ? [{ id: 'video' as const, label: 'Video', slots: videoSlots }] : []),
+  ];
+
+  const activeGroup = groups.find((g) => g.id === group) ?? groups[0];
+  const slots = activeGroup.slots;
 
   return (
     <AnimatedPopoverBackdrop
@@ -149,12 +409,27 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file && onAddPhotoLayer) {
+            onAddPhotoLayer(file);
+            onClose();
+          }
+          e.target.value = '';
+        }}
+      />
+
       <motion.div
         initial={{ opacity: 0, scale: 0.88 }}
         animate={{ opacity: 1, scale: 1, transition: PANEL_ENTER_TRANSITION }}
         exit={{ opacity: 0, scale: 0.9, transition: PANEL_EXIT_TRANSITION }}
         role="dialog"
-        aria-label="Extras radial quick menu"
+        aria-label="Special Extras radial bubble menu"
         className="fixed"
         style={{ left: cx, top: cy }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -169,9 +444,10 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
           <X className="w-4 h-4" />
         </button>
 
-        {/* 6 Radial Action Slots */}
-        {slots.map((slot) => {
-          const rad = (slot.angleDeg * Math.PI) / 180;
+        {/* Focused Separate Floating Bubbles Around Center */}
+        {slots.map((slot, idx) => {
+          const angleDeg = -90 + (idx * 360) / Math.max(1, slots.length);
+          const rad = (angleDeg * Math.PI) / 180;
           const sx = Math.cos(rad) * radius;
           const sy = Math.sin(rad) * radius;
           const Icon = slot.icon;
@@ -185,13 +461,13 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
               : 'bg-white/96 border-black/12 text-[#141418] hover:bg-[#E85D3F] hover:text-white';
           return (
             <button
-              key={slot.key}
+              key={`${activeGroup.id}-${slot.key}`}
               type="button"
               disabled={slot.disabled}
               aria-label={slot.ariaLabel}
               onClick={() => {
                 slot.action();
-                onClose();
+                if (!slot.keepOpen) onClose();
               }}
               style={{ transform: `translate(calc(-50% + ${sx}px), calc(-50% + ${sy}px))` }}
               className={`absolute min-w-[92px] sm:min-w-[98px] min-h-[44px] px-3 py-2 rounded-2xl disabled:opacity-35 border shadow-xl flex items-center justify-center gap-1.5 text-xs font-medium transition whitespace-nowrap active:scale-95 ${toneClass}`}
@@ -202,6 +478,34 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
           );
         })}
       </motion.div>
+
+      {/* Clean Bottom Category Switcher Pills for Separate Bubble Sets */}
+      {groups.length > 1 && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-full bg-white/94 backdrop-blur-md border border-black/12 shadow-lg"
+          style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 110px)' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {groups.map((g) => {
+            const active = g.id === activeGroup.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setGroup(g.id)}
+                className={`h-8 px-3 rounded-full text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
+                  active
+                    ? 'bg-[#141418] text-white shadow-sm'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                {g.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </AnimatedPopoverBackdrop>
   );
 };

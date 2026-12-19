@@ -321,7 +321,15 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                     key={cell.anchor}
                     type="button"
                     title={cell.title}
-                    onClick={() => onUpdateWidget(activeId, { dock: cell.anchor })}
+                    onClick={() => {
+                      const patch: Partial<FloatingWidgetLayout> = { dock: cell.anchor };
+                      if (cell.anchor === 'top-center' || cell.anchor === 'bottom-center') {
+                        patch.x = 0.5;
+                      } else if (cell.anchor === 'left-center' || cell.anchor === 'right-center') {
+                        patch.y = 0.5;
+                      }
+                      onUpdateWidget(activeId, patch);
+                    }}
                     className={`min-h-[34px] rounded-lg border text-[11px] font-medium transition active:scale-95 ${
                       isActive
                         ? 'bg-[#E85D3F]/14 border-[#E85D3F] text-[#C84023] font-semibold shadow-sm'
@@ -378,7 +386,7 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
             </button>
             {!snapEnabled && (
               <p className="text-[10px] text-[#646472] leading-snug px-0.5">
-                Free drag is active — buttons stay exactly where you drop them.
+                Drag locked bars along their edge to position them, or pull away to float freely.
               </p>
             )}
           </div>

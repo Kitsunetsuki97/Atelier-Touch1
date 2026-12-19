@@ -115,7 +115,6 @@ import {
   ARTIST_MODE_PROFILES,
   ArtistMode,
   ArtistModeProfile,
-  isToolAllowedInMode,
 } from '../utils/artistModes';
 
 type UtilityToolType = 'blend' | 'eraser' | 'fill';
@@ -1723,10 +1722,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     if (onShowToast) onShowToast(msg);
   };
 
-  // Resolve a brush ID (built-in or custom in active library), filtered by artist mode
+  // Resolve a brush ID (built-in or custom in active library), filtered by active profile (respects Clean Mode)
   const resolveBrush = (id: string): ResolvedBrushEntry | null => {
     if (isBuiltInBrushId(id)) {
-      if (!isToolAllowedInMode(id, artistMode)) return null;
+      if (!profile.allowedBrushes.includes(id)) return null;
       const settings = toolSettings[id] ?? DEFAULT_TOOL_SETTINGS[id];
       return {
         id,
@@ -1739,7 +1738,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     }
     const custom = activeLibrary.customBrushes[id];
     if (custom) {
-      if (!isToolAllowedInMode(custom.baseTool, artistMode)) return null;
+      if (!profile.allowedBrushes.includes(custom.baseTool)) return null;
       return {
         id: custom.id,
         isCustom: true,
@@ -4009,7 +4008,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   <div className="text-[10px] text-[#646472]">Base natural engine:</div>
                   <div className="flex flex-wrap gap-1 max-h-[82px] overflow-y-auto">
                     {NEW_BRUSH_BASE_OPTIONS.filter((toolId) =>
-                      isToolAllowedInMode(toolId, artistMode)
+                      profile.allowedBrushes.includes(toolId)
                     ).map((toolId) => {
                       const active = inlinePrompt.baseTool === toolId;
                       return (

@@ -17,6 +17,7 @@ import {
   DOCK_ANCHOR_LABELS,
   detectNearestDockAnchor,
   getFloatingWidgetStyle,
+  isEdgeSlideAnchor,
 } from '../utils/floatingLayout';
 import { ToolSilhouetteIcon, UtilitySilhouetteIcon } from './BrushLibraryPopover';
 
@@ -102,13 +103,10 @@ interface FloatingToolbarProps {
   onTogglePanelsHidden: () => void;
   onSelectLayoutWidget: (id: FloatingWidgetId) => void;
   onUpdateWidgetLayout: (id: FloatingWidgetId, partial: Partial<FloatingWidgetLayout>) => void;
-  onEnterLayoutEditMode: (id: FloatingWidgetId) => void;
 }
 
 const isUtilityTool = (tool: ToolType): tool is 'blend' | 'eraser' | 'fill' =>
   tool === 'blend' || tool === 'eraser' || tool === 'fill';
-
-const LONG_PRESS_EDIT_MS = 440;
 
 export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   dockSlots,
@@ -141,7 +139,6 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onTogglePanelsHidden,
   onSelectLayoutWidget,
   onUpdateWidgetLayout,
-  onEnterLayoutEditMode,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [quickColorsOpen, setQuickColorsOpen] = useState(false);
@@ -160,19 +157,14 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     pointerId: number;
     startX: number;
     startY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+    widgetW: number;
+    widgetH: number;
+    startDock: FloatingDockAnchor;
     moved: boolean;
   } | null>(null);
 
-  const longPressRef = useRef<{
-    id: FloatingWidgetId;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    timer: number;
-    triggered: boolean;
-  } | null>(null);
-
-  const suppressNextClickRef = useRef<boolean>(false);
   const [dragSnapPreview, setDragSnapPreview] = useState<{
     id: FloatingWidgetId;
     anchor: FloatingDockAnchor;
@@ -204,60 +196,39 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     };
   }, [quickColorsOpen]);
 
-  useEffect(() => {
-    return () => {
-      if (longPressRef.current) {
-        window.clearTimeout(longPressRef.current.timer);
-        longPressRef.current = null;
-      }
-    };
-  }, []);
-
-  const clearLongPress = () => {
-    if (longPressRef.current) {
-      window.clearTimeout(longPressRef.current.timer);
-      longPressRef.current = null;
+  const computeEdgeSlideNorm = (
+    anchor: 'top-center' | 'bottom-center' | 'left-center' | 'right-center',
+    clientX: number,
+    clientY: number,
+    offsetX: number,
+    offsetY: number,
+    widgetW: number,
+    widgetH: number,
+    vw: number,
+    vh: number
+  ): { x?: number; y?: number } => {
+    if (anchor === 'top-center' || anchor === 'bottom-center') {
+      const padLeft = Math.max(8, insetLeft + 8);
+      const padRight = Math.max(8, insetRight + 8);
+      const usableW = Math.max(1, vw - padLeft - padRight - widgetW);
+      const rawLeft = clientX - offsetX;
+      return { x: Math.min(1, Math.max(0, (rawLeft - padLeft) / usableW)) };
     }
+    const padTop = 10;
+    const padBottom = 12;
+    const usableH = Math.max(1, vh - padTop - padBottom - widgetH);
+    const rawTop = clientY - offsetY;
+    return { y: Math.min(1, Math.max(0, (rawTop - padTop) / usableH)) };
   };
-
-  const makeLongPressHandlers = (id: FloatingWidgetId) => ({
-    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
-      if (layoutEditMode) return;
-      clearLongPress();
-      const pointerId = e.pointerId;
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const timer = window.setTimeout(() => {
-        if (longPressRef.current && longPressRef.current.pointerId === pointerId) {
-          longPressRef.current.triggered = true;
-          suppressNextClickRef.current = true;
-          onEnterLayoutEditMode(id);
-        }
-      }, LONG_PRESS_EDIT_MS);
-      longPressRef.current = { id, pointerId, startX, startY, timer, triggered: false };
-    },
-    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
-      const lp = longPressRef.current;
-      if (!lp || lp.pointerId !== e.pointerId || lp.triggered) return;
-      if (Math.hypot(e.clientX - lp.startX, e.clientY - lp.startY) > 10) {
-        clearLongPress();
-      }
-    },
-    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
-      const lp = longPressRef.current;
-      if (lp && lp.pointerId === e.pointerId) {
-        clearLongPress();
-      }
-    },
-    onPointerCancel: () => clearLongPress(),
-  });
 
   const makeEditDragHandlers = (id: FloatingWidgetId) => ({
     onPointerDownCapture: (e: React.PointerEvent<HTMLElement>) => {
       if (!layoutEditMode) return;
+      if ((e.target as HTMLElement | null)?.closest?.('[data-tray-resize="true"]')) return;
       e.stopPropagation();
       e.preventDefault();
       onSelectLayoutWidget(id);
+      const rect = e.currentTarget.getBoundingClientRect();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -268,6 +239,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
+        startOffsetX: e.clientX - rect.left,
+        startOffsetY: e.clientY - rect.top,
+        widgetW: rect.width,
+        widgetH: rect.height,
+        startDock: floatingLayout[id].dock,
         moved: false,
       };
     },
@@ -282,6 +258,33 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       if (!drag.moved) return;
       const vw = Math.max(1, window.innerWidth);
       const vh = Math.max(1, window.innerHeight);
+
+      // Keep edge-locked widgets gliding smoothly along their edge unless pulled far away
+      if (isEdgeSlideAnchor(drag.startDock)) {
+        const pulledOff =
+          (drag.startDock === 'bottom-center' && vh - e.clientY > 112 && drag.startY - e.clientY > 44) ||
+          (drag.startDock === 'top-center' && e.clientY > 112 && e.clientY - drag.startY > 44) ||
+          (drag.startDock === 'left-center' && e.clientX > 112 && e.clientX - drag.startX > 44) ||
+          (drag.startDock === 'right-center' && vw - e.clientX > 112 && drag.startX - e.clientX > 44);
+
+        if (!pulledOff) {
+          const slide = computeEdgeSlideNorm(
+            drag.startDock,
+            e.clientX,
+            e.clientY,
+            drag.startOffsetX,
+            drag.startOffsetY,
+            drag.widgetW,
+            drag.widgetH,
+            vw,
+            vh
+          );
+          onUpdateWidgetLayout(id, { dock: drag.startDock, ...slide });
+          setDragSnapPreview({ id, anchor: drag.startDock });
+          return;
+        }
+      }
+
       const x = Math.min(0.94, Math.max(0.06, e.clientX / vw));
       const y = Math.min(0.93, Math.max(0.07, e.clientY / vh));
       onUpdateWidgetLayout(id, { dock: 'free', x, y });
@@ -309,12 +312,51 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       if (drag.moved) {
         const vw = Math.max(1, window.innerWidth);
         const vh = Math.max(1, window.innerHeight);
-        const x = Math.min(0.94, Math.max(0.06, e.clientX / vw));
-        const y = Math.min(0.93, Math.max(0.07, e.clientY / vh));
+
+        if (isEdgeSlideAnchor(drag.startDock)) {
+          const pulledOff =
+            (drag.startDock === 'bottom-center' && vh - e.clientY > 112 && drag.startY - e.clientY > 44) ||
+            (drag.startDock === 'top-center' && e.clientY > 112 && e.clientY - drag.startY > 44) ||
+            (drag.startDock === 'left-center' && e.clientX > 112 && e.clientX - drag.startX > 44) ||
+            (drag.startDock === 'right-center' && vw - e.clientX > 112 && drag.startX - e.clientX > 44);
+          if (!pulledOff) {
+            const slide = computeEdgeSlideNorm(
+              drag.startDock,
+              e.clientX,
+              e.clientY,
+              drag.startOffsetX,
+              drag.startOffsetY,
+              drag.widgetW,
+              drag.widgetH,
+              vw,
+              vh
+            );
+            onUpdateWidgetLayout(id, { dock: drag.startDock, ...slide });
+            return;
+          }
+        }
+
         const dock = snapDockEnabled
           ? detectNearestDockAnchor(e.clientX, e.clientY, vw, vh, true)
           : 'free';
-        onUpdateWidgetLayout(id, { dock, x, y });
+        if (isEdgeSlideAnchor(dock)) {
+          const slide = computeEdgeSlideNorm(
+            dock,
+            e.clientX,
+            e.clientY,
+            drag.startOffsetX,
+            drag.startOffsetY,
+            drag.widgetW,
+            drag.widgetH,
+            vw,
+            vh
+          );
+          onUpdateWidgetLayout(id, { dock, ...slide });
+        } else {
+          const x = Math.min(0.94, Math.max(0.06, e.clientX / vw));
+          const y = Math.min(0.93, Math.max(0.07, e.clientY / vh));
+          onUpdateWidgetLayout(id, { dock, x, y });
+        }
       }
     },
     onPointerCancelCapture: (e: React.PointerEvent<HTMLElement>) => {
@@ -328,10 +370,6 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         e.stopPropagation();
         e.preventDefault();
         onSelectLayoutWidget(id);
-      } else if (suppressNextClickRef.current) {
-        suppressNextClickRef.current = false;
-        e.stopPropagation();
-        e.preventDefault();
       }
     },
   });
@@ -393,19 +431,23 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
   const renderEditBadge = (id: FloatingWidgetId, label: string) => {
     if (!layoutEditMode) return null;
-    const snapText =
-      dragSnapPreview && dragSnapPreview.id === id && dragSnapPreview.anchor !== 'free'
-        ? `Snap · ${DOCK_ANCHOR_LABELS[dragSnapPreview.anchor]}`
-        : label;
+    let badgeText = label;
+    if (dragSnapPreview && dragSnapPreview.id === id && dragSnapPreview.anchor !== 'free') {
+      const prefix =
+        isEdgeSlideAnchor(dragSnapPreview.anchor) &&
+        floatingLayout[id].dock === dragSnapPreview.anchor
+          ? 'Slide'
+          : 'Snap';
+      badgeText = `${prefix} · ${DOCK_ANCHOR_LABELS[dragSnapPreview.anchor]}`;
+    } else if (isEdgeSlideAnchor(floatingLayout[id].dock)) {
+      badgeText = `${label} · Drag edge`;
+    }
     return (
       <span className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-white/95 border border-black/20 text-[9.5px] font-semibold text-[#141418] whitespace-nowrap shadow-lg">
-        {snapText}
+        {badgeText}
       </span>
     );
   };
-
-  const layersLongPress = makeLongPressHandlers('layers');
-  const colorsLongPress = makeLongPressHandlers('colors');
 
   return (
     <>
@@ -418,13 +460,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+14px+env(safe-area-inset-bottom,0px))]'
             : ''
         } ${editHighlightClass('layers')}`}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          layersLongPress.onPointerDown(e);
-        }}
-        onPointerMove={layersLongPress.onPointerMove}
-        onPointerUp={layersLongPress.onPointerUp}
-        onPointerCancel={layersLongPress.onPointerCancel}
+        onPointerDown={(e) => e.stopPropagation()}
         {...makeEditDragHandlers('layers')}
       >
         {renderEditBadge('layers', 'Layers')}
@@ -434,7 +470,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           onClick={onToggleLayers}
           aria-label={`Layers panel (${layersCount} layers)`}
           aria-expanded={layersOpen}
-          title={`Layers (${layersCount}) — hold to arrange`}
+          title={`Layers (${layersCount})`}
           className={`relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center transition-transform active:scale-90 ${
             layersOpen ? 'scale-110 text-[#141418]' : 'text-[#141418]/90 hover:text-[#141418] hover:scale-105'
           }`}
@@ -483,13 +519,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+14px+env(safe-area-inset-bottom,0px))]'
                 : ''
             } ${editHighlightClass('colors')}`}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              colorsLongPress.onPointerDown(e);
-            }}
-            onPointerMove={colorsLongPress.onPointerMove}
-            onPointerUp={colorsLongPress.onPointerUp}
-            onPointerCancel={colorsLongPress.onPointerCancel}
+            onPointerDown={(e) => e.stopPropagation()}
             {...makeEditDragHandlers('colors')}
           >
             {renderEditBadge('colors', 'Colors')}
@@ -638,7 +668,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               }}
               aria-label="Open Color Picker"
               aria-expanded={colorOpen}
-              title="Colors — Quick Tones, Color Wheel & Swatches (hold to arrange)"
+              title="Colors — Quick Tones, Color Wheel & Swatches"
               className={`relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center transition-transform active:scale-90 ${
                 colorOpen ? 'scale-110' : 'hover:scale-105'
               }`}
@@ -658,7 +688,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         );
       })()}
 
-      {/* Compact Tall Tool Box (Sketches-proportioned rounded tray flush to bottom edge) */}
+      {/* Compact Tall Tool Box (5 pinned tools + dropper, resized from Settings) */}
       {(!floatingControlsHidden || layoutEditMode) && (
         <nav
           data-studio-toolbar=""

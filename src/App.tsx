@@ -184,11 +184,14 @@ import {
 import {
   ArtistMode,
   ARTIST_MODE_PROFILES,
+  buildCleanModeProfile,
   isToolAllowedInMode,
   loadArtistMode,
+  loadCleanMode,
   normalizeDockSlotsForMode,
   normalizeToolForMode,
   saveArtistMode,
+  saveCleanMode,
 } from './utils/artistModes';
 import { WebGLTiledRenderer, canUseWebGLFastCompositor } from './utils/webglTiledRenderer';
 import {
@@ -527,9 +530,12 @@ export default function App() {
     }
   }, []);
 
-  // Artist complexity mode (Beginner, Casual, Pro, Advanced)
+  // Artist complexity mode (Beginner, Casual, Pro, Advanced) + simple Clean Mode overlay
   const [artistMode, setArtistMode] = useState<ArtistMode>(() => loadArtistMode());
-  const artistModeProfile = ARTIST_MODE_PROFILES[artistMode];
+  const [cleanMode, setCleanMode] = useState<boolean>(() => loadCleanMode());
+  const artistModeProfile = cleanMode
+    ? buildCleanModeProfile(ARTIST_MODE_PROFILES[artistMode])
+    : ARTIST_MODE_PROFILES[artistMode];
   const artistModeProfileRef = useRef(artistModeProfile);
   artistModeProfileRef.current = artistModeProfile;
 
@@ -11129,6 +11135,34 @@ export default function App() {
     showToast('Exported PNG');
   }, [renderFlattenedCanvas, showToast]);
 
+  const handleQuickExportJpg = useCallback(async () => {
+    const flat = renderFlattenedCanvas(true);
+    const out = document.createElement('canvas');
+    out.width = flat.width;
+    out.height = flat.height;
+    const octx = out.getContext('2d');
+    if (octx) {
+      // White backing ensures transparent layers do not render black in JPG
+      octx.fillStyle = '#FFFFFF';
+      octx.fillRect(0, 0, out.width, out.height);
+      octx.drawImage(flat, 0, 0);
+    }
+    const fileName = `${(artworkTitleRef.current || 'artwork').toLowerCase().replace(/\s+/g, '-')}.jpg`;
+    const dataUrl = out.toDataURL('image/jpeg', 0.92);
+    if (isCapacitorNative()) {
+      const res = await exportNativePng(dataUrl, fileName, false);
+      if (res?.ok) {
+        showToast(res.shared ? 'Ready to save/share JPG' : 'Saved JPG to Documents/AtelierTouch');
+      }
+      return;
+    }
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = dataUrl;
+    link.click();
+    showToast('Exported JPG');
+  }, [renderFlattenedCanvas, showToast]);
+
   const handleShareArtworkImmediately = useCallback(async () => {
     setTopMenuOpen(false);
     const flat = renderFlattenedCanvas(true);
@@ -11908,7 +11942,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion={interfacePrefs.reduceMotion ? 'always' : 'user'}>
       <div className="relative w-full h-[100dvh] overflow-hidden studio-desk-dots select-none touch-none">
-      {/* Top Floating Circles: Paired Undo/Redo · Create/Video/Canvas/Social Bubbles · Settings & Gallery */}
+      {/* Top Floating Circles: Paired Undo/Redo · Unified Three-Dot Bubbles & Gallery */}
       <TopFloatingMenu
         visible={
           !panelsHidden &&
@@ -11925,23 +11959,20 @@ export default function App() {
         headerRightTaken={headerRightTaken}
         canUndo={historyMeta.canUndo}
         canRedo={historyMeta.canRedo}
-        zoomPercent={zoomPercent}
         rotationDeg={rotationDeg}
-        referenceVisible={Boolean(reference && reference.visible)}
-        mirrorView={mirrorView}
         guidesActive={guidesActive}
-        pageAssistEnabled={pageAssistEnabled}
-        animationAssistEnabled={animationAssistEnabled}
+        hasClipboard={hasClipboard}
         cloudSignedIn={Boolean(cloudUser)}
-        sketchSparkActive={Boolean(activeSketchSession)}
         collapsed={topBarCollapsed}
         videosOpen={videosOpen}
         videoStatus={videoStatus}
         insetLeft={videoDockLeft}
         insetRight={videoDockRight}
-        displayScale={adaptiveProfile.displayScale}
         uiScale={uiScales.topbar}
         isLandscapePhone={adaptiveProfile.metrics.isLandscapePhone}
+        collabConnected={Boolean(collabRoomCode)}
+        collabPartnerCount={collabParticipants.length}
+        collabUnreadCount={collabUnreadCount}
         onToggleCollapsed={setTopBarCollapsed}
         onToggleMenu={() => {
           if (topMenuOpen) {
@@ -11961,83 +11992,33 @@ export default function App() {
         onShareImmediately={() => {
           void handleShareArtworkImmediately();
         }}
-        onAddPhotoLayer={(file) => {
-          setTopMenuOpen(false);
-          handleInsertPhotoLayer(file);
+        onQuickExportPng={() => {
+          void handleQuickExportPng();
         }}
-        onOpenReference={() => {
-          closeAllPopovers();
-          setReferenceOpen(true);
-        }}
-        onOpenTextTool={() => {
-          closeAllPopovers();
-          setTextToolOpen(true);
-        }}
-        onOpenPrecisionTools={(initialMode) => {
-          closeAllPopovers();
-          setPrecisionInitialMode(initialMode ?? 'line');
-          setPrecisionToolsOpen(true);
-        }}
-        onOpenEffects={() => {
-          closeAllPopovers();
-          setEffectsOpen(true);
-        }}
-        onOpenCanvasSetup={(tab) => {
-          closeAllPopovers();
-          setCanvasSetupInitialTab(tab);
-          setCanvasSetupOpen(true);
+        onQuickExportJpg={() => {
+          void handleQuickExportJpg();
         }}
         onOpenGuides={() => {
           closeAllPopovers();
           setAssistOpen(true);
         }}
-        onOpenTimelapse={() => {
-          closeAllPopovers();
-          setTimelapseFrames(timelapseRecorderRef.current.getFrames());
-          setTimelapseOpen(true);
-        }}
         onOpenCloudSync={() => {
           closeAllPopovers();
           setCloudSyncOpen(true);
         }}
-        collabConnected={Boolean(collabRoomCode)}
-        collabPartnerCount={collabParticipants.length}
-        collabUnreadCount={collabUnreadCount}
         onOpenCollab={() => {
           closeAllPopovers();
           setCollabOpen(true);
         }}
-        onOpenSketchSpark={() => {
-          closeAllPopovers();
-          setSketchSparkOpen(true);
-        }}
-        onOpenLiquify={handleOpenLiquify}
         onOpenActionsTab={(tab) => {
           closeAllPopovers();
           setActionsInitialTab(tab);
           setActionsOpen(true);
         }}
-        onFitScreen={() => {
-          setTopMenuOpen(false);
-          fitCanvasToViewport(canvasSize.width, canvasSize.height);
-        }}
-        onToggleMirrorView={() => {
-          setTopMenuOpen(false);
-          handleToggleMirrorView();
-        }}
-        onTogglePageAssist={handleTogglePageAssist}
-        onToggleAnimationAssist={() => {
-          setTopMenuOpen(false);
-          handleToggleAnimationAssist();
-        }}
-        onToggleVideos={() => setVideosOpen((prev) => !prev)}
+        onPasteFromClipboard={handlePaste}
         onVideoTogglePlayPause={() => videoPlayerRef.current?.togglePlayPause()}
         onVideoRewind={() => videoPlayerRef.current?.rewindSeconds(5)}
         onVideoPlaceTimestamp={() => videoPlayerRef.current?.placeTimestamp()}
-        onOpenQuickMenu={(anchor) => {
-          closeAllPopovers();
-          setQuickMenu({ open: true, anchor });
-        }}
         onOpenHelpGuide={() => {
           closeAllPopovers();
           setHelpGuideOpen(true);
@@ -13038,7 +13019,10 @@ export default function App() {
             setEyedropperMode(false);
             setEyedropperLoupe(null);
 
-            const isSameActiveSlot = slotIdx === activeSlotIndexRef.current && !wasEyedropper;
+            const isSameActiveSlot =
+              slotIdx === activeSlotIndexRef.current &&
+              activeToolRef.current === targetTool &&
+              !wasEyedropper;
             activeSlotIndexRef.current = slotIdx;
             setActiveSlotIndex(slotIdx);
             if (isBrushTool(targetTool)) setActiveBrush(targetTool);
@@ -13102,7 +13086,6 @@ export default function App() {
           onTogglePanelsHidden={togglePanelsHidden}
           onSelectLayoutWidget={setSelectedLayoutWidget}
           onUpdateWidgetLayout={handleUpdateWidgetLayout}
-          onEnterLayoutEditMode={handleEnterLayoutEditMode}
         />
       )}
 
@@ -13671,23 +13654,21 @@ export default function App() {
         onClose={() => setActionsOpen(false)}
         artistMode={artistMode}
         modeProfile={artistModeProfile}
+        cleanMode={cleanMode}
+        onToggleCleanMode={() => {
+          setCleanMode((prev) => {
+            const next = !prev;
+            saveCleanMode(next);
+            showToast(next ? 'Clean Mode on' : 'All tools shown');
+            return next;
+          });
+        }}
         onChangeArtistMode={handleChangeArtistMode}
         fingerPointerEnabled={fingerPointer.enabled}
         prefs={interfacePrefs}
         onOpenFingerOffset={() => setOffsetOpen(true)}
         onOpenLayoutEditor={() => handleEnterLayoutEditMode('layers')}
         onUpdatePrefs={handleUpdateInterfacePrefs}
-        onHideTopBar={() => setTopBarCollapsed(true)}
-        onOpenQuickMenu={() => {
-          closeAllPopovers();
-          setQuickMenu({
-            open: true,
-            anchor: {
-              x: Math.round(window.innerWidth * 0.5),
-              y: Math.round(window.innerHeight * 0.5),
-            },
-          });
-        }}
         onOpenHelpGuide={() => {
           closeAllPopovers();
           setHelpGuideOpen(true);
@@ -13963,11 +13944,19 @@ export default function App() {
       <QuickMenuOverlay
         open={quickMenu.open}
         anchor={quickMenu.anchor}
+        modeProfile={artistModeProfile}
         hasClipboard={hasClipboard}
         hasWetPaint={hasWetPaint}
         floatingControlsHidden={floatingControlsHidden}
         ropeStabilization={currentToolSetting.ropeStabilization ?? 0}
         selectionActive={selectionToolActive}
+        mirrorView={mirrorView}
+        referenceVisible={Boolean(reference && reference.visible)}
+        pageAssistEnabled={pageAssistEnabled}
+        animationAssistEnabled={animationAssistEnabled}
+        videosOpen={videosOpen}
+        sketchSparkActive={Boolean(activeSketchSession)}
+        zoomPercent={zoomPercent}
         onClose={() => setQuickMenu({ open: false, anchor: null })}
         onOpenStabilizer={() => {
           closeAllPopovers();
@@ -13978,6 +13967,56 @@ export default function App() {
         onDryPaint={handleDryPaint}
         onCopy={handleCopy}
         onPaste={handlePaste}
+        onAddPhotoLayer={(file) => {
+          setQuickMenu({ open: false, anchor: null });
+          handleInsertPhotoLayer(file);
+        }}
+        onOpenCanvasSetup={(tab) => {
+          closeAllPopovers();
+          setCanvasSetupInitialTab(tab);
+          setCanvasSetupOpen(true);
+        }}
+        onFitScreen={() => {
+          setQuickMenu({ open: false, anchor: null });
+          fitCanvasToViewport(canvasSize.width, canvasSize.height);
+        }}
+        onToggleMirrorView={() => {
+          setQuickMenu({ open: false, anchor: null });
+          handleToggleMirrorView();
+        }}
+        onTogglePageAssist={handleTogglePageAssist}
+        onOpenReference={() => {
+          closeAllPopovers();
+          setReferenceOpen(true);
+        }}
+        onOpenTextTool={() => {
+          closeAllPopovers();
+          setTextToolOpen(true);
+        }}
+        onOpenPrecisionTools={(initialMode) => {
+          closeAllPopovers();
+          setPrecisionInitialMode(initialMode ?? 'line');
+          setPrecisionToolsOpen(true);
+        }}
+        onOpenEffects={() => {
+          closeAllPopovers();
+          setEffectsOpen(true);
+        }}
+        onOpenLiquify={handleOpenLiquify}
+        onOpenSketchSpark={() => {
+          closeAllPopovers();
+          setSketchSparkOpen(true);
+        }}
+        onToggleVideos={() => setVideosOpen((prev) => !prev)}
+        onOpenTimelapse={() => {
+          closeAllPopovers();
+          setTimelapseFrames(timelapseRecorderRef.current.getFrames());
+          setTimelapseOpen(true);
+        }}
+        onToggleAnimationAssist={() => {
+          setQuickMenu({ open: false, anchor: null });
+          handleToggleAnimationAssist();
+        }}
       />
 
       {/* Procreate Three-Finger Swipe Down Copy & Paste Menu */}

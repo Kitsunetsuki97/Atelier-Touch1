@@ -336,6 +336,80 @@ export function saveArtistMode(mode: ArtistMode): void {
   }
 }
 
+export const CLEAN_MODE_STORAGE_KEY = 'atelier_clean_mode_v1';
+
+const CLEAN_MODE_BRUSHES: BrushToolType[] = [
+  'pencil',
+  'pen',
+  'marker',
+  'brush',
+  'water',
+  'crayon',
+  'charcoal',
+  'oil',
+  'airbrush',
+];
+
+export function loadCleanMode(): boolean {
+  try {
+    const raw = localStorage.getItem(CLEAN_MODE_STORAGE_KEY);
+    if (raw === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveCleanMode(enabled: boolean): void {
+  try {
+    localStorage.setItem(CLEAN_MODE_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function buildCleanModeProfile(base: ArtistModeProfile): ArtistModeProfile {
+  const allowedBrushes = CLEAN_MODE_BRUSHES.filter((b) => base.allowedBrushes.includes(b));
+  return {
+    ...base,
+    allowedBrushes: allowedBrushes.length >= 4 ? allowedBrushes : BEGINNER_BRUSHES,
+    allowedUtilities: base.allowedUtilities.includes('blend')
+      ? ['eraser', 'blend', 'fill']
+      : ['eraser', 'fill'],
+    showStrokeSmoothing: false,
+    showRopeStabilizer: false,
+    showTaperControls: false,
+    showMixTab: false,
+    showAdvancedMixPhysics: false,
+    showMultiColorTab: false,
+    showBlendCurveTab: false,
+    showBrushStudio: false,
+    showPatternControls: false,
+    showScatterRandomness: false,
+    showTipVariations: false,
+    showCustomBrushCreation: false,
+    showAbrImportExport: false,
+    showAlphaLockAndClip: false,
+    showVectorLayers: false,
+    showAdjustmentLayers: false,
+    showLayerGroups: false,
+    showLayerEffects: false,
+    showAdvancedVectorActions: false,
+    showPaintMixer: false,
+    showColorHarmonies: false,
+    showHexInput: false,
+    showPrecisionShapes: false,
+    showLiquify: false,
+    showTimelapse: false,
+    showPageAssist: false,
+    showAnimationAssist: false,
+    showCloudSync: false,
+    showCanvasUpscale: false,
+    showAdvancedSPenCurves: false,
+    showAccessTab: false,
+  };
+}
+
 export function isToolAllowedInMode(tool: ToolType, mode: ArtistMode): boolean {
   const profile = ARTIST_MODE_PROFILES[mode];
   if (tool === 'blend' || tool === 'eraser' || tool === 'fill') {

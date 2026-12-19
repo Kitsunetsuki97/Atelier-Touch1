@@ -294,12 +294,15 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
     }
   }, [color]);
 
-  // Ensure active tab stays allowed when Artist Mode changes
+  // Ensure active tab stays allowed when Artist Mode or Clean Mode changes
   useEffect(() => {
-    if (!modeProfile.showPaintMixer && pickerTab === 'mix') {
+    if (
+      (!modeProfile.showPaintMixer && pickerTab === 'mix') ||
+      (!modeProfile.showMultiColorTab && pickerTab === 'rainbow')
+    ) {
       setPickerTab('quick');
     }
-  }, [modeProfile.showPaintMixer, pickerTab]);
+  }, [modeProfile.showPaintMixer, modeProfile.showMultiColorTab, pickerTab]);
 
   // Reset pagination cleanly when swatch list or card view mode changes
   const pageSize = colorCardsView ? 6 : 17;
@@ -669,13 +672,17 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           </div>
         </div>
 
-        {/* Zero-Scroll Tab Switcher: Tones | Wheel | [Mix] | Rainbow | Saved */}
+        {/* Zero-Scroll Tab Switcher: Tones | Wheel | [Mix] | [Rainbow] | Saved */}
         <div className="px-3 pt-2 pb-1.5 border-b border-black/10 shrink-0">
-          <div
-            className={`grid gap-1 p-0.5 rounded-xl bg-[#F3F4F6] border border-black/10 ${
-              modeProfile.showPaintMixer ? 'grid-cols-5' : 'grid-cols-4'
-            }`}
-          >
+          {(() => {
+            const tabCount =
+              3 +
+              (modeProfile.showPaintMixer ? 1 : 0) +
+              (modeProfile.showMultiColorTab ? 1 : 0);
+            const gridCols =
+              tabCount === 5 ? 'grid-cols-5' : tabCount === 4 ? 'grid-cols-4' : 'grid-cols-3';
+            return (
+          <div className={`grid gap-1 p-0.5 rounded-xl bg-[#F3F4F6] border border-black/10 ${gridCols}`}>
             <button
               type="button"
               onClick={() => selectPickerTab('quick')}
@@ -717,30 +724,32 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 <span>Mix</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => selectPickerTab('rainbow')}
-              aria-pressed={pickerTab === 'rainbow'}
-              aria-label="Rainbow and multicolor brush"
-              className={`relative min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
-                pickerTab === 'rainbow'
-                  ? 'bg-[#E85D3F] text-white shadow-sm'
-                  : 'text-[#52525E] hover:text-[#141418]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Rainbow</span>
-              {multiColorEnabled && pickerTab !== 'rainbow' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1 right-1 w-2 h-2 rounded-full border border-white"
-                  style={{
-                    background:
-                      'linear-gradient(135deg, #FF4D4D, #FFD93D, #4CD964, #38BDF8, #D946EF)',
-                  }}
-                />
-              )}
-            </button>
+            {modeProfile.showMultiColorTab && (
+              <button
+                type="button"
+                onClick={() => selectPickerTab('rainbow')}
+                aria-pressed={pickerTab === 'rainbow'}
+                aria-label="Rainbow and multicolor brush"
+                className={`relative min-h-[40px] rounded-lg text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                  pickerTab === 'rainbow'
+                    ? 'bg-[#E85D3F] text-white shadow-sm'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Rainbow</span>
+                {multiColorEnabled && pickerTab !== 'rainbow' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 w-2 h-2 rounded-full border border-white"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, #FF4D4D, #FFD93D, #4CD964, #38BDF8, #D946EF)',
+                    }}
+                  />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => selectPickerTab('saved')}
@@ -755,6 +764,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               <span>Saved</span>
             </button>
           </div>
+            );
+          })()}
         </div>
 
         {/* Scrollable Active Tab View */}

@@ -2366,33 +2366,41 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="flex-1 flex items-center justify-around pl-1">
-                        {/* Blend & Opacity quick button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectLayer(layer.id);
-                            setSettingsLayerId(layer.id);
-                          }}
-                          aria-label={`Blend and opacity settings for ${layer.name}`}
-                          title={`Opacity ${Math.round(layer.opacity * 100)}% · ${
-                            BLEND_MODE_LABELS[layer.blendMode]
-                          }`}
-                          className={`min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition hover:bg-black/[0.06] active:scale-95 ${
-                            isSettingsOpen ? 'bg-black/[0.06]' : ''
-                          }`}
-                        >
-                          <OpacityBlendIcon
-                            active={isSettingsOpen}
-                            modified={hasCustomOpacityOrBlend}
-                          />
-                          {hasCustomOpacityOrBlend && (
-                            <span className="text-[10px] font-mono tabular-nums text-[#646472] leading-none">
-                              {Math.round(layer.opacity * 100)}%
-                            </span>
-                          )}
-                        </button>
+                      <div
+                        className={`flex-1 flex items-center ${
+                          modeProfile.showAlphaLockAndClip
+                            ? 'justify-around pl-1'
+                            : 'justify-end pr-1 gap-1.5'
+                        }`}
+                      >
+                        {/* Blend & Opacity quick button (full mode only; Clean Mode consolidates into single Settings button) */}
+                        {modeProfile.showAlphaLockAndClip && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectLayer(layer.id);
+                              setSettingsLayerId(layer.id);
+                            }}
+                            aria-label={`Blend and opacity settings for ${layer.name}`}
+                            title={`Opacity ${Math.round(layer.opacity * 100)}% · ${
+                              BLEND_MODE_LABELS[layer.blendMode]
+                            }`}
+                            className={`min-w-[44px] min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition hover:bg-black/[0.06] active:scale-95 ${
+                              isSettingsOpen ? 'bg-black/[0.06]' : ''
+                            }`}
+                          >
+                            <OpacityBlendIcon
+                              active={isSettingsOpen}
+                              modified={hasCustomOpacityOrBlend}
+                            />
+                            {hasCustomOpacityOrBlend && (
+                              <span className="text-[10px] font-mono tabular-nums text-[#646472] leading-none">
+                                {Math.round(layer.opacity * 100)}%
+                              </span>
+                            )}
+                          </button>
+                        )}
 
                         {/* Adjustment Edit Shader Button OR Raster Alpha Lock Toggle */}
                         {isAdjustment ? (
@@ -2432,6 +2440,11 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                         ) : null}
 
                         {/* Layer Settings Gear */}
+                        {!modeProfile.showAlphaLockAndClip && hasCustomOpacityOrBlend && (
+                          <span className="text-[10.5px] font-mono tabular-nums text-[#646472]">
+                            {Math.round(layer.opacity * 100)}%
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => {

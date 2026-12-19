@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   ClipboardCopy,
-  GripHorizontal,
   Minus,
   Pipette,
   Plus,
@@ -34,6 +35,23 @@ interface StudioRailSlidersProps {
 const MIN_SIZE = 0.5;
 const MAX_SIZE = 500;
 const OPACITY_NOTCHES_KEY = 'atelier_opacity_notches_v1';
+const RAIL_COLLAPSED_KEY = 'atelier_rail_collapsed_v1';
+
+function loadRailCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(RAIL_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveRailCollapsed(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function sizeToNormalized(size: number): number {
   const ratio = clamp((size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE), 0, 1);
@@ -102,7 +120,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   onTapModify,
   onDragModifyEyedropper,
 }) => {
-  const uid = useId();
+  const [collapsed, setCollapsed] = useState<boolean>(() => loadRailCollapsed());
   const [dragging, setDragging] = useState<'size' | 'opacity' | null>(null);
   const [isContinuousDrag, setIsContinuousDrag] = useState(false);
   const [calloutKind, setCalloutKind] = useState<'size' | 'opacity' | null>(null);
@@ -114,6 +132,15 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   const [savedOpacityNotches, setSavedOpacityNotches] = useState<number[]>(() =>
     loadSavedOpacityNotches()
   );
+
+  const toggleCollapsed = (next: boolean) => {
+    setCollapsed(next);
+    saveRailCollapsed(next);
+    if (next) {
+      setCalloutKind(null);
+      setDragging(null);
+    }
+  };
 
   const hudHideTimerRef = useRef<number | null>(null);
   const calloutTimerRef = useRef<number | null>(null);
@@ -367,9 +394,38 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   };
   const calloutSideClass = side === 'left' ? 'left-full ml-3' : 'right-full mr-3';
 
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        data-studio-toolbar=""
+        aria-label="Show size and opacity bars"
+        title="Show size & opacity bars"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggleCollapsed(false);
+        }}
+        style={{
+          [side]: `calc(env(safe-area-inset-${side}, 0px) + ${dockOffsetPx}px)`,
+          transform: `translateY(calc(-50% + ${yOffset}px))`,
+        }}
+        className={`fixed top-1/2 z-30 w-[20px] h-12 flex items-center justify-center bg-white/90 backdrop-blur-sm border border-black/15 text-[#141418]/70 hover:text-[#141418] hover:w-[24px] shadow-[0_2px_10px_rgba(20,20,24,0.12)] active:scale-95 transition-all select-none ${
+          side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'
+        }`}
+      >
+        {side === 'left' ? (
+          <ChevronRight className="w-3.5 h-3.5" />
+        ) : (
+          <ChevronLeft className="w-3.5 h-3.5" />
+        )}
+      </button>
+    );
+  }
+
   return (
     <>
-      {/* Procreate-Style Edge-Docked Brush Size, Modify & Opacity Sidebar */}
+      {/* Simplified Edge-Docked Brush Size, Extras & Opacity Rail */}
       <aside
         data-studio-toolbar=""
         aria-label="Brush size, modify action, and opacity sidebar"
@@ -381,8 +437,26 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="relative flex flex-col items-center py-1 px-0.5">
-          {/* Top — Borderless Procreate Tapered Wedge Brush Size Slider */}
+        <div className="relative flex flex-col items-center py-0.5">
+          {/* Small Button to Hide Rail Into Screen Edge */}
+          <button
+            type="button"
+            aria-label="Hide size and opacity bars into edge"
+            title="Hide bars into edge"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleCollapsed(true);
+            }}
+            className="mb-1.5 w-6 h-6 rounded-full bg-white/88 backdrop-blur-sm border border-black/12 shadow-[0_1px_4px_rgba(20,20,24,0.1)] flex items-center justify-center text-[#141418]/60 hover:text-[#141418] hover:scale-105 active:scale-90 transition"
+          >
+            {side === 'left' ? (
+              <ChevronLeft className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {/* Top — Simplified Minimal Brush Size Bar */}
           <div className="relative flex flex-col items-center">
             <div
               ref={sizeTrackRef}
@@ -394,8 +468,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-valuenow={size}
               aria-valuetext={`${formatRailSize(size)} pixels`}
               tabIndex={tool === 'fill' ? -1 : 0}
-              style={{ height: 'var(--studio-rail-size-h, 132px)' }}
-              className={`relative w-[34px] min-[400px]:w-[36px] sm:w-[40px] flex items-center justify-center touch-none cursor-ns-resize ${
+              style={{ height: 'var(--studio-rail-size-h, 128px)' }}
+              className={`relative w-[32px] sm:w-[34px] flex items-center justify-center touch-none cursor-ns-resize ${
                 tool === 'fill' ? 'opacity-30 pointer-events-none' : ''
               }`}
               onKeyDown={handleSizeKeyDown}
@@ -406,41 +480,15 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerUp={endSliderDrag}
               onPointerCancel={endSliderDrag}
             >
-              {/* Signature Procreate Tapered Wedge Groove (monochrome Light Mode) */}
-              <svg
-                viewBox="0 0 24 140"
-                preserveAspectRatio="none"
-                className="w-[22px] h-full pointer-events-none overflow-visible drop-shadow-[0_2px_5px_rgba(20,20,24,0.18)]"
-                aria-hidden="true"
-              >
-                <defs>
-                  <clipPath id={`${uid}-size-wedge`}>
-                    <path d="M 3 8 C 3 3.5 6.5 1 12 1 C 17.5 1 21 3.5 21 8 L 15.2 135 C 15 137.8 13.7 139 12 139 C 10.3 139 9 137.8 8.8 135 Z" />
-                  </clipPath>
-                  <linearGradient id={`${uid}-size-fill`} x1="0" y1="140" x2="0" y2="0" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#3B3B45" stopOpacity="0.88" />
-                    <stop offset="100%" stopColor="#141418" stopOpacity="0.98" />
-                  </linearGradient>
-                </defs>
-                <g clipPath={`url(#${uid}-size-wedge)`}>
-                  <rect x="0" y="0" width="24" height="140" fill="rgba(255,255,255,0.78)" />
-                  <rect
-                    x="0"
-                    y={140 - (sizePct / 100) * 140}
-                    width="24"
-                    height={(sizePct / 100) * 140}
-                    fill={`url(#${uid}-size-fill)`}
-                  />
-                </g>
-                <path
-                  d="M 3 8 C 3 3.5 6.5 1 12 1 C 17.5 1 21 3.5 21 8 L 15.2 135 C 15 137.8 13.7 139 12 139 C 10.3 139 9 137.8 8.8 135 Z"
-                  fill="none"
-                  stroke="rgba(20,20,24,0.72)"
-                  strokeWidth="1.4"
+              {/* Clean Slim Capsule Track */}
+              <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden bg-white/82 backdrop-blur-sm border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] pointer-events-none">
+                <div
+                  className="absolute bottom-0 left-0 right-0 bg-[#141418] rounded-full transition-[height] duration-75"
+                  style={{ height: `${sizePct}%` }}
                 />
-              </svg>
+              </div>
 
-              {/* Saved Procreate Slider Memory Tick Marks (monochrome) */}
+              {/* Saved Size Memory Tick Marks */}
               {savedSizeNotches.map((notch) => {
                 const pct = sizeToNormalized(notch) * 100;
                 const matched = Math.abs(notch - size) < 0.6;
@@ -448,32 +496,30 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                   <span
                     key={notch}
                     aria-hidden="true"
-                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
-                      matched
-                        ? 'w-6 bg-[#141418] shadow-[0_0_2px_rgba(255,255,255,0.98)]'
-                        : 'w-4 bg-[#141418]/80 shadow-[0_0_2px_rgba(255,255,255,0.92)]'
+                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[1.5px] rounded-full pointer-events-none transition-[width] duration-150 ${
+                      matched ? 'w-4 bg-[#141418]' : 'w-3 bg-[#141418]/55'
                     }`}
                     style={{ bottom: `${pct}%` }}
                   />
                 );
               })}
 
-              {/* Procreate Horizontal Monochrome Bar Thumb */}
+              {/* Minimal Round Thumb */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[11px] rounded-full pointer-events-none border border-[#141418]/85 shadow-[0_2px_6px_rgba(20,20,24,0.28)] transition-[bottom,width,transform,background-color] will-change-[bottom,transform] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] transition-[bottom,width,height,background-color] will-change-[bottom,width,height] motion-reduce:transition-none ${
                   dragging === 'size' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'duration-100 ease-out'
                       : 'duration-[45ms] ease-out'
-                    : 'duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    : 'duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'size'
-                    ? 'w-[30px] bg-[#141418] border-white ring-2 ring-[#141418]/35'
+                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
                     : dragging === 'size'
-                    ? 'w-[30px] bg-white ring-2 ring-[#141418]/25'
-                    : 'w-[26px] bg-white'
+                    ? 'w-[18px] h-[18px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
+                    : 'w-[15px] h-[15px] bg-white border-[#141418]'
                 }`}
-                style={{ bottom: `${clamp(sizePct, 3, 97)}%` }}
+                style={{ bottom: `${clamp(sizePct, 4, 96)}%` }}
               />
             </div>
 
@@ -571,13 +617,13 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               </span>
             </button>
 
-            {/* Subtle Reposition Handle to Slide Sidebar Up/Down Along the Edge */}
+            {/* Minimal Reposition Bar to Slide Sidebar Up/Down Along the Edge */}
             <div
               role="button"
               tabIndex={0}
               aria-label="Drag up or down to reposition brush sidebar"
               title="Drag to move sidebar up or down"
-              className="w-8 h-3.5 flex items-center justify-center text-[#141418]/70 hover:text-[#141418] cursor-ns-resize touch-none transition drop-shadow-[0_0_2px_rgba(255,255,255,0.98)]"
+              className="w-7 h-3 flex items-center justify-center cursor-ns-resize touch-none group"
               onKeyDown={(e) => {
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
@@ -616,11 +662,11 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 repoDragRef.current = null;
               }}
             >
-              <GripHorizontal className="w-3.5 h-3.5" />
+              <span className="w-3.5 h-[3px] rounded-full bg-[#141418]/25 group-hover:bg-[#141418]/55 transition" />
             </div>
           </div>
 
-          {/* Bottom — Procreate Checkered Fade Opacity Slider */}
+          {/* Bottom — Simplified Minimal Opacity Bar */}
           <div className="relative flex flex-col items-center">
             <div
               ref={opacityTrackRef}
@@ -632,8 +678,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-valuenow={opacityPctInt}
               aria-valuetext={`${opacityPctInt} percent`}
               tabIndex={0}
-              style={{ height: 'var(--studio-rail-opacity-h, 118px)' }}
-              className="relative w-[34px] min-[400px]:w-[36px] sm:w-[40px] flex items-center justify-center touch-none cursor-ns-resize"
+              style={{ height: 'var(--studio-rail-opacity-h, 114px)' }}
+              className="relative w-[32px] sm:w-[34px] flex items-center justify-center touch-none cursor-ns-resize"
               onKeyDown={handleOpacityKeyDown}
               onPointerDown={(e) => startSliderDrag('opacity', e, opacityTrackRef.current)}
               onPointerMove={(e) => {
@@ -642,8 +688,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerUp={endSliderDrag}
               onPointerCancel={endSliderDrag}
             >
-              {/* Monochrome Transparency Checkerboard Capsule */}
-              <div className="relative w-[16px] h-full rounded-full overflow-hidden border border-[#141418]/75 shadow-[0_0_0_1px_rgba(255,255,255,0.6),0_2px_5px_rgba(20,20,24,0.18)] studio-checkerboard-sm">
+              {/* Clean Slim Checkered Opacity Track */}
+              <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] studio-checkerboard-sm pointer-events-none">
                 <div
                   className="absolute inset-0"
                   style={{
@@ -652,44 +698,42 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                   }}
                 />
                 <div
-                  className="absolute top-0 left-0 right-0 bg-white/80 transition-[height] duration-75"
+                  className="absolute top-0 left-0 right-0 bg-white/85 transition-[height] duration-75"
                   style={{ height: `${100 - opacityPct}%` }}
                 />
               </div>
 
-              {/* Saved Opacity Memory Tick Marks (monochrome) */}
+              {/* Saved Opacity Memory Tick Marks */}
               {savedOpacityNotches.map((notch) => {
                 const matched = Math.abs(notch - opacityPctInt) <= 1;
                 return (
                   <span
                     key={notch}
                     aria-hidden="true"
-                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
-                      matched
-                        ? 'w-6 bg-[#141418] shadow-[0_0_2px_rgba(255,255,255,0.98)]'
-                        : 'w-4 bg-[#141418]/80 shadow-[0_0_2px_rgba(255,255,255,0.92)]'
+                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[1.5px] rounded-full pointer-events-none transition-[width] duration-150 ${
+                      matched ? 'w-4 bg-[#141418]' : 'w-3 bg-[#141418]/55'
                     }`}
                     style={{ bottom: `${notch}%` }}
                   />
                 );
               })}
 
-              {/* Procreate Horizontal Monochrome Bar Thumb */}
+              {/* Minimal Round Thumb */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[11px] rounded-full pointer-events-none border border-[#141418]/85 shadow-[0_2px_6px_rgba(20,20,24,0.28)] transition-[bottom,width,transform,background-color] will-change-[bottom,transform] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] transition-[bottom,width,height,background-color] will-change-[bottom,width,height] motion-reduce:transition-none ${
                   dragging === 'opacity' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'duration-100 ease-out'
                       : 'duration-[45ms] ease-out'
-                    : 'duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    : 'duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'opacity'
-                    ? 'w-[30px] bg-[#141418] border-white ring-2 ring-[#141418]/35'
+                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
                     : dragging === 'opacity'
-                    ? 'w-[30px] bg-white ring-2 ring-[#141418]/25'
-                    : 'w-[26px] bg-white'
+                    ? 'w-[18px] h-[18px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
+                    : 'w-[15px] h-[15px] bg-white border-[#141418]'
                 }`}
-                style={{ bottom: `${clamp(opacityPct, 3, 97)}%` }}
+                style={{ bottom: `${clamp(opacityPct, 4, 96)}%` }}
               />
             </div>
 
