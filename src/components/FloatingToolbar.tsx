@@ -415,7 +415,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         style={layersStyle}
         className={`z-30 flex flex-col items-center gap-1.5 sm:gap-2 touch-none ${
           liftLayersOnNarrow
-            ? 'max-[479px]:!bottom-[calc(var(--studio-dock-slot-h,58px)+16px+env(safe-area-inset-bottom,0px))]'
+            ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+14px+env(safe-area-inset-bottom,0px))]'
             : ''
         } ${editHighlightClass('layers')}`}
         onPointerDown={(e) => {
@@ -480,7 +480,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             style={colorsStyle}
             className={`${quickColorsOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none ${
               liftColorsOnNarrow
-                ? 'max-[479px]:!bottom-[calc(var(--studio-dock-slot-h,58px)+16px+env(safe-area-inset-bottom,0px))]'
+                ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+14px+env(safe-area-inset-bottom,0px))]'
                 : ''
             } ${editHighlightClass('colors')}`}
             onPointerDown={(e) => {
@@ -658,7 +658,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         );
       })()}
 
-      {/* Borderless Bottom-Emerging Pens & Tools (No Bounding Box; Current Color on Brush/Pen Tips Only) */}
+      {/* Compact Tall Tool Box (Sketches-proportioned rounded tray flush to bottom edge) */}
       {(!floatingControlsHidden || layoutEditMode) && (
         <nav
           data-studio-toolbar=""
@@ -673,13 +673,15 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           {renderEditBadge('dock', 'Tool Bar')}
 
           <div
-            className={`flex items-end overflow-visible ${
+            className={`flex overflow-hidden bg-white/95 backdrop-blur-md border border-black/[0.08] shadow-[0_6px_28px_rgba(20,20,24,0.12)] ${
               isDockVertical
-                ? 'flex-col items-center gap-1.5 sm:gap-2 py-1'
-                : 'flex-row gap-1 min-[380px]:gap-1.5 min-[410px]:gap-2 sm:gap-3 px-0.5 sm:px-1'
+                ? 'flex-col items-center gap-1 px-1.5 py-2 rounded-[22px]'
+                : dockAtBottom
+                ? 'flex-row items-end gap-0.5 sm:gap-1 px-2 sm:px-2.5 pt-1 rounded-t-[22px] border-b-0'
+                : 'flex-row items-end gap-0.5 sm:gap-1 px-2 sm:px-2.5 pt-1 rounded-[22px]'
             }`}
           >
-            {/* 5 Remembered Pens & Tools Emerging from the Bottom Edge */}
+            {/* 5 Remembered Pens & Tools Filling the Compact Tool Box */}
             {dockSlots.map((toolId, idx) => {
               const isSlotActive = !eyedropperActive && idx === activeSlotIndex;
               const info = TOOL_DESCRIPTIONS[toolId];
@@ -696,13 +698,13 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   ? `Eraser (${eraserPreset.label})`
                   : info.label;
 
-              const verticalShiftClass = dockAtBottom
+              const verticalShiftClass = isDockVertical
                 ? isSlotActive
-                  ? 'translate-y-[8px] scale-[1.12] origin-bottom'
-                  : 'translate-y-[18px] sm:translate-y-[20px] hover:translate-y-[12px] origin-bottom'
+                  ? 'scale-[1.08] origin-center'
+                  : 'opacity-90 hover:opacity-100 origin-center'
                 : isSlotActive
-                ? '-translate-y-2 scale-[1.08] origin-bottom'
-                : 'hover:-translate-y-1 origin-bottom';
+                ? 'translate-y-[1px] scale-[1.14] origin-bottom'
+                : 'translate-y-[9px] scale-[1.04] hover:translate-y-[4px] origin-bottom';
 
               return (
                 <button
@@ -719,27 +721,27 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                       ? `${displayLabel} — tap to adjust or swap`
                       : `${displayLabel} — tap to switch`
                   }
-                  className={`relative w-[var(--studio-dock-slot-w,42px)] h-[var(--studio-dock-slot-h,58px)] flex items-end justify-center transition-transform duration-200 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
+                  className={`relative w-[var(--studio-dock-slot-w,38px)] h-[var(--studio-dock-slot-h,82px)] flex items-end justify-center transition-transform duration-200 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
                 >
                   <div
                     className={`flex items-end justify-center pointer-events-none transition-[filter] duration-200 ${
                       isSlotActive
-                        ? 'drop-shadow-[0_6px_12px_rgba(20,20,24,0.28)]'
-                        : 'opacity-90 drop-shadow-[0_3px_6px_rgba(20,20,24,0.18)]'
+                        ? 'drop-shadow-[0_4px_8px_rgba(20,20,24,0.2)]'
+                        : 'opacity-90 drop-shadow-[0_2px_4px_rgba(20,20,24,0.12)]'
                     }`}
                   >
                     {isUtilityTool(toolId) ? (
                       <UtilitySilhouetteIcon
                         tool={toolId}
                         active={isSlotActive}
-                        className="w-[calc(var(--studio-dock-slot-w,42px)*0.82)] h-[calc(var(--studio-dock-slot-h,58px)*0.94)] shrink-0"
+                        className="w-[calc(var(--studio-dock-slot-w,38px)*0.96)] h-[calc(var(--studio-dock-slot-h,82px)*0.98)] shrink-0"
                       />
                     ) : (
                       <ToolSilhouetteIcon
                         brush={toolId as BrushToolType}
                         active={isSlotActive}
                         tipColor={color}
-                        className="w-[calc(var(--studio-dock-slot-w,42px)*0.82)] h-[calc(var(--studio-dock-slot-h,58px)*0.94)] shrink-0"
+                        className="w-[calc(var(--studio-dock-slot-w,38px)*0.96)] h-[calc(var(--studio-dock-slot-h,82px)*0.98)] shrink-0"
                       />
                     )}
                   </div>
@@ -747,16 +749,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               );
             })}
 
-            {/* Borderless Eyedropper (Pure Black & White, Pops Up Slightly When Active) */}
+            {/* Slim Eyedropper Integrated Along the Right Edge of the Tool Box */}
             <button
               type="button"
               aria-label={eyedropperActive ? 'Turn dropper off' : 'Pick color from canvas'}
               aria-pressed={eyedropperActive}
               title="Dropper — tap or drag to sample color"
-              className={`w-[calc(var(--studio-dock-slot-w,42px)*0.88)] h-[calc(var(--studio-dock-slot-h,58px)*0.82)] flex items-center justify-center transition-transform duration-200 ease-out active:scale-90 shrink-0 touch-none focus:outline-none ${
+              className={`w-[calc(var(--studio-dock-slot-w,38px)*0.76)] h-[var(--studio-dock-slot-h,82px)] flex items-center justify-center transition-transform duration-200 ease-out active:scale-90 shrink-0 touch-none focus:outline-none ${
                 eyedropperActive
-                  ? '-translate-y-2.5 scale-110 text-[#141418]'
-                  : 'translate-y-0.5 text-[#141418]/85 hover:text-[#141418] hover:-translate-y-1'
+                  ? '-translate-y-1.5 scale-110 text-[#141418]'
+                  : 'translate-y-1 text-[#141418]/80 hover:text-[#141418] hover:-translate-y-0.5'
               }`}
               onPointerDown={(e) => {
                 if (layoutEditMode) return;
@@ -812,7 +814,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 }
               }}
             >
-              <Pipette className="w-[24px] h-[24px] sm:w-[26px] sm:h-[26px] shrink-0 pointer-events-none drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+              <Pipette className="w-[21px] h-[21px] sm:w-[23px] sm:h-[23px] shrink-0 pointer-events-none" />
             </button>
           </div>
         </nav>
