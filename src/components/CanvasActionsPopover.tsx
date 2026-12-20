@@ -23,11 +23,13 @@ import {
 
 interface CanvasActionsPopoverProps {
   open: boolean;
+  cleanMode?: boolean;
   onClose: () => void;
   ruler: RulerConfig;
   symmetry: SymmetryMode;
   perspective: PerspectiveGuideState;
   showGrid: boolean;
+  mirrorView?: boolean;
   quickShapeEnabled: boolean;
   onUpdateRuler: (partial: Partial<RulerConfig>) => void;
   onResetRulerCenter: () => void;
@@ -35,6 +37,7 @@ interface CanvasActionsPopoverProps {
   onUpdatePerspective: (partial: Partial<PerspectiveGuideState>) => void;
   onResetPerspectivePoints: () => void;
   onToggleGrid: () => void;
+  onToggleMirrorView?: () => void;
   onToggleQuickShape: () => void;
 }
 
@@ -60,11 +63,13 @@ const RULER_DIVISIONS = [2, 3, 4, 5, 6, 8, 10];
 
 export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
   open,
+  cleanMode = false,
   onClose,
   ruler,
   symmetry,
   perspective,
   showGrid,
+  mirrorView = false,
   quickShapeEnabled,
   onUpdateRuler,
   onResetRulerCenter,
@@ -72,6 +77,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
   onUpdatePerspective,
   onResetPerspectivePoints,
   onToggleGrid,
+  onToggleMirrorView,
   onToggleQuickShape,
 }) => {
   const [tab, setTab] = useState<GuideTab>('guides');
@@ -86,14 +92,14 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const guidesOn = perspective.mode !== 'off' || showGrid;
+  const guidesOn = perspective.mode !== 'off' || showGrid || mirrorView;
   const symmetryOn = symmetry !== 'off';
   const rulerOn = ruler.showProportionBar || ruler.showEdgeRulers;
 
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:items-start sm:justify-end sm:p-4 sm:pt-16 bg-transparent"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(8px,env(safe-area-inset-top,0px))] sm:items-start sm:justify-end sm:p-4 sm:pt-16 bg-black/15 sm:bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -102,8 +108,8 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
         role="dialog"
-        aria-label="Guides and ruler settings"
-        className={`w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[320px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        aria-label={cleanMode ? 'Symmetry and grid settings' : 'Guides and ruler settings'}
+        className={`w-full sm:w-[320px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-3xl pb-[max(10px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/95 backdrop-blur-2xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
@@ -115,7 +121,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
           <div className="flex items-center gap-2">
             <Compass className="w-4 h-4 text-[#E85D3F]" />
             <h2 className="text-sm font-semibold tracking-tight text-[#141418]">
-              Guides &amp; Ruler
+              {cleanMode ? 'Symmetry & Grid' : 'Guides & Ruler'}
             </h2>
           </div>
 
@@ -129,6 +135,93 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
           </button>
         </div>
 
+        {cleanMode ? (
+          <div className="p-3.5 space-y-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { mode: 'off' as const, label: 'Off', desc: 'Freehand' },
+                  { mode: 'vertical' as const, label: 'Mirror', desc: 'Left / right' },
+                  { mode: 'radial' as const, label: 'Radial', desc: 'Mandala' },
+                ]
+              ).map(({ mode, label, desc }) => {
+                const active = symmetry === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeSymmetry(mode)}
+                    className={`min-h-[60px] px-2 py-2.5 rounded-2xl border text-center transition active:scale-[0.97] ${
+                      active
+                        ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                        : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-[#141418]">{label}</div>
+                    <div className="text-[10px] text-[#646472] mt-0.5 leading-tight">{desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={showGrid}
+              onClick={onToggleGrid}
+              className={`w-full min-h-[50px] px-3.5 rounded-2xl border flex items-center justify-between gap-2 transition active:scale-[0.98] ${
+                showGrid
+                  ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                  : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Grid3X3 className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                <span className="text-[12.5px] font-semibold text-[#141418]">Grid Overlay</span>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                  showGrid ? 'bg-[#E85D3F] text-white' : 'bg-black/[0.08] text-[#52525E]'
+                }`}
+              >
+                {showGrid ? 'On' : 'Off'}
+              </span>
+            </button>
+
+            {onToggleMirrorView && (
+              <button
+                type="button"
+                aria-pressed={mirrorView}
+                onClick={onToggleMirrorView}
+                className={`w-full min-h-[50px] px-3.5 rounded-2xl border flex items-center justify-between gap-2 transition active:scale-[0.98] ${
+                  mirrorView
+                    ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                    : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <FlipHorizontal2 className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                  <span className="text-left">
+                    <span className="block text-[12.5px] font-semibold text-[#141418] leading-tight">
+                      Mirror Canvas
+                    </span>
+                    <span className="block text-[10.5px] text-[#646472] leading-tight">
+                      Flip view to check proportions
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                    mirrorView ? 'bg-[#E85D3F] text-white' : 'bg-black/[0.08] text-[#52525E]'
+                  }`}
+                >
+                  {mirrorView ? 'Flipped' : 'Normal'}
+                </span>
+              </button>
+            )}
+          </div>
+        ) : (
+        <>
         {/* Clean 3-Tab Switcher: Guides | Symmetry | Ruler (Zero Scroll) */}
         <div className="px-3.5 pt-2.5 pb-1">
           <div
@@ -295,6 +388,25 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                   <span className="font-mono text-[11px]">{quickShapeEnabled ? 'On' : 'Off'}</span>
                 </button>
               </div>
+
+              {onToggleMirrorView && (
+                <button
+                  type="button"
+                  aria-pressed={mirrorView}
+                  onClick={onToggleMirrorView}
+                  className={`w-full min-h-[48px] px-3 rounded-2xl border flex items-center justify-between gap-2 transition ${
+                    mirrorView
+                      ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                      : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:text-[#141418]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <FlipHorizontal2 className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                    <span className="text-xs font-medium text-[#141418]">Mirror Canvas</span>
+                  </span>
+                  <span className="font-mono text-[11px]">{mirrorView ? 'On' : 'Off'}</span>
+                </button>
+              )}
             </>
           )}
 
@@ -463,6 +575,8 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
             </div>
           )}
         </div>
+        </>
+        )}
       </motion.div>
     </AnimatedPopoverBackdrop>
   );

@@ -208,6 +208,75 @@ const CURRENT_HUE_TONE_STEPS: { label: string; s: number; v: number }[] = [
   { label: 'Shadow', s: 0.84, v: 0.3 },
 ];
 
+const CURATED_PALETTE_KEY = 'atelier_curated_palette_v1';
+
+const CURATED_PALETTES: {
+  id: string;
+  label: string;
+  colors: { hex: string; name: string }[];
+}[] = [
+  {
+    id: 'studio',
+    label: 'Studio',
+    colors: [
+      { hex: '#141418', name: 'Ink Black' },
+      { hex: '#E85D3F', name: 'Vermilion' },
+      { hex: '#F4B942', name: 'Ochre Gold' },
+      { hex: '#2A9D8F', name: 'Viridian' },
+      { hex: '#2F6DA3', name: 'Cerulean' },
+      { hex: '#FAF7F2', name: 'Warm Chalk' },
+    ],
+  },
+  {
+    id: 'earth',
+    label: 'Earth',
+    colors: [
+      { hex: '#3D251E', name: 'Espresso' },
+      { hex: '#7A422B', name: 'Burnt Sienna' },
+      { hex: '#B86A43', name: 'Terracotta' },
+      { hex: '#D8A36D', name: 'Raw Ochre' },
+      { hex: '#8A8D63', name: 'Moss Olive' },
+      { hex: '#F2E8DA', name: 'Linen Cream' },
+    ],
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    colors: [
+      { hex: '#0F2537', name: 'Abyss' },
+      { hex: '#1E4E6E', name: 'Deep Sea' },
+      { hex: '#2B7A9B', name: 'Harbor Blue' },
+      { hex: '#5FB3B8', name: 'Seafoam' },
+      { hex: '#BCE0E0', name: 'Mist' },
+      { hex: '#F2B880', name: 'Driftwood' },
+    ],
+  },
+  {
+    id: 'pastel',
+    label: 'Pastel',
+    colors: [
+      { hex: '#F4A6A6', name: 'Blush' },
+      { hex: '#F8D49A', name: 'Apricot' },
+      { hex: '#C7E8B5', name: 'Sage Mint' },
+      { hex: '#A9D6E5', name: 'Sky Wash' },
+      { hex: '#C9B6E4', name: 'Lavender' },
+      { hex: '#FFF6F0', name: 'Shell' },
+    ],
+  },
+  {
+    id: 'night',
+    label: 'Night',
+    colors: [
+      { hex: '#111428', name: 'Midnight' },
+      { hex: '#2B2F5A', name: 'Indigo Dusk' },
+      { hex: '#5E4B8B', name: 'Twilight' },
+      { hex: '#C95D7A', name: 'Neon Rose' },
+      { hex: '#E8A87C', name: 'Amber Glow' },
+      { hex: '#DCE3F2', name: 'Moonlight' },
+    ],
+  },
+];
+
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   open,
   onClose,
@@ -253,6 +322,17 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const [harmonyRule, setHarmonyRule] = useState<HarmonyRule>('comp');
   const [swatchPage, setSwatchPage] = useState(0);
   const [selectedStopIdx, setSelectedStopIdx] = useState(0);
+  const [activePaletteId, setActivePaletteId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(CURATED_PALETTE_KEY);
+      if (saved && CURATED_PALETTES.some((p) => p.id === saved)) return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return CURATED_PALETTES[0].id;
+  });
+  const activeCuratedPalette =
+    CURATED_PALETTES.find((p) => p.id === activePaletteId) ?? CURATED_PALETTES[0];
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
 
   const selectAndExit = (hex: string, nextHsv?: HSV) => {
@@ -581,7 +661,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center pb-[max(10px,env(safe-area-inset-bottom,0px))] pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-start sm:justify-end sm:p-4 sm:pt-16"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-start sm:justify-end sm:p-4 sm:pt-16 bg-black/15 sm:bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -591,7 +671,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Color Picker"
-        className={`w-full max-w-[min(var(--studio-panel-max-w,340px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[324px] max-h-[min(var(--studio-panel-max-h,78dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full sm:w-[324px] max-h-[min(var(--studio-panel-max-h,76dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/95 backdrop-blur-xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Compact handle on mobile */}
@@ -767,6 +847,67 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
             );
           })()}
         </div>
+
+        {/* Curated Palette Strip — one-tap studio harmonies on Tones, Wheel, and Saved */}
+        {pickerTab !== 'rainbow' && pickerTab !== 'mix' && (
+          <div className="px-3 py-2 border-b border-black/10 shrink-0 bg-[#FAFAFC]">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar mb-1.5">
+              {CURATED_PALETTES.map((pal) => {
+                const isActive = pal.id === activeCuratedPalette.id;
+                return (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    onClick={() => {
+                      setActivePaletteId(pal.id);
+                      try {
+                        localStorage.setItem(CURATED_PALETTE_KEY, pal.id);
+                      } catch {
+                        // Ignore storage errors
+                      }
+                    }}
+                    aria-pressed={isActive}
+                    className={`px-2 h-6 rounded-md text-[10px] font-medium shrink-0 transition whitespace-nowrap ${
+                      isActive
+                        ? 'bg-[#E85D3F] text-white'
+                        : 'text-[#52525E] hover:bg-black/[0.06] hover:text-[#141418]'
+                    }`}
+                  >
+                    {pal.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-6 gap-1.5">
+              {activeCuratedPalette.colors.map((swatch) => {
+                const isCurrent = swatch.hex.toUpperCase() === color.toUpperCase();
+                const info = describeColor(swatch.hex);
+                return (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    onClick={() => selectAndExit(swatch.hex)}
+                    title={`${activeCuratedPalette.label} · ${swatch.name} (${swatch.hex})`}
+                    aria-label={`Select ${swatch.name} from ${activeCuratedPalette.label} palette`}
+                    className={`h-7 rounded-lg border flex items-center justify-center transition active:scale-90 ${
+                      isCurrent
+                        ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-black/25'
+                        : 'border-black/15 hover:border-black/40'
+                    }`}
+                    style={{ backgroundColor: swatch.hex }}
+                  >
+                    {isCurrent && (
+                      <Check
+                        className="w-3.5 h-3.5"
+                        style={{ color: info.isLight ? '#141418' : '#FFFFFF' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Scrollable Active Tab View */}
         <div className="px-3 py-2.5 flex-1 min-h-0 overflow-y-auto">

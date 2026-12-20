@@ -684,6 +684,742 @@ async function createServer() {
     }
   });
 
+  /* ─── Online Brush Search & Safe Multi-Format Brush Fetch Proxy ─── */
+
+  interface NormalizedBrushResult {
+    id: string;
+    title: string;
+    sourceId: 'openverse' | 'commons' | 'mypaint' | 'gimp';
+    sourceLabel: string;
+    category: string;
+    collection?: string;
+    formatLabel: string;
+    rawThumbUrl: string;
+    rawDownloadUrl: string;
+    filename: string;
+    credit: string;
+    license: string;
+    pageUrl: string;
+  }
+
+  interface OpenSourceCatalogCache {
+    expiresAt: number;
+    mypaint: NormalizedBrushResult[];
+    gimp: NormalizedBrushResult[];
+  }
+
+  const OPEN_SOURCE_CATALOG_TTL_MS = 30 * 60 * 1000;
+  let openSourceCatalogCache: OpenSourceCatalogCache | null = null;
+  let openSourceCatalogInFlight: Promise<OpenSourceCatalogCache> | null = null;
+
+  const KRITA_OFFICIAL_BUNDLES = [
+    {
+      id: 'krita-rgba-bundle',
+      name: 'Krita RGBA Thick Paint Pack',
+      description: 'Official Krita color-blending impasto, bristle & palette-knife brushes.',
+      sizeLabel: '1.8 MB',
+      formatLabel: 'BUNDLE',
+      license: 'GPL / CC',
+      filename: 'RGBA_brushes.bundle',
+      rawDownloadUrl:
+        'https://raw.githubusercontent.com/KDE/krita/master/krita/data/bundles/RGBA_brushes.bundle',
+    },
+    {
+      id: 'krita-3-bundle',
+      name: 'Krita 3 Classic Brush Pack',
+      description: 'Official classic Krita sketching, inking, charcoal & texture preset bundle.',
+      sizeLabel: '16.1 MB',
+      formatLabel: 'BUNDLE',
+      license: 'GPL / CC',
+      filename: 'Krita_3_Default_Resources.bundle',
+      rawDownloadUrl:
+        'https://raw.githubusercontent.com/KDE/krita/master/krita/data/bundles/Krita_3_Default_Resources.bundle',
+    },
+    {
+      id: 'krita-4-bundle',
+      name: 'Krita 4 Default Brush Pack',
+      description: 'Complete David Revoy-curated Krita default pen, pencil & painting suite.',
+      sizeLabel: '17.5 MB',
+      formatLabel: 'BUNDLE',
+      license: 'GPL / CC',
+      filename: 'Krita_4_Default_Resources.bundle',
+      rawDownloadUrl:
+        'https://raw.githubusercontent.com/KDE/krita/master/krita/data/bundles/Krita_4_Default_Resources.bundle',
+    },
+  ];
+
+  const MYPAINT_COLLECTION_LABELS: Record<string, string> = {
+    deevad: 'David Revoy (deevad)',
+    ramon: 'Ramón Miranda',
+    tanda: 'Tanda Painterly',
+    classic: 'Classic MyPaint',
+    Dieterle: 'Dieterle Sketch & Ink',
+    kaerhon_v1: 'Kaerhon Studio',
+    experimental: 'Experimental FX',
+  };
+
+  function encodeGitHubRawPath(pathStr: string): string {
+    return pathStr
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+  }
+
+  function prettifyBrushFilename(rawName: string): string {
+    return rawName
+      .replace(/\.(myb|gbr|gih|vbr|kpp|bundle|abr)$/i, '')
+      .replace(/#\d+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 48);
+  }
+
+  function inferBrushCategoryFromText(text: string): string {
+    const t = text.toLowerCase();
+    if (/ink|pen|nib|liner|callig|fount|marker|manga|comic/.test(t)) return 'ink';
+    if (/pencil|graphite|charcoal|chalk|sketch|crayon|pastel/.test(t)) return 'pencil';
+    if (/water|oil|paint|acrylic|gouache|brush|bristle|wash|wet|blend|smudge|knife/.test(t)) return 'paint';
+    if (/texture|grain|paper|canvas|grunge|noise|fabric|stone|crack/.test(t)) return 'texture';
+    if (/leaf|foliage|grass|tree|cloud|smoke|fur|hair|feather|vine|spark|star|bubble|nature/.test(t)) return 'organic';
+    if (/halftone|dot|hatch|screen|splatter|spray|dapple/.test(t)) return 'halftone';
+    if (/stamp|shape|block|pixel|fun|pepper/.test(t)) return 'stamps';
+    return 'all';
+  }
+
+  async function loadOpenSourceCatalog(): Promise<OpenSourceCatalogCache> {
+    if (openSourceCatalogCache && openSourceCatalogCache.expiresAt > Date.now()) {
+      return openSourceCatalogCache;
+    }
+    if (openSourceCatalogInFlight) return openSourceCatalogInFlight;
+
+    openSourceCatalogInFlight = (async () => {
+      const [mpRes, gimpRes] = await Promise.all([
+        fetch('https://api.github.com/repos/mypaint/mypaint-brushes/git/trees/master?recursive=1', {
+          headers: { 'User-Agent': 'AtelierTouchStudio/1.0', Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null),
+        fetch('https://api.github.com/repos/GNOME/gimp-data/git/trees/main?recursive=1', {
+          headers: { 'User-Agent': 'AtelierTouchStudio/1.0', Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null),
+      ]);
+
+      const mypaint: NormalizedBrushResult[] = [];
+      if (mpRes && mpRes.ok) {
+        const treeJson = (await mpRes.json()) as { tree?: Array<{ path?: string }> };
+        const entries = treeJson.tree ?? [];
+        const previewSet = new Set<string>();
+        for (const e of entries) {
+          if (e.path && e.path.endsWith('_prev.png')) previewSet.add(e.path);
+        }
+        for (const e of entries) {
+          const p = e.path;
+          if (!p || !p.startsWith('brushes/') || !p.endsWith('.myb')) continue;
+          const parts = p.split('/');
+          const group = parts[1] || 'classic';
+          const file = parts[parts.length - 1] || 'brush.myb';
+          const prevPath = p.replace(/\.myb$/i, '_prev.png');
+          const hasPreview = previewSet.has(prevPath);
+          const rawDl = `https://raw.githubusercontent.com/mypaint/mypaint-brushes/master/${encodeGitHubRawPath(p)}`;
+          const rawThumb = hasPreview
+            ? `https://raw.githubusercontent.com/mypaint/mypaint-brushes/master/${encodeGitHubRawPath(prevPath)}`
+            : '';
+          const title = prettifyBrushFilename(file) || 'MyPaint Brush';
+          mypaint.push({
+            id: `mp_${group}_${file}`.replace(/[^a-zA-Z0-9_-]/g, '_'),
+            title,
+            sourceId: 'mypaint',
+            sourceLabel: 'MyPaint',
+            category: inferBrushCategoryFromText(`${group} ${title}`),
+            collection: group,
+            formatLabel: 'MYB',
+            rawThumbUrl: rawThumb,
+            rawDownloadUrl: rawDl,
+            filename: sanitizeBrushFilename(file.replace(/#/g, '-'), 'myb'),
+            credit: MYPAINT_COLLECTION_LABELS[group] || group,
+            license: 'CC0 / PD',
+            pageUrl: `https://github.com/mypaint/mypaint-brushes/blob/master/${encodeGitHubRawPath(p)}`,
+          });
+        }
+      }
+
+      const gimp: NormalizedBrushResult[] = [];
+      if (gimpRes && gimpRes.ok) {
+        const treeJson = (await gimpRes.json()) as { tree?: Array<{ path?: string }> };
+        for (const e of treeJson.tree ?? []) {
+          const p = e.path;
+          if (!p || !p.startsWith('brushes/')) continue;
+          const extMatch = p.match(/\.(gbr|gih|vbr)$/i);
+          if (!extMatch) continue;
+          const ext = extMatch[1].toLowerCase();
+          const parts = p.split('/');
+          const group = parts[1] || 'Basic';
+          const file = parts[parts.length - 1] || `brush.${ext}`;
+          const rawDl = `https://raw.githubusercontent.com/GNOME/gimp-data/main/${encodeGitHubRawPath(p)}`;
+          const title = prettifyBrushFilename(file) || 'GIMP Brush';
+          gimp.push({
+            id: `gimp_${group}_${file}`.replace(/[^a-zA-Z0-9_-]/g, '_'),
+            title,
+            sourceId: 'gimp',
+            sourceLabel: 'GIMP',
+            category: inferBrushCategoryFromText(`${group} ${title}`),
+            collection: group,
+            formatLabel: ext.toUpperCase(),
+            rawThumbUrl: '',
+            rawDownloadUrl: rawDl,
+            filename: sanitizeBrushFilename(file, ext),
+            credit: `GIMP ${group}`,
+            license: 'LGPL / CC',
+            pageUrl: `https://github.com/GNOME/gimp-data/blob/main/${encodeGitHubRawPath(p)}`,
+          });
+        }
+      }
+
+      const next: OpenSourceCatalogCache = {
+        expiresAt:
+          Date.now() + (mypaint.length > 0 || gimp.length > 0 ? OPEN_SOURCE_CATALOG_TTL_MS : 60_000),
+        mypaint,
+        gimp,
+      };
+      openSourceCatalogCache = next;
+      return next;
+    })();
+
+    try {
+      return await openSourceCatalogInFlight;
+    } finally {
+      openSourceCatalogInFlight = null;
+    }
+  }
+
+  function serializeBrushResult(item: NormalizedBrushResult) {
+    return {
+      id: item.id,
+      title: item.title,
+      sourceId: item.sourceId,
+      sourceLabel: item.sourceLabel,
+      category: item.category,
+      collection: item.collection,
+      formatLabel: item.formatLabel,
+      thumbUrl: item.rawThumbUrl
+        ? `/api/brushes/fetch?url=${encodeURIComponent(item.rawThumbUrl)}&filename=${encodeURIComponent(item.filename)}.png`
+        : '',
+      downloadUrl: `/api/brushes/fetch?url=${encodeURIComponent(item.rawDownloadUrl)}&filename=${encodeURIComponent(item.filename)}`,
+      filename: item.filename,
+      credit: item.credit,
+      license: item.license,
+      pageUrl: item.pageUrl,
+    };
+  }
+
+  const brushSearchCache = new Map<string, { expiresAt: number; items: NormalizedBrushResult[] }>();
+  const MAX_BRUSH_FILE_BYTES = 25 * 1024 * 1024;
+  const ALLOWED_BRUSH_EXTS = new Set([
+    'abr',
+    'brush',
+    'brushset',
+    'skbrushes',
+    'gbr',
+    'gih',
+    'vbr',
+    'myb',
+    'kpp',
+    'bundle',
+    'sut',
+    'json',
+    'brushlibrary',
+    'atelierbrush',
+    'zip',
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+    'svg',
+    'bmp',
+    'gif',
+  ]);
+
+  async function validateOutboundPublicBrushUrl(rawUrl: string): Promise<URL> {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error('Invalid brush URL');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error('Only HTTPS brush URLs are allowed');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('Embedded credentials in URL are not allowed');
+    }
+    if (parsed.port && parsed.port !== '443') {
+      throw new Error('Non-standard ports are not allowed');
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (!hostname || hostname === 'localhost' || net.isIP(hostname) !== 0) {
+      throw new Error('Direct IP or localhost hosts are not allowed');
+    }
+    if (hostname.endsWith('.local') || hostname.endsWith('.internal')) {
+      throw new Error('Private hostnames are not allowed');
+    }
+    const records = await dns.lookup(hostname, { all: true });
+    if (!records || records.length === 0) {
+      throw new Error('Unable to resolve brush host');
+    }
+    for (const rec of records) {
+      if (isPrivateOrBlockedIp(rec.address)) {
+        throw new Error('Resolved address is restricted');
+      }
+    }
+    return parsed;
+  }
+
+  function sanitizeBrushFilename(raw: string, fallbackExt = 'png'): string {
+    const clean = raw
+      .split('/')
+      .pop()
+      ?.split('?')[0]
+      ?.replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 72);
+    if (!clean) return `brush.${fallbackExt}`;
+    return clean.includes('.') ? clean : `${clean}.${fallbackExt}`;
+  }
+
+  function buildBrushSearchTerms(category: string, userQuery: string): string {
+    const q = userQuery.trim();
+    if (q) {
+      if (category === 'ink') return `${q} ink brush stroke`;
+      if (category === 'pencil') return `${q} charcoal pencil texture`;
+      if (category === 'paint') return `${q} watercolor paint wash`;
+      if (category === 'texture') return `${q} seamless paper grain texture`;
+      if (category === 'organic') return `${q} leaf foliage silhouette`;
+      if (category === 'stamps') return `${q} brush stamp alpha`;
+      if (category === 'halftone') return `${q} halftone grunge splatter`;
+      return `${q} brush texture`;
+    }
+    switch (category) {
+      case 'ink':
+        return 'ink brush stroke splatter black white';
+      case 'pencil':
+        return 'charcoal graphite pencil stroke texture';
+      case 'paint':
+        return 'watercolor paint brush stroke texture';
+      case 'texture':
+        return 'paper grain canvas texture monochrome';
+      case 'organic':
+        return 'leaf botanical silhouette stamp';
+      case 'stamps':
+        return 'star cloud geometric stamp black white';
+      case 'halftone':
+        return 'halftone dot grunge splatter texture';
+      default:
+        return 'ink watercolor brush stroke texture';
+    }
+  }
+
+  async function fetchOpenverseBrushes(
+    category: string,
+    userQuery: string,
+    page: number,
+    pageSize: number
+  ): Promise<NormalizedBrushResult[]> {
+    const searchTerms = buildBrushSearchTerms(category, userQuery);
+    const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+      searchTerms
+    )}&mature=false&page=${page}&page_size=${pageSize}`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'AtelierTouchStudio/1.0' },
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      results?: Array<{
+        id?: string;
+        title?: string;
+        url?: string;
+        thumbnail?: string;
+        creator?: string;
+        license?: string;
+        filetype?: string;
+        foreign_landing_url?: string;
+      }>;
+    };
+    const out: NormalizedBrushResult[] = [];
+    for (const item of json.results ?? []) {
+      if (!item.id || !item.url || !item.thumbnail) continue;
+      try {
+        const parsedImg = new URL(item.url);
+        const parsedThumb = new URL(item.thumbnail);
+        if (parsedImg.protocol !== 'https:' || parsedThumb.protocol !== 'https:') continue;
+        const ext = (item.filetype || parsedImg.pathname.split('.').pop() || 'png').toLowerCase();
+        const safeExt = ALLOWED_BRUSH_EXTS.has(ext) ? ext : 'png';
+        const title = (item.title || 'Brush Texture').slice(0, 64);
+        out.push({
+          id: `ovb_${item.id}`,
+          title,
+          sourceId: 'openverse',
+          sourceLabel: 'Openverse',
+          category,
+          formatLabel: safeExt.toUpperCase(),
+          rawThumbUrl: item.thumbnail,
+          rawDownloadUrl: item.url,
+          filename: sanitizeBrushFilename(title, safeExt),
+          credit: (item.creator || 'CC Contributor').slice(0, 40),
+          license: (item.license || 'CC').toUpperCase(),
+          pageUrl: item.foreign_landing_url || item.url,
+        });
+      } catch {
+        continue;
+      }
+    }
+    return out;
+  }
+
+  async function fetchCommonsBrushes(
+    category: string,
+    userQuery: string,
+    page: number
+  ): Promise<NormalizedBrushResult[]> {
+    const searchTerm = buildBrushSearchTerms(category, userQuery);
+    const offset = (page - 1) * 12;
+    const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
+      searchTerm
+    )}&gsrlimit=12&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=480&format=json`;
+    const res = await fetch(apiUrl, {
+      headers: { 'User-Agent': 'AtelierTouchStudio/1.0' },
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            pageid?: number;
+            title?: string;
+            imageinfo?: Array<{
+              url?: string;
+              thumburl?: string;
+              descriptionurl?: string;
+              mime?: string;
+            }>;
+          }
+        >;
+      };
+    };
+    const out: NormalizedBrushResult[] = [];
+    for (const p of Object.values(json.query?.pages ?? {})) {
+      const info = p.imageinfo?.[0];
+      if (!info || !info.mime) continue;
+      if (!info.mime.startsWith('image/') || info.mime === 'image/gif') continue;
+      const rawThumb = info.thumburl || info.url;
+      const rawDl = info.url || info.thumburl;
+      if (!rawThumb || !rawDl) continue;
+      try {
+        const parsedThumb = new URL(rawThumb);
+        const parsedDl = new URL(rawDl);
+        if (parsedThumb.protocol !== 'https:' || parsedDl.protocol !== 'https:') continue;
+        const cleanTitle = (p.title || 'Brush Tip')
+          .replace(/^File:/, '')
+          .replace(/\.[a-z0-9]+$/i, '')
+          .replace(/_/g, ' ')
+          .slice(0, 64);
+        const ext = info.mime === 'image/svg+xml'
+          ? 'svg'
+          : info.mime === 'image/jpeg'
+          ? 'jpg'
+          : info.mime === 'image/webp'
+          ? 'webp'
+          : 'png';
+        out.push({
+          id: `wmb_${p.pageid ?? Math.random().toString(36).slice(2, 8)}`,
+          title: cleanTitle,
+          sourceId: 'commons',
+          sourceLabel: 'Wikimedia',
+          category,
+          formatLabel: ext.toUpperCase(),
+          rawThumbUrl: rawThumb,
+          rawDownloadUrl: rawThumb,
+          filename: sanitizeBrushFilename(cleanTitle, ext),
+          credit: 'Wikimedia Commons',
+          license: 'CC / PD',
+          pageUrl: info.descriptionurl || rawDl,
+        });
+      } catch {
+        continue;
+      }
+    }
+    return out;
+  }
+
+  function filterCatalogItems(
+    items: NormalizedBrushResult[],
+    category: string,
+    userQuery: string,
+    collection: string
+  ): NormalizedBrushResult[] {
+    const q = userQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (collection && collection !== 'all' && item.collection !== collection) return false;
+      if (category && category !== 'all' && item.category !== category) return false;
+      if (q) {
+        const hay = `${item.title} ${item.credit} ${item.collection ?? ''} ${item.formatLabel}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }
+
+  app.get('/api/brushes/catalog', async (_req, res) => {
+    try {
+      const cat = await loadOpenSourceCatalog();
+      const mpCounts = new Map<string, number>();
+      for (const b of cat.mypaint) {
+        const key = b.collection || 'classic';
+        mpCounts.set(key, (mpCounts.get(key) ?? 0) + 1);
+      }
+      const gimpCounts = new Map<string, number>();
+      for (const b of cat.gimp) {
+        const key = b.collection || 'Basic';
+        gimpCounts.set(key, (gimpCounts.get(key) ?? 0) + 1);
+      }
+
+      res.json({
+        kritaBundles: KRITA_OFFICIAL_BUNDLES.map((b) => ({
+          id: b.id,
+          name: b.name,
+          description: b.description,
+          sizeLabel: b.sizeLabel,
+          formatLabel: b.formatLabel,
+          license: b.license,
+          filename: b.filename,
+          downloadUrl: `/api/brushes/fetch?url=${encodeURIComponent(b.rawDownloadUrl)}&filename=${encodeURIComponent(b.filename)}`,
+        })),
+        mypaintTotal: cat.mypaint.length,
+        mypaintCollections: Array.from(mpCounts.entries()).map(([id, count]) => ({
+          id,
+          label: MYPAINT_COLLECTION_LABELS[id] || id,
+          count,
+        })),
+        gimpTotal: cat.gimp.length,
+        gimpCollections: Array.from(gimpCounts.entries()).map(([id, count]) => ({
+          id,
+          label: id,
+          count,
+        })),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load open-source brush catalog',
+      });
+    }
+  });
+
+  app.get('/api/brushes/search', async (req, res) => {
+    try {
+      const sourceRaw = typeof req.query.source === 'string' ? req.query.source : 'all';
+      const source: 'all' | 'openverse' | 'commons' | 'mypaint' | 'gimp' =
+        sourceRaw === 'openverse' ||
+        sourceRaw === 'commons' ||
+        sourceRaw === 'mypaint' ||
+        sourceRaw === 'gimp'
+          ? sourceRaw
+          : 'all';
+      const category = typeof req.query.category === 'string'
+        ? req.query.category.toLowerCase().replace(/[^a-z]/g, '').slice(0, 20)
+        : 'all';
+      const collection = typeof req.query.collection === 'string'
+        ? req.query.collection.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+        : '';
+      const userQuery = sanitizeQueryString(req.query.q);
+      const rawPage = Number(req.query.page ?? 1);
+      const page = Number.isFinite(rawPage) ? Math.min(10, Math.max(1, Math.floor(rawPage))) : 1;
+
+      const cacheKey = `${source}|${category}|${collection}|${userQuery}|${page}`;
+      const cached = brushSearchCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json({
+          items: cached.items.map(serializeBrushResult),
+          page,
+        });
+        return;
+      }
+
+      const pageSize = 24;
+      const startIdx = (page - 1) * pageSize;
+
+      // Fast path for dedicated GitHub open-source brush catalogs
+      if (source === 'mypaint' || source === 'gimp') {
+        const cat = await loadOpenSourceCatalog();
+        const pool = source === 'mypaint' ? cat.mypaint : cat.gimp;
+        const filtered = filterCatalogItems(pool, category, userQuery, collection);
+        const sliced = filtered.slice(startIdx, startIdx + pageSize);
+        brushSearchCache.set(cacheKey, {
+          expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+          items: sliced,
+        });
+        res.json({
+          items: sliced.map(serializeBrushResult),
+          total: filtered.length,
+          page,
+        });
+        return;
+      }
+
+      const tasks: Promise<NormalizedBrushResult[]>[] = [];
+      if (source === 'all') {
+        tasks.push(
+          loadOpenSourceCatalog()
+            .then((cat) => {
+              const mp = filterCatalogItems(cat.mypaint, category, userQuery, '').slice(
+                (page - 1) * 8,
+                page * 8
+              );
+              const gp = filterCatalogItems(cat.gimp, category, userQuery, '').slice(
+                (page - 1) * 4,
+                page * 4
+              );
+              return [...mp, ...gp];
+            })
+            .catch(() => [])
+        );
+      }
+      if (source === 'all' || source === 'openverse') {
+        tasks.push(fetchOpenverseBrushes(category, userQuery, page, source === 'openverse' ? 20 : 10).catch(() => []));
+      }
+      if (source === 'all' || source === 'commons') {
+        tasks.push(fetchCommonsBrushes(category, userQuery, page).catch(() => []));
+      }
+
+      const settled = await Promise.all(tasks);
+      const merged: NormalizedBrushResult[] = [];
+      const seen = new Set<string>();
+      const maxLen = settled.reduce((m, arr) => Math.max(m, arr.length), 0);
+      for (let i = 0; i < maxLen; i++) {
+        for (const list of settled) {
+          const item = list[i];
+          if (!item || seen.has(item.rawDownloadUrl)) continue;
+          seen.add(item.rawDownloadUrl);
+          merged.push(item);
+        }
+      }
+
+      brushSearchCache.set(cacheKey, {
+        expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+        items: merged,
+      });
+      if (brushSearchCache.size > 100) {
+        const firstKey = brushSearchCache.keys().next().value;
+        if (firstKey) brushSearchCache.delete(firstKey);
+      }
+
+      res.json({
+        items: merged.map(serializeBrushResult),
+        page,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to search online brushes',
+      });
+    }
+  });
+
+  app.get('/api/brushes/fetch', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const rawFilename = typeof req.query.filename === 'string' ? req.query.filename : '';
+    if (!rawUrl || rawUrl.length > 2048) {
+      res.status(400).json({ error: 'Missing or invalid brush URL' });
+      return;
+    }
+
+    try {
+      let currentUrl = await validateOutboundPublicBrushUrl(rawUrl);
+      let upstream: Response | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const candidate = await fetch(currentUrl.toString(), {
+          headers: {
+            'User-Agent': 'AtelierTouchStudio/1.0',
+            Accept: '*/*',
+          },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(15000),
+        });
+
+        if (candidate.status >= 300 && candidate.status < 400) {
+          const loc = candidate.headers.get('location');
+          if (!loc) {
+            res.status(502).json({ error: 'Redirect missing location' });
+            return;
+          }
+          const nextAbs = new URL(loc, currentUrl).toString();
+          currentUrl = await validateOutboundPublicBrushUrl(nextAbs);
+          continue;
+        }
+
+        upstream = candidate;
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        res.status(upstream?.status || 502).json({ error: 'Could not download brush file' });
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || 'application/octet-stream')
+        .toLowerCase()
+        .split(';')[0]
+        .trim();
+      if (contentType === 'text/html' || contentType === 'application/xhtml+xml') {
+        res.status(415).json({
+          error: 'Link points to a web page instead of a brush file. Download it into your brushes folder instead.',
+        });
+        return;
+      }
+
+      const urlPathName = currentUrl.pathname.split('/').pop() || 'brush';
+      const inferredName = sanitizeBrushFilename(rawFilename || urlPathName, 'bin');
+      const inferredExt = inferredName.split('.').pop()?.toLowerCase() || '';
+      const isImage = contentType.startsWith('image/');
+      const isAllowedExt = ALLOWED_BRUSH_EXTS.has(inferredExt);
+      const isBinaryOrJson =
+        contentType === 'application/octet-stream' ||
+        contentType === 'application/zip' ||
+        contentType === 'application/json' ||
+        contentType === 'text/plain' ||
+        contentType.includes('photoshop');
+
+      if (!isImage && !isAllowedExt && !isBinaryOrJson) {
+        res.status(415).json({ error: 'Unsupported remote file type' });
+        return;
+      }
+
+      const contentLength = Number(upstream.headers.get('content-length') || 0);
+      if (contentLength > MAX_BRUSH_FILE_BYTES) {
+        res.status(413).json({ error: 'Brush file exceeds 25MB limit' });
+        return;
+      }
+
+      const arrayBuf = await upstream.arrayBuffer();
+      if (arrayBuf.byteLength > MAX_BRUSH_FILE_BYTES) {
+        res.status(413).json({ error: 'Brush file exceeds 25MB limit' });
+        return;
+      }
+
+      res.setHeader('Content-Type', isImage ? contentType : 'application/octet-stream');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Brush-Filename', inferredName);
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.send(Buffer.from(arrayBuf));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to fetch brush file',
+      });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

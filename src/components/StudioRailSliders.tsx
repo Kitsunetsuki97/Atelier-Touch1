@@ -20,6 +20,7 @@ interface StudioRailSlidersProps {
   viewportScale: number;
   visible: boolean;
   side: 'left' | 'right';
+  cleanMode?: boolean;
   dockOffsetPx?: number;
   uiScale?: number;
   yOffset: number;
@@ -109,6 +110,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   viewportScale,
   visible,
   side,
+  cleanMode = false,
   dockOffsetPx = 0,
   uiScale = 1,
   yOffset,
@@ -526,7 +528,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             {/* Borderless Monochrome Side Size Callout + Memory Pin (+ / -) */}
             {calloutKind === 'size' && tool !== 'fill' && (
               <div
-                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1.5 whitespace-nowrap transition-[bottom] duration-75 drop-shadow-[0_0_2.5px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.9)]`}
+                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap transition-[bottom] duration-75 pl-2 pr-1 py-0.5 rounded-full bg-white/92 backdrop-blur-md border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
                 style={{
                   bottom: `${clamp(sizePct, 8, 92)}%`,
                   transform: 'translateY(50%)',
@@ -561,8 +563,9 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             )}
           </div>
 
-          {/* Center — Borderless Monochrome Modify Button + Reposition Grip */}
+          {/* Center — Borderless Monochrome Modify Button (hidden in Clean Mode) + Reposition Grip */}
           <div className="my-1.5 [@media(max-height:500px)]:my-0.5 sm:my-2 flex flex-col items-center gap-0.5 sm:gap-1">
+            {!cleanMode && (
             <button
               type="button"
               aria-label={MODIFY_TITLES[effectiveModifyAction]}
@@ -616,6 +619,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 )}
               </span>
             </button>
+            )}
 
             {/* Minimal Reposition Bar to Slide Sidebar Up/Down Along the Edge */}
             <div
@@ -740,7 +744,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             {/* Borderless Monochrome Side Opacity Callout + Memory Pin (+ / -) */}
             {calloutKind === 'opacity' && (
               <div
-                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1.5 whitespace-nowrap transition-[bottom] duration-75 drop-shadow-[0_0_2.5px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.9)]`}
+                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap transition-[bottom] duration-75 pl-2 pr-1 py-0.5 rounded-full bg-white/92 backdrop-blur-md border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
                 style={{
                   bottom: `${clamp(opacityPct, 8, 92)}%`,
                   transform: 'translateY(50%)',
@@ -779,10 +783,10 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
         </div>
       </aside>
 
-      {/* Center Live On-Canvas Brush Ring Preview while dragging Size or Opacity */}
+      {/* Center Live On-Canvas Brush Ring Preview + Readout Pill while dragging Size or Opacity */}
       {hudKind && (
         <div
-          className={`pointer-events-none fixed inset-0 z-40 flex items-center justify-center transition-opacity duration-150 ease-out ${
+          className={`pointer-events-none fixed inset-0 z-40 flex flex-col items-center justify-center gap-3 transition-opacity duration-150 ease-out ${
             hudVisible ? 'opacity-100' : 'opacity-0'
           }`}
         >
@@ -813,6 +817,24 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 opacity: tool === 'eraser' ? Math.max(0.08, opacity * 0.75) : opacity,
               }}
             />
+          </div>
+
+          <div
+            role="status"
+            aria-live="polite"
+            className="px-3 py-1 rounded-full bg-white/95 backdrop-blur-md border border-black/12 shadow-[0_6px_18px_rgba(20,20,24,0.16)] flex items-center gap-1.5 text-xs font-mono tabular-nums font-bold text-[#141418]"
+          >
+            <span className="font-sans text-[11px] font-semibold text-[#646472]">
+              {hudKind === 'size' ? 'Size ·' : 'Opacity ·'}
+            </span>
+            <span>
+              {hudKind === 'size' ? `${formatRailSize(size)} px` : `${opacityPctInt}%`}
+            </span>
+            {(snappedNotch !== null || precisionMode) && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#141418] text-white font-sans text-[9.5px] font-semibold leading-none">
+                {snappedNotch !== null ? 'Saved' : 'Fine'}
+              </span>
+            )}
           </div>
         </div>
       )}

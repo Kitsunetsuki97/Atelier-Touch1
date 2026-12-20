@@ -195,6 +195,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('bottom')}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export and New Canvas"
         className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white border border-black/12 shadow-2xl overflow-hidden flex flex-col max-h-[82dvh]"
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -311,6 +314,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {format !== 'package' && (
               <button
                 type="button"
+                role="switch"
+                aria-checked={includeBg}
                 onClick={() => setIncludeBg((v) => !v)}
                 className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl bg-[#F6F7F9] border border-black/10 text-left"
               >
@@ -322,17 +327,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       : 'Turn off for transparent background'}
                   </div>
                 </div>
-                <div
-                  className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                <span
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 inline-flex items-center ${
                     includeBg ? 'bg-[#E85D3F]' : 'bg-black/15'
                   }`}
                 >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                  <span
+                    className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform block ${
                       includeBg ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
-                </div>
+                </span>
               </button>
             )}
 

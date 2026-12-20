@@ -7,9 +7,12 @@ import {
   Download,
   Hand,
   Loader2,
+  Monitor,
+  Moon,
   PenTool,
   RefreshCw,
   Sliders,
+  Sun,
   Wrench,
   X,
 } from 'lucide-react';
@@ -251,7 +254,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
         </div>
 
         {/* Artist Mode Selector */}
-        {onChangeArtistMode && (
+        {!cleanMode && onChangeArtistMode && (
           <div className="px-3.5 pt-2.5 pb-1.5 border-b border-black/[0.08] bg-[#FAFBFD]">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#52525E]">
@@ -387,7 +390,89 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                 </span>
               </button>
 
+              {/* Appearance: System / Light / Dark */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#52525E]">Appearance</div>
+                <div
+                  role="radiogroup"
+                  aria-label="Appearance theme"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10"
+                >
+                  {(
+                    [
+                      { id: 'system', label: 'System', Icon: Monitor },
+                      { id: 'light', label: 'Light', Icon: Sun },
+                      { id: 'dark', label: 'Dark', Icon: Moon },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const selected = (prefs.themeMode ?? 'system') === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => onUpdatePrefs({ themeMode: id })}
+                        className={`min-h-[34px] px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                          selected
+                            ? 'bg-[#141418] text-white shadow-sm'
+                            : 'text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Display-only Paper Tint Strip (never alters exported pixels) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[11px] font-medium text-[#52525E]">Paper Tint</span>
+                  <span className="text-[10px] text-[#646472]">Display only</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#F3F4F6] border border-black/10">
+                  {(
+                    [
+                      { id: 'white', label: 'White', color: '#FFFFFF' },
+                      { id: 'cream', label: 'Cream', color: '#FBF4E4' },
+                      { id: 'sepia', label: 'Sepia', color: '#EFE0C2' },
+                      { id: 'cool', label: 'Cool', color: '#EAF1F8' },
+                      { id: 'slate', label: 'Slate', color: '#CFD3DC' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = (prefs.paperTint ?? 'white') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdatePrefs({ paperTint: opt.id })}
+                        aria-pressed={selected}
+                        aria-label={`Paper tint ${opt.label}`}
+                        className={`min-h-[38px] px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition active:scale-95 ${
+                          selected
+                            ? 'bg-white border-[#E85D3F] ring-1 ring-[#E85D3F] text-[#141418] shadow-sm'
+                            : 'border-transparent hover:bg-black/[0.05] text-[#52525E]'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-4 h-4 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: opt.color }}
+                        />
+                        <span className="text-[9.5px] font-semibold leading-none">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-1.5">
+                {renderToggleChip('Night Paper', Boolean(prefs.nightPaper), () =>
+                  onUpdatePrefs({ nightPaper: !prefs.nightPaper })
+                )}
                 {renderToggleChip('Right-Hand Bar', prefs.rightHandInterface, () =>
                   onUpdatePrefs({ rightHandInterface: !prefs.rightHandInterface })
                 )}

@@ -79,6 +79,7 @@ interface FloatingToolbarProps {
   eraserStyle?: EraserStyle;
   color: string;
   previousColor: string;
+  recentColors?: string[];
   panelsHidden: boolean;
   floatingControlsHidden: boolean;
   floatingLayout: FloatingLayoutConfig;
@@ -94,6 +95,7 @@ interface FloatingToolbarProps {
   insetRight?: number;
   displayScale?: number;
   onTapDockSlot: (slotIndex: number) => void;
+  onDoubleTapDockSlot?: (slotIndex: number) => void;
   onToggleEyedropper: () => void;
   onStartEyedropperDrag: (pointerId: number, clientX: number, clientY: number) => void;
   onToggleLayers: () => void;
@@ -115,6 +117,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   eraserStyle = 'hard',
   color,
   previousColor,
+  recentColors = [],
   panelsHidden,
   floatingControlsHidden,
   floatingLayout,
@@ -130,6 +133,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   insetRight = 0,
   displayScale = 1,
   onTapDockSlot,
+  onDoubleTapDockSlot,
   onToggleEyedropper,
   onStartEyedropperDrag,
   onToggleLayers,
@@ -151,6 +155,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     y: number;
     dragged: boolean;
   } | null>(null);
+  const lastSlotTapRef = useRef<{ slotIdx: number; time: number } | null>(null);
+  const pendingSingleTapTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
+      }
+    };
+  }, []);
 
   const editDragRef = useRef<{
     id: FloatingWidgetId;
@@ -660,30 +674,45 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               />
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setQuickColorsOpen(false);
-                onToggleColor();
-              }}
-              aria-label="Open Color Picker"
-              aria-expanded={colorOpen}
-              title="Colors — Quick Tones, Color Wheel & Swatches"
-              className={`relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center transition-transform active:scale-90 ${
-                colorOpen ? 'scale-110' : 'hover:scale-105'
-              }`}
-            >
-              <span className="relative flex items-center justify-center w-10 h-10 pointer-events-none">
+            <div className="relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickColorsOpen(false);
+                  onToggleColor();
+                }}
+                aria-label="Open Color Picker"
+                aria-expanded={colorOpen}
+                title="Colors — Quick Tones, Color Wheel & Swatches"
+                className={`relative w-11 h-11 flex items-center justify-center transition-transform active:scale-90 ${
+                  colorOpen ? 'scale-110' : 'hover:scale-105'
+                }`}
+              >
                 <span
-                  className="absolute right-0 bottom-0 w-4 h-4 rounded-full border-[1.5px] border-white ring-1 ring-black/25 shadow"
-                  style={{ backgroundColor: previousColor }}
-                />
-                <span
-                  className="relative -translate-x-0.5 -translate-y-0.5 w-8 h-8 rounded-full border-2 border-white ring-1 ring-black/30 shadow-[0_3px_10px_rgba(20,20,24,0.28)]"
+                  className="w-8 h-8 -translate-x-1 -translate-y-1 rounded-full border-2 border-white ring-1 ring-black/30 shadow-[0_3px_10px_rgba(20,20,24,0.28)] pointer-events-none"
                   style={{ backgroundColor: color }}
                 />
-              </span>
-            </button>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!previousColor || previousColor.toUpperCase() === color.toUpperCase()) return;
+                  setQuickColorsOpen(false);
+                  onSelectColor?.(previousColor);
+                }}
+                aria-label={`Swap to previous color ${previousColor}`}
+                title={`Swap to previous color (${previousColor})`}
+                className="absolute right-0 bottom-0 w-6 h-6 flex items-center justify-center rounded-full transition-transform hover:scale-115 active:scale-90 focus:outline-none z-10"
+              >
+                <span
+                  className="w-4 h-4 rounded-full border-[1.5px] border-white ring-1 ring-black/25 shadow pointer-events-none"
+                  style={{ backgroundColor: previousColor }}
+                />
+              </button>
+            </div>
           </div>
         );
       })()}
@@ -740,16 +769,44 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 <button
                   key={`slot-${idx}`}
                   type="button"
-                  onClick={() => onTapDockSlot(idx)}
+                  onClick={() => {
+                    const now = Date.now();
+                    const prev = lastSlotTapRef.current;
+                    if (pendingSingleTapTimerRef.current !== null) {
+                      window.clearTimeout(pendingSingleTapTimerRef.current);
+                      pendingSingleTapTimerRef.current = null;
+                    }
+                    if (
+                      onDoubleTapDockSlot &&
+                      prev &&
+                      prev.slotIdx === idx &&
+                      now - prev.time < 320
+                    ) {
+                      lastSlotTapRef.current = null;
+                      onDoubleTapDockSlot(idx);
+                      return;
+                    }
+                    lastSlotTapRef.current = { slotIdx: idx, time: now };
+                    if (onDoubleTapDockSlot && isSlotActive && !brushLibraryOpen) {
+                      pendingSingleTapTimerRef.current = window.setTimeout(() => {
+                        pendingSingleTapTimerRef.current = null;
+                        onTapDockSlot(idx);
+                      }, 240);
+                      return;
+                    }
+                    onTapDockSlot(idx);
+                  }}
                   aria-label={`Slot ${idx + 1}: ${displayLabel}. ${
-                    isSlotActive ? 'Tap to adjust or replace tool.' : 'Tap to equip tool.'
+                    isSlotActive
+                      ? 'Tap to adjust or replace tool. Double-tap to toggle size.'
+                      : 'Tap to equip tool. Double-tap to toggle size.'
                   }`}
                   aria-pressed={isSlotActive}
                   aria-expanded={isSlotActive && brushLibraryOpen}
                   title={
                     isSlotActive
-                      ? `${displayLabel} — tap to adjust or swap`
-                      : `${displayLabel} — tap to switch`
+                      ? `${displayLabel} — tap for settings, double-tap for size`
+                      : `${displayLabel} — tap to switch, double-tap for size`
                   }
                   className={`relative w-[var(--studio-dock-slot-w,38px)] h-[var(--studio-dock-slot-h,82px)] flex items-end justify-center transition-transform duration-200 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
                 >

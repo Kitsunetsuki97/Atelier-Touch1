@@ -12,7 +12,25 @@ import {
 } from './components/AnimationAssistBar';
 import { BrushLibraryPopover } from './components/BrushLibraryPopover';
 import { BrushStudioModal } from './components/BrushStudioModal';
+import { BrushWatchPrompt } from './components/BrushWatchPrompt';
+import { OnlineBrushBrowserModal } from './components/OnlineBrushBrowserModal';
 import { CanvasActionsPopover } from './components/CanvasActionsPopover';
+import {
+  DecodedBrushPack,
+  decodeAnyBrushBuffer,
+  decodeAnyBrushFile,
+} from './utils/brushFileCodec';
+import {
+  BrushWatchStatus,
+  DetectedBrushFile,
+  connectDownloadedBrushesFolder,
+  disconnectDownloadedBrushesFolder,
+  filterNewBrushFilesFromFileList,
+  getBrushWatchStatus,
+  isDirectoryWatcherSupported,
+  markBrushFilesHandled,
+  scanDownloadedBrushesFolder,
+} from './utils/brushWatchFolder';
 import { CanvasSetupPopover, CanvasSetupTab } from './components/CanvasSetupPopover';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { CollabPopover } from './components/CollabPopover';
@@ -480,7 +498,7 @@ function isBrushTool(tool: ToolType): tool is BrushToolType {
   return tool !== 'blend' && tool !== 'eraser' && tool !== 'fill';
 }
 
-export default function App() {
+export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?: boolean } = {}) {
   // High-resolution pixel canvas (2400×3200 portrait HD or 3200×2400 landscape HD)
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>(() => {
     if (typeof window !== 'undefined' && window.innerWidth > window.innerHeight * 1.15) {
@@ -548,6 +566,7 @@ export default function App() {
   const [activeSlotIndex, setActiveSlotIndex] = useState<number>(0);
   const activeSlotIndexRef = useRef<number>(activeSlotIndex);
   activeSlotIndexRef.current = activeSlotIndex;
+  const prevAltBrushSizeRef = useRef<Record<string, number>>({});
 
   const [activeTool, setActiveTool] = useState<ToolType>(() =>
     normalizeToolForMode(dockSlots[0] ?? 'brush', artistMode)
@@ -656,7 +675,7 @@ export default function App() {
   const [galleryOpen, setGalleryOpen] = useState<boolean>(false);
   const [galleryInitialNewPresets, setGalleryInitialNewPresets] = useState<boolean>(false);
   const [galleryArtworks, setGalleryArtworks] = useState<GalleryArtworkSummary[]>([]);
-  const [showOpeningSplash, setShowOpeningSplash] = useState<boolean>(true);
+  const [showOpeningSplash, setShowOpeningSplash] = useState<boolean>(() => !skipOpeningSplash);
   const awaitingFirstCanvasSelectionRef = useRef<boolean>(false);
 
   const [interfacePrefs, setInterfacePrefs] = useState<InterfacePrefs>(() => loadInterfacePrefs());
@@ -723,6 +742,17 @@ export default function App() {
   const [selectedLayoutWidget, setSelectedLayoutWidget] = useState<FloatingWidgetId>('layers');
   const [snapDockEnabled, setSnapDockEnabled] = useState<boolean>(false);
   const [brushLibraryOpen, setBrushLibraryOpen] = useState<boolean>(false);
+  const [onlineBrushesOpen, setOnlineBrushesOpen] = useState<boolean>(false);
+  const [brushWatchStatus, setBrushWatchStatus] = useState<BrushWatchStatus>(() => ({
+    supported: isDirectoryWatcherSupported(),
+    connected: false,
+    folderName: null,
+    needsPermission: false,
+    nativeAuto: false,
+    lastScannedAt: null,
+  }));
+  const [detectedBrushFiles, setDetectedBrushFiles] = useState<DetectedBrushFile[]>([]);
+  const [importingDetectedBrushes, setImportingDetectedBrushes] = useState<boolean>(false);
   const [brushStudioOpen, setBrushStudioOpen] = useState<boolean>(false);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   layersOpenRef.current = layersOpen;
@@ -1173,6 +1203,10 @@ export default function App() {
     startDist: number;
     prevAngle: number;
     startAngle: number;
+    rawScale: number;
+    rawRotation: number;
+    snappedRotationZero: boolean;
+    snappedZoomTarget: '100' | 'fit' | null;
     rotationUnlocked: boolean;
     startTime: number;
     snappedFit: boolean;
@@ -1184,6 +1218,10 @@ export default function App() {
     startDist: 0,
     prevAngle: 0,
     startAngle: 0,
+    rawScale: 1,
+    rawRotation: 0,
+    snappedRotationZero: false,
+    snappedZoomTarget: null,
     rotationUnlocked: false,
     startTime: 0,
     snappedFit: false,
@@ -1316,6 +1354,47 @@ export default function App() {
       delete root.dataset.a11yMotion;
     }
   }, [interfacePrefs.textScale, interfacePrefs.highContrastUI, interfacePrefs.reduceMotion]);
+
+  // Sync studio theme mode ('system' | 'light' | 'dark') — UI chrome only; canvas artwork stays untouched
+  useEffect(() => {
+    const mode = interfacePrefs.themeMode ?? 'system';
+    const root = document.documentElement;
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+
+    const applyTheme = () => {
+      const resolved = mode === 'system' ? (mq?.matches ? 'dark' : 'light') : mode;
+      root.dataset.theme = resolved;
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute('content', resolved === 'dark' ? '#111217' : '#ECEEF2');
+      }
+    };
+
+    applyTheme();
+    if (mode === 'system' && mq) {
+      mq.addEventListener?.('change', applyTheme);
+      return () => mq.removeEventListener?.('change', applyTheme);
+    }
+  }, [interfacePrefs.themeMode]);
+
+  // Display-only soft warm dim & paper tint filters (never modify canvas artwork or exports)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (interfacePrefs.nightPaper) {
+      root.dataset.nightPaper = 'on';
+    } else {
+      delete root.dataset.nightPaper;
+    }
+    const tint = interfacePrefs.paperTint ?? 'white';
+    if (tint !== 'white') {
+      root.dataset.paperTint = tint;
+    } else {
+      delete root.dataset.paperTint;
+    }
+  }, [interfacePrefs.nightPaper, interfacePrefs.paperTint]);
 
   // Announce active tool / brush switches when Spoken Voice Feedback is enabled
   useEffect(() => {
@@ -5656,8 +5735,39 @@ export default function App() {
     scheduleComposite();
     scheduleAutosave();
     triggerFeedbackCue('undo');
+    const undoActionLabel =
+      entry.type === 'tile-patch' || entry.type === 'patch' || entry.type === 'multi-patch'
+        ? 'Stroke'
+        : entry.type === 'layer-add'
+        ? 'New Layer'
+        : entry.type === 'layer-delete'
+        ? 'Delete Layer'
+        : entry.type === 'layer-merge' || entry.type === 'layers-merge'
+        ? 'Merge'
+        : entry.type === 'layer-reorder'
+        ? 'Reorder'
+        : entry.type === 'layer-visibility'
+        ? 'Visibility'
+        : entry.type === 'layer-opacity'
+        ? 'Opacity'
+        : entry.type === 'layer-blend'
+        ? 'Blend Mode'
+        : entry.type === 'layer-alphalock'
+        ? 'Alpha Lock'
+        : entry.type === 'layer-clip'
+        ? 'Clipping Mask'
+        : entry.type === 'layer-adjustment'
+        ? 'Adjustment'
+        : entry.type === 'group-mask-patch'
+        ? 'Mask'
+        : entry.type === 'vector-strokes'
+        ? 'Vector Stroke'
+        : null;
+    if (!gestureMetaRef.current.rapidTriggered) {
+      showToast(undoActionLabel ? `Undid · ${undoActionLabel}` : 'Undid');
+    }
     if (interfacePrefsRef.current.spokenFeedback && !gestureMetaRef.current.rapidTriggered) {
-      speakAccessibilityText('Undo');
+      speakAccessibilityText(undoActionLabel ? `Undo ${undoActionLabel}` : 'Undo');
     }
   }, [
     clearWetPaintCanvas,
@@ -5666,6 +5776,7 @@ export default function App() {
     rebuildCollabLayerFromBaseAndOps,
     scheduleAutosave,
     scheduleComposite,
+    showToast,
     syncHistoryMeta,
     triggerFeedbackCue,
   ]);
@@ -5801,8 +5912,39 @@ export default function App() {
     scheduleComposite();
     scheduleAutosave();
     triggerFeedbackCue('redo');
+    const redoActionLabel =
+      entry.type === 'tile-patch' || entry.type === 'patch' || entry.type === 'multi-patch'
+        ? 'Stroke'
+        : entry.type === 'layer-add'
+        ? 'New Layer'
+        : entry.type === 'layer-delete'
+        ? 'Delete Layer'
+        : entry.type === 'layer-merge' || entry.type === 'layers-merge'
+        ? 'Merge'
+        : entry.type === 'layer-reorder'
+        ? 'Reorder'
+        : entry.type === 'layer-visibility'
+        ? 'Visibility'
+        : entry.type === 'layer-opacity'
+        ? 'Opacity'
+        : entry.type === 'layer-blend'
+        ? 'Blend Mode'
+        : entry.type === 'layer-alphalock'
+        ? 'Alpha Lock'
+        : entry.type === 'layer-clip'
+        ? 'Clipping Mask'
+        : entry.type === 'layer-adjustment'
+        ? 'Adjustment'
+        : entry.type === 'group-mask-patch'
+        ? 'Mask'
+        : entry.type === 'vector-strokes'
+        ? 'Vector Stroke'
+        : null;
+    if (!gestureMetaRef.current.rapidTriggered) {
+      showToast(redoActionLabel ? `Redid · ${redoActionLabel}` : 'Redid');
+    }
     if (interfacePrefsRef.current.spokenFeedback && !gestureMetaRef.current.rapidTriggered) {
-      speakAccessibilityText('Redo');
+      speakAccessibilityText(redoActionLabel ? `Redo ${redoActionLabel}` : 'Redo');
     }
   }, [
     invalidateLayerStackCache,
@@ -5810,6 +5952,7 @@ export default function App() {
     rebuildCollabLayerFromBaseAndOps,
     scheduleAutosave,
     scheduleComposite,
+    showToast,
     syncHistoryMeta,
     triggerFeedbackCue,
   ]);
@@ -6395,6 +6538,7 @@ export default function App() {
           const midY = (pts[0].y + pts[1].y) * 0.5;
           const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
           const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+          const initVp = viewportRef.current;
           pinchStateRef.current = {
             active: true,
             prevMidX: midX,
@@ -6403,6 +6547,10 @@ export default function App() {
             startDist: dist,
             prevAngle: angle,
             startAngle: angle,
+            rawScale: initVp.scale,
+            rawRotation: initVp.rotation || 0,
+            snappedRotationZero: Math.abs(initVp.rotation || 0) < 0.005,
+            snappedZoomTarget: null,
             rotationUnlocked: false,
             startTime: now,
             snappedFit: false,
@@ -6752,10 +6900,40 @@ export default function App() {
             : { left: 0, top: 0 };
 
         const scaleRatio = dist / prev.prevDist;
-        const nextScale = clamp(vp.scale * scaleRatio, MIN_SCALE, MAX_SCALE);
+        const rawScale = clamp((prev.rawScale || vp.scale) * scaleRatio, MIN_SCALE, MAX_SCALE);
+        let nextScale = rawScale;
+        let snappedZoomTarget: '100' | 'fit' | null = null;
 
-        // Pinch-Twist Rotation with small deadzone & magnetic upright 0° snap
+        // Gentle magnetic snap for Zoom near 100% or Fit Screen
+        const fitScale = computeFitViewport(
+          canvasSizeRef.current.width,
+          canvasSizeRef.current.height
+        ).scale;
+        const zoomSpeed = Math.abs(scaleRatio - 1);
+        const near100 = Math.abs(rawScale - 1) < 0.038;
+        const nearFit = fitScale > 0 && Math.abs(rawScale - fitScale) / fitScale < 0.038;
+        if (zoomSpeed < 0.045) {
+          if (near100) {
+            nextScale = 1;
+            snappedZoomTarget = '100';
+          } else if (nearFit) {
+            nextScale = fitScale;
+            snappedZoomTarget = 'fit';
+          }
+        }
+        if (snappedZoomTarget && snappedZoomTarget !== prev.snappedZoomTarget) {
+          try {
+            navigator.vibrate?.(8);
+          } catch {
+            // Ignore unsupported haptic APIs
+          }
+          showToast(snappedZoomTarget === '100' ? 'Zoom 100%' : 'Fit View');
+        }
+
+        // Pinch-Twist Rotation with small deadzone & gentle magnetic upright 0° snap
+        let rawRotation = prev.rawRotation;
         let nextRotation = vp.rotation || 0;
+        let snappedRotationZero = prev.snappedRotationZero;
         let rotationUnlocked = prev.rotationUnlocked;
         if (interfacePrefsRef.current.rotateWithPinch) {
           const totalTwist = Math.abs(normalizeAngleRad(angle - prev.startAngle));
@@ -6764,10 +6942,22 @@ export default function App() {
           }
           if (rotationUnlocked) {
             const deltaAngle = normalizeAngleRad(angle - prev.prevAngle);
-            nextRotation = normalizeAngleRad(nextRotation + deltaAngle);
-            // Magnetic gentle snap to 0° when within ±2.5°
-            if (Math.abs(nextRotation) < 0.043 && Math.abs(deltaAngle) < 0.06) {
+            rawRotation = normalizeAngleRad(rawRotation + deltaAngle);
+            // Magnetic gentle snap to 0° when within ±5° (0.087 rad); pull past ±5° breaks free cleanly
+            if (Math.abs(rawRotation) < 0.087 && Math.abs(deltaAngle) < 0.08) {
               nextRotation = 0;
+              snappedRotationZero = true;
+              if (!prev.snappedRotationZero) {
+                try {
+                  navigator.vibrate?.(10);
+                } catch {
+                  // Ignore unsupported haptic APIs
+                }
+                showToast('Straight 0°');
+              }
+            } else {
+              nextRotation = rawRotation;
+              snappedRotationZero = false;
             }
           }
         }
@@ -6796,6 +6986,10 @@ export default function App() {
           prevMidY: midY,
           prevDist: dist,
           prevAngle: angle,
+          rawScale,
+          rawRotation,
+          snappedRotationZero,
+          snappedZoomTarget,
           rotationUnlocked,
         };
         return;
@@ -7623,6 +7817,222 @@ export default function App() {
     saveActiveBrushLibraryId(id);
     setActiveCustomBrushId(null);
   }, []);
+
+  const handleImportDecodedBrushPack = useCallback(
+    (pack: DecodedBrushPack) => {
+      if (!pack.brushes.length) {
+        showToast('No brushes found in that file');
+        return;
+      }
+      const newCustom: Record<string, CustomBrushPreset> = {};
+      const ids: string[] = [];
+      for (const preset of pack.brushes) {
+        if (preset.settings.shaderParams?.tipImageDataUrl) {
+          preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
+        }
+        if (preset.settings.shaderParams?.grainImageDataUrl) {
+          preloadCustomBrushTip(preset.settings.shaderParams.grainImageDataUrl);
+        }
+        newCustom[preset.id] = preset;
+        ids.push(preset.id);
+      }
+      const newSet: BrushSetCollection = {
+        id: `set-ext-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: pack.packName.slice(0, 40) || 'Imported',
+        subtitle: pack.sourceSubtitle,
+        brushIds: ids,
+      };
+      setBrushLibraries((prev) => {
+        const next = prev.map((lib) =>
+          lib.id === activeLibraryId
+            ? {
+                ...lib,
+                customBrushes: { ...lib.customBrushes, ...newCustom },
+                sets: [newSet, ...lib.sets],
+              }
+            : lib
+        );
+        saveBrushLibraries(next);
+        return next;
+      });
+      const first = pack.brushes[0];
+      setEyedropperMode(false);
+      setActiveCustomBrushId(first.id);
+      replaceActiveSlotTool(first.baseTool);
+      showToast(
+        ids.length === 1
+          ? `Added "${first.name}" (${pack.formatLabel})`
+          : `Added ${ids.length} brushes from "${pack.packName}"`
+      );
+    },
+    [activeLibraryId, replaceActiveSlotTool, showToast]
+  );
+
+  const handleImportMultipleBrushFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      let added = 0;
+      let lastPack: DecodedBrushPack | null = null;
+      for (const file of files) {
+        try {
+          const decoded = await decodeAnyBrushFile(file);
+          if (decoded.brushes.length > 0) {
+            handleImportDecodedBrushPack(decoded);
+            added += decoded.brushes.length;
+            lastPack = decoded;
+          }
+        } catch {
+          if (files.length === 1) {
+            showToast(`Unsupported or unreadable brush file: ${file.name}`);
+            return;
+          }
+        }
+      }
+      if (added === 0) {
+        showToast('No readable brushes found in selected files');
+      } else if (files.length > 1 && lastPack) {
+        showToast(`Added ${added} brushes across ${files.length} files`);
+      }
+    },
+    [handleImportDecodedBrushPack, showToast]
+  );
+
+  const runBrushWatchScan = useCallback(
+    async (requestPermissionIfNeeded = false, notifyIfEmpty = false) => {
+      try {
+        const { status, newFiles } = await scanDownloadedBrushesFolder({
+          requestPermissionIfNeeded,
+        });
+        setBrushWatchStatus(status);
+        if (newFiles.length > 0) {
+          setDetectedBrushFiles(newFiles);
+        } else if (notifyIfEmpty) {
+          if (status.needsPermission) {
+            showToast('Grant folder permission to scan downloaded brushes');
+          } else {
+            showToast('No new brushes found in folder');
+          }
+        }
+      } catch {
+        if (notifyIfEmpty) showToast('Could not scan Downloaded Brushes folder');
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    getBrushWatchStatus().then((st) => {
+      if (cancelled) return;
+      setBrushWatchStatus(st);
+      if (st.connected && !st.needsPermission) {
+        void runBrushWatchScan(false, false);
+      }
+    });
+    const onFocusOrVis = () => {
+      if (document.visibilityState === 'visible') {
+        void runBrushWatchScan(false, false);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVis);
+    document.addEventListener('visibilitychange', onFocusOrVis);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runBrushWatchScan(false, false);
+      }
+    }, 15000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocusOrVis);
+      document.removeEventListener('visibilitychange', onFocusOrVis);
+      window.clearInterval(interval);
+    };
+  }, [runBrushWatchScan]);
+
+  const handleConnectWatchFolder = useCallback(async () => {
+    try {
+      const status = await connectDownloadedBrushesFolder();
+      setBrushWatchStatus(status);
+      showToast(`Watching "${status.folderName || 'Downloaded Brushes'}"`);
+      await runBrushWatchScan(true, true);
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      showToast(err instanceof Error ? err.message : 'Could not connect brush folder');
+    }
+  }, [runBrushWatchScan, showToast]);
+
+  const handleDisconnectWatchFolder = useCallback(async () => {
+    await disconnectDownloadedBrushesFolder();
+    setBrushWatchStatus({
+      supported: isDirectoryWatcherSupported(),
+      connected: false,
+      folderName: null,
+      needsPermission: false,
+      nativeAuto: false,
+      lastScannedAt: null,
+    });
+    setDetectedBrushFiles([]);
+    showToast('Disconnected Downloaded Brushes folder');
+  }, [showToast]);
+
+  const handleAddDetectedBrushes = useCallback(
+    async (chosen: DetectedBrushFile[]) => {
+      if (chosen.length === 0) return;
+      setImportingDetectedBrushes(true);
+      let importedCount = 0;
+      const handledFps: string[] = [];
+      try {
+        for (const item of chosen) {
+          handledFps.push(item.fingerprint);
+          try {
+            const buf = await item.loadBuffer();
+            const pack = await decodeAnyBrushBuffer(buf, item.name);
+            if (pack.brushes.length > 0) {
+              handleImportDecodedBrushPack(pack);
+              importedCount += pack.brushes.length;
+            }
+          } catch {
+            // Skip unreadable file cleanly
+          }
+        }
+        markBrushFilesHandled(handledFps);
+        setDetectedBrushFiles((prev) =>
+          prev.filter((f) => !handledFps.includes(f.fingerprint))
+        );
+        if (importedCount > 0) {
+          showToast(
+            importedCount === 1
+              ? 'Added 1 downloaded brush to toolbox'
+              : `Added ${importedCount} downloaded brushes to toolbox`
+          );
+        } else {
+          showToast('No supported brushes could be read from those files');
+        }
+      } finally {
+        setImportingDetectedBrushes(false);
+      }
+    },
+    [handleImportDecodedBrushPack, showToast]
+  );
+
+  const handleDismissDetectedBrushes = useCallback((files: DetectedBrushFile[]) => {
+    const fps = files.map((f) => f.fingerprint);
+    markBrushFilesHandled(fps);
+    setDetectedBrushFiles((prev) => prev.filter((f) => !fps.includes(f.fingerprint)));
+  }, []);
+
+  const handleScanFallbackFolderFiles = useCallback(
+    (files: FileList | File[]) => {
+      const found = filterNewBrushFilesFromFileList(files);
+      if (found.length > 0) {
+        setDetectedBrushFiles(found);
+        showToast(`Found ${found.length} new brush file${found.length === 1 ? '' : 's'}`);
+      } else {
+        showToast('No new brush files found in that folder');
+      }
+    },
+    [showToast]
+  );
 
   const handleSaveBrushStudioPreset = useCallback(
     (name: string, nextSettings: ToolSettings) => {
@@ -11135,6 +11545,26 @@ export default function App() {
     showToast('Exported PNG');
   }, [renderFlattenedCanvas, showToast]);
 
+  const handleQuickExportTransparentPng = useCallback(async () => {
+    const flat = renderFlattenedCanvas(false);
+    const fileName = `${(artworkTitleRef.current || 'artwork').toLowerCase().replace(/\s+/g, '-')}-transparent.png`;
+    const dataUrl = flat.toDataURL('image/png');
+    if (isCapacitorNative()) {
+      const res = await exportNativePng(dataUrl, fileName, false);
+      if (res?.ok) {
+        showToast(
+          res.shared ? 'Ready to save/share Transparent PNG' : 'Saved Transparent PNG to Documents/AtelierTouch'
+        );
+      }
+      return;
+    }
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = dataUrl;
+    link.click();
+    showToast('Exported Transparent PNG');
+  }, [renderFlattenedCanvas, showToast]);
+
   const handleQuickExportJpg = useCallback(async () => {
     const flat = renderFlattenedCanvas(true);
     const out = document.createElement('canvas');
@@ -11908,6 +12338,11 @@ export default function App() {
   const activeLayerObj = layers.find((l) => l.id === activeLayerId);
   const zoomPercent = Math.round(viewport.scale * 100);
   const rotationDeg = Math.round(((viewport.rotation || 0) * 180) / Math.PI);
+  const fitViewportForPill = computeFitViewport(canvasSize.width, canvasSize.height);
+  const isCanvasOffFit =
+    Math.abs(viewport.scale - fitViewportForPill.scale) /
+      Math.max(0.01, fitViewportForPill.scale) >
+      0.04 || Math.abs(rotationDeg) > 0.5;
 
   // Compute Vanishing Point canvas coordinates for perspective rays
   const vp1Px = { x: perspective.vp1.x * canvasSize.width, y: perspective.horizonY * canvasSize.height };
@@ -11935,9 +12370,9 @@ export default function App() {
     symmetry !== 'off' ||
     perspective.mode !== 'off' ||
     showGrid ||
+    mirrorView ||
     ruler.showEdgeRulers ||
-    ruler.showProportionBar ||
-    quickShapeEnabled;
+    ruler.showProportionBar;
 
   return (
     <MotionConfig reducedMotion={interfacePrefs.reduceMotion ? 'always' : 'user'}>
@@ -11954,6 +12389,7 @@ export default function App() {
           !liquifyOpen
         }
         menuOpen={topMenuOpen}
+        cleanMode={cleanMode}
         modeProfile={artistModeProfile}
         headerLeftTaken={headerLeftTaken}
         headerRightTaken={headerRightTaken}
@@ -11994,6 +12430,9 @@ export default function App() {
         }}
         onQuickExportPng={() => {
           void handleQuickExportPng();
+        }}
+        onQuickExportTransparentPng={() => {
+          void handleQuickExportTransparentPng();
         }}
         onQuickExportJpg={() => {
           void handleQuickExportJpg();
@@ -12055,24 +12494,26 @@ export default function App() {
         }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <canvas
-          ref={webglDisplayCanvasRef}
-          className="absolute inset-0 block w-full h-full pointer-events-none"
-          style={{ visibility: 'hidden' }}
-        />
-        <canvas
-          ref={displayCanvasRef}
-          className="absolute inset-0 block w-full h-full pointer-events-none"
-          style={
-            animationPlaybackEffect
-              ? {
-                  opacity: animationPlaybackEffect.opacity,
-                  transform: animationPlaybackEffect.transform,
-                  transformOrigin: 'center center',
-                }
-              : undefined
-          }
-        />
+        <div data-night-paper-surface="" className="absolute inset-0 pointer-events-none">
+          <canvas
+            ref={webglDisplayCanvasRef}
+            className="absolute inset-0 block w-full h-full pointer-events-none"
+            style={{ visibility: 'hidden' }}
+          />
+          <canvas
+            ref={displayCanvasRef}
+            className="absolute inset-0 block w-full h-full pointer-events-none"
+            style={
+              animationPlaybackEffect
+                ? {
+                    opacity: animationPlaybackEffect.opacity,
+                    transform: animationPlaybackEffect.transform,
+                    transformOrigin: 'center center',
+                  }
+                : undefined
+            }
+          />
+        </div>
         {animationPlaybackEffect && animationPlaybackEffect.flashOpacity > 0.01 && (
           <div
             aria-hidden="true"
@@ -12635,6 +13076,7 @@ export default function App() {
       )}
 
       {toastMessage &&
+        !galleryOpen &&
         !colorNotification &&
         !holdHud &&
         !eyedropperMode &&
@@ -12642,6 +13084,38 @@ export default function App() {
           <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-3.5 py-1.5 rounded-xl bg-white/95 border border-black/12 text-xs font-medium text-[#141418] shadow-lg">
             {toastMessage}
           </div>
+        )}
+
+      {/* Tappable Zoom Level Pill (Phone/Tablet) — shown when zoomed or rotated away from fit */}
+      {isLoaded &&
+        !adaptiveProfile.showDesktopSideRail &&
+        isCanvasOffFit &&
+        !panelsHidden &&
+        !floatingControlsHidden &&
+        !layoutEditMode &&
+        !galleryOpen &&
+        !brushLibraryOpen &&
+        !layersOpen &&
+        !colorOpen &&
+        !actionsOpen &&
+        !topMenuOpen &&
+        !toastMessage &&
+        !colorNotification &&
+        !holdHud &&
+        !eyedropperMode &&
+        !perspective.editingPoints && (
+          <button
+            type="button"
+            onClick={() => {
+              fitCanvasToViewport(canvasSize.width, canvasSize.height);
+              showToast('Fit to Screen');
+            }}
+            aria-label={`Zoom ${zoomPercent}%. Tap to fit canvas.`}
+            title="Tap to fit canvas"
+            className="fixed top-[58px] left-1/2 -translate-x-1/2 z-[45] min-h-[28px] px-3 py-1 rounded-full bg-white/92 hover:bg-white border border-black/12 text-[11px] font-mono tabular-nums font-semibold text-[#141418] shadow-md backdrop-blur-sm active:scale-95 transition"
+          >
+            {zoomPercent}% · Fit
+          </button>
         )}
 
       {/* Screen Reader / VoiceOver ARIA Live Announcer */}
@@ -12676,6 +13150,7 @@ export default function App() {
           viewportScale={viewport.scale}
           visible={!panelsHidden && !floatingControlsHidden}
           side={interfacePrefs.rightHandInterface ? 'right' : 'left'}
+          cleanMode={cleanMode}
           dockOffsetPx={interfacePrefs.rightHandInterface ? videoDockRight : videoDockLeft}
           uiScale={uiScales.sliders}
           yOffset={interfacePrefs.sidebarYOffset}
@@ -12997,6 +13472,7 @@ export default function App() {
           eraserStyle={toolSettings.eraser.eraserStyle ?? 'hard'}
           color={color}
           previousColor={previousColor}
+          recentColors={recentColors}
           panelsHidden={panelsHidden}
           floatingControlsHidden={floatingControlsHidden}
           floatingLayout={floatingLayout}
@@ -13038,6 +13514,46 @@ export default function App() {
             } else {
               closeAllPopovers();
             }
+          }}
+          onDoubleTapDockSlot={(slotIdx) => {
+            const targetTool = dockSlotsRef.current[slotIdx];
+            if (!targetTool) return;
+            eyedropperModeRef.current = false;
+            setEyedropperMode(false);
+            setEyedropperLoupe(null);
+            const wasActiveTool = activeToolRef.current === targetTool;
+            activeSlotIndexRef.current = slotIdx;
+            setActiveSlotIndex(slotIdx);
+            if (isBrushTool(targetTool)) setActiveBrush(targetTool);
+            setActiveTool(targetTool);
+            activeToolRef.current = targetTool;
+            closeAllPopovers();
+            const currentSize = toolSettingsRef.current[targetTool]?.size ?? 12;
+            const storedAlt = prevAltBrushSizeRef.current[targetTool];
+            const nextSize =
+              storedAlt !== undefined && Math.abs(storedAlt - currentSize) >= 2
+                ? storedAlt
+                : currentSize >= 14
+                ? 6
+                : 24;
+            prevAltBrushSizeRef.current[targetTool] = currentSize;
+            if (wasActiveTool) {
+              handleSizeChange(nextSize);
+            } else {
+              setToolSettings((prev) => ({
+                ...prev,
+                [targetTool]: { ...prev[targetTool], size: nextSize },
+              }));
+            }
+            if (interfacePrefsRef.current.sPenHaptics) {
+              try {
+                navigator.vibrate?.(8);
+              } catch {
+                // Ignore vibration errors
+              }
+            }
+            const label = TOOL_DESCRIPTIONS[targetTool]?.label ?? targetTool;
+            showToast(`${label} · ${Math.round(nextSize)} px`);
           }}
           onToggleEyedropper={() => {
             setEyedropperMode((prev) => {
@@ -13228,6 +13744,8 @@ export default function App() {
           closeAllPopovers();
           setBrushStudioOpen(true);
         }}
+        onOpenOnlineBrushes={() => setOnlineBrushesOpen(true)}
+        detectedBrushCount={detectedBrushFiles.length}
         onShowToast={showToast}
       />
 
@@ -13456,11 +13974,13 @@ export default function App() {
       {/* Guides, Proportion Ruler & Perspective */}
       <CanvasActionsPopover
         open={assistOpen}
+        cleanMode={cleanMode}
         onClose={() => setAssistOpen(false)}
         ruler={ruler}
         symmetry={symmetry}
         perspective={perspective}
         showGrid={showGrid}
+        mirrorView={mirrorView}
         quickShapeEnabled={quickShapeEnabled}
         onUpdateRuler={(partial) => setRuler((prev) => ({ ...prev, ...partial }))}
         onResetRulerCenter={handleResetRulerCenter}
@@ -13499,6 +14019,7 @@ export default function App() {
           showToast('Vanishing points reset');
         }}
         onToggleGrid={() => setShowGrid((v) => !v)}
+        onToggleMirrorView={handleToggleMirrorView}
         onToggleQuickShape={() => {
           setQuickShapeEnabled((prev) => {
             const next = !prev;
@@ -13513,6 +14034,7 @@ export default function App() {
         open={layersOpen}
         onClose={() => setLayersOpen(false)}
         modeProfile={artistModeProfile}
+        cleanMode={cleanMode}
         layers={layers}
         maxRasterLayers={getMaxRasterLayers(canvasSize.width, canvasSize.height)}
         activeLayerId={activeLayerId}
@@ -13944,6 +14466,7 @@ export default function App() {
       <QuickMenuOverlay
         open={quickMenu.open}
         anchor={quickMenu.anchor}
+        cleanMode={cleanMode}
         modeProfile={artistModeProfile}
         hasClipboard={hasClipboard}
         hasWetPaint={hasWetPaint}
@@ -14037,6 +14560,7 @@ export default function App() {
       <GalleryModal
         open={galleryOpen}
         initialNewCanvas={galleryInitialNewPresets}
+        cleanMode={cleanMode}
         artworks={galleryArtworks}
         activeArtworkId={artworkId}
         folderSync={folderSync}
@@ -14188,6 +14712,28 @@ export default function App() {
         onExportOpenPackage={handleExportOpenPackage}
         onCreateNewCanvas={handleCreateNewCanvas}
         onUpscaleCanvas2x={handleUpscaleCanvas2x}
+      />
+
+      {/* Online Brush Browser & Downloaded Brushes Folder Manager */}
+      <OnlineBrushBrowserModal
+        open={onlineBrushesOpen}
+        onClose={() => setOnlineBrushesOpen(false)}
+        watchStatus={brushWatchStatus}
+        onImportDecodedPack={handleImportDecodedBrushPack}
+        onImportFiles={handleImportMultipleBrushFiles}
+        onConnectWatchFolder={handleConnectWatchFolder}
+        onScanWatchFolder={(reqPerm) => runBrushWatchScan(reqPerm, true)}
+        onDisconnectWatchFolder={handleDisconnectWatchFolder}
+        onScanFallbackFolderFiles={handleScanFallbackFolderFiles}
+        onNotify={showToast}
+      />
+
+      {/* Non-blocking prompt when downloaded brushes are detected outside the app */}
+      <BrushWatchPrompt
+        files={galleryOpen ? [] : detectedBrushFiles}
+        busy={importingDetectedBrushes}
+        onAddSelected={handleAddDetectedBrushes}
+        onDismissAll={handleDismissDetectedBrushes}
       />
 
       {/* Centered Fade-In Opening Animation */}

@@ -25,6 +25,7 @@ import { FolderSyncStatus } from '../utils/projectPackage';
 interface GalleryModalProps {
   open: boolean;
   initialNewCanvas?: boolean;
+  cleanMode?: boolean;
   artworks: GalleryArtworkSummary[];
   activeArtworkId: string;
   folderSync: FolderSyncStatus;
@@ -61,6 +62,7 @@ function formatDaysLeft(deletedAt: number): string {
 export const GalleryModal: React.FC<GalleryModalProps> = ({
   open,
   initialNewCanvas = false,
+  cleanMode = false,
   artworks,
   activeArtworkId,
   folderSync,
@@ -93,6 +95,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
 
   const psdInputRef = useRef<HTMLInputElement | null>(null);
   const pkgInputRef = useRef<HTMLInputElement | null>(null);
+  const skipBlurSaveRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -102,6 +105,12 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
     setConfirmEmptyTrash(false);
     setEditingId(null);
   }, [open, initialNewCanvas]);
+
+  useEffect(() => {
+    if (cleanMode && viewTab === 'vector') {
+      setViewTab('artworks');
+    }
+  }, [cleanMode, viewTab]);
 
   const activeArtworks = useMemo(() => artworks.filter((a) => !a.deletedAt), [artworks]);
   const vectorArtworks = useMemo(
@@ -147,6 +156,9 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
     <AnimatePresence>
       {open && (
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gallery"
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0, transition: PANEL_ENTER_TRANSITION }}
           exit={{ opacity: 0, y: 12, pointerEvents: 'none', transition: PANEL_EXIT_TRANSITION }}
@@ -265,20 +277,22 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   >
                     All ({activeArtworks.length})
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewTab('vector');
-                      setConfirmEmptyTrash(false);
-                    }}
-                    className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                      viewTab === 'vector'
-                        ? 'bg-[#E85D3F] text-white shadow-sm'
-                        : 'text-[#52525E] hover:text-[#141418]'
-                    }`}
-                  >
-                    Vector ({vectorArtworks.length})
-                  </button>
+                  {!cleanMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewTab('vector');
+                        setConfirmEmptyTrash(false);
+                      }}
+                      className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                        viewTab === 'vector'
+                          ? 'bg-[#E85D3F] text-white shadow-sm'
+                          : 'text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      Vector ({vectorArtworks.length})
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -359,7 +373,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search artworks, sizes, or vector…"
+                    placeholder={cleanMode ? 'Search artworks…' : 'Search artworks, sizes, or vector…'}
                     aria-label="Search gallery artworks"
                     className="flex-1 min-w-0 bg-transparent text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none"
                   />
@@ -385,73 +399,77 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   <span>{sortBy === 'recent' ? 'Recent' : 'A–Z'}</span>
                 </button>
 
-                {/* Import PSD */}
-                <button
-                  type="button"
-                  disabled={busyImport !== null}
-                  onClick={() => psdInputRef.current?.click()}
-                  className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-50"
-                  title="Import layered Adobe Photoshop (.psd) file"
-                >
-                  <Layers className="w-3.5 h-3.5 text-[#E85D3F]" />
-                  <span>Import PSD</span>
-                </button>
-
-                {/* Import Open Package (.atelier.zip) */}
-                <button
-                  type="button"
-                  disabled={busyImport !== null}
-                  onClick={() => pkgInputRef.current?.click()}
-                  className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-50"
-                  title="Import open project package (.atelier.zip)"
-                >
-                  <FileArchive className="w-3.5 h-3.5 text-[#E85D3F]" />
-                  <span>Import Package</span>
-                </button>
-
-                {/* Auto-Sync Local / Cloud Folder */}
-                {folderSync.supported && (
-                  folderSync.connected ? (
-                    <div className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[#E85D3F]/10 border border-[#E85D3F]/35">
-                      <FolderSync className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-                      <span className="text-[11.5px] font-medium text-[#141418] max-w-[130px] truncate">
-                        {folderSync.folderName}
-                      </span>
-                      {folderSync.lastSyncedAt && (
-                        <span className="text-[10.5px] text-[#52525E] hidden sm:inline whitespace-nowrap">
-                          · {formatRelativeTime(folderSync.lastSyncedAt)}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void onSyncNowToFolder()}
-                        title="Sync active project to folder now"
-                        aria-label="Sync now"
-                        className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-black/[0.08] text-[#141418] flex items-center justify-center transition"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void onDisconnectSyncFolder()}
-                        title="Disconnect sync folder"
-                        aria-label="Disconnect sync folder"
-                        className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-black/[0.08] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
+                {!cleanMode && (
+                  <>
+                    {/* Import PSD */}
                     <button
                       type="button"
-                      onClick={() => void onConnectSyncFolder()}
-                      className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-                      title="Auto-save human-readable project folders to a local or cloud-synced directory"
+                      disabled={busyImport !== null}
+                      onClick={() => psdInputRef.current?.click()}
+                      className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                      title="Import layered Adobe Photoshop (.psd) file"
                     >
-                      <FolderSync className="w-3.5 h-3.5 text-[#E85D3F]" />
-                      <span>Sync Folder</span>
+                      <Layers className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Import PSD</span>
                     </button>
-                  )
+
+                    {/* Import Open Package (.atelier.zip) */}
+                    <button
+                      type="button"
+                      disabled={busyImport !== null}
+                      onClick={() => pkgInputRef.current?.click()}
+                      className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                      title="Import open project package (.atelier.zip)"
+                    >
+                      <FileArchive className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Import Package</span>
+                    </button>
+
+                    {/* Auto-Sync Local / Cloud Folder */}
+                    {folderSync.supported && (
+                      folderSync.connected ? (
+                        <div className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[#E85D3F]/10 border border-[#E85D3F]/35">
+                          <FolderSync className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+                          <span className="text-[11.5px] font-medium text-[#141418] max-w-[130px] truncate">
+                            {folderSync.folderName}
+                          </span>
+                          {folderSync.lastSyncedAt && (
+                            <span className="text-[10.5px] text-[#52525E] hidden sm:inline whitespace-nowrap">
+                              · {formatRelativeTime(folderSync.lastSyncedAt)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void onSyncNowToFolder()}
+                            title="Sync active project to folder now"
+                            aria-label="Sync now"
+                            className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-black/[0.08] text-[#141418] flex items-center justify-center transition"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDisconnectSyncFolder()}
+                            title="Disconnect sync folder"
+                            aria-label="Disconnect sync folder"
+                            className="min-w-[30px] min-h-[30px] rounded-lg hover:bg-black/[0.08] text-[#646472] hover:text-[#141418] flex items-center justify-center transition"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void onConnectSyncFolder()}
+                          className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-black/[0.04] border border-black/12 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+                          title="Auto-save human-readable project folders to a local or cloud-synced directory"
+                        >
+                          <FolderSync className="w-3.5 h-3.5 text-[#E85D3F]" />
+                          <span>Sync Folder</span>
+                        </button>
+                      )
+                    )}
+                  </>
                 )}
               </div>
 
@@ -475,13 +493,21 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                     Choose Canvas Size
                   </h2>
                   <p className="text-xs sm:text-sm text-[#646472]">
-                    Select a preset proportion or set custom pixel dimensions to start drawing.
+                    {cleanMode
+                      ? 'Pick a canvas size to start drawing.'
+                      : 'Select a preset proportion or set custom pixel dimensions to start drawing.'}
                   </p>
                 </div>
 
-                {/* Preset Grid — clean 2x3 mobile / 3x2 desktop */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                  {CANVAS_PRESETS.map((preset) => {
+                {/* Preset Grid — clean 2x2 in Clean Mode, full 2x3/3x2 otherwise */}
+                <div
+                  className={
+                    cleanMode
+                      ? 'grid grid-cols-2 gap-2.5 sm:gap-3'
+                      : 'grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3'
+                  }
+                >
+                  {(cleanMode ? CANVAS_PRESETS.slice(0, 4) : CANVAS_PRESETS).map((preset) => {
                     const maxSide = Math.max(preset.width, preset.height);
                     const boxW = Math.max(14, Math.round((preset.width / maxSide) * 28));
                     const boxH = Math.max(14, Math.round((preset.height / maxSide) * 28));
@@ -516,85 +542,89 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   })}
                 </div>
 
-                {/* Custom Pixel Dimensions */}
-                <form
-                  onSubmit={handleCreateCustom}
-                  className="p-3 sm:p-4 rounded-2xl bg-white border border-black/10 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-[#141418] whitespace-nowrap">
-                      Custom Size
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={512}
-                        max={4096}
-                        step={10}
-                        value={customWidth}
-                        onChange={(e) => setCustomWidth(e.target.value)}
-                        aria-label="Custom canvas width in pixels"
-                        className="w-[74px] sm:w-20 h-10 px-2 rounded-xl bg-[#F6F7F9] border border-black/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#141418] text-center focus:outline-none"
-                      />
-                      <span className="text-xs text-[#646472] font-medium">×</span>
-                      <input
-                        type="number"
-                        min={512}
-                        max={4096}
-                        step={10}
-                        value={customHeight}
-                        onChange={(e) => setCustomHeight(e.target.value)}
-                        aria-label="Custom canvas height in pixels"
-                        className="w-[74px] sm:w-20 h-10 px-2 rounded-xl bg-[#F6F7F9] border border-black/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#141418] text-center focus:outline-none"
-                      />
-                      <span className="text-[11px] font-mono text-[#646472]">px</span>
+                {!cleanMode && (
+                  <>
+                    {/* Custom Pixel Dimensions */}
+                    <form
+                      onSubmit={handleCreateCustom}
+                      className="p-3 sm:p-4 rounded-2xl bg-white border border-black/10 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-[#141418] whitespace-nowrap">
+                          Custom Size
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={512}
+                            max={4096}
+                            step={10}
+                            value={customWidth}
+                            onChange={(e) => setCustomWidth(e.target.value)}
+                            aria-label="Custom canvas width in pixels"
+                            className="w-[74px] sm:w-20 h-10 px-2 rounded-xl bg-[#F6F7F9] border border-black/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#141418] text-center focus:outline-none"
+                          />
+                          <span className="text-xs text-[#646472] font-medium">×</span>
+                          <input
+                            type="number"
+                            min={512}
+                            max={4096}
+                            step={10}
+                            value={customHeight}
+                            onChange={(e) => setCustomHeight(e.target.value)}
+                            aria-label="Custom canvas height in pixels"
+                            className="w-[74px] sm:w-20 h-10 px-2 rounded-xl bg-[#F6F7F9] border border-black/12 focus:border-[#E85D3F] text-xs font-mono tabular-nums text-[#141418] text-center focus:outline-none"
+                          />
+                          <span className="text-[11px] font-mono text-[#646472]">px</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomWidth(customHeight);
+                              setCustomHeight(customWidth);
+                            }}
+                            aria-label="Swap width and height"
+                            title="Swap width & height"
+                            className="min-w-[40px] min-h-[40px] rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#52525E] hover:text-[#141418] flex items-center justify-center transition shrink-0"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="min-h-[42px] px-4 rounded-xl bg-[#141418] hover:bg-[#E85D3F] text-xs font-semibold text-white transition whitespace-nowrap shrink-0 flex items-center justify-center"
+                      >
+                        Create Custom
+                      </button>
+                    </form>
+
+                    {/* Quick Import Utility Row */}
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-0.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setCustomWidth(customHeight);
-                          setCustomHeight(customWidth);
-                        }}
-                        aria-label="Swap width and height"
-                        title="Swap width & height"
-                        className="min-w-[40px] min-h-[40px] rounded-xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#52525E] hover:text-[#141418] flex items-center justify-center transition shrink-0"
+                        disabled={busyImport !== null}
+                        onClick={() => psdInputRef.current?.click()}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-white/80 hover:bg-white border border-black/10 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
                       >
-                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                        <Layers className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        <span>Import PSD</span>
                       </button>
+                      <button
+                        type="button"
+                        disabled={busyImport !== null}
+                        onClick={() => pkgInputRef.current?.click()}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-white/80 hover:bg-white border border-black/10 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
+                      >
+                        <FileArchive className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        <span>Import Package</span>
+                      </button>
+                      {busyImport && (
+                        <span className="text-xs text-[#C84023] font-medium ml-1">{busyImport}</span>
+                      )}
                     </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="min-h-[42px] px-4 rounded-xl bg-[#141418] hover:bg-[#E85D3F] text-xs font-semibold text-white transition whitespace-nowrap shrink-0 flex items-center justify-center"
-                  >
-                    Create Custom
-                  </button>
-                </form>
-
-                {/* Quick Import Utility Row */}
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    disabled={busyImport !== null}
-                    onClick={() => psdInputRef.current?.click()}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-white/80 hover:bg-white border border-black/10 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
-                  >
-                    <Layers className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>Import PSD</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyImport !== null}
-                    onClick={() => pkgInputRef.current?.click()}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-white/80 hover:bg-white border border-black/10 text-xs font-medium text-[#141418] flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
-                  >
-                    <FileArchive className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>Import Package</span>
-                  </button>
-                  {busyImport && (
-                    <span className="text-xs text-[#C84023] font-medium ml-1">{busyImport}</span>
-                  )}
-                </div>
+                  </>
+                )}
               </div>
             </div>
           ) : (
@@ -779,11 +809,32 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                               type="text"
                               value={draftTitle}
                               onChange={(e) => setDraftTitle(e.target.value)}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  skipBlurSaveRef.current = true;
+                                  setEditingId(null);
+                                }
+                              }}
+                              onBlur={() => {
+                                if (skipBlurSaveRef.current) {
+                                  skipBlurSaveRef.current = false;
+                                  return;
+                                }
+                                const trimmed = draftTitle.trim();
+                                if (trimmed && trimmed !== art.title) {
+                                  onRenameArtwork(art.id, trimmed);
+                                }
+                                setEditingId(null);
+                              }}
                               autoFocus
+                              aria-label="Artwork title"
                               className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-[#F6F7F9] border border-[#E85D3F] text-xs text-[#141418] focus:outline-none"
                             />
                             <button
                               type="submit"
+                              onMouseDown={(e) => e.preventDefault()}
                               aria-label="Save title"
                               className="h-8 w-8 rounded-lg bg-[#E85D3F] text-white flex items-center justify-center shrink-0"
                             >
@@ -792,13 +843,31 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                           </form>
                         ) : (
                           <div>
-                            <div className="text-xs font-semibold text-[#141418] truncate">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                skipBlurSaveRef.current = false;
+                                setEditingId(art.id);
+                                setDraftTitle(art.title);
+                              }}
+                              title="Tap to rename"
+                              aria-label={`Rename ${art.title}`}
+                              className="w-full text-left text-xs font-semibold text-[#141418] hover:text-[#E85D3F] truncate rounded transition cursor-text"
+                            >
                               {art.title}
-                            </div>
+                            </button>
                             <div className="text-[10.5px] font-mono tabular-nums text-[#646472] truncate">
-                              {art.width}×{art.height} · {art.layerCount}L
-                              {art.hasVectorLayers ? ' · Vec' : ''} ·{' '}
-                              {formatRelativeTime(art.updatedAt)}
+                              {cleanMode ? (
+                                <>
+                                  {art.layerCount}L · {formatRelativeTime(art.updatedAt)}
+                                </>
+                              ) : (
+                                <>
+                                  {art.width}×{art.height} · {art.layerCount}L
+                                  {art.hasVectorLayers ? ' · Vec' : ''} ·{' '}
+                                  {formatRelativeTime(art.updatedAt)}
+                                </>
+                              )}
                             </div>
                           </div>
                         )}

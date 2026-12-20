@@ -101,7 +101,18 @@ import {
   getMixSpeedLabel,
   isColorMixingBrush,
 } from '../types/studio';
+import {
+  FolderSearch,
+  Globe,
+} from 'lucide-react';
 import { decodeAbrFile, encodeAbrBrushPack } from '../utils/abrCodec';
+import {
+  BRUSH_FILE_ACCEPT,
+  decodeAnyBrushFile,
+  encodeBrushTipPng,
+  encodeBrushsetZip,
+  encodeGbrBrush,
+} from '../utils/brushFileCodec';
 import {
   createStrokeSession,
   finishStrokeTaper,
@@ -146,6 +157,8 @@ interface BrushLibraryPopoverProps {
   onSelectSelectionTool: () => void;
   onOpenAdvanced: (tool: ToolType, customBrush?: CustomBrushPreset | null) => void;
   onOpenBrushStudio?: (brush: BrushToolType, customBrush?: CustomBrushPreset | null) => void;
+  onOpenOnlineBrushes?: () => void;
+  detectedBrushCount?: number;
   onShowToast?: (message: string) => void;
   artistMode?: ArtistMode;
   modeProfile?: ArtistModeProfile;
@@ -283,11 +296,13 @@ export const ToolSilhouetteIcon: React.FC<{
   className?: string;
 }> = ({ brush, active, tipColor, className }) => {
   const tip = tipColor ?? (active ? '#E85D3F' : '#262630');
-  const tipStroke = 'rgba(20,20,24,0.55)';
-  const body = '#FFFFFF';
-  const accent = active ? '#141418' : '#24242B';
-  const barrelRim = 'rgba(20,20,24,0.55)';
-  const cutout = '#141418';
+  const tipStroke = 'var(--studio-tool-tip-stroke, rgba(20,20,24,0.55))';
+  const body = 'var(--studio-tool-body, #FFFFFF)';
+  const accent = active
+    ? 'var(--studio-tool-accent-active, #141418)'
+    : 'var(--studio-tool-accent, #24242B)';
+  const barrelRim = 'var(--studio-tool-rim, rgba(20,20,24,0.55))';
+  const cutout = 'var(--studio-tool-cutout, #141418)';
 
   return (
     <svg
@@ -812,10 +827,12 @@ export const UtilitySilhouetteIcon: React.FC<{
   active: boolean;
   className?: string;
 }> = ({ tool, active, className }) => {
-  const body = '#FFFFFF';
-  const accent = active ? '#141418' : '#24242B';
-  const barrelRim = 'rgba(20,20,24,0.55)';
-  const cutout = '#141418';
+  const body = 'var(--studio-tool-body, #FFFFFF)';
+  const accent = active
+    ? 'var(--studio-tool-accent-active, #141418)'
+    : 'var(--studio-tool-accent, #24242B)';
+  const barrelRim = 'var(--studio-tool-rim, rgba(20,20,24,0.55))';
+  const cutout = 'var(--studio-tool-cutout, #141418)';
 
   return (
     <svg
@@ -1670,6 +1687,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   onSelectSelectionTool,
   onOpenAdvanced,
   onOpenBrushStudio,
+  onOpenOnlineBrushes,
+  detectedBrushCount = 0,
   onShowToast,
   artistMode = 'pro',
   modeProfile,
@@ -1876,7 +1895,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       const exists = prev.includes(id);
       const next = exists ? prev.filter((item) => item !== id) : [id, ...prev];
       saveFavoriteBrushes(next);
-      notify(exists ? 'Removed from Pinned' : 'Pinned brush');
+      notify(exists ? 'Removed from Favorites' : 'Added to Favorites');
       return next;
     });
   };
@@ -2138,6 +2157,38 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     }
   };
 
+  const handleExportBrushGbr = async (entry: ResolvedBrushEntry) => {
+    try {
+      const blob = await encodeGbrBrush({
+        name: entry.label,
+        baseTool: entry.baseTool,
+        settings: entry.settings,
+      });
+      triggerAbrDownload(blob, `${slugifyFilename(entry.label)}.gbr`);
+      setActiveBrushMenuId(null);
+      setSwipedBrushId(null);
+      notify(`Exported "${entry.label}" as .GBR`);
+    } catch {
+      notify('Could not encode .GBR brush');
+    }
+  };
+
+  const handleExportBrushPng = async (entry: ResolvedBrushEntry) => {
+    try {
+      const blob = await encodeBrushTipPng({
+        name: entry.label,
+        baseTool: entry.baseTool,
+        settings: entry.settings,
+      });
+      triggerAbrDownload(blob, `${slugifyFilename(entry.label)}-tip.png`);
+      setActiveBrushMenuId(null);
+      setSwipedBrushId(null);
+      notify(`Exported "${entry.label}" tip as .PNG`);
+    } catch {
+      notify('Could not export .PNG tip');
+    }
+  };
+
   // --- Brush Set CRUD ---
 
   const handleCreateSet = (name: string) => {
@@ -2282,6 +2333,25 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     }
   };
 
+  const handleExportSetBrushset = async (set: BrushSetCollection) => {
+    const brushes = serializeSetBrushes(set);
+    if (brushes.length === 0) {
+      notify('This set has no brushes to export');
+      return;
+    }
+    try {
+      const blob = await encodeBrushsetZip(
+        set.name,
+        brushes.map((b) => ({ name: b.name, baseTool: b.baseTool, settings: b.settings }))
+      );
+      triggerAbrDownload(blob, `${slugifyFilename(set.name)}.brushset`);
+      setActiveSetMenuId(null);
+      notify(`Exported "${set.name}.brushset" (${brushes.length} brushes)`);
+    } catch {
+      notify('Could not export .brushset pack');
+    }
+  };
+
   // --- Brush Library CRUD ---
 
   const handleCreateLibrary = (name: string) => {
@@ -2400,137 +2470,122 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     notify('Restored Studio & Classic libraries');
   };
 
-  // --- File Import (.abr / .brush.json / .brushset.json / .brushlibrary.json) ---
+  // --- Universal Multi-Format File Import (.abr / .brush / .brushset / .gbr / .gih / .vbr / .myb / .kpp / .sut / .json / .zip / images) ---
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!file) return;
-    try {
-      if (file.name.toLowerCase().endsWith('.abr')) {
-        const buffer = await file.arrayBuffer();
-        const decoded = decodeAbrFile(buffer, file.name);
-        if (decoded.brushes.length === 0) {
-          notify('No readable brush tips found in .ABR file');
-          return;
+    if (fileList.length === 0) return;
+
+    let totalAdded = 0;
+    let lastSelected: CustomBrushPreset | null = null;
+    let lastSetId = '';
+    const newSetsToPrepend: BrushSetCollection[] = [];
+    const newCustomMap: Record<string, CustomBrushPreset> = {};
+    const formatLabels = new Set<string>();
+
+    for (const file of fileList) {
+      try {
+        const lower = file.name.toLowerCase();
+        // Preserve full library structure for Atelier .brushlibrary / JSON library files
+        if (lower.endsWith('.json') || lower.endsWith('.brushlibrary')) {
+          const text = await file.text();
+          const payload = parseImportedBrushPayload(text);
+          if (payload?.kind === 'library') {
+            const libCustom: Record<string, CustomBrushPreset> = {};
+            const sets: BrushSetCollection[] = payload.library.sets.map((s, sIdx) => {
+              const ids: string[] = [];
+              for (const b of s.brushes) {
+                libCustom[b.id] = b;
+                ids.push(b.id);
+              }
+              return {
+                id: `set-imp-${Date.now()}-${sIdx}`,
+                name: s.name,
+                subtitle: s.subtitle,
+                brushIds: ids,
+              };
+            });
+            const newLib: BrushLibraryCollection = {
+              id: `lib-imp-${Date.now()}`,
+              name: payload.library.name,
+              sets,
+              customBrushes: libCustom,
+              createdAt: Date.now(),
+            };
+            onChangeLibraries([...libraries, newLib]);
+            onChangeActiveLibraryId(newLib.id);
+            setActivePane(sets[0]?.id ?? 'recent');
+            notify(`Imported library "${newLib.name}"`);
+            return;
+          }
         }
-        const newCustom: Record<string, CustomBrushPreset> = {};
+
+        const decoded = await decodeAnyBrushFile(file);
+        if (decoded.brushes.length === 0) continue;
+
         const ids: string[] = [];
         for (const preset of decoded.brushes) {
           if (preset.settings.shaderParams?.tipImageDataUrl) {
             preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
           }
-          newCustom[preset.id] = preset;
+          if (preset.settings.shaderParams?.grainImageDataUrl) {
+            preloadCustomBrushTip(preset.settings.shaderParams.grainImageDataUrl);
+          }
+          newCustomMap[preset.id] = preset;
           ids.push(preset.id);
+          if (!lastSelected) lastSelected = preset;
         }
         const newSet: BrushSetCollection = {
-          id: `set-abr-${Date.now()}`,
+          id: `set-imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           name: decoded.packName.slice(0, 40),
-          subtitle: `Photoshop .ABR v${decoded.version} (${ids.length} tips)`,
+          subtitle: decoded.sourceSubtitle,
           brushIds: ids,
         };
-        updateActiveLibrary((lib) => ({
-          ...lib,
-          customBrushes: { ...lib.customBrushes, ...newCustom },
-          sets: [newSet, ...lib.sets],
-        }));
-        setActivePane(newSet.id);
-        onSelectCustomBrush(decoded.brushes[0]);
-        recordRecent(decoded.brushes[0].id);
-        notify(`Imported ${ids.length} .ABR brush${ids.length === 1 ? '' : 'es'} from "${decoded.packName}"`);
-        return;
-      }
-
-      const text = await file.text();
-      const payload = parseImportedBrushPayload(text);
-      if (!payload) {
-        notify('Unsupported brush file format');
-        return;
-      }
-
-      if (payload.kind === 'brush') {
-        const imported = payload.brush;
-        const targetSetId = getTargetSetIdForCreate();
-        let destSetId = targetSetId;
-        updateActiveLibrary((lib) => {
-          const nextCustom = { ...lib.customBrushes, [imported.id]: imported };
-          if (!destSetId || !lib.sets.some((s) => s.id === destSetId)) {
-            const createdSet: BrushSetCollection = {
-              id: `set-imp-${Date.now()}`,
-              name: 'Imported',
-              brushIds: [imported.id],
-            };
-            destSetId = createdSet.id;
-            return { ...lib, customBrushes: nextCustom, sets: [createdSet, ...lib.sets] };
+        newSetsToPrepend.push(newSet);
+        lastSetId = newSet.id;
+        totalAdded += ids.length;
+        formatLabels.add(decoded.formatLabel);
+      } catch {
+        // Keep trying remaining files if multiple were selected
+        if (fileList.length === 1) {
+          // Legacy .abr fallback in case binary parser wants direct error messaging
+          try {
+            if (file.name.toLowerCase().endsWith('.abr')) {
+              const buffer = await file.arrayBuffer();
+              decodeAbrFile(buffer, file.name);
+            }
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Unsupported brush file format');
+            return;
           }
-          return {
-            ...lib,
-            customBrushes: nextCustom,
-            sets: lib.sets.map((s) =>
-              s.id === destSetId ? { ...s, brushIds: [imported.id, ...s.brushIds] } : s
-            ),
-          };
-        });
-        setActivePane(destSetId);
-        onSelectCustomBrush(imported);
-        recordRecent(imported.id);
-        notify(`Imported brush "${imported.name}"`);
-        return;
-      }
-
-      if (payload.kind === 'set') {
-        const newCustom: Record<string, CustomBrushPreset> = {};
-        const ids: string[] = [];
-        for (const b of payload.set.brushes) {
-          newCustom[b.id] = b;
-          ids.push(b.id);
+          notify(`Could not read "${file.name}"`);
+          return;
         }
-        const newSet: BrushSetCollection = {
-          id: `set-imp-${Date.now()}`,
-          name: payload.set.name,
-          subtitle: payload.set.subtitle,
-          brushIds: ids,
-        };
-        updateActiveLibrary((lib) => ({
-          ...lib,
-          customBrushes: { ...lib.customBrushes, ...newCustom },
-          sets: [newSet, ...lib.sets],
-        }));
-        setActivePane(newSet.id);
-        notify(`Imported set "${newSet.name}" (${ids.length} brushes)`);
-        return;
       }
-
-      if (payload.kind === 'library') {
-        const newCustom: Record<string, CustomBrushPreset> = {};
-        const sets: BrushSetCollection[] = payload.library.sets.map((s, sIdx) => {
-          const ids: string[] = [];
-          for (const b of s.brushes) {
-            newCustom[b.id] = b;
-            ids.push(b.id);
-          }
-          return {
-            id: `set-imp-${Date.now()}-${sIdx}`,
-            name: s.name,
-            subtitle: s.subtitle,
-            brushIds: ids,
-          };
-        });
-        const newLib: BrushLibraryCollection = {
-          id: `lib-imp-${Date.now()}`,
-          name: payload.library.name,
-          sets,
-          customBrushes: newCustom,
-          createdAt: Date.now(),
-        };
-        onChangeLibraries([...libraries, newLib]);
-        onChangeActiveLibraryId(newLib.id);
-        setActivePane(sets[0]?.id ?? 'recent');
-        notify(`Imported library "${newLib.name}"`);
-      }
-    } catch {
-      notify('Could not read brush file');
     }
+
+    if (totalAdded === 0) {
+      notify('No supported brushes found in selected file(s)');
+      return;
+    }
+
+    updateActiveLibrary((lib) => ({
+      ...lib,
+      customBrushes: { ...lib.customBrushes, ...newCustomMap },
+      sets: [...newSetsToPrepend, ...lib.sets],
+    }));
+    if (lastSetId) setActivePane(lastSetId);
+    if (lastSelected) {
+      onSelectCustomBrush(lastSelected);
+      recordRecent(lastSelected.id);
+    }
+    const fmtText = Array.from(formatLabels).join(', ');
+    notify(
+      totalAdded === 1 && lastSelected
+        ? `Added "${lastSelected.name}" (${fmtText})`
+        : `Added ${totalAdded} brushes (${fmtText})`
+    );
   };
 
   // --- Search matching ---
@@ -2821,20 +2876,20 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
             </div>
           ) : (
             <div className="flex items-center shrink-0">
-              {/* Pin */}
+              {/* Favorite (Star) */}
               <button
                 type="button"
                 onClick={(e) => togglePin(entry.id, e)}
-                aria-label={isPinned ? `Unpin ${entry.label}` : `Pin ${entry.label}`}
+                aria-label={isPinned ? `Unfavorite ${entry.label}` : `Favorite ${entry.label}`}
                 aria-pressed={isPinned}
-                title={isPinned ? 'Unpin brush' : 'Pin brush'}
+                title={isPinned ? 'Remove from Favorites' : 'Add to Favorites'}
                 className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
                   isPinned
-                    ? 'text-amber-600 hover:bg-amber-500/12'
+                    ? 'text-amber-500 hover:bg-amber-500/12'
                     : 'text-[#8E8E9E] hover:text-[#141418] hover:bg-black/[0.06]'
                 }`}
               >
-                <Pin className={`w-3.5 h-3.5 ${isPinned ? 'fill-current' : ''}`} />
+                <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-current' : ''}`} />
               </button>
 
               {/* More Actions (Procreate Brush Options: Share, Duplicate, Reset/Delete, Move/Copy, Studio, Reorder, Find) */}
@@ -2951,16 +3006,38 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               </button>
 
               {profile.showAbrImportExport && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleExportBrushAbr(entry);
-                  }}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
-                >
-                  <Download className="w-3 h-3 text-sky-600" />
-                  <span>.ABR</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportBrushAbr(entry);
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Download className="w-3 h-3 text-sky-600" />
+                    <span>.ABR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportBrushGbr(entry);
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Download className="w-3 h-3 text-emerald-600" />
+                    <span>.GBR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportBrushPng(entry);
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Download className="w-3 h-3 text-amber-600" />
+                    <span>.PNG</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -3368,8 +3445,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   const renderPinnedPane = () => (
     <div>
       {validPinnedEntries.length === 0 ? (
-        <div className="px-5 py-12 text-center">
-          <p className="text-xs font-medium text-[#646472]">No pinned brushes</p>
+        <div className="px-5 py-12 text-center space-y-1">
+          <Star className="w-5 h-5 mx-auto text-amber-500/60" />
+          <p className="text-xs font-medium text-[#646472]">No favorite brushes yet</p>
+          <p className="text-[10.5px] text-[#646472]">Tap the star on any brush to keep it handy</p>
         </div>
       ) : (
         <div className="divide-y divide-black/[0.06]">
@@ -3428,16 +3507,28 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <span>JSON</span>
             </button>
             {profile.showAbrImportExport && (
-              <button
-                type="button"
-                onClick={() => {
-                  void handleExportSetAbr(set);
-                }}
-                className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
-              >
-                <Download className="w-3 h-3 text-sky-600" />
-                <span>.ABR</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleExportSetAbr(set);
+                  }}
+                  className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
+                >
+                  <Download className="w-3 h-3 text-sky-600" />
+                  <span>.ABR</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleExportSetBrushset(set);
+                  }}
+                  className="min-h-[28px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[#282832] text-[10.5px] font-medium flex items-center gap-1"
+                >
+                  <Download className="w-3 h-3 text-[#E85D3F]" />
+                  <span>.BRUSHSET</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -3628,16 +3719,17 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2 sm:items-end sm:justify-start sm:p-4 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 sm:items-end sm:justify-start sm:p-4 sm:pl-[max(16px,env(safe-area-inset-left,0px))] sm:pr-[max(16px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] sm:pb-[max(16px,env(safe-area-inset-bottom,0px))] bg-black/15"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      {/* Hidden File Importer (.abr / .brush.json / .brushset.json / .brushlibrary.json) */}
+      {/* Hidden Universal Multi-Format Brush File Importer */}
       <input
         ref={fileInputRef}
         type="file"
-        accept=".abr,.json,.brush,.brushset,.brushlibrary,application/json"
+        multiple
+        accept={BRUSH_FILE_ACCEPT}
         className="hidden"
         onChange={handleImportFile}
       />
@@ -3647,10 +3739,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Brush Library"
-        className={`relative w-full max-w-[min(412px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
+        className={`relative w-full sm:max-w-[min(412px,calc(100vw-32px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/95 backdrop-blur-xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
           sheetCompact
             ? 'h-[48dvh] max-h-[min(48dvh,380px)] [@media(max-height:500px)]:h-[72dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-20px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
-            : 'h-[min(70dvh,var(--studio-panel-max-h,74dvh))] max-h-[min(var(--studio-panel-max-h,74dvh),540px)] [@media(max-height:500px)]:h-[86dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
+            : 'h-[min(68dvh,var(--studio-panel-max-h,74dvh))] max-h-[min(var(--studio-panel-max-h,74dvh),540px)] [@media(max-height:500px)]:h-[86dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
         }`}
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => {
@@ -3777,6 +3869,30 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <span>Blends</span>
             </button>
           )}
+          {onOpenOnlineBrushes && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenOnlineBrushes();
+              }}
+              aria-label="Search brushes online or check Downloaded Brushes folder"
+              title="Get brushes online & watch Downloaded Brushes folder"
+              className="relative w-9 h-9 shrink-0 flex items-center justify-center rounded-xl bg-[#F3F4F6] border border-black/10 text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition active:scale-95"
+            >
+              {detectedBrushCount > 0 ? (
+                <FolderSearch className="w-4 h-4 text-[#E85D3F]" />
+              ) : (
+                <Globe className="w-4 h-4 text-[#E85D3F]" />
+              )}
+              {detectedBrushCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E85D3F] ring-2 ring-white"
+                />
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -3823,8 +3939,23 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
             >
               <Upload className="w-3.5 h-3.5 text-sky-600" />
-              <span>{profile.showAbrImportExport ? 'Import .ABR / JSON' : 'Import JSON'}</span>
+              <span>Import Any File</span>
             </button>
+
+            {onOpenOnlineBrushes && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlusMenuOpen(false);
+                  onClose();
+                  onOpenOnlineBrushes();
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#E85D3F]" />
+                <span>Online Brushes</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -4113,11 +4244,11 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
                     activePane === 'pinned'
                       ? 'bg-amber-500 text-white shadow-sm'
-                      : 'text-amber-700 hover:text-amber-800 hover:bg-black/[0.06]'
+                      : 'text-amber-600 hover:text-amber-700 hover:bg-black/[0.06]'
                   }`}
                 >
-                  <Pin className="w-3.5 h-3.5 fill-current shrink-0" />
-                  <span className="truncate">Pinned</span>
+                  <Star className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span className="truncate">Starred</span>
                 </button>
 
                 <button
@@ -4244,6 +4375,28 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
             className="flex-1 min-w-0 overflow-y-auto"
             style={{ touchAction: 'pan-y' }}
           >
+            {!showFilteredResults &&
+              activePane !== 'tools' &&
+              activePane !== 'pinned' &&
+              validPinnedEntries.length > 0 && (
+                <div className="border-b-2 border-black/[0.08] bg-[#FAFAFC]">
+                  <div className="px-3 py-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-600 border-b border-black/[0.06]">
+                    <span className="flex items-center gap-1">
+                      <Star className="w-3 h-3 fill-current" />
+                      Favorites
+                    </span>
+                    <span className="font-mono tabular-nums opacity-75">
+                      {validPinnedEntries.length}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-black/[0.06]">
+                    {validPinnedEntries.map((entry) =>
+                      renderBrushRow(entry, { setId: 'favorites-top', showFind: true })
+                    )}
+                  </div>
+                </div>
+              )}
+
             {showFilteredResults
               ? renderSearchResults()
               : activePane === 'tools'

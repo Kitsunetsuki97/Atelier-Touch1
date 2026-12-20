@@ -149,7 +149,10 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-3xl max-h-[82dvh] rounded-2xl bg-white border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Time-Lapse Replay"
+        className="w-full max-w-3xl max-h-[86dvh] rounded-2xl bg-white border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -199,6 +202,7 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({
         <div className="flex-1 min-h-[260px] bg-[#ECEFF3] p-4 flex items-center justify-center overflow-hidden">
           {currentFrame ? (
             <img
+              data-keep-light=""
               src={currentFrame.dataUrl}
               alt={`Time-lapse step ${safeIdx + 1}`}
               className="max-w-full max-h-[52dvh] rounded-lg shadow-xl object-contain border border-black/10 bg-white"

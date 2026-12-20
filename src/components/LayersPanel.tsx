@@ -96,6 +96,7 @@ interface LayersPanelProps {
   onRasterizeVectorLayer: (layerId: string) => void;
   onExportVectorSvg: (layerId?: string) => void;
   modeProfile?: ArtistModeProfile;
+  cleanMode?: boolean;
 }
 
 const EXTRA_BLEND_MODES: BlendMode[] = [
@@ -400,6 +401,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   onRasterizeVectorLayer,
   onExportVectorSvg,
   modeProfile = ARTIST_MODE_PROFILES.pro,
+  cleanMode = false,
 }) => {
   const [settingsLayerId, setSettingsLayerId] = useState<string | null>(null);
   const [flipExpanded, setFlipExpanded] = useState(false);
@@ -1145,7 +1147,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-center justify-end p-2 sm:p-4 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-center sm:justify-end sm:p-4 bg-black/15"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           if (settingsLayer) {
@@ -1223,25 +1225,27 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
             {/* Clean Divider-Separated Rows (Exact Sketches Layer Settings Layout) */}
             <div className="overflow-y-auto divide-y divide-black/[0.08]" style={{ touchAction: 'pan-y' }}>
-              {/* 1. Opaque (source-over) */}
-              <button
-                type="button"
-                onClick={() => onChangeBlendMode(settingsLayer.id, 'source-over')}
-                aria-pressed={settingsLayer.blendMode === 'source-over'}
-                className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
-                  settingsLayer.blendMode === 'source-over'
-                    ? 'bg-[#E85D3F]/10 text-[#141418]'
-                    : 'bg-white text-[#282832] hover:bg-[#F3F4F6]'
-                }`}
-              >
-                {settingsLayer.blendMode === 'source-over' && (
-                  <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-[6px] bg-[#E85D3F]" />
-                )}
-                <span className="text-[15px] font-medium">Opaque</span>
-                <BlendModeCirclesIcon variant="opaque" />
-              </button>
+              {/* 1. Opaque (source-over) — hidden in Clean Mode where blend modes are simplified */}
+              {!cleanMode && (
+                <button
+                  type="button"
+                  onClick={() => onChangeBlendMode(settingsLayer.id, 'source-over')}
+                  aria-pressed={settingsLayer.blendMode === 'source-over'}
+                  className={`relative w-full min-h-[54px] px-5 flex items-center justify-between transition ${
+                    settingsLayer.blendMode === 'source-over'
+                      ? 'bg-[#E85D3F]/10 text-[#141418]'
+                      : 'bg-white text-[#282832] hover:bg-[#F3F4F6]'
+                  }`}
+                >
+                  {settingsLayer.blendMode === 'source-over' && (
+                    <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-[6px] bg-[#E85D3F]" />
+                  )}
+                  <span className="text-[15px] font-medium">Opaque</span>
+                  <BlendModeCirclesIcon variant="opaque" />
+                </button>
+              )}
 
-              {modeProfile.showBlendModes && (
+              {!cleanMode && modeProfile.showBlendModes && (
                 <>
                   {/* 2. Darken */}
                   <button
@@ -1333,7 +1337,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               </button>
 
               {/* 6. Transform */}
-              {modeProfile.showLayerTransformAndMerge && (
+              {!cleanMode && modeProfile.showLayerTransformAndMerge && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1368,7 +1372,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               </button>
 
               {/* 8. Unified Flip Button (expands inline Left/Right & Up/Down) */}
-              {modeProfile.showLayerTransformAndMerge && (
+              {!cleanMode && modeProfile.showLayerTransformAndMerge && (
                 <div className="bg-white">
                   <button
                     type="button"
@@ -1515,7 +1519,36 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 </button>
               ) : null}
 
-              {/* Collapsible Extra Controls (Clipping Mask, Merge, Clear, Extra Blend Modes, Reorder) */}
+              {/* In Clean Mode, skip the collapsible extra drawer and only surface Move Up/Down when multiple layers exist */}
+              {cleanMode ? (
+                layers.length >= 2 && (
+                  <div className="px-4 py-3 bg-[#F6F7F9] grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={settingsActualIndex >= layers.length - 1}
+                      onClick={() =>
+                        onReorderLayer(settingsActualIndex, settingsActualIndex + 1)
+                      }
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-30 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                      <span>Move Up</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={settingsActualIndex <= 0}
+                      onClick={() =>
+                        onReorderLayer(settingsActualIndex, settingsActualIndex - 1)
+                      }
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-30 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                      <span>Move Down</span>
+                    </button>
+                  </div>
+                )
+              ) : (
+              /* Collapsible Extra Controls (Clipping Mask, Merge, Clear, Extra Blend Modes, Reorder) */
               <div className="bg-[#F6F7F9]">
                 <button
                   type="button"
@@ -1722,6 +1755,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                   </div>
                 )}
               </div>
+              )}
               </div>
             </motion.div>
           </motion.div>
@@ -1733,23 +1767,30 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Layers"
-        className={`max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`max-h-[min(72dvh,560px)] sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/95 backdrop-blur-xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {/* Minimal Header: ? + Layers on left, X on right */}
-        <div className="flex items-center justify-between px-5 pt-4 pb-3.5 bg-white shrink-0">
+        {/* Mobile sheet handle */}
+        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-white shrink-0">
+          <div className="w-9 h-1 rounded-full bg-black/20" />
+        </div>
+
+        {/* Minimal Header: ? + Layers on left, Clear + X on right */}
+        <div className="flex items-center justify-between px-5 pt-3 sm:pt-4 pb-3 bg-white shrink-0">
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setHelpOpen((prev) => !prev)}
-              aria-label="Layer help and gestures"
-              aria-expanded={helpOpen}
-              className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
-                helpOpen ? 'bg-black/[0.06]' : ''
-              }`}
-            >
-              <HelpQuestionIcon active={helpOpen} />
-            </button>
+            {!cleanMode && (
+              <button
+                type="button"
+                onClick={() => setHelpOpen((prev) => !prev)}
+                aria-label="Layer help and gestures"
+                aria-expanded={helpOpen}
+                className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
+                  helpOpen ? 'bg-black/[0.06]' : ''
+                }`}
+              >
+                <HelpQuestionIcon active={helpOpen} />
+              </button>
+            )}
             <h2 className="text-[21px] font-bold tracking-tight text-[#141418]">Layers</h2>
           </div>
 
@@ -1767,6 +1808,22 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             )}
             <button
               type="button"
+              onClick={() => {
+                const target = layers.find((l) => l.id === activeLayerId);
+                if (!target || target.kind === 'adjustment') return;
+                onClearLayer(target.id);
+                flashHint('Layer cleared', Boolean(onUndo));
+              }}
+              disabled={layers.find((l) => l.id === activeLayerId)?.kind === 'adjustment'}
+              aria-label="Clear active layer"
+              title="Clear active layer (undoable)"
+              className="min-h-[34px] px-2.5 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[11.5px] font-semibold text-[#141418] flex items-center gap-1 transition active:scale-95 disabled:opacity-35 whitespace-nowrap"
+            >
+              <Eraser className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+              <span>Clear</span>
+            </button>
+            <button
+              type="button"
               onClick={onClose}
               aria-label="Close layers"
               className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-95 transition"
@@ -1777,7 +1834,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         </div>
 
         {/* Optional Collapsible Help Guide */}
-        {helpOpen && (
+        {!cleanMode && helpOpen && (
           <div className="px-5 py-3.5 bg-[#F6F7F9] border-t border-black/[0.08] text-xs text-[#52525E] space-y-2 shrink-0">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[#141418]">Quick Guide</span>

@@ -39,6 +39,7 @@ import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 interface QuickMenuOverlayProps {
   open: boolean;
   anchor: { x: number; y: number } | null;
+  cleanMode?: boolean;
   modeProfile?: ArtistModeProfile;
   hasClipboard: boolean;
   hasWetPaint: boolean;
@@ -93,6 +94,7 @@ interface RadialSlot {
 export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   open,
   anchor,
+  cleanMode = false,
   modeProfile = ARTIST_MODE_PROFILES.pro,
   hasClipboard,
   hasWetPaint,
@@ -138,6 +140,12 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   }, [open]);
 
   useEffect(() => {
+    if (cleanMode && group === 'video') {
+      setGroup('quick');
+    }
+  }, [cleanMode, group]);
+
+  useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -148,26 +156,29 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
-  const radius = clamp(Math.round(Math.min(vw, vh) * 0.25), 82, 98);
-  const padX = Math.min(vw / 2, radius + 58);
-  const padY = Math.min(vh / 2, radius + 54);
-  const cx = clamp(anchor ? anchor.x : vw / 2, padX, Math.max(padX, vw - padX));
-  const cy = clamp(anchor ? anchor.y : vh / 2, padY, Math.max(padY, vh - padY - 36));
+  const radius = clamp(Math.round(Math.min(vw, vh) * 0.25), 82, 100);
+  const padY = Math.min(vh / 2, radius + 58);
+  const cx = vw / 2;
+  const cy = clamp(Math.round(vh * 0.46), padY, Math.max(padY, vh - padY - 120));
 
   const ropePct = Math.round((ropeStabilization ?? 0) * 100);
   const ropeActive = ropeStabilization > 0.01;
 
   const quickSlots: RadialSlot[] = [
-    {
-      key: 'steady',
-      label: ropeActive ? `R${ropePct}%` : 'Steady',
-      icon: RopeStabilizerIcon,
-      activeTone: ropeActive ? 'accent' : 'default',
-      ariaLabel: ropeActive
-        ? `Stroke Stabilizer (${ropePct}% rope active)`
-        : 'Open Stroke Stabilizer',
-      action: onOpenStabilizer,
-    },
+    ...(!cleanMode
+      ? [
+          {
+            key: 'steady',
+            label: ropeActive ? `R${ropePct}%` : 'Steady',
+            icon: RopeStabilizerIcon,
+            activeTone: ropeActive ? ('accent' as const) : ('default' as const),
+            ariaLabel: ropeActive
+              ? `Stroke Stabilizer (${ropePct}% rope active)`
+              : 'Open Stroke Stabilizer',
+            action: onOpenStabilizer,
+          },
+        ]
+      : []),
     {
       key: 'copy',
       label: 'Copy',
@@ -183,15 +194,19 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       ariaLabel: 'Paste from clipboard',
       action: onPaste,
     },
-    {
-      key: 'dry',
-      label: 'Dry Paint',
-      icon: Wind,
-      disabled: !hasWetPaint,
-      activeTone: hasWetPaint ? 'sky' : 'default',
-      ariaLabel: hasWetPaint ? 'Dry wet paint on canvas' : 'No wet paint to dry',
-      action: onDryPaint,
-    },
+    ...(!cleanMode || hasWetPaint
+      ? [
+          {
+            key: 'dry',
+            label: 'Dry Paint',
+            icon: Wind,
+            disabled: !hasWetPaint,
+            activeTone: hasWetPaint ? ('sky' as const) : ('default' as const),
+            ariaLabel: hasWetPaint ? 'Dry wet paint on canvas' : 'No wet paint to dry',
+            action: onDryPaint,
+          },
+        ]
+      : []),
     {
       key: 'hide-ui',
       label: floatingControlsHidden ? 'Show UI' : 'Hide UI',
@@ -395,7 +410,9 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
     { id: 'quick', label: 'Quick', slots: quickSlots },
     ...(canvasSlots.length > 0 ? [{ id: 'canvas' as const, label: 'Canvas', slots: canvasSlots }] : []),
     ...(createSlots.length > 0 ? [{ id: 'create' as const, label: 'Create', slots: createSlots }] : []),
-    ...(videoSlots.length > 0 ? [{ id: 'video' as const, label: 'Video', slots: videoSlots }] : []),
+    ...(!cleanMode && videoSlots.length > 0
+      ? [{ id: 'video' as const, label: 'Video', slots: videoSlots }]
+      : []),
   ];
 
   const activeGroup = groups.find((g) => g.id === group) ?? groups[0];

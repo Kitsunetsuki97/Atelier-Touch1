@@ -27,6 +27,7 @@ import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 interface TopFloatingMenuProps {
   visible: boolean;
   menuOpen: boolean;
+  cleanMode?: boolean;
   modeProfile?: ArtistModeProfile;
   headerLeftTaken: boolean;
   headerRightTaken: boolean;
@@ -60,6 +61,7 @@ interface TopFloatingMenuProps {
   onOpenCollab?: () => void;
   onOpenHelpGuide?: () => void;
   onQuickExportPng?: () => void;
+  onQuickExportTransparentPng?: () => void;
   onQuickExportJpg?: () => void;
   onVideoTogglePlayPause?: () => void;
   onVideoRewind?: () => void;
@@ -72,6 +74,7 @@ const MONO_DROP =
 export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   visible,
   menuOpen,
+  cleanMode = false,
   modeProfile = ARTIST_MODE_PROFILES.pro,
   headerLeftTaken,
   headerRightTaken,
@@ -105,6 +108,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   onOpenCollab,
   onOpenHelpGuide,
   onQuickExportPng,
+  onQuickExportTransparentPng,
   onQuickExportJpg,
   onVideoTogglePlayPause,
   onVideoRewind,
@@ -302,9 +306,14 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
           )}
         </div>
 
-        {/* Right: Single Three-Dot Menu Button + Gallery */}
+        {/* Center: Three-Dot Arc Menu Button */}
         <div
-          className="pointer-events-auto flex items-center gap-1 shrink-0"
+          className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-0 flex items-center pt-[env(safe-area-inset-top)]"
+          style={
+            insetLeft > 0 || insetRight > 0
+              ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
+              : undefined
+          }
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -314,15 +323,29 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
               setExportExpanded(false);
               onToggleMenu();
             }}
-            aria-label={menuOpen ? 'Close menu' : 'Open menu (Social, Guides, Paste, Settings, Help)'}
+            aria-label={
+              menuOpen
+                ? 'Close menu'
+                : cleanMode
+                ? 'Open menu (Export, Share, Guides, Settings)'
+                : 'Open menu (Social, Guides, Paste, Settings, Help)'
+            }
             aria-expanded={menuOpen}
-            title="Social, Guides, Paste, Settings & Help"
+            title={
+              cleanMode
+                ? 'Export, Share, Guides & Settings'
+                : 'Social, Guides, Paste, Settings & Help'
+            }
             className={`relative w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${
               isLandscapePhone ? '!h-9' : ''
-            } flex items-center justify-center text-[#141418] hover:scale-108 active:scale-90 transition shrink-0 ${MONO_DROP}`}
+            } rounded-full flex items-center justify-center transition active:scale-90 shrink-0 ${
+              menuOpen
+                ? 'bg-[#E85D3F] text-white shadow-[0_6px_18px_rgba(232,93,63,0.4)]'
+                : `text-[#141418] hover:scale-110 ${MONO_DROP}`
+            }`}
           >
             {menuOpen ? (
-              <X className="w-[21px] h-[21px]" />
+              <X className="w-[20px] h-[20px]" />
             ) : (
               <MoreHorizontal className="w-[23px] h-[23px]" />
             )}
@@ -335,7 +358,13 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
               />
             )}
           </button>
+        </div>
 
+        {/* Right: Gallery */}
+        <div
+          className="pointer-events-auto flex items-center gap-1 shrink-0"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             onClick={() => {
@@ -354,54 +383,272 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         </div>
       </header>
 
-      {/* Separate Floating Bubbles Under the Three-Dot Menu (No Toolbox Card) */}
+      {/* Downward Arc Bubble Menu radiating from the top-center three dots */}
       <AnimatePresence>
-        {menuOpen && (
-          <div
-            data-studio-toolbar=""
-            role="menu"
-            aria-label="Quick top bubbles"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="fixed z-40 flex flex-col items-end gap-2 pointer-events-none"
-            style={{
-              top: `calc(env(safe-area-inset-top, 0px) + ${isLandscapePhone ? 46 : 56}px)`,
-              right: `calc(env(safe-area-inset-right, 0px) + ${(headerRightTaken ? 58 : 10) + insetRight}px)`,
-            }}
-          >
-            {/* 1. Social Bubble (+ separate sub-bubbles row directly underneath when tapped) */}
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.92 }}
-              transition={{ duration: 0.14, delay: 0 }}
-              className="pointer-events-auto flex flex-col items-end gap-1.5 max-w-[calc(100vw-24px)]"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                aria-expanded={socialExpanded}
-                onClick={() => {
-                  setExportExpanded(false);
-                  setSocialExpanded((prev) => !prev);
-                }}
-                className={`h-10 px-3.5 rounded-full backdrop-blur-md border shadow-[0_6px_20px_rgba(20,20,24,0.14)] flex items-center gap-2 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
-                  socialExpanded || socialLive
-                    ? 'bg-[#141418] border-[#141418] text-white'
-                    : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
-                }`}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                <span>Social</span>
-              </button>
+        {menuOpen && (() => {
+          type ArcItem = {
+            id: string;
+            label: string;
+            icon: React.ReactNode;
+            active?: boolean;
+            muted?: boolean;
+            ariaExpanded?: boolean;
+            onClick: () => void;
+          };
+          const arcItems: ArcItem[] = [];
 
-              <AnimatePresence>
-                {socialExpanded && (
+          if (cleanMode) {
+            arcItems.push({
+              id: 'share',
+              label: 'Share',
+              icon: <Share2 className="w-[18px] h-[18px]" />,
+              onClick: () => {
+                closeMenu();
+                onShareImmediately();
+              },
+            });
+          } else {
+            arcItems.push({
+              id: 'social',
+              label: 'Social',
+              icon: <Users className="w-[18px] h-[18px]" />,
+              active: socialExpanded || socialLive,
+              ariaExpanded: socialExpanded,
+              onClick: () => {
+                setExportExpanded(false);
+                setSocialExpanded((prev) => !prev);
+              },
+            });
+          }
+
+          if (onQuickExportPng || onQuickExportTransparentPng || onQuickExportJpg) {
+            arcItems.push({
+              id: 'export',
+              label: 'Export',
+              icon: <Download className="w-[18px] h-[18px]" />,
+              active: exportExpanded,
+              ariaExpanded: exportExpanded,
+              onClick: () => {
+                setSocialExpanded(false);
+                setExportExpanded((prev) => !prev);
+              },
+            });
+          }
+
+          if (onOpenGuides) {
+            arcItems.push({
+              id: 'guides',
+              label: 'Guides',
+              icon: <Compass className="w-[18px] h-[18px]" />,
+              active: guidesActive,
+              onClick: () => {
+                closeMenu();
+                onOpenGuides();
+              },
+            });
+          }
+
+          if (onPasteFromClipboard && (!cleanMode || hasClipboard)) {
+            arcItems.push({
+              id: 'paste',
+              label: 'Paste',
+              icon: <Clipboard className="w-[18px] h-[18px]" />,
+              muted: !hasClipboard,
+              onClick: () => {
+                closeMenu();
+                onPasteFromClipboard();
+              },
+            });
+          }
+
+          arcItems.push({
+            id: 'settings',
+            label: 'Settings',
+            icon: <Settings className="w-[18px] h-[18px]" />,
+            onClick: () => {
+              closeMenu();
+              onOpenActionsTab('layout');
+            },
+          });
+
+          if (!cleanMode && onOpenHelpGuide) {
+            arcItems.push({
+              id: 'help',
+              label: 'Help',
+              icon: <CircleHelp className="w-[18px] h-[18px]" />,
+              onClick: () => {
+                closeMenu();
+                onOpenHelpGuide();
+              },
+            });
+          }
+
+          const count = arcItems.length;
+          const arcCoords: { x: number; y: number }[] =
+            count <= 1
+              ? [{ x: 0, y: 68 }]
+              : count === 2
+              ? [
+                  { x: -72, y: 58 },
+                  { x: 72, y: 58 },
+                ]
+              : count === 3
+              ? [
+                  { x: -104, y: 34 },
+                  { x: 0, y: 78 },
+                  { x: 104, y: 34 },
+                ]
+              : count === 4
+              ? [
+                  { x: -102, y: 32 },
+                  { x: -58, y: 86 },
+                  { x: 58, y: 86 },
+                  { x: 102, y: 32 },
+                ]
+              : count === 5
+              ? [
+                  { x: -108, y: 28 },
+                  { x: -64, y: 82 },
+                  { x: 0, y: 134 },
+                  { x: 64, y: 82 },
+                  { x: 108, y: 28 },
+                ]
+              : [
+                  { x: -112, y: 26 },
+                  { x: -66, y: 80 },
+                  { x: -56, y: 134 },
+                  { x: 56, y: 134 },
+                  { x: 66, y: 80 },
+                  { x: 112, y: 26 },
+                ];
+          const maxArcY = Math.max(...arcCoords.map((p) => p.y));
+          const subRowTopPx = maxArcY + 46;
+          const centerTopPx = isLandscapePhone ? 34 : 46;
+
+          return (
+            <div
+              data-studio-toolbar=""
+              role="menu"
+              aria-label="Quick top bubbles"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="fixed z-40 left-1/2 -translate-x-1/2 pointer-events-none w-0 h-0"
+              style={{
+                top: `calc(env(safe-area-inset-top, 0px) + ${centerTopPx}px)`,
+                ...(insetLeft > 0 || insetRight > 0
+                  ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
+                  : {}),
+              }}
+            >
+              {arcItems.map((item, idx) => {
+                const pos = arcCoords[idx] ?? { x: 0, y: 72 };
+                return (
                   <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.94 }}
+                    key={item.id}
+                    initial={{ opacity: 0, x: 0, y: -12, scale: 0.55 }}
+                    animate={{ opacity: 1, x: pos.x, y: pos.y, scale: 1 }}
+                    exit={{ opacity: 0, x: 0, y: -10, scale: 0.55 }}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 420,
+                      damping: 26,
+                      delay: idx * 0.025,
+                    }}
+                    className="pointer-events-none absolute top-0 left-0"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-expanded={item.ariaExpanded}
+                      aria-label={item.label}
+                      onClick={item.onClick}
+                      className={`pointer-events-auto -translate-x-1/2 -translate-y-1/2 h-[42px] px-4 rounded-full backdrop-blur-md border shadow-[0_8px_22px_rgba(20,20,24,0.24)] flex items-center gap-1.5 text-[13px] font-semibold leading-none whitespace-nowrap transition-transform duration-150 active:scale-95 hover:scale-105 focus:outline-none ${
+                        item.active
+                          ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                          : item.muted
+                          ? 'bg-white/92 border-black/12 text-[#141418]/75'
+                          : 'bg-white/95 border-black/12 text-[#141418]'
+                      }`}
+                    >
+                      <span className="shrink-0 flex items-center justify-center">
+                        {item.icon}
+                      </span>
+                      <span>{item.label}</span>
+                    </button>
+                  </motion.div>
+                );
+              })}
+
+              {/* Expanded Export Sub-Bubbles (centered neatly below the arc) */}
+              <AnimatePresence>
+                {exportExpanded && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8, scale: 0.92 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -4, scale: 0.94 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.92 }}
                     transition={{ duration: 0.14 }}
-                    className="flex flex-wrap items-center justify-end gap-1.5 pr-0.5"
+                    className="pointer-events-auto absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-2"
+                    style={{ top: `${subRowTopPx}px` }}
+                  >
+                    {onQuickExportPng && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onQuickExportPng();
+                        }}
+                        className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+                        <span>PNG</span>
+                      </button>
+                    )}
+                    {onQuickExportTransparentPng && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onQuickExportTransparentPng();
+                        }}
+                        aria-label="Export transparent PNG"
+                        className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-3.5 h-3.5 rounded-[4px] border border-black/20 studio-checkerboard-sm shrink-0"
+                        />
+                        <span>Clear PNG</span>
+                      </button>
+                    )}
+                    {onQuickExportJpg && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onQuickExportJpg();
+                        }}
+                        className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#141418] shrink-0" />
+                        <span>JPG</span>
+                      </button>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Expanded Social Sub-Bubbles (Full Mode only, centered below the arc) */}
+              <AnimatePresence>
+                {!cleanMode && socialExpanded && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8, scale: 0.92 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.92 }}
+                    transition={{ duration: 0.14 }}
+                    className="pointer-events-auto absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-2"
+                    style={{ top: `${subRowTopPx}px` }}
                   >
                     {onOpenCollab && (
                       <button
@@ -411,14 +658,16 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                           closeMenu();
                           onOpenCollab();
                         }}
-                        className={`h-9 px-3 rounded-full border shadow-[0_6px_18px_rgba(20,20,24,0.14)] flex items-center gap-1.5 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
+                        className={`h-9 px-3 rounded-full border shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
                           socialLive
                             ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
                             : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
                         }`}
                       >
                         <Users className="w-3.5 h-3.5 shrink-0" />
-                        <span>{collabConnected ? `Live ${Math.max(1, collabPartnerCount)}/2` : 'Together'}</span>
+                        <span>
+                          {collabConnected ? `Live ${Math.max(1, collabPartnerCount)}/2` : 'Together'}
+                        </span>
                       </button>
                     )}
                     <button
@@ -428,7 +677,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                         closeMenu();
                         onShareImmediately();
                       }}
-                      className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.14)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                      className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
                     >
                       <Share2 className="w-3.5 h-3.5 shrink-0" />
                       <span>Share</span>
@@ -441,9 +690,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                           closeMenu();
                           onOpenCloudSync();
                         }}
-                        className={`h-9 px-3 rounded-full border shadow-[0_6px_18px_rgba(20,20,24,0.14)] flex items-center gap-1.5 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
+                        className={`h-9 px-3 rounded-full border shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
                           cloudSignedIn
-                            ? 'bg-[#141418] border-[#141418] text-white'
+                            ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
                             : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
                         }`}
                       >
@@ -454,165 +703,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                   </motion.div>
                 )}
               </AnimatePresence>
-            </motion.div>
-
-            {/* 2. Quick Export PNG / JPG Bubble */}
-            {(onQuickExportPng || onQuickExportJpg) && (
-              <motion.div
-                initial={{ opacity: 0, y: -8, scale: 0.92 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                transition={{ duration: 0.14, delay: 0.02 }}
-                className="pointer-events-auto flex flex-col items-end gap-1.5"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  aria-expanded={exportExpanded}
-                  onClick={() => {
-                    setSocialExpanded(false);
-                    setExportExpanded((prev) => !prev);
-                  }}
-                  className={`h-10 px-3.5 rounded-full backdrop-blur-md border shadow-[0_6px_20px_rgba(20,20,24,0.14)] flex items-center gap-2 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
-                    exportExpanded
-                      ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                      : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
-                  }`}
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>Export</span>
-                </button>
-
-                <AnimatePresence>
-                  {exportExpanded && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6, scale: 0.94 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -4, scale: 0.94 }}
-                      transition={{ duration: 0.14 }}
-                      className="flex items-center justify-end gap-1.5 pr-0.5"
-                    >
-                      {onQuickExportPng && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            closeMenu();
-                            onQuickExportPng();
-                          }}
-                          className="h-9 px-3.5 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.14)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-                        >
-                          <Download className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-                          <span>PNG</span>
-                        </button>
-                      )}
-                      {onQuickExportJpg && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            closeMenu();
-                            onQuickExportJpg();
-                          }}
-                          className="h-9 px-3.5 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.14)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-                        >
-                          <Download className="w-3.5 h-3.5 text-[#141418] shrink-0" />
-                          <span>JPG</span>
-                        </button>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </motion.div>
-            )}
-
-            {/* 3. Symmetry & Perspective Bubble */}
-            {onOpenGuides && (
-              <motion.button
-                type="button"
-                role="menuitem"
-                initial={{ opacity: 0, y: -8, scale: 0.92 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                transition={{ duration: 0.14, delay: 0.035 }}
-                onClick={() => {
-                  closeMenu();
-                  onOpenGuides();
-                }}
-                className={`pointer-events-auto h-10 px-3.5 rounded-full backdrop-blur-md border shadow-[0_6px_20px_rgba(20,20,24,0.14)] flex items-center gap-2 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
-                  guidesActive
-                    ? 'bg-[#141418] border-[#141418] text-white'
-                    : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
-                }`}
-              >
-                <Compass className="w-4 h-4 shrink-0" />
-                <span>Symmetry &amp; Grid</span>
-              </motion.button>
-            )}
-
-            {/* 3. Paste From Clipboard Bubble */}
-            {onPasteFromClipboard && (
-              <motion.button
-                type="button"
-                role="menuitem"
-                initial={{ opacity: 0, y: -8, scale: 0.92 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                transition={{ duration: 0.14, delay: 0.05 }}
-                onClick={() => {
-                  closeMenu();
-                  onPasteFromClipboard();
-                }}
-                className={`pointer-events-auto h-10 px-3.5 rounded-full backdrop-blur-md border shadow-[0_6px_20px_rgba(20,20,24,0.14)] flex items-center gap-2 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
-                  hasClipboard
-                    ? 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
-                    : 'bg-white/90 border-black/10 text-[#141418]/75 hover:text-[#141418] hover:bg-white'
-                }`}
-              >
-                <Clipboard className="w-4 h-4 shrink-0" />
-                <span>Paste</span>
-              </motion.button>
-            )}
-
-            {/* 4. Settings Bubble (includes toolbar resizing & Clean Mode) */}
-            <motion.button
-              type="button"
-              role="menuitem"
-              initial={{ opacity: 0, y: -8, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.92 }}
-              transition={{ duration: 0.14, delay: 0.075 }}
-              onClick={() => {
-                closeMenu();
-                onOpenActionsTab('layout');
-              }}
-              className="pointer-events-auto h-10 px-3.5 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/10 shadow-[0_6px_20px_rgba(20,20,24,0.14)] flex items-center gap-2 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <span>Settings</span>
-            </motion.button>
-
-            {/* 5. Help Bubble */}
-            {onOpenHelpGuide && (
-              <motion.button
-                type="button"
-                role="menuitem"
-                initial={{ opacity: 0, y: -8, scale: 0.92 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                transition={{ duration: 0.14, delay: 0.1 }}
-                onClick={() => {
-                  closeMenu();
-                  onOpenHelpGuide();
-                }}
-                className="pointer-events-auto h-10 px-3.5 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/10 shadow-[0_6px_20px_rgba(20,20,24,0.14)] flex items-center gap-2 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-              >
-                <CircleHelp className="w-4 h-4 shrink-0" />
-                <span>Help</span>
-              </motion.button>
-            )}
-          </div>
-        )}
+            </div>
+          );
+        })()}
       </AnimatePresence>
 
       {/* Hands-Free Video Remote (floats cleanly below the top bar only while Videos is open) */}

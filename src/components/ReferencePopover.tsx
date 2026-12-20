@@ -62,7 +62,7 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16 bg-black/25 sm:bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -70,6 +70,8 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
+        role="dialog"
+        aria-label="Reference"
         className={`w-full max-w-[356px] sm:w-[320px] max-h-[min(76dvh,520px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -106,34 +108,55 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
 
         <div className="p-3.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
           {!reference ? (
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => triggerUpload('trace')}
-                className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-left flex items-center gap-3 active:scale-[0.98] transition shadow-md"
-              >
-                <Layers className="w-5 h-5 shrink-0" />
-                <div>
-                  <div className="text-xs font-semibold">Trace on Canvas</div>
-                  <div className="text-[11px] text-white/85">
-                    Overlay photo with opacity &amp; resize
-                  </div>
+            <div className="space-y-3">
+              {/* Clean empty-state card with one-tap photo import */}
+              <div className="rounded-2xl bg-[#F6F7F9] border border-dashed border-black/15 px-4 py-5 text-center space-y-2.5">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-[#E85D3F]/14 text-[#E85D3F] flex items-center justify-center">
+                  <ImagePlus className="w-5 h-5" />
                 </div>
-              </button>
+                <div className="space-y-1">
+                  <div className="text-[13px] font-semibold text-[#141418]">
+                    No reference image yet
+                  </div>
+                  <p className="text-[11.5px] leading-snug text-[#646472] max-w-[240px] mx-auto">
+                    Import a photo to float beside your sketch or trace directly under your strokes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => triggerUpload('compare')}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition shadow-sm"
+                >
+                  <Upload className="w-4 h-4 shrink-0" />
+                  <span>Import Reference Photo</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => triggerUpload('compare')}
-                className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#141418] text-left flex items-center gap-3 active:scale-[0.98] transition"
-              >
-                <PictureInPicture2 className="w-5 h-5 text-[#E85D3F] shrink-0" />
-                <div>
-                  <div className="text-xs font-semibold">Compare Window</div>
-                  <div className="text-[11px] text-[#646472]">
-                    Floating viewer with color sampling
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => triggerUpload('trace')}
+                  className="min-h-[54px] px-3 py-2.5 rounded-2xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#141418] text-left flex items-center gap-2.5 active:scale-[0.98] transition"
+                >
+                  <Layers className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">Trace</div>
+                    <div className="text-[10.5px] text-[#646472] truncate">On canvas</div>
                   </div>
-                </div>
-              </button>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => triggerUpload('compare')}
+                  className="min-h-[54px] px-3 py-2.5 rounded-2xl bg-[#F6F7F9] hover:bg-black/[0.06] border border-black/10 text-[#141418] text-left flex items-center gap-2.5 active:scale-[0.98] transition"
+                >
+                  <PictureInPicture2 className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">Compare</div>
+                    <div className="text-[10.5px] text-[#646472] truncate">Floating card</div>
+                  </div>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -141,15 +164,13 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
                   onClose();
                   onOpenOnlinePoses();
                 }}
-                className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#F6F7F9] hover:bg-[#E85D3F]/10 border border-[#E85D3F]/35 text-[#141418] text-left flex items-center gap-3 active:scale-[0.98] transition"
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl bg-[#F6F7F9] hover:bg-[#E85D3F]/10 border border-[#E85D3F]/30 text-[#141418] text-left flex items-center justify-between gap-2.5 active:scale-[0.98] transition"
               >
-                <UserRound className="w-5 h-5 text-[#E85D3F] shrink-0" />
-                <div>
-                  <div className="text-xs font-semibold">Browse Online Poses</div>
-                  <div className="text-[11px] text-[#646472]">
-                    Model filters, Line of Action &amp; AdorkaStock tools
-                  </div>
-                </div>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <UserRound className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                  <span className="text-xs font-semibold truncate">Browse Online Poses</span>
+                </span>
+                <span className="text-[10.5px] text-[#646472] shrink-0">Library</span>
               </button>
             </div>
           ) : (

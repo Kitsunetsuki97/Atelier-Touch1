@@ -1169,6 +1169,7 @@ export interface BrushShaderParams {
   pressureOpacity: number; // 0 - 1 stylus pressure -> opacity modulation
   tipShape: BrushTipShapeId;
   tipImageDataUrl?: string; // grayscale/alpha tip PNG from .abr or user upload
+  grainImageDataUrl?: string; // optional grain/texture PNG from Procreate .brush/.brushset
   tipSourceName?: string; // original .abr tip name if imported
 }
 
@@ -1717,6 +1718,9 @@ export interface InterfacePrefs {
   workspaceLayoutMode?: WorkspaceLayoutMode;
   desktopStudioRail?: boolean;
   uiScales?: UiElementScales;
+  themeMode?: 'system' | 'light' | 'dark';
+  nightPaper?: boolean;
+  paperTint?: 'white' | 'cream' | 'sepia' | 'cool' | 'slate';
 }
 
 export interface GalleryArtworkSummary {

@@ -260,6 +260,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
               <button
                 type="button"
                 onClick={onFitScreen}
+                aria-label={`Zoom ${zoomPercent}%. Tap to fit canvas.`}
                 title="Fit canvas to screen"
                 className="min-h-[38px] rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418] flex flex-col items-center justify-center active:scale-95 transition"
               >
