@@ -20,6 +20,7 @@ import {
   decodeAnyBrushBuffer,
   decodeAnyBrushFile,
 } from './utils/brushFileCodec';
+import { loadUserBrushes, saveUserBrushes } from './utils/userBrushStore';
 import {
   BrushWatchStatus,
   DetectedBrushFile,
@@ -65,9 +66,18 @@ import { SelectionOverlay } from './components/SelectionOverlay';
 import { SingleTouchCompanion } from './components/SingleTouchCompanion';
 import { StabilizerPopover } from './components/StabilizerPopover';
 import { StudioRailSliders } from './components/StudioRailSliders';
+import {
+  PencilCaseDock,
+  PencilCaseSlot,
+  loadPencilCaseCollapsed,
+  loadPencilCaseSlots,
+  savePencilCaseCollapsed,
+  savePencilCaseSlots,
+} from './components/PencilCaseDock';
 import { PrecisionToolsOverlay } from './components/PrecisionToolsOverlay';
 import { TextStampConfig, TextToolOverlay } from './components/TextToolOverlay';
 import { TimelapseModal } from './components/TimelapseModal';
+import { TipGrainCreatorModal } from './components/TipGrainCreatorModal';
 import { ToolDynamicsPopover } from './components/ToolDynamicsPopover';
 import { TopFloatingMenu } from './components/TopFloatingMenu';
 import {
@@ -134,6 +144,7 @@ import {
   FloatingWidgetId,
   FloatingWidgetLayout,
   ResizableControlId,
+  DEFAULT_BRUSH_SHADER_PARAMS,
   GalleryArtworkSummary,
   HistoryEntry,
   InterfacePrefs,
@@ -242,7 +253,10 @@ import {
 import {
   drawPaperTextureOverlay,
   drawWatercolorPaperTopPass,
+  setGlobalCanvasPaperState,
 } from './utils/paperTexture';
+import { preloadConfiguredPaperHeightmaps } from './assets/textures/paperManifest';
+import { preloadConfiguredBrushTips } from './assets/textures/brushTipManifest';
 import { compositePhase2LayerStack, hasPhase2StackFeatures } from './utils/layerCompositor';
 import {
   LayerTransformRecord,
@@ -509,6 +523,38 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const [background, setBackground] = useState<CanvasBgMode>('#FFFFFF');
   const [paperTexture, setPaperTexture] = useState<PaperTextureMode>('smooth');
   const [paperTextureStrength, setPaperTextureStrength] = useState<number>(0.75);
+  const [paperReliefEnabled, setPaperReliefEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('atelierPaperReliefEnabled');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [paperReliefIntensity, setPaperReliefIntensity] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('atelierPaperReliefIntensity'));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 0.75 ? saved : 0.36;
+    } catch {
+      return 0.36;
+    }
+  });
+  const [paperReliefOnExport, setPaperReliefOnExport] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('atelierPaperReliefOnExport');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [useCanvasPaperAsBrushGrain, setUseCanvasPaperAsBrushGrain] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('atelierUseCanvasPaperGrain');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
   const [mirrorView, setMirrorView] = useState<boolean>(false);
 
   // Layers metadata (bottom-to-top)
@@ -742,7 +788,25 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const [selectedLayoutWidget, setSelectedLayoutWidget] = useState<FloatingWidgetId>('layers');
   const [snapDockEnabled, setSnapDockEnabled] = useState<boolean>(false);
   const [brushLibraryOpen, setBrushLibraryOpen] = useState<boolean>(false);
+  const [pencilCaseSlots, setPencilCaseSlots] = useState<PencilCaseSlot[]>(() =>
+    loadPencilCaseSlots()
+  );
+  const pencilCaseSlotsRef = useRef<PencilCaseSlot[]>(pencilCaseSlots);
+  pencilCaseSlotsRef.current = pencilCaseSlots;
+  const [activePencilSlotIndex, setActivePencilSlotIndex] = useState<number>(0);
+  const activePencilSlotIndexRef = useRef<number>(activePencilSlotIndex);
+  activePencilSlotIndexRef.current = activePencilSlotIndex;
+  const [previousPencilSlotIndex, setPreviousPencilSlotIndex] = useState<number>(1);
+  const [pencilCaseCollapsed, setPencilCaseCollapsed] = useState<boolean>(() =>
+    loadPencilCaseCollapsed()
+  );
+  const [pencilCaseSwapSlotIndex, setPencilCaseSwapSlotIndex] = useState<number | null>(null);
+  const pencilCaseSwapSlotIndexRef = useRef<number | null>(pencilCaseSwapSlotIndex);
+  pencilCaseSwapSlotIndexRef.current = pencilCaseSwapSlotIndex;
   const [onlineBrushesOpen, setOnlineBrushesOpen] = useState<boolean>(false);
+  const [onlineBrushesInitialTab, setOnlineBrushesInitialTab] = useState<
+    'library' | 'cc0' | 'import' | 'folder'
+  >('library');
   const [brushWatchStatus, setBrushWatchStatus] = useState<BrushWatchStatus>(() => ({
     supported: isDirectoryWatcherSupported(),
     connected: false,
@@ -754,6 +818,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const [detectedBrushFiles, setDetectedBrushFiles] = useState<DetectedBrushFile[]>([]);
   const [importingDetectedBrushes, setImportingDetectedBrushes] = useState<boolean>(false);
   const [brushStudioOpen, setBrushStudioOpen] = useState<boolean>(false);
+  const [photoTipCreatorOpen, setPhotoTipCreatorOpen] = useState<boolean>(false);
   const [layersOpen, setLayersOpen] = useState<boolean>(false);
   layersOpenRef.current = layersOpen;
   const [colorOpen, setColorOpen] = useState<boolean>(false);
@@ -1143,6 +1208,23 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   paperTextureRef.current = paperTexture;
   const paperTextureStrengthRef = useRef<number>(paperTextureStrength);
   paperTextureStrengthRef.current = paperTextureStrength;
+  const paperReliefEnabledRef = useRef<boolean>(paperReliefEnabled);
+  paperReliefEnabledRef.current = paperReliefEnabled;
+  const paperReliefIntensityRef = useRef<number>(paperReliefIntensity);
+  paperReliefIntensityRef.current = paperReliefIntensity;
+  const paperReliefOnExportRef = useRef<boolean>(paperReliefOnExport);
+  paperReliefOnExportRef.current = paperReliefOnExport;
+
+  // Keep global brush engine synced with active Canvas Paper heightmap
+  useEffect(() => {
+    setGlobalCanvasPaperState(paperTexture, useCanvasPaperAsBrushGrain);
+  }, [paperTexture, useCanvasPaperAsBrushGrain]);
+
+  // Preload any optional local CC0 texture manifests dropped into public/textures/
+  useEffect(() => {
+    preloadConfiguredPaperHeightmaps();
+    preloadConfiguredBrushTips();
+  }, []);
   const mirrorViewRef = useRef<boolean>(mirrorView);
   mirrorViewRef.current = mirrorView;
   const activeToolRef = useRef<ToolType>(activeTool);
@@ -1980,6 +2062,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         background: backgroundRef.current,
         paperTexture: paperTextureRef.current,
         paperTextureStrength: paperTextureStrengthRef.current,
+        paperReliefEnabled: paperReliefEnabledRef.current,
+        paperReliefIntensity: paperReliefIntensityRef.current,
         mirrorView: mirrorViewRef.current,
       });
 
@@ -2534,7 +2618,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         docH,
         paperTextureStrengthRef.current,
         Math.max(0.25, vp.scale * 0.85),
-        isInteracting
+        isInteracting,
+        paperReliefEnabledRef.current ? paperReliefIntensityRef.current : 0
       );
     }
 
@@ -4024,6 +4109,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const closeAllPopovers = useCallback(() => {
     setBrushLibraryOpen(false);
     setBrushStudioOpen(false);
+    setPhotoTipCreatorOpen(false);
     setLayersOpen(false);
     setColorOpen(false);
     setDynamicsOpen(false);
@@ -4317,6 +4403,97 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     if (isBrushTool(nextTool)) setActiveBrush(nextTool);
     setActiveTool(nextTool);
   }, []);
+
+  const assignBrushToActivePencilSlot = useCallback(
+    (update: Omit<PencilCaseSlot, 'id'>) => {
+      const targetIdx = pencilCaseSwapSlotIndexRef.current ?? activePencilSlotIndexRef.current;
+      const currentSlots = pencilCaseSlotsRef.current;
+      const existing = currentSlots[targetIdx];
+      if (!existing) return;
+      const next = currentSlots.map((slot, idx) =>
+        idx === targetIdx ? { ...update, id: existing.id } : slot
+      );
+      pencilCaseSlotsRef.current = next;
+      setPencilCaseSlots(next);
+      savePencilCaseSlots(next);
+      if (targetIdx !== activePencilSlotIndexRef.current) {
+        setPreviousPencilSlotIndex(activePencilSlotIndexRef.current);
+        activePencilSlotIndexRef.current = targetIdx;
+        setActivePencilSlotIndex(targetIdx);
+      }
+      pencilCaseSwapSlotIndexRef.current = null;
+      setPencilCaseSwapSlotIndex(null);
+    },
+    []
+  );
+
+  const equipPencilSlot = useCallback(
+    (idx: number) => {
+      const slot = pencilCaseSlotsRef.current[idx];
+      if (!slot) return;
+      setEyedropperMode(false);
+      closeAllPopovers();
+      if (idx !== activePencilSlotIndexRef.current) {
+        setPreviousPencilSlotIndex(activePencilSlotIndexRef.current);
+      }
+      activePencilSlotIndexRef.current = idx;
+      setActivePencilSlotIndex(idx);
+
+      if (slot.kind === 'custom' && slot.customBrushId) {
+        let found: CustomBrushPreset | null = null;
+        for (const lib of brushLibrariesRef.current) {
+          if (lib.customBrushes[slot.customBrushId]) {
+            found = lib.customBrushes[slot.customBrushId];
+            break;
+          }
+        }
+        if (found) {
+          if (found.settings.shaderParams?.tipImageDataUrl) {
+            preloadCustomBrushTip(found.settings.shaderParams.tipImageDataUrl);
+          }
+          setActiveCustomBrushId(found.id);
+          replaceActiveSlotTool(found.baseTool);
+          return;
+        }
+      }
+
+      setActiveCustomBrushId(null);
+      if (slot.kind === 'blend') {
+        replaceActiveSlotTool('blend');
+        if (slot.blendModeType) {
+          const nextMode = slot.blendModeType;
+          setToolSettings((prev) => ({
+            ...prev,
+            blend: { ...prev.blend, blendModeType: nextMode },
+          }));
+        }
+        return;
+      }
+
+      if (slot.kind === 'eraser') {
+        replaceActiveSlotTool('eraser');
+        if (slot.eraserStyle) {
+          const nextStyle = slot.eraserStyle;
+          setToolSettings((prev) => ({
+            ...prev,
+            eraser: { ...prev.eraser, eraserStyle: nextStyle },
+          }));
+        }
+        return;
+      }
+
+      const brush = slot.brushTool ?? 'pencil';
+      replaceActiveSlotTool(brush);
+      if (slot.stampStyle) {
+        const nextStamp = slot.stampStyle;
+        setToolSettings((prev) => ({
+          ...prev,
+          [brush]: { ...prev[brush], stampStyle: nextStamp },
+        }));
+      }
+    },
+    [closeAllPopovers, replaceActiveSlotTool]
+  );
 
   const beginEyedropperSession = useCallback(
     (
@@ -6032,7 +6209,27 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return;
       }
 
-      e.currentTarget.setPointerCapture(e.pointerId);
+      const activeDrawingId = drawingPointerIdRef.current;
+      const activeDrawingPtr =
+        activeDrawingId !== null ? activePointersRef.current.get(activeDrawingId) : undefined;
+      if (e.pointerType === 'touch' && activeDrawingPtr?.pointerType === 'pen') {
+        return;
+      }
+
+      if (e.pointerType === 'pen' && interfacePrefsRef.current.sPenOnlyMode === 'palm-reject') {
+        for (const [pid, info] of activePointersRef.current) {
+          if (info.pointerType === 'touch') {
+            activePointersRef.current.delete(pid);
+          }
+        }
+        pinchStateRef.current.active = false;
+      }
+
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic or already-released pointers
+      }
 
       const now = performance.now();
       activePointersRef.current.set(e.pointerId, {
@@ -6064,7 +6261,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           rapidTriggered: false,
         };
 
-        // Single Touch Companion Move/Pan Mode: 1 finger drags canvas smoothly
         if (singleTouchPanModeRef.current && e.pointerType !== 'pen') {
           spacePanRef.current.dragging = true;
           spacePanRef.current.lastX = e.clientX;
@@ -6072,7 +6268,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           return;
         }
 
-        // Samsung S Pen-Only Mode & Palm Rejection (2/3/4-finger gestures stay active!)
         if (e.pointerType === 'touch') {
           const palmMode = interfacePrefsRef.current.sPenOnlyMode;
           if (palmMode === 'palm-reject') {
@@ -7309,6 +7504,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       const persp = perspectiveRef.current;
       const moveBudgetStart = performance.now();
+      const moveBudgetMs = e.pointerType === 'pen' ? 9 : 8;
       let lastEvX = Number.NaN;
       let lastEvY = Number.NaN;
 
@@ -7322,8 +7518,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         ) {
           continue;
         }
-        if (!isLast && performance.now() - moveBudgetStart > 8) {
-          // Frame budget guard: skip backlog and land directly on the latest stylus/finger position
+        if (!isLast && performance.now() - moveBudgetStart > moveBudgetMs) {
           i = eventsToProcess.length - 2;
           continue;
         }
@@ -7818,6 +8013,58 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     setActiveCustomBrushId(null);
   }, []);
 
+  // Hydrate locally stored IndexedDB user brushes on startup (separate from built-ins)
+  useEffect(() => {
+    let cancelled = false;
+    void loadUserBrushes().then((stored) => {
+      if (cancelled || stored.length === 0) return;
+      for (const preset of stored) {
+        if (preset.settings.shaderParams?.tipImageDataUrl) {
+          preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
+        }
+        if (preset.settings.shaderParams?.grainImageDataUrl) {
+          preloadCustomBrushTip(preset.settings.shaderParams.grainImageDataUrl);
+        }
+      }
+      setBrushLibraries((prev) => {
+        let changed = false;
+        const next = prev.map((lib) => {
+          if (!lib.isDefault && lib.id !== activeLibraryId) return lib;
+          const missing = stored.filter((b) => !lib.customBrushes[b.id]);
+          if (missing.length === 0) return lib;
+          changed = true;
+          const mergedCustom = { ...lib.customBrushes };
+          const missingIds: string[] = [];
+          for (const b of missing) {
+            mergedCustom[b.id] = b;
+            missingIds.push(b.id);
+          }
+          const existingSet = lib.sets.find((s) => s.id === 'set-user-imported-idb');
+          const nextSets: BrushSetCollection[] = existingSet
+            ? lib.sets.map((s) =>
+                s.id === existingSet.id
+                  ? { ...s, brushIds: [...missingIds, ...s.brushIds] }
+                  : s
+              )
+            : [
+                {
+                  id: 'set-user-imported-idb',
+                  name: 'Saved Local Brushes',
+                  subtitle: 'Stored on this device',
+                  brushIds: missingIds,
+                },
+                ...lib.sets,
+              ];
+          return { ...lib, customBrushes: mergedCustom, sets: nextSets };
+        });
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLibraryId]);
+
   const handleImportDecodedBrushPack = useCallback(
     (pack: DecodedBrushPack) => {
       if (!pack.brushes.length) {
@@ -7855,6 +8102,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         saveBrushLibraries(next);
         return next;
       });
+      void saveUserBrushes(
+        pack.brushes.map((b) => ({
+          ...b,
+          sourceKind: b.sourceKind ?? 'userImported',
+        }))
+      );
       const first = pack.brushes[0];
       setEyedropperMode(false);
       setActiveCustomBrushId(first.id);
@@ -8079,6 +8332,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         saveBrushLibraries(next);
         return next;
       });
+      void saveUserBrushes([
+        {
+          ...newPreset,
+          sourceKind: newPreset.settings.shaderParams?.tipImageDataUrl
+            ? 'userPhoto'
+            : 'procedural',
+        },
+      ]);
       setActiveCustomBrushId(newPreset.id);
       replaceActiveSlotTool(baseTool);
       showToast(`Saved "${cleanName}" to Brush Studio`);
@@ -8117,9 +8378,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         saveBrushLibraries(next);
         return next;
       });
+      void saveUserBrushes(
+        presets.map((b) => ({ ...b, sourceKind: 'userImported' as const }))
+      );
       setActiveCustomBrushId(presets[0].id);
       replaceActiveSlotTool(presets[0].baseTool);
-      showToast(`Imported ${ids.length} .ABR brush${ids.length === 1 ? '' : 'es'}`);
+      showToast(
+        `Imported ${ids.length} brush${ids.length === 1 ? '' : 'es'} locally on this device`
+      );
     },
     [activeLibraryId, replaceActiveSlotTool, showToast]
   );
@@ -10036,7 +10302,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         width,
         height,
         paperTextureStrengthRef.current,
-        1
+        1,
+        false,
+        paperReliefEnabledRef.current && paperReliefOnExportRef.current
+          ? paperReliefIntensityRef.current
+          : 0
       );
     }
 
@@ -13631,7 +13901,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       {/* Procreate-Style Brush Library (Libraries, Sets, Custom Brushes, Pin/Recent, Import/Export) */}
       <BrushLibraryPopover
         open={brushLibraryOpen}
-        onClose={() => setBrushLibraryOpen(false)}
+        onClose={() => {
+          setBrushLibraryOpen(false);
+          pencilCaseSwapSlotIndexRef.current = null;
+          setPencilCaseSwapSlotIndex(null);
+        }}
         activeTool={activeTool}
         activeBrush={activeBrush}
         activeCustomBrushId={activeCustomBrushId}
@@ -13645,6 +13919,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         activeLibraryId={activeLibraryId}
         artistMode={artistMode}
         modeProfile={artistModeProfile}
+        swappingSlotKind={
+          pencilCaseSlots[pencilCaseSwapSlotIndex ?? activePencilSlotIndex]?.kind
+        }
+        swappingSlotLabel={
+          pencilCaseSlots[pencilCaseSwapSlotIndex ?? activePencilSlotIndex]?.label
+        }
         onChangeLibraries={handleChangeBrushLibraries}
         onChangeActiveLibraryId={handleChangeActiveLibraryId}
         onSelectBrush={(brush, stampStyle) => {
@@ -13670,6 +13950,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               },
             }));
           }
+          assignBrushToActivePencilSlot({
+            label: TOOL_DESCRIPTIONS[brush]?.label ?? brush,
+            kind: 'brush',
+            brushTool: brush,
+            stampStyle,
+          });
         }}
         onSelectCustomBrush={(preset) => {
           setEyedropperMode(false);
@@ -13678,6 +13964,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
           setActiveCustomBrushId(preset.id);
           replaceActiveSlotTool(preset.baseTool);
+          assignBrushToActivePencilSlot({
+            label: preset.name,
+            kind: 'custom',
+            brushTool: preset.baseTool,
+            customBrushId: preset.id,
+          });
         }}
         onResetBuiltInBrush={handleResetBuiltInBrush}
         onSelectUtilityTool={(tool, options) => {
@@ -13693,6 +13985,16 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 blendModeType: nextMode,
               },
             }));
+            assignBrushToActivePencilSlot({
+              label:
+                nextMode === 'watercolor'
+                  ? 'Water Blend'
+                  : nextMode === 'soften'
+                  ? 'Blur'
+                  : 'Smudge',
+              kind: 'blend',
+              blendModeType: nextMode,
+            });
             showToast(
               nextMode === 'watercolor'
                 ? 'Blend · Water Blend'
@@ -13710,6 +14012,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               },
             }));
             const preset = ERASER_STYLE_PRESETS.find((p) => p.id === nextStyle);
+            assignBrushToActivePencilSlot({
+              label: preset ? preset.label : 'Eraser',
+              kind: 'eraser',
+              eraserStyle: nextStyle,
+            });
             showToast(`Eraser · ${preset ? preset.label : nextStyle}`);
           }
         }}
@@ -13744,8 +14051,81 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           closeAllPopovers();
           setBrushStudioOpen(true);
         }}
-        onOpenOnlineBrushes={() => setOnlineBrushesOpen(true)}
+        onCreateNewBrushInStudio={() => {
+          setEyedropperMode(false);
+          closeAllPopovers();
+          if (!isBrushTool(activeTool)) {
+            replaceActiveSlotTool(activeBrush);
+          }
+          setBrushStudioOpen(true);
+        }}
+        onOpenPhotoTipCreator={() => {
+          setEyedropperMode(false);
+          closeAllPopovers();
+          setPhotoTipCreatorOpen(true);
+        }}
+        onOpenOnlineBrushes={() => {
+          setOnlineBrushesInitialTab('library');
+          setOnlineBrushesOpen(true);
+        }}
+        onOpenCc0Brushes={() => {
+          setOnlineBrushesInitialTab('cc0');
+          closeAllPopovers();
+          setOnlineBrushesOpen(true);
+        }}
         detectedBrushCount={detectedBrushFiles.length}
+        onShowToast={showToast}
+      />
+
+      <TipGrainCreatorModal
+        open={photoTipCreatorOpen}
+        initialMode="tip"
+        onClose={() => setPhotoTipCreatorOpen(false)}
+        onSaveTip={(tipName, dataUrl) => {
+          preloadCustomBrushTip(dataUrl);
+          const target = isBrushTool(activeTool) ? activeTool : activeBrush;
+          setToolSettings((prev) => ({
+            ...prev,
+            [target]: {
+              ...prev[target],
+              shaderParams: {
+                ...DEFAULT_BRUSH_SHADER_PARAMS,
+                ...(prev[target]?.shaderParams ?? {}),
+                enabled: true,
+                tipShape: 'custom',
+                proceduralTipId: undefined,
+                tipImageDataUrl: dataUrl,
+                tipSourceName: tipName,
+              },
+            },
+          }));
+          setPhotoTipCreatorOpen(false);
+          replaceActiveSlotTool(target);
+          setBrushStudioOpen(true);
+          showToast(`Applied photo tip "${tipName}"`);
+        }}
+        onSaveGrain={(grainName, dataUrl) => {
+          preloadCustomBrushTip(dataUrl);
+          const target = isBrushTool(activeTool) ? activeTool : activeBrush;
+          setToolSettings((prev) => ({
+            ...prev,
+            [target]: {
+              ...prev[target],
+              shaderParams: {
+                ...DEFAULT_BRUSH_SHADER_PARAMS,
+                ...(prev[target]?.shaderParams ?? {}),
+                enabled: true,
+                grainTextureId: undefined,
+                grainImageDataUrl: dataUrl,
+                grainDepth: Math.max(prev[target]?.shaderParams?.grainDepth ?? 0.35, 0.35),
+              },
+            },
+          }));
+          setPhotoTipCreatorOpen(false);
+          replaceActiveSlotTool(target);
+          setBrushStudioOpen(true);
+          showToast(`Applied seamless grain "${grainName}"`);
+        }}
         onShowToast={showToast}
       />
 
@@ -13944,6 +14324,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         background={background}
         paperTexture={paperTexture}
         paperTextureStrength={paperTextureStrength}
+        paperReliefEnabled={paperReliefEnabled}
+        paperReliefIntensity={paperReliefIntensity}
+        paperReliefOnExport={paperReliefOnExport}
+        useCanvasPaperAsBrushGrain={useCanvasPaperAsBrushGrain}
         activeColor={color}
         mirrorView={mirrorView}
         pageAssistEnabled={pageAssistEnabled}
@@ -13953,6 +14337,39 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onChangeBackground={handleChangeBackground}
         onChangePaperTexture={handleChangePaperTexture}
         onChangePaperTextureStrength={handleChangePaperTextureStrength}
+        onTogglePaperRelief={(enabled) => {
+          paperReliefEnabledRef.current = enabled;
+          setPaperReliefEnabled(enabled);
+          try {
+            localStorage.setItem('atelierPaperReliefEnabled', enabled ? '1' : '0');
+          } catch {}
+          scheduleComposite();
+        }}
+        onChangePaperReliefIntensity={(val) => {
+          paperReliefIntensityRef.current = val;
+          setPaperReliefIntensity(val);
+          try {
+            localStorage.setItem('atelierPaperReliefIntensity', String(val));
+          } catch {}
+          scheduleComposite();
+        }}
+        onTogglePaperReliefOnExport={(enabled) => {
+          setPaperReliefOnExport(enabled);
+          try {
+            localStorage.setItem('atelierPaperReliefOnExport', enabled ? '1' : '0');
+          } catch {}
+        }}
+        onToggleUseCanvasPaperAsBrushGrain={(enabled) => {
+          setUseCanvasPaperAsBrushGrain(enabled);
+          try {
+            localStorage.setItem('atelierUseCanvasPaperGrain', enabled ? '1' : '0');
+          } catch {}
+          showToast(
+            enabled
+              ? 'Brushes now sample active canvas paper tooth'
+              : 'Brushes now use individual grain textures'
+          );
+        }}
         onSetupWatercolorPaper={handleSetupWatercolorPaper}
         onOpenGuides={() => {
           closeAllPopovers();
@@ -14717,6 +15134,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       {/* Online Brush Browser & Downloaded Brushes Folder Manager */}
       <OnlineBrushBrowserModal
         open={onlineBrushesOpen}
+        initialTab={onlineBrushesInitialTab}
         onClose={() => setOnlineBrushesOpen(false)}
         watchStatus={brushWatchStatus}
         onImportDecodedPack={handleImportDecodedBrushPack}

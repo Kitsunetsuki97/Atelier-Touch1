@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
-import { Compass, Download, Frame, Sparkles, X } from 'lucide-react';
+import { Compass, Download, ExternalLink, Frame, Sparkles, Upload, X } from 'lucide-react';
 import {
   CANVAS_BG_PRESETS,
   CanvasBgMode,
@@ -10,7 +10,14 @@ import {
   PaperTextureMode,
   getMaxRasterLayers,
 } from '../types/studio';
-import { drawPaperTextureOverlay } from '../utils/paperTexture';
+import { drawPaperTextureOverlay, drawSurfaceReliefOverlay } from '../utils/paperTexture';
+import {
+  PAPER_ASSET_MANIFEST,
+  isCustomPaperHeightmapLoaded,
+  registerLocalPaperFile,
+  subscribePaperHeightmapLoaded,
+} from '../assets/textures/paperManifest';
+import { CC0_TEXTURE_AND_BRUSH_SOURCES } from '../data/cc0Resources';
 import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 import {
   CopyAllStackArt,
@@ -37,6 +44,10 @@ interface CanvasSetupPopoverProps {
   background: CanvasBgMode;
   paperTexture: PaperTextureMode;
   paperTextureStrength: number;
+  paperReliefEnabled?: boolean;
+  paperReliefIntensity?: number;
+  paperReliefOnExport?: boolean;
+  useCanvasPaperAsBrushGrain?: boolean;
   activeColor: string;
   mirrorView: boolean;
   pageAssistEnabled?: boolean;
@@ -46,6 +57,10 @@ interface CanvasSetupPopoverProps {
   onChangeBackground: (bg: CanvasBgMode) => void;
   onChangePaperTexture: (texture: PaperTextureMode) => void;
   onChangePaperTextureStrength: (strength: number) => void;
+  onTogglePaperRelief?: (enabled: boolean) => void;
+  onChangePaperReliefIntensity?: (intensity: number) => void;
+  onTogglePaperReliefOnExport?: (enabled: boolean) => void;
+  onToggleUseCanvasPaperAsBrushGrain?: (enabled: boolean) => void;
   onSetupWatercolorPaper?: () => void;
   onOpenGuides: () => void;
   onFlipHorizontal: () => void;
@@ -65,7 +80,8 @@ const PaperPreviewThumb: React.FC<{
   background: CanvasBgMode;
   paperTexture: PaperTextureMode;
   paperTextureStrength: number;
-}> = ({ background, paperTexture, paperTextureStrength }) => {
+  version?: number;
+}> = ({ background, paperTexture, paperTextureStrength, version = 0 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isTransparent = background === 'transparent';
 
@@ -93,11 +109,13 @@ const PaperPreviewThumb: React.FC<{
         Math.min(1, Math.max(0.2, paperTextureStrength * 1.1)),
         0.75
       );
+      drawSurfaceReliefOverlay(ctx, paperTexture, background, w, h, 0.35, 0.75);
     }
-  }, [background, paperTexture, paperTextureStrength, isTransparent]);
+  }, [background, paperTexture, paperTextureStrength, isTransparent, version]);
 
   return (
     <div
+      data-keep-light=""
       className={`w-12 h-12 rounded-xl shrink-0 overflow-hidden shadow-sm border border-black/15 ${
         isTransparent ? 'studio-checkerboard-sm' : ''
       }`}
@@ -105,6 +123,37 @@ const PaperPreviewThumb: React.FC<{
       {!isTransparent && (
         <canvas ref={canvasRef} width={96} height={96} className="w-full h-full block" />
       )}
+    </div>
+  );
+};
+
+const PaperPresetSwatch: React.FC<{
+  mode: PaperTextureMode;
+  version: number;
+}> = ({ mode, version }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#F7F3EA';
+    ctx.fillRect(0, 0, w, h);
+    if (mode !== 'smooth') {
+      drawPaperTextureOverlay(ctx, mode, '#F7F3EA', w, h, 0.9, 0.38);
+      drawSurfaceReliefOverlay(ctx, mode, '#F7F3EA', w, h, 0.48, 0.38);
+    }
+  }, [mode, version]);
+
+  return (
+    <div
+      data-keep-light=""
+      className="w-8 h-8 rounded-lg overflow-hidden border border-black/15 shrink-0 bg-[#F7F3EA]"
+    >
+      <canvas ref={canvasRef} width={64} height={64} className="w-full h-full block" />
     </div>
   );
 };
@@ -121,6 +170,10 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   background,
   paperTexture,
   paperTextureStrength,
+  paperReliefEnabled = true,
+  paperReliefIntensity = 0.36,
+  paperReliefOnExport = true,
+  useCanvasPaperAsBrushGrain = true,
   activeColor,
   mirrorView,
   pageAssistEnabled = false,
@@ -130,6 +183,10 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   onChangeBackground,
   onChangePaperTexture,
   onChangePaperTextureStrength,
+  onTogglePaperRelief,
+  onChangePaperReliefIntensity,
+  onTogglePaperReliefOnExport,
+  onToggleUseCanvasPaperAsBrushGrain,
   onSetupWatercolorPaper,
   onOpenGuides,
   onFlipHorizontal,
@@ -145,13 +202,39 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   onUpscaleCanvas2x,
 }) => {
   const [tab, setTab] = useState<CanvasSetupTab>(initialTab);
+  const [paperAssetVersion, setPaperAssetVersion] = useState(0);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const customPaperInputRef = useRef<HTMLInputElement | null>(null);
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-35' });
+
+  useEffect(() => {
+    return subscribePaperHeightmapLoaded(() => {
+      setPaperAssetVersion((v) => v + 1);
+    });
+  }, []);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
+      setUploadNotice(null);
     }
   }, [open, initialTab]);
+
+  const handleCustomPaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const targetMode: PaperTextureMode = paperTexture === 'smooth' ? 'cold-press' : paperTexture;
+    const ok = await registerLocalPaperFile(targetMode, file);
+    if (ok) {
+      onChangePaperTexture(targetMode);
+      setUploadNotice(`Loaded ${file.name} into ${PAPER_ASSET_MANIFEST[targetMode].label}`);
+    } else {
+      setUploadNotice('Could not read image file');
+    }
+  };
+
+  const cc0PaperSources = CC0_TEXTURE_AND_BRUSH_SOURCES.filter((s) => s.category === 'paper');
 
   useEffect(() => {
     if (!open) return;
@@ -265,6 +348,7 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
                     background={background}
                     paperTexture={paperTexture}
                     paperTextureStrength={paperTextureStrength}
+                    version={paperAssetVersion}
                   />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-[#141418] truncate">
@@ -374,48 +458,187 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
                   <div className="grid grid-cols-2 gap-1.5">
                     {PAPER_TEXTURE_PRESETS.map((preset) => {
                       const active = paperTexture === preset.id;
+                      const isCustom = isCustomPaperHeightmapLoaded(preset.id);
                       return (
                         <button
                           key={preset.id}
                           type="button"
                           onClick={() => onChangePaperTexture(preset.id)}
-                          className={`min-h-[46px] px-3 py-2 rounded-xl border text-left transition ${
+                          className={`min-h-[48px] p-2 rounded-xl border text-left flex items-center gap-2 transition ${
                             active
                               ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70 text-[#141418]'
                               : 'bg-[#F6F7F9] hover:bg-[#ECEEF2] border-black/10 text-[#52525E]'
                           }`}
                         >
-                          <div className="text-xs font-semibold truncate text-[#141418]">
-                            {preset.label}
+                          <PaperPresetSwatch mode={preset.id} version={paperAssetVersion} />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11.5px] font-semibold truncate text-[#141418]">
+                              {preset.label}
+                            </div>
+                            <div className="text-[10px] text-[#646472] truncate">
+                              {isCustom ? 'Custom CC0 map' : preset.desc}
+                            </div>
                           </div>
-                          <div className="text-[10.5px] text-[#646472] truncate">{preset.desc}</div>
                         </button>
                       );
                     })}
                   </div>
 
-                  {paperTexture !== 'smooth' && (
-                    <div className="pt-1">
-                      <div className="flex items-center justify-between mb-0.5">
-                        <span className="text-[11px] font-medium text-[#52525E]">
-                          Paper Tooth Depth
-                        </span>
-                        <span className="text-[11px] font-mono tabular-nums text-[#C84023]">
-                          {Math.round((paperTextureStrength / 1.35) * 100)}%
-                        </span>
+                  {/* Custom Local CC0 Heightmap Upload + Public Domain Links */}
+                  <div className="pt-1 flex flex-col gap-1.5">
+                    <input
+                      ref={customPaperInputRef}
+                      type="file"
+                      accept="image/png,image/webp,image/jpeg"
+                      onChange={handleCustomPaperUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => customPaperInputRef.current?.click()}
+                      className="w-full min-h-[36px] px-3 rounded-xl bg-[#F6F7F9] hover:bg-[#ECEEF2] border border-dashed border-black/20 text-[11px] font-medium text-[#141418] flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Import Local CC0 Paper (.png / .webp)</span>
+                    </button>
+                    {uploadNotice && (
+                      <div className="text-[10.5px] text-[#52525E] px-1 truncate">{uploadNotice}</div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 px-1 text-[10.5px] text-[#646472]">
+                      <span>Free CC0 scans:</span>
+                      <div className="flex items-center gap-2.5">
+                        {cc0PaperSources.map((src) => (
+                          <a
+                            key={src.id}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 font-semibold text-[#C84023] hover:underline"
+                          >
+                            <span>{src.name}</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        ))}
                       </div>
-                      <input
-                        type="range"
-                        min={15}
-                        max={135}
-                        step={5}
-                        value={Math.round(paperTextureStrength * 100)}
-                        onChange={(e) =>
-                          onChangePaperTextureStrength(Number(e.target.value) / 100)
-                        }
-                        aria-label="Paper tooth strength"
-                        className="w-full studio-slider h-6"
-                      />
+                    </div>
+                  </div>
+
+                  {paperTexture !== 'smooth' && (
+                    <div className="pt-1 space-y-2.5">
+                      <div>
+                        <div className="flex items-center justify-between mb-0.5">
+                          <span className="text-[11px] font-medium text-[#52525E]">
+                            Paper Tooth Depth
+                          </span>
+                          <span className="text-[11px] font-mono tabular-nums text-[#C84023]">
+                            {Math.round((paperTextureStrength / 1.35) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={15}
+                          max={135}
+                          step={5}
+                          value={Math.round(paperTextureStrength * 100)}
+                          onChange={(e) =>
+                            onChangePaperTextureStrength(Number(e.target.value) / 100)
+                          }
+                          aria-label="Paper tooth strength"
+                          className="w-full studio-slider h-6"
+                        />
+                      </div>
+
+                      {onToggleUseCanvasPaperAsBrushGrain && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={useCanvasPaperAsBrushGrain}
+                          onClick={() =>
+                            onToggleUseCanvasPaperAsBrushGrain(!useCanvasPaperAsBrushGrain)
+                          }
+                          className={`w-full min-h-[38px] px-3 rounded-xl border text-[11.5px] font-medium flex items-center justify-between transition ${
+                            useCanvasPaperAsBrushGrain
+                              ? 'bg-[#E85D3F]/10 border-[#E85D3F]/50 text-[#141418]'
+                              : 'bg-[#F6F7F9] border-black/10 text-[#52525E]'
+                          }`}
+                        >
+                          <span>Use Canvas Paper as Brush Grain</span>
+                          <span
+                            className={`text-[10.5px] font-semibold ${
+                              useCanvasPaperAsBrushGrain ? 'text-[#C84023]' : 'text-[#646472]'
+                            }`}
+                          >
+                            {useCanvasPaperAsBrushGrain ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      )}
+
+                      {onTogglePaperRelief && (
+                        <div className="p-2.5 rounded-xl bg-[#F6F7F9] border border-black/10 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11.5px] font-semibold text-[#141418]">
+                              Surface Relief Overlay
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={paperReliefEnabled}
+                              onClick={() => onTogglePaperRelief(!paperReliefEnabled)}
+                              className={`h-6 px-2.5 rounded-lg text-[10.5px] font-semibold border transition ${
+                                paperReliefEnabled
+                                  ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                                  : 'bg-white border-black/12 text-[#52525E]'
+                              }`}
+                            >
+                              {paperReliefEnabled ? 'On' : 'Off'}
+                            </button>
+                          </div>
+
+                          {paperReliefEnabled && onChangePaperReliefIntensity && (
+                            <div>
+                              <div className="flex items-center justify-between mb-0.5">
+                                <span className="text-[10.5px] font-medium text-[#52525E]">
+                                  Relief Intensity
+                                </span>
+                                <span className="text-[10.5px] font-mono tabular-nums text-[#C84023]">
+                                  {Math.round((paperReliefIntensity / 0.72) * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={72}
+                                step={2}
+                                value={Math.round(paperReliefIntensity * 100)}
+                                onChange={(e) =>
+                                  onChangePaperReliefIntensity(Number(e.target.value) / 100)
+                                }
+                                aria-label="Surface relief intensity"
+                                className="w-full studio-slider h-5"
+                              />
+                            </div>
+                          )}
+
+                          {paperReliefEnabled && onTogglePaperReliefOnExport && (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={paperReliefOnExport}
+                              onClick={() => onTogglePaperReliefOnExport(!paperReliefOnExport)}
+                              className="w-full pt-1 flex items-center justify-between text-[10.5px] text-[#52525E] hover:text-[#141418] transition"
+                            >
+                              <span>Include relief on export</span>
+                              <span
+                                className={`font-semibold ${
+                                  paperReliefOnExport ? 'text-[#C84023]' : 'text-[#646472]'
+                                }`}
+                              >
+                                {paperReliefOnExport ? 'Included' : 'Screen Only'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

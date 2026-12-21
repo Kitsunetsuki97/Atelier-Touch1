@@ -1,4 +1,5 @@
 import type { SparseTilePatch } from '../utils/tiledHistory';
+import type { ProceduralTipId, SeamlessGrainId } from '../utils/proceduralTextures';
 
 export type BrushToolType =
   | 'pen'
@@ -77,7 +78,7 @@ export type BrushCategory =
   | 'patterns'
   | 'fx';
 
-export type BrushStampStyle = 'classic' | 'flat' | 'textured';
+export type BrushStampStyle = 'classic' | 'fine' | 'block' | 'flat' | 'textured';
 
 export type BrushFlavor =
   | 'primary-pencil'
@@ -792,8 +793,10 @@ export const TOOL_DESCRIPTIONS: Record<ToolType, ToolInfo> = {
 
 export const BRUSH_STAMP_PRESETS: Record<BrushToolType, BrushStampPreset[]> = {
   pen: [
-    { id: 'classic', label: 'Round Nib', desc: 'Uniform crisp ink tip' },
-    { id: 'textured', label: 'Dry Liner', desc: 'Stippled rough ink edge' },
+    { id: 'fine', label: 'Fine Liner', desc: 'Ultra-thin crisp hairline ink tip' },
+    { id: 'classic', label: 'Round Nib', desc: 'Bold uniform crisp ink tip' },
+    { id: 'flat', label: 'Taper Pen', desc: 'Tapered calligraphic oval ink nib' },
+    { id: 'textured', label: 'Stipple Pen', desc: 'Crisp dotted stipple ink trail' },
   ],
   ink: [
     { id: 'classic', label: 'Chisel Nib', desc: 'Sharp 35° calligraphic ink blade' },
@@ -806,9 +809,11 @@ export const BRUSH_STAMP_PRESETS: Record<BrushToolType, BrushStampPreset[]> = {
     { id: 'textured', label: 'Highlighter', desc: 'Wide luminous translucent band' },
   ],
   pencil: [
-    { id: 'classic', label: 'Fine Point', desc: 'Tight graphite core & grain' },
-    { id: 'flat', label: 'Side Shade', desc: 'Broad tilted shading edge' },
-    { id: 'textured', label: 'Rough Tooth', desc: 'Heavy textured paper grit' },
+    { id: 'fine', label: 'Fine Hairline', desc: 'Ultra-fine crisp graphite tip' },
+    { id: 'classic', label: 'Standard Point', desc: 'Balanced graphite core & tooth' },
+    { id: 'block', label: 'Flat Lead', desc: 'Thick granular chamfered graphite edge' },
+    { id: 'flat', label: 'Soft Shade', desc: 'Broad feathered tapered shading halo' },
+    { id: 'textured', label: 'Hatch Shade', desc: 'Parallel diagonal cross-hatching lines' },
   ],
   pastel: [
     { id: 'classic', label: 'Chalk Stick', desc: 'Powdery soft artist chalk grain' },
@@ -1152,25 +1157,62 @@ export type BrushTipShapeId =
   | 'spatter'
   | 'custom';
 
+export type GrainMode = 'texturized' | 'moving';
+export type GrainZoomMode = 'followSize' | 'cropped';
+export type DualBrushCombineMode = 'multiply' | 'subtract' | 'colorBurn';
+export type NibAngleMode = 'followStroke' | 'fixedAngle';
+
 export interface BrushShaderParams {
   enabled: boolean;
-  spacing: number; // 0.05 - 1.25 stamp interval multiplier
-  roundness: number; // 0.15 - 1.0 tip aspect ratio
-  angle: number; // -180 - 180 degrees static angle
-  followStrokeAngle: boolean; // dynamically rotate tip along Catmull-Rom stroke tangent
-  hardness: number; // 0 - 1 radial softness/sharpness
-  grainDepth: number; // 0 - 1 procedural paper/canvas grain modulation
-  grainScale: number; // 0.4 - 2.8 grain texture frequency
-  sizeJitter: number; // 0 - 1 per-stamp size randomization
-  opacityJitter: number; // 0 - 1 per-stamp opacity randomization
-  angleJitter: number; // 0 - 1 per-stamp rotation scatter
-  scatter: number; // 0 - 1 perpendicular stamp scatter radius
-  pressureSize: number; // 0 - 1 stylus pressure -> diameter modulation
-  pressureOpacity: number; // 0 - 1 stylus pressure -> opacity modulation
+  spacing: number;
+  roundness: number;
+  angle: number;
+  followStrokeAngle: boolean;
+  nibAngleMode?: NibAngleMode;
+  hardness: number;
+  minSize?: number;
+  grainDepth: number;
+  grainDepthMin?: number;
+  grainScale: number;
+  grainMode?: GrainMode;
+  grainMovement?: number;
+  grainZoomMode?: GrainZoomMode;
+  grainFollowStrokeAngle?: boolean;
+  grainOffsetJitter?: number;
+  toothSoftness?: number;
+  grainContrast?: number;
+  grainBrightness?: number;
+  useCanvasPaperGrain?: boolean;
+  dualBrushEnabled?: boolean;
+  dualTipId?: ProceduralTipId;
+  dualTipImageDataUrl?: string;
+  dualTipSourceName?: string;
+  dualCombineMode?: DualBrushCombineMode;
+  dualScale?: number;
+  dualSpacing?: number;
+  dualScatter?: number;
+  sizeJitter: number;
+  opacityJitter: number;
+  angleJitter: number;
+  scatter: number;
+  pressureSize: number;
+  pressureOpacity: number;
+  pressureCurveGamma?: number;
+  pressureToOpacityCurve?: [number, number];
   tipShape: BrushTipShapeId;
-  tipImageDataUrl?: string; // grayscale/alpha tip PNG from .abr or user upload
-  grainImageDataUrl?: string; // optional grain/texture PNG from Procreate .brush/.brushset
-  tipSourceName?: string; // original .abr tip name if imported
+  tipImageDataUrl?: string;
+  grainImageDataUrl?: string;
+  tipSourceName?: string;
+  proceduralTipId?: ProceduralTipId;
+  grainTextureId?: SeamlessGrainId;
+  tiltSize?: number;
+  tiltAngle?: number;
+  velocitySize?: number;
+  velocityToSize?: number;
+  velocityToDryBreak?: number;
+  dwellBleed?: number;
+  strokeGlazeMode?: boolean;
+  fadeRate?: number;
 }
 
 export const DEFAULT_BRUSH_SHADER_PARAMS: BrushShaderParams = {
@@ -1179,15 +1221,36 @@ export const DEFAULT_BRUSH_SHADER_PARAMS: BrushShaderParams = {
   roundness: 1,
   angle: 0,
   followStrokeAngle: true,
+  nibAngleMode: 'followStroke',
   hardness: 0.82,
   grainDepth: 0.12,
+  grainDepthMin: 0,
   grainScale: 1,
+  grainMode: 'texturized',
+  grainMovement: 0.5,
+  grainZoomMode: 'cropped',
+  grainFollowStrokeAngle: false,
+  grainOffsetJitter: 0.45,
+  toothSoftness: 0.36,
+  grainContrast: 1.2,
+  grainBrightness: 0,
+  useCanvasPaperGrain: false,
+  dualBrushEnabled: false,
+  dualCombineMode: 'multiply',
+  dualScale: 1.0,
+  dualSpacing: 0.2,
+  dualScatter: 0.12,
   sizeJitter: 0,
   opacityJitter: 0,
   angleJitter: 0,
   scatter: 0,
   pressureSize: 0.72,
   pressureOpacity: 0.25,
+  pressureCurveGamma: 1,
+  velocityToSize: 0,
+  velocityToDryBreak: 0,
+  dwellBleed: 0,
+  strokeGlazeMode: false,
   tipShape: 'default',
 };
 
@@ -1417,19 +1480,19 @@ export type PaperTextureMode =
   | 'cold-press'
   | 'rough-watercolor'
   | 'sketch'
-  | 'canvas-weave';
+  | 'canvas-weave'
+  | 'laid-charcoal';
 
 export const PAPER_TEXTURE_PRESETS: {
   id: PaperTextureMode;
   label: string;
   desc: string;
 }[] = [
-  { id: 'smooth', label: 'Smooth', desc: 'Clean Bristol board' },
-  { id: 'hot-press', label: 'Hot-Press', desc: 'Silky cotton watercolor' },
-  { id: 'cold-press', label: 'Cold-Press', desc: 'Classic rag paper tooth' },
-  { id: 'rough-watercolor', label: 'Rough Paper', desc: 'Deep valleys & granulation' },
-  { id: 'sketch', label: 'Sketch Pad', desc: 'Fine drawing grain' },
-  { id: 'canvas-weave', label: 'Canvas Weave', desc: 'Woven linen texture' },
+  { id: 'smooth', label: 'Smooth Bristol', desc: 'Clean plate board for crisp ink' },
+  { id: 'cold-press', label: 'Cold-Press Watercolor', desc: 'Balanced cotton rag paper tooth' },
+  { id: 'rough-watercolor', label: 'Rough Cotton Rag', desc: 'Deep valleys & dry-brush gaps' },
+  { id: 'canvas-weave', label: 'Stretched Linen Canvas', desc: 'Woven warp & weft linen threads' },
+  { id: 'laid-charcoal', label: 'Laid Charcoal Paper', desc: 'Parallel laid ribs & fine chain lines' },
 ];
 
 export const CANVAS_BG_PRESETS: { value: CanvasBgMode; label: string }[] = [
@@ -1759,6 +1822,7 @@ export interface CustomBrushPreset {
   baseTool: BrushToolType;
   settings: ToolSettings;
   createdAt: number;
+  sourceKind?: 'builtin' | 'procedural' | 'userImported' | 'userPhoto';
 }
 
 export interface BrushSetCollection {

@@ -9,20 +9,45 @@ import { renderBrushFootprint } from './brushEngine';
 import { DEFAULT_TOOL_SETTINGS } from './storage';
 
 /**
- * Phase 4: Adobe Photoshop (.ABR) Binary Brush Pack Importer & Exporter
+ * Hardened User-Initiated Local `.abr` Binary Brush Codec
  *
- * Standards-compliant zero-dependency binary codec supporting:
- *  - Decoding Photoshop ABR v1, v2, and v6+ (v6.1 / v6.2 `8BIMsamp` sampled tips)
- *    with both Raw (0) and PackBits RLE (1) compression and 8-bit / 16-bit depth.
- *  - Encoding Atelier Touch brush presets or entire Brush Sets into valid ABR v6.2
- *    (`8BIMsamp` PackBits RLE) binary packs compatible with Photoshop, Procreate,
- *    Photopea, Krita, and Clip Studio Paint.
+ * Supports local decoding of user-supplied `.abr` files without bundling any
+ * third-party copyrighted brush assets:
+ *  - Legacy v1 / v2 and modern v6.1 / v6.2 / v10 `8BIM` block layouts (`samp` & `desc`).
+ *  - 8-bit and 16-bit sampled tip planes with raw and PackBits RLE row decoding.
+ *  - Safely clips and zero-pads any PackBits row that overflows or underflows its
+ *    declared row width instead of throwing a parse error.
+ *  - Recursively parses `Brsh` Action Descriptors for diameter, spacing, hardness,
+ *    angle, roundness, name, and `bVTy` dynamic mappings (fade, pressure, tilt).
  */
 
 export interface DecodedAbrPack {
   packName: string;
   version: number;
   brushes: CustomBrushPreset[];
+}
+
+export interface AbrBrushMetadata {
+  name?: string;
+  diameter?: number;
+  spacing?: number;
+  hardness?: number;
+  angle?: number;
+  roundness?: number;
+  pressureSize?: number;
+  pressureOpacity?: number;
+  tiltSize?: number;
+  tiltAngle?: number;
+  fadeRate?: number;
+}
+
+const MAX_TIP_DIM = 4096;
+const MAX_IMPORT_BRUSHES = 64;
+const MAX_DESC_DEPTH = 12;
+
+function clampUnit(value: number, min = 0, max = 1): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
 }
 
 /* ─── PackBits RLE Helpers ─── */
@@ -63,6 +88,10 @@ function encodePackBitsRow(row: Uint8Array): Uint8Array {
   return new Uint8Array(out);
 }
 
+/**
+ * Safely decode a single PackBits RLE row into `dest[destOffset .. destOffset + expectedLen)`.
+ * Any overflowing run/literal is clipped to `expectedLen`, and any shortfall is zero-padded.
+ */
 function decodePackBitsRow(
   src: Uint8Array,
   startOffset: number,
@@ -71,34 +100,49 @@ function decodePackBitsRow(
   destOffset: number,
   expectedLen: number
 ): void {
-  let pos = startOffset;
-  const end = Math.min(src.length, startOffset + byteCount);
+  if (expectedLen <= 0 || destOffset >= dest.length) return;
+  const outEnd = Math.min(dest.length, destOffset + expectedLen);
   let outPos = destOffset;
-  const outEnd = destOffset + expectedLen;
+  let pos = Math.max(0, startOffset);
+  const end = Math.min(src.length, pos + Math.max(0, byteCount));
 
   while (pos < end && outPos < outEnd) {
     const raw = src[pos++];
     const header = raw > 127 ? raw - 256 : raw;
     if (header >= 0) {
-      const count = header + 1;
-      for (let i = 0; i < count && pos < end && outPos < outEnd; i++) {
+      const literalCount = header + 1;
+      const availableSrc = end - pos;
+      const availableDest = outEnd - outPos;
+      const copyCount = Math.max(0, Math.min(literalCount, availableSrc, availableDest));
+      for (let i = 0; i < copyCount; i++) {
         dest[outPos++] = src[pos++];
       }
+      // If a literal overran destination width, stop cleanly without throwing
+      if (literalCount > availableDest) {
+        break;
+      }
     } else if (header !== -128) {
-      const count = 1 - header;
+      const repeatCount = 1 - header;
       if (pos >= end) break;
-      const val = src[pos++];
-      for (let i = 0; i < count && outPos < outEnd; i++) {
-        dest[outPos++] = val;
+      const value = src[pos++];
+      const writeCount = Math.min(repeatCount, outEnd - outPos);
+      for (let i = 0; i < writeCount; i++) {
+        dest[outPos++] = value;
       }
     }
+  }
+
+  // Zero-pad any remaining bytes when a row ends short
+  if (outPos < outEnd) {
+    dest.fill(0, outPos, outEnd);
   }
 }
 
 function readAscii(bytes: Uint8Array, offset: number, length: number): string {
   let s = '';
-  const end = Math.min(bytes.length, offset + length);
-  for (let i = offset; i < end; i++) {
+  const start = Math.max(0, offset);
+  const end = Math.min(bytes.length, start + Math.max(0, length));
+  for (let i = start; i < end; i++) {
     s += String.fromCharCode(bytes[i]);
   }
   return s;
@@ -127,8 +171,8 @@ function alphaMaskToTipDataUrl(alpha: Uint8Array, width: number, height: number)
   if (maxAlpha < 4) return null;
   sctx.putImageData(img, 0, 0);
 
-  // Fit inside max 224x224 square for fast 120Hz stamping & compact local storage
-  const maxDim = 224;
+  // Fit inside max 256x256 square for fast stamping and compact IndexedDB storage
+  const maxDim = 256;
   if (width <= maxDim && height <= maxDim) {
     return srcCanvas.toDataURL('image/png');
   }
@@ -154,7 +198,9 @@ function decodeSampledBitmapAt(
   headerOffset: number,
   blockEnd: number
 ): { width: number; height: number; alpha: Uint8Array } | null {
-  if (headerOffset + 19 > blockEnd) return null;
+  if (headerOffset < 0 || headerOffset + 19 > blockEnd || headerOffset + 19 > bytes.length) {
+    return null;
+  }
   const top = view.getInt32(headerOffset, false);
   const left = view.getInt32(headerOffset + 4, false);
   const bottom = view.getInt32(headerOffset + 8, false);
@@ -164,7 +210,7 @@ function decodeSampledBitmapAt(
 
   const width = right - left;
   const height = bottom - top;
-  if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
+  if (width <= 0 || height <= 0 || width > MAX_TIP_DIM || height > MAX_TIP_DIM) return null;
   if (depth !== 8 && depth !== 16) return null;
   if (compression !== 0 && compression !== 1) return null;
 
@@ -174,20 +220,27 @@ function decodeSampledBitmapAt(
 
   const rawRows = new Uint8Array(rowBytes * height);
   if (compression === 0) {
-    if (pos + rawRows.length > blockEnd + 4) return null;
-    rawRows.set(bytes.subarray(pos, Math.min(bytes.length, pos + rawRows.length)));
+    const safeAvailable = Math.min(bytes.length, blockEnd + 4) - pos;
+    if (safeAvailable < rowBytes) return null;
+    const copyLen = Math.min(rawRows.length, safeAvailable);
+    rawRows.set(bytes.subarray(pos, pos + copyLen));
   } else {
-    if (pos + height * 2 > blockEnd) return null;
+    if (pos + height * 2 > bytes.length || pos + height * 2 > blockEnd + 4) return null;
     const rowCounts = new Uint16Array(height);
     for (let y = 0; y < height; y++) {
       rowCounts[y] = view.getUint16(pos, false);
       pos += 2;
     }
+    const maxDataEnd = Math.min(bytes.length, blockEnd + 4);
     for (let y = 0; y < height; y++) {
-      const cnt = rowCounts[y];
-      if (pos + cnt > blockEnd + 4) break;
-      decodePackBitsRow(bytes, pos, cnt, rawRows, y * rowBytes, rowBytes);
-      pos += cnt;
+      const declaredCount = rowCounts[y];
+      if (pos >= maxDataEnd) {
+        // Remaining rows stay zero-padded
+        break;
+      }
+      const clampedCount = Math.min(declaredCount, maxDataEnd - pos);
+      decodePackBitsRow(bytes, pos, clampedCount, rawRows, y * rowBytes, rowBytes);
+      pos += declaredCount;
     }
   }
 
@@ -195,6 +248,7 @@ function decodeSampledBitmapAt(
   if (depth === 8) {
     alpha.set(rawRows);
   } else {
+    // Downsample 16-bit big-endian plane to 8-bit alpha
     for (let i = 0; i < width * height; i++) {
       alpha[i] = rawRows[i * 2];
     }
@@ -202,36 +256,312 @@ function decodeSampledBitmapAt(
   return { width, height, alpha };
 }
 
+/* ─── Structured Action Descriptor (`8BIMdesc`) Parser ─── */
+
+class DescriptorCursor {
+  pos: number;
+  constructor(
+    public readonly bytes: Uint8Array,
+    public readonly view: DataView,
+    start: number,
+    public readonly end: number
+  ) {
+    this.pos = Math.max(0, start);
+  }
+
+  remaining(): number {
+    return this.end - this.pos;
+  }
+
+  readUint32(): number | null {
+    if (this.pos + 4 > this.end) return null;
+    const v = this.view.getUint32(this.pos, false);
+    this.pos += 4;
+    return v;
+  }
+
+  readInt32(): number | null {
+    if (this.pos + 4 > this.end) return null;
+    const v = this.view.getInt32(this.pos, false);
+    this.pos += 4;
+    return v;
+  }
+
+  readDouble(): number | null {
+    if (this.pos + 8 > this.end) return null;
+    const v = this.view.getFloat64(this.pos, false);
+    this.pos += 8;
+    return v;
+  }
+
+  readBool(): boolean | null {
+    if (this.pos + 1 > this.end) return null;
+    return this.bytes[this.pos++] !== 0;
+  }
+
+  readAsciiFixed(len: number): string | null {
+    if (len < 0 || this.pos + len > this.end) return null;
+    const s = readAscii(this.bytes, this.pos, len);
+    this.pos += len;
+    return s;
+  }
+
+  readIdOrKey(): string | null {
+    const len = this.readUint32();
+    if (len === null) return null;
+    const actualLen = len === 0 ? 4 : len;
+    if (actualLen > 256) return null;
+    return this.readAsciiFixed(actualLen);
+  }
+
+  readUnicodeString(): string | null {
+    const charCount = this.readUint32();
+    if (charCount === null || charCount > 4096 || this.pos + charCount * 2 > this.end) {
+      return null;
+    }
+    let out = '';
+    for (let i = 0; i < charCount; i++) {
+      const code = this.view.getUint16(this.pos + i * 2, false);
+      if (code >= 32 && code < 0xd800) out += String.fromCharCode(code);
+    }
+    this.pos += charCount * 2;
+    return out.trim();
+  }
+}
+
+type DescObject = {
+  classId: string;
+  props: Record<string, unknown>;
+};
+
+function readDescValue(cur: DescriptorCursor, typeCode: string, depth: number): unknown {
+  if (depth > MAX_DESC_DEPTH || cur.remaining() <= 0) return undefined;
+  switch (typeCode) {
+    case 'Objc':
+    case 'GlbO':
+      return readDescObject(cur, depth + 1);
+    case 'VlLs': {
+      const count = cur.readUint32();
+      if (count === null || count > 2000) return undefined;
+      const list: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const itemType = cur.readAsciiFixed(4);
+        if (!itemType) break;
+        const val = readDescValue(cur, itemType, depth + 1);
+        if (val !== undefined) list.push(val);
+      }
+      return list;
+    }
+    case 'doub':
+      return cur.readDouble();
+    case 'UntF': {
+      const unit = cur.readAsciiFixed(4);
+      const val = cur.readDouble();
+      if (unit === null || val === null) return undefined;
+      return { unit, val };
+    }
+    case 'TEXT':
+      return cur.readUnicodeString();
+    case 'enum': {
+      const enumType = cur.readIdOrKey();
+      const enumVal = cur.readIdOrKey();
+      if (enumType === null || enumVal === null) return undefined;
+      return { enumType, enumVal };
+    }
+    case 'long':
+    case 'comp':
+      return cur.readInt32();
+    case 'bool':
+      return cur.readBool();
+    case 'tdta': {
+      const len = cur.readUint32();
+      if (len === null || len > cur.remaining()) return undefined;
+      cur.pos += len;
+      return null;
+    }
+    default:
+      return undefined;
+  }
+}
+
+function readDescObject(cur: DescriptorCursor, depth: number): DescObject | null {
+  if (depth > MAX_DESC_DEPTH) return null;
+  // Object header: Unicode class name + class ID + property count
+  const className = cur.readUnicodeString();
+  if (className === null) return null;
+  const classId = cur.readIdOrKey();
+  if (classId === null) return null;
+  const count = cur.readUint32();
+  if (count === null || count > 256) return null;
+
+  const props: Record<string, unknown> = {};
+  for (let i = 0; i < count; i++) {
+    const key = cur.readIdOrKey();
+    const typeCode = cur.readAsciiFixed(4);
+    if (!key || !typeCode) break;
+    const value = readDescValue(cur, typeCode, depth + 1);
+    if (value === undefined) break;
+    props[key] = value;
+  }
+  return { classId, props };
+}
+
+function asNumericValue(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (raw && typeof raw === 'object' && 'val' in raw) {
+    const v = (raw as { val: unknown }).val;
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+  }
+  return undefined;
+}
+
+function parseBvTyDynamic(raw: unknown): {
+  mode: number;
+  amount: number;
+} | null {
+  if (!raw || typeof raw !== 'object' || !('props' in raw)) return null;
+  const obj = raw as DescObject;
+  const mode = asNumericValue(obj.props.bVTy);
+  const jitter = asNumericValue(obj.props.jitter);
+  if (mode === undefined) return null;
+  return {
+    mode: Math.round(mode),
+    amount: jitter !== undefined ? clampUnit(jitter / 100, 0, 1) : 0.72,
+  };
+}
+
+function extractBrushMetaFromDescObject(obj: DescObject): AbrBrushMetadata {
+  const meta: AbrBrushMetadata = {};
+  if (typeof obj.props['Nm  '] === 'string' && obj.props['Nm  '].trim()) {
+    meta.name = obj.props['Nm  '].trim().slice(0, 32);
+  }
+
+  const brsh = obj.props.Brsh as DescObject | undefined;
+  if (brsh && typeof brsh === 'object' && 'props' in brsh) {
+    const bp = brsh.props;
+    const dmtr = asNumericValue(bp.Dmtr);
+    if (dmtr !== undefined) meta.diameter = Math.max(4, Math.min(220, dmtr));
+
+    const spcn = asNumericValue(bp.Spcn);
+    if (spcn !== undefined) meta.spacing = clampUnit(spcn / 100, 0.05, 1.2);
+
+    const hrdn = asNumericValue(bp.Hrdn);
+    if (hrdn !== undefined) meta.hardness = clampUnit(hrdn / 100, 0, 1);
+
+    const angl = asNumericValue(bp.Angl);
+    if (angl !== undefined) meta.angle = Math.max(-180, Math.min(180, angl));
+
+    const rndn = asNumericValue(bp.Rndn);
+    if (rndn !== undefined) meta.roundness = clampUnit(rndn / 100, 0.15, 1);
+  }
+
+  // `bVTy` mappings: 1 = Fade, 2 = Pen Pressure, 3 = Pen Tilt
+  const szDyn = parseBvTyDynamic(obj.props.szVr);
+  if (szDyn) {
+    if (szDyn.mode === 1) meta.fadeRate = Math.max(meta.fadeRate ?? 0, 0.35 + szDyn.amount * 0.45);
+    else if (szDyn.mode === 2) meta.pressureSize = Math.max(0.25, szDyn.amount);
+    else if (szDyn.mode === 3) meta.tiltSize = Math.max(0.25, szDyn.amount);
+  }
+
+  const opDyn = parseBvTyDynamic(obj.props.opVr);
+  if (opDyn) {
+    if (opDyn.mode === 1) meta.fadeRate = Math.max(meta.fadeRate ?? 0, 0.3 + opDyn.amount * 0.5);
+    else if (opDyn.mode === 2) meta.pressureOpacity = Math.max(0.2, opDyn.amount);
+  }
+
+  const anDyn = parseBvTyDynamic(obj.props.angleDynamics);
+  if (anDyn && anDyn.mode === 3) {
+    meta.tiltAngle = Math.max(0.25, anDyn.amount);
+  }
+
+  return meta;
+}
+
+function parseAbrDescriptors(
+  bytes: Uint8Array,
+  view: DataView,
+  secStart: number,
+  secEnd: number
+): AbrBrushMetadata[] {
+  const results: AbrBrushMetadata[] = [];
+  if (secStart + 4 <= secEnd) {
+    try {
+      const cur = new DescriptorCursor(bytes, view, secStart + 4, secEnd);
+      const root = readDescObject(cur, 0);
+      const list = root?.props?.Brsh;
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (item && typeof item === 'object' && 'props' in item) {
+            results.push(extractBrushMetaFromDescObject(item as DescObject));
+          }
+        }
+      }
+    } catch {
+      // Fall through to lightweight fallback scan below
+    }
+  }
+
+  if (results.length > 0) return results;
+
+  // Fallback scan strictly for `Nm  TEXT` entries if root descriptor version is non-standard
+  for (let k = secStart; k + 12 < secEnd; k++) {
+    if (
+      bytes[k] === 0x4e && // 'N'
+      bytes[k + 1] === 0x6d && // 'm'
+      bytes[k + 2] === 0x20 &&
+      bytes[k + 3] === 0x20 &&
+      bytes[k + 4] === 0x54 && // 'T'
+      bytes[k + 5] === 0x45 && // 'E'
+      bytes[k + 6] === 0x58 && // 'X'
+      bytes[k + 7] === 0x54 // 'T'
+    ) {
+      const strLen = view.getUint32(k + 8, false);
+      if (strLen > 0 && strLen < 80 && k + 12 + strLen * 2 <= secEnd) {
+        let nm = '';
+        for (let c = 0; c < strLen; c++) {
+          const code = view.getUint16(k + 12 + c * 2, false);
+          if (code >= 32 && code < 0xd800) nm += String.fromCharCode(code);
+        }
+        if (nm.trim()) results.push({ name: nm.trim().slice(0, 32) });
+      }
+    }
+  }
+  return results;
+}
+
 function buildPresetFromTip(
   tipDataUrl: string,
   name: string,
   index: number,
-  spacing = 0.16
+  meta: AbrBrushMetadata = {}
 ): CustomBrushPreset {
   const baseTool: BrushToolType = 'brush';
   const shaderParams: BrushShaderParams = {
     ...DEFAULT_BRUSH_SHADER_PARAMS,
     enabled: true,
-    spacing,
-    roundness: 1,
-    angle: 0,
+    spacing: meta.spacing ?? 0.16,
+    roundness: meta.roundness ?? 1,
+    angle: meta.angle ?? 0,
     followStrokeAngle: false,
-    hardness: 0.9,
+    hardness: meta.hardness ?? 0.9,
     grainDepth: 0.08,
     grainScale: 1,
     sizeJitter: 0.06,
     opacityJitter: 0.05,
     angleJitter: 0.08,
     scatter: 0,
-    pressureSize: 0.72,
-    pressureOpacity: 0.35,
+    pressureSize: meta.pressureSize ?? 0.72,
+    pressureOpacity: meta.pressureOpacity ?? 0.35,
+    tiltSize: meta.tiltSize,
+    tiltAngle: meta.tiltAngle,
+    fadeRate: meta.fadeRate,
     tipShape: 'custom',
     tipImageDataUrl: tipDataUrl,
     tipSourceName: name,
   };
   const settings: ToolSettings = {
     ...DEFAULT_TOOL_SETTINGS[baseTool],
-    size: 44,
+    size: meta.diameter ?? 44,
     opacity: 0.92,
     taper: 0.45,
     streamline: 0.25,
@@ -244,6 +574,7 @@ function buildPresetFromTip(
     baseTool,
     settings,
     createdAt: Date.now() + index,
+    sourceKind: 'userImported',
   };
 }
 
@@ -258,22 +589,22 @@ function cleanBrushTitle(raw: string, fallback: string): string {
   return cleaned.slice(0, 32);
 }
 
-/* ─── Binary .ABR Decoder (v1, v2 & v6+ `8BIMsamp`) ─── */
+/* ─── Binary .ABR Decoder (v1, v2 & v6+ `8BIMsamp` / `8BIMdesc`) ─── */
 
 export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.abr'): DecodedAbrPack {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
   if (bytes.length < 8) {
-    throw new Error('File is too small to be a Photoshop .abr brush pack');
+    throw new Error('File is too small to be a valid .abr brush pack');
   }
 
   const version = view.getUint16(0, false);
   const subOrCount = view.getUint16(2, false);
-  const packName = filename.replace(/\.abr$/i, '').trim() || 'ABR Brush Pack';
+  const packName = filename.replace(/\.abr$/i, '').trim() || 'Imported Brush Pack';
   const brushes: CustomBrushPreset[] = [];
 
   if (version === 1 || version === 2) {
-    // Classic ABR v1 / v2 format
+    // Classic v1 / v2 format
     let pos = 4;
     const count = subOrCount;
     for (let i = 0; i < count && pos + 6 <= bytes.length; i++) {
@@ -282,7 +613,7 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
       const brushSize = view.getUint32(pos, false);
       pos += 4;
       const nextPos = pos + brushSize;
-      if (nextPos > bytes.length) break;
+      if (nextPos > bytes.length || brushSize === 0) break;
 
       if (brushType === 2 && brushSize > 32) {
         let p = pos;
@@ -297,7 +628,7 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
           for (let c = 0; c < nameLen && p + 2 <= nextPos; c++) {
             const code = view.getUint16(p, false);
             p += 2;
-            if (code > 0) decodedName += String.fromCharCode(code);
+            if (code >= 32 && code < 0xd800) decodedName += String.fromCharCode(code);
           }
           if (decodedName.trim()) name = decodedName.trim().slice(0, 32);
         }
@@ -309,22 +640,23 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
           if (dataUrl) {
             const normSpacing =
               spacingPct > 0 && spacingPct <= 500
-                ? Math.max(0.06, Math.min(1.1, spacingPct / 100))
+                ? clampUnit(spacingPct / 100, 0.06, 1.1)
                 : 0.16;
-            brushes.push(buildPresetFromTip(dataUrl, name, brushes.length, normSpacing));
+            brushes.push(
+              buildPresetFromTip(dataUrl, name, brushes.length, { spacing: normSpacing })
+            );
           }
         }
       }
       pos = nextPos;
-      if (brushes.length >= 48) break;
+      if (brushes.length >= MAX_IMPORT_BRUSHES) break;
     }
   } else if (version >= 6) {
-    // Modern Photoshop ABR v6.1 / v6.2 / v10 (`8BIM` tagged sections)
+    // Modern v6.1 / v6.2 / v10 (`8BIM` tagged sections)
     const subversion = subOrCount;
-    let pos = 4;
-    const descNames: string[] = [];
+    const descMetadata: AbrBrushMetadata[] = [];
 
-    // First pass: scan optional `8BIMdesc` for human brush names (Unicode `Nm  ` keys)
+    // First pass: extract structured `8BIMdesc` metadata if present
     let scanPos = 4;
     while (scanPos + 12 <= bytes.length) {
       const sig = readAscii(bytes, scanPos, 4);
@@ -338,34 +670,14 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
       const secEnd = Math.min(bytes.length, secStart + secLen);
 
       if (tag === 'desc') {
-        // Lightweight scan for Photoshop Descriptor `Nm  TEXT` Unicode strings
-        for (let k = secStart; k + 12 < secEnd; k++) {
-          if (
-            bytes[k] === 0x4e && // 'N'
-            bytes[k + 1] === 0x6d && // 'm'
-            bytes[k + 2] === 0x20 &&
-            bytes[k + 3] === 0x20 &&
-            bytes[k + 4] === 0x54 && // 'T'
-            bytes[k + 5] === 0x45 && // 'E'
-            bytes[k + 6] === 0x58 && // 'X'
-            bytes[k + 7] === 0x54 // 'T'
-          ) {
-            const strLen = view.getUint32(k + 8, false);
-            if (strLen > 0 && strLen < 80 && k + 12 + strLen * 2 <= secEnd) {
-              let nm = '';
-              for (let c = 0; c < strLen; c++) {
-                const code = view.getUint16(k + 12 + c * 2, false);
-                if (code >= 32 && code < 0xd800) nm += String.fromCharCode(code);
-              }
-              if (nm.trim()) descNames.push(nm.trim());
-            }
-          }
-        }
+        const parsed = parseAbrDescriptors(bytes, view, secStart, secEnd);
+        descMetadata.push(...parsed);
       }
       scanPos = secEnd + (secLen % 4 === 0 ? 0 : 4 - (secLen % 4));
     }
 
     // Second pass: decode `8BIMsamp` sampled brush tips
+    let pos = 4;
     while (pos + 12 <= bytes.length) {
       const sig = readAscii(bytes, pos, 4);
       if (sig !== '8BIM') {
@@ -379,7 +691,7 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
 
       if (tag === 'samp') {
         let entryPos = secStart;
-        while (entryPos + 8 < secEnd && brushes.length < 48) {
+        while (entryPos + 8 < secEnd && brushes.length < MAX_IMPORT_BRUSHES) {
           const entryLen = view.getUint32(entryPos, false);
           entryPos += 4;
           if (entryLen <= 4 || entryPos + entryLen > secEnd + 4) break;
@@ -390,8 +702,6 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
           const idStr = readAscii(bytes, entryPos + 1, idLen);
           const afterId = entryPos + 1 + idLen;
 
-          // Try exact header offsets for subversion 2 (264 bytes) and subversion 1 (10 bytes),
-          // plus common variant offsets (263, 265, 268, 47) so third-party .abr packs always decode.
           const candidateOffsets =
             subversion === 1
               ? [afterId + 10, afterId + 264, afterId + 47]
@@ -406,12 +716,12 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
           if (decoded) {
             const dataUrl = alphaMaskToTipDataUrl(decoded.alpha, decoded.width, decoded.height);
             if (dataUrl) {
+              const meta = descMetadata[brushes.length] ?? {};
               const fallbackName = `${packName} ${brushes.length + 1}`;
-              const namedFromDesc = descNames[brushes.length];
-              const finalName = namedFromDesc
-                ? namedFromDesc.slice(0, 32)
+              const finalName = meta.name
+                ? meta.name.slice(0, 32)
                 : cleanBrushTitle(idStr, fallbackName);
-              brushes.push(buildPresetFromTip(dataUrl, finalName, brushes.length));
+              brushes.push(buildPresetFromTip(dataUrl, finalName, brushes.length, meta));
             }
           }
 
@@ -423,11 +733,11 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
       pos = secEnd + (secLen % 4 === 0 ? 0 : 4 - (secLen % 4));
     }
   } else {
-    throw new Error(`Unsupported .ABR version (${version})`);
+    throw new Error(`Unsupported .abr version (${version})`);
   }
 
   if (brushes.length === 0) {
-    throw new Error('No sampled brush tips found in this .ABR file');
+    throw new Error('No sampled brush tips found in this .abr file');
   }
 
   return {
@@ -437,7 +747,7 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
   };
 }
 
-/* ─── Binary .ABR v6.2 Encoder (Photoshop / Procreate / Photopea / Krita Compatible) ─── */
+/* ─── Binary .ABR v6.2 Encoder ─── */
 
 async function extractBrushTipAlpha(
   preset: { name: string; baseTool: BrushToolType; settings: ToolSettings },
@@ -562,31 +872,24 @@ export async function encodeAbrBrushPack(
         .slice(0, 28) || `brush-${i + 1}`;
     const idStr = `atelier-${slug}`;
 
-    // Encode PackBits rows
     const compressedRows: Uint8Array[] = [];
     for (let y = 0; y < tipSize; y++) {
       compressedRows.push(encodePackBitsRow(alpha.subarray(y * tipSize, (y + 1) * tipSize)));
     }
 
     const entryWriter = new AbrBinaryWriter();
-    // Pascal ID string
     entryWriter.writeUint8(idStr.length);
     entryWriter.writeAscii(idStr);
-    // ABR v6.2 264-byte misc block
     entryWriter.writeZeros(264);
-    // Bounds (top, left, bottom, right)
     entryWriter.writeInt32(0);
     entryWriter.writeInt32(0);
     entryWriter.writeInt32(tipSize);
     entryWriter.writeInt32(tipSize);
-    // Depth = 8-bit, Compression = 1 (PackBits RLE)
     entryWriter.writeUint16(8);
     entryWriter.writeUint8(1);
-    // Row byte-count table (uint16 per row)
     for (let y = 0; y < tipSize; y++) {
       entryWriter.writeUint16(compressedRows[y].length);
     }
-    // Compressed row data
     for (let y = 0; y < tipSize; y++) {
       entryWriter.writeBytes(compressedRows[y]);
     }
@@ -600,10 +903,8 @@ export async function encodeAbrBrushPack(
 
   const sampBytes = sampWriter.toUint8Array();
   const root = new AbrBinaryWriter();
-  // ABR Version 6, Subversion 2
   root.writeUint16(6);
   root.writeUint16(2);
-  // 8BIMsamp section
   root.writeAscii('8BIM');
   root.writeAscii('samp');
   root.writeUint32(sampBytes.length);

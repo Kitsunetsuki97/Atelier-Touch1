@@ -68,6 +68,8 @@ export interface WebGLRenderFrameOptions {
   background: CanvasBgMode;
   paperTexture?: PaperTextureMode;
   paperTextureStrength?: number;
+  paperReliefEnabled?: boolean;
+  paperReliefIntensity?: number;
   mirrorView: boolean;
 }
 
@@ -1048,6 +1050,8 @@ export class WebGLTiledRenderer {
       background,
       paperTexture = 'smooth',
       paperTextureStrength = 0.75,
+      paperReliefEnabled = true,
+      paperReliefIntensity,
       mirrorView,
     } = opts;
 
@@ -1275,10 +1279,14 @@ export class WebGLTiledRenderer {
                   : 0.12)
             )
           : 0.0;
-      const reliefAlpha = Math.min(
-        0.58,
-        clampedStrength * (paperTexture === 'rough-watercolor' ? 0.44 : 0.34)
-      );
+      const reliefAlpha = !paperReliefEnabled
+        ? 0.0
+        : paperReliefIntensity !== undefined
+        ? Math.min(0.75, Math.max(0, paperReliefIntensity))
+        : Math.min(
+            0.58,
+            clampedStrength * (paperTexture === 'rough-watercolor' ? 0.46 : 0.36)
+          );
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.paperFboTex);

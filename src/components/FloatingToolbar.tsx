@@ -20,6 +20,7 @@ import {
   isEdgeSlideAnchor,
 } from '../utils/floatingLayout';
 import { ToolSilhouetteIcon, UtilitySilhouetteIcon } from './BrushLibraryPopover';
+import { FamilyToolGlyph, resolveFamilyForTool } from './AccordionToolGlyphs';
 
 interface QuickPopColor {
   hex: string;
@@ -485,15 +486,17 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-label={`Layers panel (${layersCount} layers)`}
           aria-expanded={layersOpen}
           title={`Layers (${layersCount})`}
-          className={`relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center transition-transform active:scale-90 ${
-            layersOpen ? 'scale-110 text-[#141418]' : 'text-[#141418]/90 hover:text-[#141418] hover:scale-105'
+          className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/95 backdrop-blur-xl border border-black/12 shadow-[0_4px_14px_rgba(20,20,24,0.18)] flex items-center justify-center transition-transform active:scale-90 ${
+            layersOpen
+              ? 'scale-105 ring-2 ring-[#E85D3F]/60 text-[#141418]'
+              : 'text-[#141418] hover:scale-105'
           }`}
         >
-          <LayersIcon className="w-[26px] h-[26px] sm:w-[28px] sm:h-[28px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+          <LayersIcon className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px]" />
           <span
-            className={`absolute bottom-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
+            className={`absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
               layersOpen
-                ? 'bg-white text-[#141418] ring-1 ring-[#141418]'
+                ? 'bg-[#E85D3F] text-white ring-1 ring-white'
                 : 'bg-[#141418] text-white ring-1 ring-white/90'
             }`}
           >
@@ -684,12 +687,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 aria-label="Open Color Picker"
                 aria-expanded={colorOpen}
                 title="Colors — Quick Tones, Color Wheel & Swatches"
-                className={`relative w-11 h-11 flex items-center justify-center transition-transform active:scale-90 ${
-                  colorOpen ? 'scale-110' : 'hover:scale-105'
+                className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
+                  colorOpen ? 'scale-108' : 'hover:scale-105'
                 }`}
               >
                 <span
-                  className="w-8 h-8 -translate-x-1 -translate-y-1 rounded-full border-2 border-white ring-1 ring-black/30 shadow-[0_3px_10px_rgba(20,20,24,0.28)] pointer-events-none"
+                  className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-white ring-1 ring-black/22 shadow-[0_4px_14px_rgba(20,20,24,0.22)] pointer-events-none"
                   style={{ backgroundColor: color }}
                 />
               </button>
@@ -724,7 +727,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-label="5-slot tool memory dock and dropper"
           style={dockStyle}
           className={`z-30 flex justify-center touch-none overflow-visible ${
-            isDockVertical ? 'max-h-[82dvh]' : 'max-w-[calc(100vw-16px)]'
+            isDockVertical
+              ? 'max-h-[82dvh]'
+              : 'max-w-[calc(100vw-136px)] sm:max-w-[calc(100vw-164px)]'
           } ${editHighlightClass('dock')}`}
           onPointerDown={(e) => e.stopPropagation()}
           {...makeEditDragHandlers('dock')}
@@ -732,12 +737,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           {renderEditBadge('dock', 'Tool Bar')}
 
           <div
-            className={`flex overflow-hidden bg-white/95 backdrop-blur-md border border-black/[0.08] shadow-[0_6px_28px_rgba(20,20,24,0.12)] ${
+            className={`flex overflow-visible bg-white/95 backdrop-blur-xl border border-black/10 shadow-[0_10px_32px_rgba(20,20,24,0.16)] ${
               isDockVertical
-                ? 'flex-col items-center gap-1 px-1.5 py-2 rounded-[22px]'
-                : dockAtBottom
-                ? 'flex-row items-end gap-0.5 sm:gap-1 px-2 sm:px-2.5 pt-1 rounded-t-[22px] border-b-0'
-                : 'flex-row items-end gap-0.5 sm:gap-1 px-2 sm:px-2.5 pt-1 rounded-[22px]'
+                ? 'flex-col items-center gap-1 px-1.5 py-2.5 rounded-full'
+                : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 sm:px-3 pt-1 pb-0.5 rounded-full'
             }`}
           >
             {/* 5 Remembered Pens & Tools Filling the Compact Tool Box */}
@@ -760,10 +763,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               const verticalShiftClass = isDockVertical
                 ? isSlotActive
                   ? 'scale-[1.08] origin-center'
-                  : 'opacity-90 hover:opacity-100 origin-center'
+                  : 'opacity-75 hover:opacity-100 origin-center'
                 : isSlotActive
-                ? 'translate-y-[1px] scale-[1.14] origin-bottom'
-                : 'translate-y-[9px] scale-[1.04] hover:translate-y-[4px] origin-bottom';
+                ? '-translate-y-2 scale-[1.12] origin-bottom'
+                : 'translate-y-0 opacity-75 hover:opacity-100 hover:-translate-y-1 origin-bottom';
+              const toolFamily = resolveFamilyForTool(toolId, displayLabel, false);
 
               return (
                 <button
@@ -796,41 +800,25 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                     }
                     onTapDockSlot(idx);
                   }}
-                  aria-label={`Slot ${idx + 1}: ${displayLabel}. ${
-                    isSlotActive
-                      ? 'Tap to adjust or replace tool. Double-tap to toggle size.'
-                      : 'Tap to equip tool. Double-tap to toggle size.'
-                  }`}
+                  aria-label={`Slot ${idx + 1}: ${displayLabel}`}
                   aria-pressed={isSlotActive}
                   aria-expanded={isSlotActive && brushLibraryOpen}
-                  title={
-                    isSlotActive
-                      ? `${displayLabel} — tap for settings, double-tap for size`
-                      : `${displayLabel} — tap to switch, double-tap for size`
-                  }
-                  className={`relative w-[var(--studio-dock-slot-w,38px)] h-[var(--studio-dock-slot-h,82px)] flex items-end justify-center transition-transform duration-200 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
+                  title={displayLabel}
+                  className={`relative w-[33px] sm:w-[44px] h-[50px] sm:h-[58px] flex items-end justify-center overflow-hidden rounded-t-2xl transition-transform duration-150 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
                 >
                   <div
-                    className={`flex items-end justify-center pointer-events-none transition-[filter] duration-200 ${
+                    className={`flex items-end justify-center pointer-events-none transition-[color,filter] duration-150 ${
                       isSlotActive
-                        ? 'drop-shadow-[0_4px_8px_rgba(20,20,24,0.2)]'
-                        : 'opacity-90 drop-shadow-[0_2px_4px_rgba(20,20,24,0.12)]'
+                        ? 'text-[#141418] drop-shadow-[0_4px_10px_rgba(20,20,24,0.2)]'
+                        : 'text-[#52525E]'
                     }`}
                   >
-                    {isUtilityTool(toolId) ? (
-                      <UtilitySilhouetteIcon
-                        tool={toolId}
-                        active={isSlotActive}
-                        className="w-[calc(var(--studio-dock-slot-w,38px)*0.96)] h-[calc(var(--studio-dock-slot-h,82px)*0.98)] shrink-0"
-                      />
-                    ) : (
-                      <ToolSilhouetteIcon
-                        brush={toolId as BrushToolType}
-                        active={isSlotActive}
-                        tipColor={color}
-                        className="w-[calc(var(--studio-dock-slot-w,38px)*0.96)] h-[calc(var(--studio-dock-slot-h,82px)*0.98)] shrink-0"
-                      />
-                    )}
+                    <FamilyToolGlyph
+                      family={toolFamily}
+                      active={isSlotActive}
+                      accentColor={isSlotActive ? color : undefined}
+                      className="w-[26px] h-[44px] sm:w-[34px] sm:h-[54px] shrink-0"
+                    />
                   </div>
                 </button>
               );
@@ -842,10 +830,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               aria-label={eyedropperActive ? 'Turn dropper off' : 'Pick color from canvas'}
               aria-pressed={eyedropperActive}
               title="Dropper — tap or drag to sample color"
-              className={`w-[calc(var(--studio-dock-slot-w,38px)*0.76)] h-[var(--studio-dock-slot-h,82px)] flex items-center justify-center transition-transform duration-200 ease-out active:scale-90 shrink-0 touch-none focus:outline-none ${
+              className={`w-[28px] sm:w-[36px] h-[50px] sm:h-[58px] flex items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-90 shrink-0 touch-none focus:outline-none ${
                 eyedropperActive
-                  ? '-translate-y-1.5 scale-110 text-[#141418]'
-                  : 'translate-y-1 text-[#141418]/80 hover:text-[#141418] hover:-translate-y-0.5'
+                  ? '-translate-y-1.5 scale-110 text-[#E85D3F]'
+                  : 'text-[#52525E] hover:text-[#141418] hover:-translate-y-0.5'
               }`}
               onPointerDown={(e) => {
                 if (layoutEditMode) return;
@@ -901,7 +889,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 }
               }}
             >
-              <Pipette className="w-[21px] h-[21px] sm:w-[23px] sm:h-[23px] shrink-0 pointer-events-none" />
+              <Pipette className="w-[18px] h-[18px] sm:w-[22px] sm:h-[22px] shrink-0 pointer-events-none" />
             </button>
           </div>
         </nav>

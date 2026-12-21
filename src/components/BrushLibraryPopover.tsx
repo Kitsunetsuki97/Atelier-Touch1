@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import {
   Aperture,
@@ -8,6 +8,7 @@ import {
   ArrowUp,
   BrickWall,
   Brush,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -127,6 +128,27 @@ import {
   ArtistMode,
   ArtistModeProfile,
 } from '../utils/artistModes';
+import {
+  FamilyToolGlyph,
+  TOOL_FAMILY_LABELS,
+  TOOL_FAMILY_ORDER,
+  TipGlyphKind,
+  TipShapeGlyph,
+  ToolFamilyId,
+  getSignatureBrushForFamily,
+  inferTipGlyph,
+  resolveFamilyForTool,
+} from './AccordionToolGlyphs';
+import { BrushFamilyAssignPopup } from './BrushFamilyAssignPopup';
+import {
+  ASSIGNABLE_TOOL_FAMILIES,
+  getBrushFamilyOverride,
+  loadAutoAssignNewBrushes,
+  loadBrushFamilyOverrides,
+  saveAutoAssignNewBrushes,
+  saveBrushFamilyOverride,
+  saveBrushFamilyOverrides,
+} from '../utils/brushFamilyAssignments';
 
 type UtilityToolType = 'blend' | 'eraser' | 'fill';
 const UTILITY_TOOLS: UtilityToolType[] = ['blend', 'eraser', 'fill'];
@@ -157,11 +179,16 @@ interface BrushLibraryPopoverProps {
   onSelectSelectionTool: () => void;
   onOpenAdvanced: (tool: ToolType, customBrush?: CustomBrushPreset | null) => void;
   onOpenBrushStudio?: (brush: BrushToolType, customBrush?: CustomBrushPreset | null) => void;
+  onCreateNewBrushInStudio?: () => void;
+  onOpenPhotoTipCreator?: () => void;
   onOpenOnlineBrushes?: () => void;
+  onOpenCc0Brushes?: () => void;
   detectedBrushCount?: number;
   onShowToast?: (message: string) => void;
   artistMode?: ArtistMode;
   modeProfile?: ArtistModeProfile;
+  swappingSlotKind?: 'brush' | 'custom' | 'blend' | 'eraser';
+  swappingSlotLabel?: string;
 }
 
 export const BRUSH_CATEGORY_SECTIONS: {
@@ -1296,24 +1323,73 @@ function getStrokePreviewColor(brush: BrushToolType, userColor: string): string 
   return userColor;
 }
 
-/**
- * Clean straight tapered horizontal stroke sample (cached offscreen for instant category switching)
- * rendered live with the actual brush engine & stamp footprint.
- */
+function renderRealisticPreviewPass(
+  targetCtx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  brush: BrushToolType,
+  previewHex: string,
+  previewSettings: ToolSettings,
+  seed: number,
+  points: { x: number; y: number; pressure: number; dt: number }[]
+): void {
+  const isGlaze = Boolean(previewSettings.shaderParams?.enabled && previewSettings.shaderParams?.strokeGlazeMode);
+  const passCanvas = isGlaze ? document.createElement('canvas') : null;
+  if (passCanvas) {
+    passCanvas.width = w;
+    passCanvas.height = h;
+  }
+  const drawCtx = passCanvas ? passCanvas.getContext('2d') ?? targetCtx : targetCtx;
+
+  let tMs = 100;
+  const session = createStrokeSession(
+    brush,
+    previewHex,
+    previewSettings,
+    points[0].x,
+    points[0].y,
+    points[0].pressure,
+    'pen',
+    tMs,
+    w,
+    h,
+    'off',
+    seed
+  );
+  stampInitialPoint(drawCtx, session);
+  for (let i = 1; i < points.length; i++) {
+    tMs += points[i].dt;
+    renderStrokeSegment(drawCtx, session, points[i].x, points[i].y, points[i].pressure, tMs);
+  }
+  finishStrokeTaper(drawCtx, session);
+
+  if (passCanvas) {
+    targetCtx.save();
+    targetCtx.globalAlpha = previewSettings.opacity;
+    targetCtx.drawImage(passCanvas, 0, 0);
+    targetCtx.restore();
+  }
+}
+
 const HorizontalStrokeSample: React.FC<{
   brush: BrushToolType;
   stampStyle: BrushStampStyle;
   settings: ToolSettings;
   color: string;
   compact?: boolean;
-}> = ({ brush, stampStyle, settings, color, compact = false }) => {
+  monochrome?: boolean;
+}> = ({ brush, stampStyle, settings, color, compact = false, monochrome = false }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const previewHex = getStrokePreviewColor(brush, color);
-  const multiSig = settings.multiColorEnabled
-    ? `${settings.multiColorMode ?? 'gradient'}:${settings.multiColorOrientation ?? 'horizontal'}:${(settings.multiColors ?? []).join(',')}`
+  const previewHex = monochrome ? '#141418' : getStrokePreviewColor(brush, color);
+  const multiSig =
+    !monochrome && settings.multiColorEnabled
+      ? `${settings.multiColorMode ?? 'gradient'}:${settings.multiColorOrientation ?? 'horizontal'}:${(settings.multiColors ?? []).join(',')}`
+      : '0';
+  const shaderSig = settings.shaderParams?.enabled
+    ? `${settings.shaderParams.proceduralTipId ?? ''}:${settings.shaderParams.spacing}:${settings.shaderParams.minSize ?? ''}:${settings.shaderParams.pressureCurveGamma ?? 1}:${settings.shaderParams.nibAngleMode ?? ''}:${settings.shaderParams.angle}:${settings.shaderParams.strokeGlazeMode ? 1 : 0}:${settings.shaderParams.velocityToDryBreak ?? 0}:${settings.opacity}`
     : '0';
 
   useEffect(() => {
@@ -1326,7 +1402,7 @@ const HorizontalStrokeSample: React.FC<{
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const cacheKey = `${brush}|${stampStyle}|${previewHex}|${compact ? 1 : 0}|${multiSig}`;
+    const cacheKey = `${brush}|${stampStyle}|${previewHex}|${compact ? 1 : 0}|${monochrome ? 1 : 0}|${multiSig}|${shaderSig}`;
     const cached = strokePreviewCache.get(cacheKey);
     if (cached) {
       ctx.drawImage(cached, 0, 0);
@@ -1357,71 +1433,74 @@ const HorizontalStrokeSample: React.FC<{
       const isGeoTile = isGeometricTileTool(brush, stampStyle);
       const isGeoPath = isPathGeometricTool(brush, stampStyle);
       const curSettings = settingsRef.current;
+      const isCustomPen = Boolean(curSettings.shaderParams?.enabled && (brush === 'ink' || brush === 'pen' || brush === 'marker'));
 
-      const baseSize =
-        isGeoTile
-          ? 22
-          : isGeoPath
-          ? brush === 'fencing'
-            ? 18
-            : 17
-          : brush === 'airbrush'
-          ? 24
-          : brush === 'clouds' || brush === 'smoke' || brush === 'waterSurface'
+      const baseSize = isCustomPen
+        ? Math.min(20, Math.max(4.5, curSettings.size * 0.58))
+        : isGeoTile
+        ? 22
+        : isGeoPath
+        ? brush === 'fencing'
           ? 18
-          : brush === 'pen' || brush === 'pencil' || brush === 'ink'
-          ? 8.5
-          : brush === 'water' || brush === 'light' || brush === 'marker'
-          ? 20
-          : brush === 'bubbles' ||
-            brush === 'stars' ||
-            brush === 'sparkles' ||
-            brush === 'bokeh' ||
-            brush === 'splatter' ||
-            brush === 'flowers' ||
-            brush === 'rain' ||
-            brush === 'speechBubble' ||
-            brush === 'fire' ||
-            brush === 'leaves' ||
-            brush === 'foliage' ||
-            brush === 'snow' ||
-            brush === 'feathers' ||
-            brush === 'spots' ||
-            brush === 'scales' ||
-            brush === 'brick' ||
-            brush === 'geoShapes' ||
-            brush === 'outlineShapes' ||
-            brush === 'hearts' ||
-            brush === 'arrows' ||
-            brush === 'halftone' ||
-            brush === 'stripes' ||
-            brush === 'gridPattern' ||
-            brush === 'hatch'
-          ? 13
-          : brush === 'grass'
-          ? 12
-          : brush === 'bark' ||
-            brush === 'wood' ||
-            brush === 'stone' ||
-            brush === 'fabric' ||
-            brush === 'metal' ||
-            brush === 'leather' ||
-            brush === 'sand' ||
-            brush === 'skin' ||
-            brush === 'ribbons' ||
-            brush === 'fur'
-          ? 15
-          : brush === 'charcoal' ||
-            brush === 'pastel' ||
-            brush === 'oil' ||
-            brush === 'acrylic' ||
-            brush === 'gouache' ||
-            brush === 'paletteKnife'
-          ? 20
-          : 15;
+          : 17
+        : brush === 'airbrush'
+        ? 24
+        : brush === 'clouds' || brush === 'smoke' || brush === 'waterSurface'
+        ? 18
+        : brush === 'pen' || brush === 'pencil' || brush === 'ink'
+        ? 8.5
+        : brush === 'water' || brush === 'light' || brush === 'marker'
+        ? 20
+        : brush === 'bubbles' ||
+          brush === 'stars' ||
+          brush === 'sparkles' ||
+          brush === 'bokeh' ||
+          brush === 'splatter' ||
+          brush === 'flowers' ||
+          brush === 'rain' ||
+          brush === 'speechBubble' ||
+          brush === 'fire' ||
+          brush === 'leaves' ||
+          brush === 'foliage' ||
+          brush === 'snow' ||
+          brush === 'feathers' ||
+          brush === 'spots' ||
+          brush === 'scales' ||
+          brush === 'brick' ||
+          brush === 'geoShapes' ||
+          brush === 'outlineShapes' ||
+          brush === 'hearts' ||
+          brush === 'arrows' ||
+          brush === 'halftone' ||
+          brush === 'stripes' ||
+          brush === 'gridPattern' ||
+          brush === 'hatch'
+        ? 13
+        : brush === 'grass'
+        ? 12
+        : brush === 'bark' ||
+          brush === 'wood' ||
+          brush === 'stone' ||
+          brush === 'fabric' ||
+          brush === 'metal' ||
+          brush === 'leather' ||
+          brush === 'sand' ||
+          brush === 'skin' ||
+          brush === 'ribbons' ||
+          brush === 'fur'
+        ? 15
+        : brush === 'charcoal' ||
+          brush === 'pastel' ||
+          brush === 'oil' ||
+          brush === 'acrylic' ||
+          brush === 'gouache' ||
+          brush === 'paletteKnife'
+        ? 20
+        : 15;
 
       const previewSettings: ToolSettings = {
         ...curSettings,
+        multiColorEnabled: monochrome ? false : curSettings.multiColorEnabled,
         stampStyle,
         nozzleMode:
           brush === 'airbrush'
@@ -1432,35 +1511,33 @@ const HorizontalStrokeSample: React.FC<{
               : 'cone'
             : curSettings.nozzleMode,
         size: compact ? baseSize * 0.9 : baseSize,
-        opacity: Math.max(0.84, curSettings.opacity),
-        taper:
-          isGeoTile || isGeoPath || brush === 'speechBubble'
-            ? 0.06
-            : brush === 'grass' ||
-              brush === 'bubbles' ||
-              brush === 'stars' ||
-              brush === 'bokeh' ||
-              brush === 'flowers' ||
-              brush === 'brick' ||
-              brush === 'fabric' ||
-              brush === 'scales' ||
-              brush === 'geoShapes' ||
-              brush === 'outlineShapes' ||
-              brush === 'hearts' ||
-              brush === 'arrows' ||
-              brush === 'halftone' ||
-              brush === 'stripes' ||
-              brush === 'gridPattern' ||
-              brush === 'hatch'
-            ? 0.16
-            : 0.72,
-        thinness: isGeoTile || isGeoPath || brush === 'speechBubble' ? 0.08 : 0.32,
+        opacity: isCustomPen ? curSettings.opacity : Math.max(0.84, curSettings.opacity),
+        taper: isCustomPen
+          ? curSettings.taper
+          : isGeoTile || isGeoPath || brush === 'speechBubble'
+          ? 0.06
+          : brush === 'grass' ||
+            brush === 'bubbles' ||
+            brush === 'stars' ||
+            brush === 'bokeh' ||
+            brush === 'flowers' ||
+            brush === 'brick' ||
+            brush === 'fabric' ||
+            brush === 'scales' ||
+            brush === 'geoShapes' ||
+            brush === 'outlineShapes' ||
+            brush === 'hearts' ||
+            brush === 'arrows' ||
+            brush === 'halftone' ||
+            brush === 'stripes' ||
+            brush === 'gridPattern' ||
+            brush === 'hatch'
+          ? 0.16
+          : 0.72,
+        thinness: isCustomPen ? 0.18 : isGeoTile || isGeoPath || brush === 'speechBubble' ? 0.08 : 0.32,
       };
 
-      const startX = 10;
-      const endX = w - 10;
-      const midY = brush === 'grass' ? h * 0.82 : h * 0.5;
-      const steps = 18;
+      const seed = 700 + (stampStyle === 'flat' ? 23 : stampStyle === 'textured' ? 53 : 0);
 
       if (brush === 'speechBubble') {
         const singleSession = createStrokeSession(
@@ -1475,10 +1552,64 @@ const HorizontalStrokeSample: React.FC<{
           w,
           h,
           'off',
-          700 + (stampStyle === 'flat' ? 23 : stampStyle === 'textured' ? 53 : 0)
+          seed
         );
         stampInitialPoint(octx, singleSession);
+      } else if (isCustomPen) {
+        const mainPts: { x: number; y: number; pressure: number; dt: number }[] = [];
+        for (let i = 0; i <= 36; i++) {
+          const t = i / 36;
+          if (t < 0.28) {
+            const u = t / 0.28;
+            mainPts.push({
+              x: w * (0.05 + u * 0.22),
+              y: h * (0.7 - Math.sin(u * Math.PI * 0.6) * 0.36),
+              pressure: 0.12 + u * 0.74,
+              dt: 18,
+            });
+          } else if (t < 0.58) {
+            const u = (t - 0.28) / 0.3;
+            mainPts.push({
+              x: w * (0.27 + u * 0.35),
+              y: h * (0.34 + Math.sin(u * Math.PI) * 0.3),
+              pressure: 0.88 + Math.sin(u * Math.PI) * 0.12,
+              dt: 20,
+            });
+          } else if (t < 0.74) {
+            const u = (t - 0.58) / 0.16;
+            mainPts.push({
+              x: w * (0.62 + u * 0.01),
+              y: h * (0.32 + u * 0.44),
+              pressure: 0.84 - u * 0.24,
+              dt: 12,
+            });
+          } else {
+            const u = (t - 0.74) / 0.26;
+            mainPts.push({
+              x: w * (0.63 + u * 0.32),
+              y: h * (0.76 - Math.pow(u, 0.85) * 0.48),
+              pressure: Math.max(0.05, 0.6 * (1 - Math.pow(u, 0.72))),
+              dt: 5,
+            });
+          }
+        }
+        const crossPts: { x: number; y: number; pressure: number; dt: number }[] = [];
+        for (let i = 0; i <= 14; i++) {
+          const t = i / 14;
+          crossPts.push({
+            x: w * (0.33 + t * 0.22),
+            y: h * (0.14 + t * 0.72),
+            pressure: 0.5 + Math.sin(t * Math.PI) * 0.32,
+            dt: 16,
+          });
+        }
+        renderRealisticPreviewPass(octx, w, h, brush, previewHex, previewSettings, seed, mainPts);
+        renderRealisticPreviewPass(octx, w, h, brush, previewHex, previewSettings, seed + 17, crossPts);
       } else {
+        const startX = 10;
+        const endX = w - 10;
+        const midY = brush === 'grass' ? h * 0.82 : h * 0.5;
+        const steps = 18;
         const session = createStrokeSession(
           brush,
           previewHex,
@@ -1491,7 +1622,7 @@ const HorizontalStrokeSample: React.FC<{
           w,
           h,
           'off',
-          700 + (stampStyle === 'flat' ? 23 : stampStyle === 'textured' ? 53 : 0)
+          seed
         );
         stampInitialPoint(octx, session);
 
@@ -1518,15 +1649,95 @@ const HorizontalStrokeSample: React.FC<{
       cancelled = true;
       cancelTask();
     };
-  }, [brush, stampStyle, previewHex, compact, multiSig]);
+  }, [brush, stampStyle, previewHex, compact, monochrome, multiSig, shaderSig]);
 
   return (
     <canvas
       ref={ref}
-      width={240}
+      width={340}
       height={38}
-      className={`w-full ${compact ? 'h-[24px]' : 'h-[26px]'} block`}
+      className={`w-full ${compact ? 'h-[26px]' : 'h-[30px]'} block ${
+        monochrome ? 'accordion-stroke-canvas' : ''
+      }`}
     />
+  );
+};
+
+const UtilityStrokeSample: React.FC<{
+  kind: 'smudge' | 'eraser';
+  variant: string;
+}> = ({ kind, variant }) => {
+  if (kind === 'smudge') {
+    const soft = variant === 'soften';
+    const water = variant === 'watercolor';
+    return (
+      <svg
+        viewBox="0 0 240 30"
+        fill="none"
+        className="w-full h-[26px] block accordion-stroke-canvas"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`sm-${variant}`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#141418" stopOpacity={water ? '0.68' : '0.82'} />
+            <stop offset="48%" stopColor="#141418" stopOpacity={soft ? '0.32' : '0.42'} />
+            <stop offset="100%" stopColor="#141418" stopOpacity="0.04" />
+          </linearGradient>
+        </defs>
+        <path
+          d={
+            water
+              ? 'M10 17C54 7 98 24 148 13C184 6 208 16 230 15'
+              : soft
+              ? 'M10 15C70 11 150 19 230 15'
+              : 'M10 18C62 9 116 21 174 12C200 9 216 14 230 13'
+          }
+          stroke={`url(#sm-${variant})`}
+          strokeWidth={soft ? '14' : water ? '12' : '9'}
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  const softEdge = variant === 'soft' || variant === 'kneaded' || variant === 'blend';
+  const hatch = variant === 'textured' || variant === 'grain' || variant === 'stipple';
+  const maskId = `er-mask-${variant}`;
+  return (
+    <svg
+      viewBox="0 0 240 30"
+      fill="none"
+      className="w-full h-[26px] block accordion-stroke-canvas"
+      aria-hidden="true"
+    >
+      <defs>
+        <mask id={maskId}>
+          <rect x="0" y="0" width="240" height="30" fill="#FFFFFF" />
+          <path
+            d="M18 16C74 11 162 20 222 14"
+            stroke="#000000"
+            strokeWidth={softEdge ? '12' : '9'}
+            strokeLinecap="round"
+            strokeDasharray={hatch ? '6 5' : undefined}
+            strokeOpacity={hatch ? '0.82' : softEdge ? '0.88' : '1'}
+          />
+        </mask>
+      </defs>
+      <path
+        d="M12 22L28 8M26 22L42 8M40 22L56 8M54 22L70 8M68 22L84 8M82 22L98 8M96 22L112 8M110 22L126 8M124 22L140 8M138 22L154 8M152 22L168 8M166 22L182 8M180 22L196 8M194 22L210 8M208 22L224 8"
+        stroke="#141418"
+        strokeWidth="1.5"
+        strokeOpacity="0.28"
+        strokeLinecap="round"
+        mask={`url(#${maskId})`}
+      />
+      <path
+        d="M18 16C74 11 162 20 222 14"
+        stroke="#141418"
+        strokeWidth={softEdge ? '12' : '9'}
+        strokeLinecap="round"
+        strokeOpacity="0.06"
+      />
+    </svg>
   );
 };
 
@@ -1608,6 +1819,61 @@ const FootprintStampBadge: React.FC<{
 };
 
 type ToolboxPaneId = 'recent' | 'pinned' | 'tools' | string;
+type CompactCategoryId = 'pinned' | 'recent' | 'sketch' | 'ink' | 'paint' | 'wash' | 'fx';
+
+const COMPACT_CATEGORY_TABS: { id: CompactCategoryId; label: string }[] = [
+  { id: 'pinned', label: '★' },
+  { id: 'recent', label: 'Recents' },
+  { id: 'sketch', label: 'Sketch' },
+  { id: 'ink', label: 'Ink' },
+  { id: 'paint', label: 'Paint' },
+  { id: 'wash', label: 'Wash' },
+  { id: 'fx', label: 'FX' },
+];
+
+const classifyBrushCategory = (
+  baseTool: BrushToolType,
+  label: string,
+  setName = ''
+): Exclude<CompactCategoryId, 'pinned' | 'recent'> => {
+  const hay = `${baseTool} ${label} ${setName}`.toLowerCase();
+  if (
+    baseTool === 'ink' ||
+    baseTool === 'pen' ||
+    baseTool === 'marker' ||
+    /ink|nib|liner|ballpoint|calligraph|marker|lettering|comic/.test(hay)
+  ) {
+    return 'ink';
+  }
+  if (
+    baseTool === 'pencil' ||
+    baseTool === 'charcoal' ||
+    baseTool === 'pastel' ||
+    baseTool === 'crayon' ||
+    /pencil|graphite|charcoal|pastel|crayon|sketch|chalk|cont/.test(hay)
+  ) {
+    return 'sketch';
+  }
+  if (
+    baseTool === 'water' ||
+    baseTool === 'waterSurface' ||
+    baseTool === 'airbrush' ||
+    /water|wash|wet bloom|bleed|airbrush|mist|cloud|smoke/.test(hay)
+  ) {
+    return 'wash';
+  }
+  if (
+    baseTool === 'oil' ||
+    baseTool === 'acrylic' ||
+    baseTool === 'gouache' ||
+    baseTool === 'brush' ||
+    baseTool === 'paletteKnife' ||
+    /oil|acrylic|gouache|bristle|filbert|impasto|knife|paint/.test(hay)
+  ) {
+    return 'paint';
+  }
+  return 'fx';
+};
 
 const isBuiltInBrushId = (id: string): id is BrushToolType =>
   (BRUSH_TOOLS as string[]).includes(id);
@@ -1687,12 +1953,18 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   onSelectSelectionTool,
   onOpenAdvanced,
   onOpenBrushStudio,
+  onCreateNewBrushInStudio,
+  onOpenPhotoTipCreator,
   onOpenOnlineBrushes,
+  onOpenCc0Brushes,
   detectedBrushCount = 0,
   onShowToast,
   artistMode = 'pro',
   modeProfile,
+  swappingSlotKind,
+  swappingSlotLabel,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const profile = modeProfile ?? ARTIST_MODE_PROFILES[artistMode];
   const activeLibrary: BrushLibraryCollection =
     libraries.find((l) => l.id === activeLibraryId) ?? libraries[0] ?? createDefaultBrushLibrary();
@@ -1700,13 +1972,37 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   const [activePane, setActivePane] = useState<ToolboxPaneId>(
     () => activeLibrary.sets[0]?.id ?? 'recent'
   );
+  const [compactTab, setCompactTab] = useState<CompactCategoryId>('sketch');
+  const [expandedFamily, setExpandedFamily] = useState<ToolFamilyId | null>('pencil');
+  const [lastPickedByFamily, setLastPickedByFamily] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('atelier_last_picked_family_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [familyOverrides, setFamilyOverrides] = useState<Record<string, ToolFamilyId>>(() =>
+    loadBrushFamilyOverrides()
+  );
+  const [autoAssign, setAutoAssign] = useState<boolean>(() => loadAutoAssignNewBrushes());
+  const [assignTarget, setAssignTarget] = useState<{
+    id: string;
+    name: string;
+    baseTool: ToolType;
+    currentFamily: ToolFamilyId;
+  } | null>(null);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [collectionTab, setCollectionTab] = useState<'downloaded' | 'normal' | 'other'>('normal');
+  const [uploadChoicesOpen, setUploadChoicesOpen] = useState(false);
+  const [manageSetsOpen, setManageSetsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [blendOnlyFilter, setBlendOnlyFilter] = useState(false);
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadFavoriteBrushes());
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentBrushes().slice(0, 8));
   const [expandedBrush, setExpandedBrush] = useState<string | null>(null);
 
-  // Header popovers & inline workflows
   const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [activeSetMenuId, setActiveSetMenuId] = useState<string | null>(null);
@@ -1714,9 +2010,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   const [moveBrushTargetId, setMoveBrushTargetId] = useState<string | null>(null);
   const [swipedBrushId, setSwipedBrushId] = useState<string | null>(null);
   const [highlightedBrushId, setHighlightedBrushId] = useState<string | null>(null);
-  const [sheetCompact, setSheetCompact] = useState(true);
+  const [sheetCompact, setSheetCompact] = useState(false);
 
-  // Inline modal-free forms (no window.prompt / window.alert)
   const [inlinePrompt, setInlinePrompt] = useState<
     | null
     | { mode: 'new-library'; value: string }
@@ -1731,11 +2026,24 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   const rightPaneRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; id: string } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const accordionPressTimerRef = useRef<number | null>(null);
+  const accordionPressTriggeredRef = useRef(false);
+  const accordionPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const handleDragStartYRef = useRef<number | null>(null);
   const handleDidDragRef = useRef(false);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchTriggeredRef = useRef(false);
+
+  const clearAccordionPressTimer = () => {
+    if (accordionPressTimerRef.current !== null) {
+      window.clearTimeout(accordionPressTimerRef.current);
+      accordionPressTimerRef.current = null;
+    }
+    accordionPressStartRef.current = null;
+  };
 
   const notify = (msg: string) => {
     if (onShowToast) onShowToast(msg);
@@ -1791,6 +2099,33 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     });
   };
 
+  const openBrushStudioForEntry = (entry: ResolvedBrushEntry) => {
+    setActiveBrushMenuId(null);
+    setSwipedBrushId(null);
+    if (entry.isCustom && entry.customBrush) {
+      onSelectCustomBrush(entry.customBrush);
+      if (onOpenBrushStudio && profile.showBrushStudio) {
+        onOpenBrushStudio(entry.baseTool, entry.customBrush);
+      } else {
+        onOpenAdvanced(entry.baseTool, entry.customBrush);
+      }
+    } else {
+      onSelectBrush(entry.baseTool);
+      if (onOpenBrushStudio && profile.showBrushStudio) {
+        onOpenBrushStudio(entry.baseTool, null);
+      } else {
+        onOpenAdvanced(entry.baseTool, null);
+      }
+    }
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   const handleEquipResolvedBrush = (
     entry: ResolvedBrushEntry,
     stampStyle?: BrushStampStyle
@@ -1804,46 +2139,60 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     onClose();
   };
 
-  // Auto-open to the active brush's set or Tools pane
   useEffect(() => {
     if (open) {
       setLibraryMenuOpen(false);
       setPlusMenuOpen(false);
+      setManageSetsOpen(false);
       setActiveSetMenuId(null);
       setActiveBrushMenuId(null);
       setMoveBrushTargetId(null);
       setSwipedBrushId(null);
       setInlinePrompt(null);
+      setSearchOpen(false);
+      setFavoritesOnly(false);
 
-      if (activeTool === 'blend' || activeTool === 'eraser' || activeTool === 'fill') {
-        setActivePane('tools');
-        setExpandedBrush(null);
-      } else if (isBrushActive) {
-        const currentId = activeCustomBrushId ?? activeBrush;
-        const homeSet = visibleSets.find((s) => s.brushIds.includes(currentId));
-        if (homeSet) {
-          setActivePane(homeSet.id);
-        } else {
-          setActivePane(visibleSets[0]?.id ?? 'recent');
-        }
-        setExpandedBrush(
-          activeCustomBrushId || !profile.showTipVariations ? null : activeBrush
+      const freshOverrides = loadBrushFamilyOverrides();
+      setFamilyOverrides(freshOverrides);
+      setAutoAssign(loadAutoAssignNewBrushes());
+      setAssignTarget(null);
+
+      if (swappingSlotKind === 'blend' || activeTool === 'blend') {
+        setExpandedFamily('smudge');
+      } else if (swappingSlotKind === 'eraser' || activeTool === 'eraser') {
+        setExpandedFamily('eraser');
+      } else if (activeCustomBrushId && activeLibrary.customBrushes[activeCustomBrushId]) {
+        const custom = activeLibrary.customBrushes[activeCustomBrushId];
+        setExpandedFamily(
+          getBrushFamilyOverride(freshOverrides, custom.id) ??
+            resolveFamilyForTool(custom.baseTool, custom.name, false)
         );
       } else {
-        setActivePane(visibleSets[0]?.id ?? 'recent');
-        setExpandedBrush(null);
+        setExpandedFamily(
+          getBrushFamilyOverride(freshOverrides, activeBrush) ?? resolveFamilyForTool(activeBrush)
+        );
       }
+
+      if (isBrushActive) {
+        const currentId = activeCustomBrushId ?? activeBrush;
+        const homeSet = visibleSets.find((s) => s.brushIds.includes(currentId));
+        if (homeSet) setActivePane(homeSet.id);
+        const resolved = resolveBrush(currentId);
+        if (resolved) {
+          setCompactTab(classifyBrushCategory(resolved.baseTool, resolved.label, homeSet?.name));
+        }
+      } else {
+        setCompactTab('sketch');
+      }
+      setExpandedBrush(null);
 
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
-          if (inlinePrompt) {
-            setInlinePrompt(null);
-          } else if (libraryMenuOpen || plusMenuOpen || activeSetMenuId || activeBrushMenuId) {
-            setLibraryMenuOpen(false);
+          if (plusMenuOpen) {
             setPlusMenuOpen(false);
-            setActiveSetMenuId(null);
-            setActiveBrushMenuId(null);
-            setMoveBrushTargetId(null);
+          } else if (searchOpen || query) {
+            setQuery('');
+            setSearchOpen(false);
           } else {
             onClose();
           }
@@ -1853,6 +2202,13 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       return () => window.removeEventListener('keydown', handleKeyDown);
     } else {
       setQuery('');
+      setSearchOpen(false);
+      setPlusMenuOpen(false);
+      setUploadChoicesOpen(false);
+      setFavoritesOnly(false);
+      setAssignTarget(null);
+      clearLongPressTimer();
+      clearAccordionPressTimer();
     }
   }, [open]);
 
@@ -1879,6 +2235,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      clearLongPressTimer();
+      clearAccordionPressTimer();
     };
   }, []);
 
@@ -2728,237 +3086,125 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
     return (
       <div
-        key={`${context.setId ?? 'list'}-${entry.id}`}
-        className={`relative overflow-hidden transition-colors ${
+        key={`${context.setId ?? compactTab}-${entry.id}`}
+        onPointerDown={(e) => {
+          longPressTriggeredRef.current = false;
+          swipeStartRef.current = { x: e.clientX, y: e.clientY, id: entry.id };
+          if (profile.showCustomBrushCreation) {
+            clearLongPressTimer();
+            longPressTimerRef.current = window.setTimeout(() => {
+              longPressTriggeredRef.current = true;
+              setMoveBrushTargetId(null);
+              setActiveBrushMenuId(entry.id);
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                try {
+                  navigator.vibrate(12);
+                } catch {
+                  return;
+                }
+              }
+            }, 460);
+          }
+        }}
+        onPointerMove={(e) => {
+          const start = swipeStartRef.current;
+          if (!start || start.id !== entry.id) return;
+          if (Math.abs(e.clientX - start.x) > 10 || Math.abs(e.clientY - start.y) > 10) {
+            clearLongPressTimer();
+          }
+        }}
+        onPointerUp={() => {
+          clearLongPressTimer();
+          swipeStartRef.current = null;
+        }}
+        onPointerCancel={() => {
+          clearLongPressTimer();
+          swipeStartRef.current = null;
+        }}
+        onContextMenu={(e) => {
+          if (!profile.showCustomBrushCreation) return;
+          e.preventDefault();
+          clearLongPressTimer();
+          setMoveBrushTargetId(null);
+          setActiveBrushMenuId(entry.id);
+        }}
+        className={`relative rounded-xl border p-2 flex flex-col gap-1 transition active:scale-[0.98] ${
           isHighlighted
-            ? 'bg-[#E85D3F]/14 ring-1 ring-inset ring-[#E85D3F]/70'
-            : expanded || isMenuOpen
-            ? 'bg-[#F8F9FB]'
-            : 'bg-transparent'
+            ? 'bg-[#E85D3F]/14 border-[#E85D3F]/80'
+            : selected
+            ? 'bg-[#E85D3F]/[0.11] border-[#E85D3F]/75'
+            : isMenuOpen
+            ? 'bg-[#F8F9FB] border-black/25'
+            : 'bg-[#F6F7F9] border-black/[0.08] hover:border-black/20'
         }`}
       >
-        {/* Main Row with Swipe-Left gesture */}
-        <div
-          onPointerDown={(e) => {
-            if (!profile.showCustomBrushCreation) return;
-            swipeStartRef.current = { x: e.clientX, y: e.clientY, id: entry.id };
-          }}
-          onPointerMove={(e) => {
-            if (!profile.showCustomBrushCreation) return;
-            const start = swipeStartRef.current;
-            if (!start || start.id !== entry.id) return;
-            const dx = e.clientX - start.x;
-            const dy = e.clientY - start.y;
-            if (Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx)) {
-              swipeStartRef.current = null;
-              return;
-            }
-            if (dx < -38) {
-              setSwipedBrushId(entry.id);
-              swipeStartRef.current = null;
-            } else if (dx > 32 && swipedBrushId === entry.id) {
-              setSwipedBrushId(null);
-              swipeStartRef.current = null;
-            }
-          }}
-          onPointerUp={() => {
-            swipeStartRef.current = null;
-          }}
-          className={`w-full min-h-[54px] pl-3 pr-1.5 py-1.5 flex items-center gap-1 transition ${
-            selected ? 'bg-[#E85D3F]/[0.12]' : 'hover:bg-black/[0.03]'
-          }`}
-        >
+        <div className="flex items-center justify-between gap-1 min-w-0">
           <button
             type="button"
             onClick={() => {
-              if (isSwiped) {
-                setSwipedBrushId(null);
+              if (longPressTriggeredRef.current) {
+                longPressTriggeredRef.current = false;
                 return;
               }
               handleEquipResolvedBrush(entry);
             }}
             aria-label={`Select ${entry.label}`}
-            className="flex-1 min-w-0 flex items-center gap-2.5 text-left active:scale-[0.99] transition"
+            className="flex-1 min-w-0 text-left flex items-center gap-1"
           >
-            <div className="w-7 flex items-center justify-center shrink-0">
-              <ToolSilhouetteIcon brush={entry.baseTool} active={selected || expanded} />
-            </div>
-
-            <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-              <div className="flex items-center gap-1.5 px-0.5 min-w-0">
-                <span
-                  className={`text-[12px] font-semibold leading-none truncate ${
-                    selected ? 'text-[#C84023]' : 'text-[#141418]'
-                  }`}
-                >
-                  {entry.label}
-                </span>
-                {(() => {
-                  const mixSpeed = getEffectiveMixSpeed(entry.settings);
-                  if (mixSpeed <= 0.05) return null;
-                  const speedLabel = getMixSpeedLabel(mixSpeed);
-                  return (
-                    <span
-                      title={`Blends on canvas · ${speedLabel} (${Math.round(mixSpeed * 100)}%)${
-                        entry.settings.mixDryPaint ? ' · Wet & Dry' : ' · Wet Paint'
-                      }`}
-                      className="inline-flex items-center gap-0.5 px-1.5 py-[2px] rounded-full bg-sky-500/12 border border-sky-600/35 text-[9px] font-semibold text-sky-700 shrink-0 leading-none"
-                    >
-                      <Droplets className="w-2.5 h-2.5 shrink-0" />
-                      <span>Blends</span>
-                    </span>
-                  );
-                })()}
-                {entry.isModified && (
-                  <span
-                    title="Modified from default"
-                    className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
-                  />
-                )}
-              </div>
-              <HorizontalStrokeSample
-                brush={entry.baseTool}
-                stampStyle={currentStamp}
-                settings={entry.settings}
-                color={color}
+            <span
+              className={`text-[11px] font-semibold leading-tight truncate ${
+                selected ? 'text-[#C84023]' : 'text-[#141418]'
+              }`}
+            >
+              {entry.label}
+            </span>
+            {entry.isModified && (
+              <span
+                title="Modified from default"
+                className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
               />
-            </div>
+            )}
           </button>
 
-          {/* Swipe-Left Quick Action Strip (Procreate gesture) */}
-          {isSwiped ? (
-            <div className="flex items-center gap-1 shrink-0 pl-1">
-              {context.showFind && (
-                <button
-                  type="button"
-                  onClick={() => handleFindBrush(entry.id)}
-                  className="h-9 px-2 rounded-lg bg-sky-500/15 text-sky-700 hover:bg-sky-500/25 text-[10.5px] font-semibold flex items-center gap-1"
-                >
-                  <ArrowRight className="w-3 h-3" />
-                  <span>Find</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleDuplicateBrush(entry, context.setId)}
-                className="h-9 px-2 rounded-lg bg-black/[0.06] text-[#141418] hover:bg-black/10 text-[10.5px] font-semibold"
-              >
-                Dup
-              </button>
-              <button
-                type="button"
-                onClick={() => handleShareBrush(entry)}
-                className="h-9 px-2 rounded-lg bg-black/[0.06] text-[#141418] hover:bg-black/10 text-[10.5px] font-semibold"
-              >
-                Share
-              </button>
-              {entry.isCustom ? (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteCustomBrush(entry.id, entry.label)}
-                  className="h-9 px-2 rounded-lg bg-rose-500/15 text-rose-700 hover:bg-rose-500/25 text-[10.5px] font-semibold"
-                >
-                  Del
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetBuiltInBrush(entry.baseTool);
-                    setSwipedBrushId(null);
-                    notify(`Reset "${entry.label}"`);
-                  }}
-                  className="h-9 px-2 rounded-lg bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 text-[10.5px] font-semibold"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center shrink-0">
-              {/* Favorite (Star) */}
-              <button
-                type="button"
-                onClick={(e) => togglePin(entry.id, e)}
-                aria-label={isPinned ? `Unfavorite ${entry.label}` : `Favorite ${entry.label}`}
-                aria-pressed={isPinned}
-                title={isPinned ? 'Remove from Favorites' : 'Add to Favorites'}
-                className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
-                  isPinned
-                    ? 'text-amber-500 hover:bg-amber-500/12'
-                    : 'text-[#8E8E9E] hover:text-[#141418] hover:bg-black/[0.06]'
-                }`}
-              >
-                <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-current' : ''}`} />
-              </button>
-
-              {/* More Actions (Procreate Brush Options: Share, Duplicate, Reset/Delete, Move/Copy, Studio, Reorder, Find) */}
-              {profile.showCustomBrushCreation && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMoveBrushTargetId(null);
-                    setActiveBrushMenuId((prev) => (prev === entry.id ? null : entry.id));
-                  }}
-                  aria-expanded={isMenuOpen}
-                  aria-label={`More actions for ${entry.label}`}
-                  title="Brush actions"
-                  className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
-                    isMenuOpen
-                      ? 'bg-black/10 text-[#141418]'
-                      : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
-                  }`}
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* Expand Built-in Tip Styles */}
-              {hasMultipleStamps && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedBrush((prev) => (prev === entry.id ? null : entry.id));
-                  }}
-                  aria-expanded={expanded}
-                  aria-label={
-                    expanded ? `Hide ${entry.label} tips` : `Choose ${entry.label} tip style`
-                  }
-                  title="Tip styles"
-                  className={`w-7 h-9 rounded-lg flex items-center justify-center transition active:scale-90 ${
-                    expanded
-                      ? 'bg-black/10 text-[#141418]'
-                      : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
-                  }`}
-                >
-                  {expanded ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={(e) => togglePin(entry.id, e)}
+            aria-label={isPinned ? `Unstar ${entry.label}` : `Star ${entry.label}`}
+            aria-pressed={isPinned}
+            className={`w-6 h-6 -my-0.5 -mr-0.5 rounded-lg flex items-center justify-center shrink-0 transition active:scale-90 ${
+              isPinned
+                ? 'text-amber-500 hover:bg-amber-500/12'
+                : 'text-[#8E8E9E] hover:text-[#141418] hover:bg-black/[0.06]'
+            }`}
+          >
+            <Star className={`w-3 h-3 ${isPinned ? 'fill-current' : ''}`} />
+          </button>
         </div>
 
-        {/* Inline Brush Actions Panel */}
-        {isMenuOpen && (
-          <div className="px-3 py-2 bg-[#F3F4F6] border-t border-black/[0.08] space-y-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {context.showFind && (
-                <button
-                  type="button"
-                  onClick={() => handleFindBrush(entry.id)}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 text-[11px] font-medium flex items-center gap-1 transition"
-                >
-                  <ArrowRight className="w-3 h-3" />
-                  <span>Find</span>
-                </button>
-              )}
+        <button
+          type="button"
+          onClick={() => {
+            if (longPressTriggeredRef.current) {
+              longPressTriggeredRef.current = false;
+              return;
+            }
+            handleEquipResolvedBrush(entry);
+          }}
+          aria-label={`Equip ${entry.label}`}
+          className="w-full block text-left"
+        >
+          <HorizontalStrokeSample
+            brush={entry.baseTool}
+            stampStyle={currentStamp}
+            settings={entry.settings}
+            color={color}
+            compact
+          />
+        </button>
 
+        {isMenuOpen && (
+          <div className="mt-0.5 pt-1.5 border-t border-black/[0.08] space-y-1.5 col-span-full">
+            <div className="flex flex-wrap gap-1">
               {profile.showBrushStudio && (
                 <button
                   type="button"
@@ -2980,9 +3226,9 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                       }
                     }
                   }}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F]/22 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[28px] px-2 rounded-lg bg-[#E85D3F] hover:bg-[#d85033] text-white text-[10.5px] font-semibold flex items-center gap-1 transition"
                 >
-                  <SlidersHorizontal className="w-3 h-3 text-[#E85D3F]" />
+                  <SlidersHorizontal className="w-3 h-3" />
                   <span>Studio</span>
                 </button>
               )}
@@ -2990,7 +3236,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               <button
                 type="button"
                 onClick={() => handleDuplicateBrush(entry, context.setId)}
-                className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                className="min-h-[32px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
               >
                 <Copy className="w-3 h-3" />
                 <span>Duplicate</span>
@@ -2998,52 +3244,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleShareBrush(entry)}
-                className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
-              >
-                <Share2 className="w-3 h-3" />
-                <span>JSON</span>
-              </button>
-
-              {profile.showAbrImportExport && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleExportBrushAbr(entry);
-                    }}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
-                  >
-                    <Download className="w-3 h-3 text-sky-600" />
-                    <span>.ABR</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleExportBrushGbr(entry);
-                    }}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
-                  >
-                    <Download className="w-3 h-3 text-emerald-600" />
-                    <span>.GBR</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleExportBrushPng(entry);
-                    }}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
-                  >
-                    <Download className="w-3 h-3 text-amber-600" />
-                    <span>.PNG</span>
-                  </button>
-                </>
-              )}
-
-              <button
-                type="button"
                 onClick={() => setMoveBrushTargetId((prev) => (prev === entry.id ? null : entry.id))}
-                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition ${
+                className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition ${
                   isMoveOpen
                     ? 'bg-[#141418] text-white'
                     : 'bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418]'
@@ -3053,18 +3255,52 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <span>Move / Copy</span>
               </button>
 
+              {context.showFind && (
+                <button
+                  type="button"
+                  onClick={() => handleFindBrush(entry.id)}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 text-[11px] font-medium flex items-center gap-1 transition"
+                >
+                  <ArrowRight className="w-3 h-3" />
+                  <span>Find in Set</span>
+                </button>
+              )}
+
+              {hasMultipleStamps && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandedBrush((prev) => (prev === entry.id ? null : entry.id));
+                    setActiveBrushMenuId(null);
+                  }}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>{expanded ? 'Hide Tips' : `Tips (${stamps.length})`}</span>
+                </button>
+              )}
+
               {entry.isCustom && (
                 <button
                   type="button"
                   onClick={() =>
                     setInlinePrompt({ mode: 'rename-brush', brushId: entry.id, value: entry.label })
                   }
-                  className="min-h-[30px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[32px] px-2.5 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <Edit3 className="w-3 h-3" />
                   <span>Rename</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setActiveBrushMenuId(null)}
+                aria-label="Close brush actions"
+                className="ml-auto min-h-[32px] px-2 rounded-lg text-[#646472] hover:text-[#141418] text-[11px] font-medium"
+              >
+                Done
+              </button>
 
               {canReorder && context.setId && (
                 <div className="flex items-center gap-0.5">
@@ -3074,7 +3310,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     onClick={() => handleReorderBrushInSet(context.setId!, entry.id, -1)}
                     aria-label="Move brush up"
                     title="Move up"
-                    className="w-7 h-[30px] rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-[#141418] flex items-center justify-center transition"
+                    className="w-8 h-[32px] rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-[#141418] flex items-center justify-center transition"
                   >
                     <ArrowUp className="w-3 h-3" />
                   </button>
@@ -3084,7 +3320,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     onClick={() => handleReorderBrushInSet(context.setId!, entry.id, 1)}
                     aria-label="Move brush down"
                     title="Move down"
-                    className="w-7 h-[30px] rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-[#141418] flex items-center justify-center transition"
+                    className="w-8 h-[32px] rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 disabled:opacity-35 text-[#141418] flex items-center justify-center transition"
                   >
                     <ArrowDown className="w-3 h-3" />
                   </button>
@@ -3099,7 +3335,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                     setActiveBrushMenuId(null);
                     notify(`Reset "${entry.label}" to defaults`);
                   }}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-amber-500/14 hover:bg-amber-500/24 text-amber-700 text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[32px] px-2.5 rounded-lg bg-amber-500/14 hover:bg-amber-500/24 text-amber-700 text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
@@ -3112,7 +3348,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   <button
                     type="button"
                     onClick={() => handleRemoveBrushFromSet(entry.id, context.setId!, entry.label)}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-700 text-[11px] font-medium flex items-center gap-1 transition"
+                    className="min-h-[32px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-700 text-[11px] font-medium flex items-center gap-1 transition"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Remove</span>
@@ -3123,11 +3359,59 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDeleteCustomBrush(entry.id, entry.label)}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-700 text-[11px] font-medium flex items-center gap-1 transition"
+                  className="min-h-[32px] px-2.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/24 text-rose-700 text-[11px] font-medium flex items-center gap-1 transition"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Delete</span>
                 </button>
+              )}
+            </div>
+
+            <div className="pt-1.5 border-t border-black/[0.06] flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-[#646472] mr-0.5">
+                Export
+              </span>
+              <button
+                type="button"
+                onClick={() => handleShareBrush(entry)}
+                className="min-h-[28px] px-2 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[10.5px] font-medium flex items-center gap-1 transition"
+              >
+                <Share2 className="w-3 h-3" />
+                <span>JSON</span>
+              </button>
+              {profile.showAbrImportExport && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportBrushAbr(entry);
+                    }}
+                    className="min-h-[28px] px-2 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[10.5px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Download className="w-3 h-3 text-sky-600" />
+                    <span>.ABR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportBrushGbr(entry);
+                    }}
+                    className="min-h-[28px] px-2 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[10.5px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Download className="w-3 h-3 text-emerald-600" />
+                    <span>.GBR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleExportBrushPng(entry);
+                    }}
+                    className="min-h-[28px] px-2 rounded-lg bg-white hover:bg-[#ECEEF2] border border-black/10 text-[#141418] text-[10.5px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Download className="w-3 h-3 text-amber-600" />
+                    <span>.PNG</span>
+                  </button>
+                </>
               )}
             </div>
 
@@ -3237,226 +3521,136 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
   // --- Right Panes ---
 
-  const renderToolsPane = () => (
-    <div className="p-2.5 space-y-3">
-      {/* Blend: Smudge, Blur & Water */}
-      {profile.allowedUtilities.includes('blend') && (
-        <section aria-label="Blend modes">
-          <div className="flex items-center justify-between mb-1.5 px-0.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#52525E]">Blend</span>
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-[2px] rounded-full bg-sky-500/12 border border-sky-600/35 text-[9px] font-semibold text-sky-700 leading-none">
-                <Droplets className="w-2.5 h-2.5 shrink-0" />
-                <span>Instant</span>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenAdvanced('blend', null)}
-              aria-label="Blend settings"
-              title="Blend settings"
-              className="w-6 h-6 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center transition"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
-            </button>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {BLEND_TOOL_PRESETS.map((preset) => {
-              const isEquipped = activeTool === 'blend' && activeBlendMode === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectUtilityTool('blend', { blendModeType: preset.id });
-                    onClose();
-                  }}
-                  className={`p-2 rounded-xl border text-center transition active:scale-[0.98] flex flex-col items-center gap-1.5 ${
-                    isEquipped
-                      ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
-                      : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
-                  }`}
-                >
-                  <BlendModeBadge mode={preset.id} active={isEquipped} />
-                  <span
-                    className={`text-[11px] font-semibold leading-tight truncate max-w-full ${
-                      isEquipped ? 'text-[#C84023]' : 'text-[#141418]'
-                    }`}
-                  >
-                    {preset.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Eraser: 4 Visual Stroke Styles */}
-      {profile.allowedUtilities.includes('eraser') && (
-        <section aria-label="Eraser types">
-          <div className="flex items-center justify-between mb-1.5 px-0.5">
-            <span className="text-[11px] font-semibold text-[#52525E]">Eraser</span>
-            <button
-              type="button"
-              onClick={() => onOpenAdvanced('eraser', null)}
-              aria-label="Eraser settings"
-              title="Eraser settings"
-              className="w-6 h-6 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center transition"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {ERASER_STYLE_PRESETS.map((preset) => {
-              const isEquipped = activeTool === 'eraser' && activeEraserStyle === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectUtilityTool('eraser', { eraserStyle: preset.id });
-                    onClose();
-                  }}
-                  className={`p-2 rounded-xl border text-left transition active:scale-[0.98] flex flex-col gap-1 ${
-                    isEquipped
-                      ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
-                      : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`text-[11px] font-semibold truncate ${
-                        isEquipped ? 'text-[#C84023]' : 'text-[#141418]'
-                      }`}
-                    >
-                      {preset.label}
-                    </span>
-                    {isEquipped && <Check className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />}
-                  </div>
-                  <EraserStrokeSample
-                    eraserStyle={preset.id}
-                    settings={toolSettings.eraser}
-                    compact
-                  />
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Fill & Select */}
-      {(profile.allowedUtilities.includes('fill') || profile.canUseSelection) && (
-        <section aria-label="Fill and Selection tools">
-          <div
-            className={`grid gap-1.5 ${
-              profile.allowedUtilities.includes('fill') && profile.canUseSelection
-                ? 'grid-cols-2'
-                : 'grid-cols-1'
+  const renderSmudgePane = () => (
+    <div className="p-2 grid grid-cols-3 gap-1.5">
+      {BLEND_TOOL_PRESETS.map((preset) => {
+        const isEquipped = activeTool === 'blend' && activeBlendMode === preset.id;
+        return (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => {
+              onSelectUtilityTool('blend', { blendModeType: preset.id });
+              onClose();
+            }}
+            className={`p-2 rounded-xl border text-center transition active:scale-[0.98] flex flex-col items-center gap-1 ${
+              isEquipped
+                ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70'
+                : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
             }`}
           >
-            {profile.allowedUtilities.includes('fill') && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectUtilityTool('fill');
-                  onClose();
-                }}
-                className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition active:scale-[0.98] flex items-center gap-2 ${
-                  activeTool === 'fill'
-                    ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
-                    : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
-                }`}
-              >
-                <UtilitySilhouetteIcon
-                  tool="fill"
-                  active={activeTool === 'fill'}
-                  className="w-5 h-6 shrink-0"
-                />
-                <span
-                  className={`text-xs font-semibold leading-tight ${
-                    activeTool === 'fill' ? 'text-[#C84023]' : 'text-[#141418]'
-                  }`}
-                >
-                  Fill
-                </span>
-              </button>
-            )}
-
-            {profile.canUseSelection && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onSelectSelectionTool();
-                }}
-                className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition active:scale-[0.98] flex items-center gap-2 ${
-                  selectionActive || hasSelection
-                    ? 'bg-[#E85D3F]/12 border-[#E85D3F]/70'
-                    : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
-                }`}
-              >
-                <Lasso
-                  className={`w-4 h-4 shrink-0 ${
-                    selectionActive || hasSelection ? 'text-[#E85D3F]' : 'text-[#282832]'
-                  }`}
-                />
-                <span
-                  className={`text-xs font-semibold leading-tight ${
-                    selectionActive || hasSelection ? 'text-[#C84023]' : 'text-[#141418]'
-                  }`}
-                >
-                  Select
-                </span>
-              </button>
-            )}
-          </div>
-        </section>
-      )}
+            <BlendModeBadge mode={preset.id} active={isEquipped} />
+            <span
+              className={`text-[11px] font-semibold leading-tight truncate max-w-full ${
+                isEquipped ? 'text-[#C84023]' : 'text-[#141418]'
+              }`}
+            >
+              {preset.label}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 
-  const renderRecentPane = () => (
-    <div>
-      {validRecentEntries.length === 0 ? (
-        <div className="px-5 py-12 text-center">
-          <p className="text-xs font-medium text-[#646472]">No recent brushes</p>
+  const renderErasePane = () => (
+    <div className="p-2 grid grid-cols-2 gap-1.5">
+      {ERASER_STYLE_PRESETS.map((preset) => {
+        const isEquipped = activeTool === 'eraser' && activeEraserStyle === preset.id;
+        return (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => {
+              onSelectUtilityTool('eraser', { eraserStyle: preset.id });
+              onClose();
+            }}
+            className={`p-2 rounded-xl border text-left transition active:scale-[0.98] flex flex-col gap-1 ${
+              isEquipped
+                ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70'
+                : 'bg-[#F6F7F9] border-black/10 hover:bg-black/[0.05]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className={`text-[11px] font-semibold truncate ${
+                  isEquipped ? 'text-[#C84023]' : 'text-[#141418]'
+                }`}
+              >
+                {preset.label}
+              </span>
+              {isEquipped && <Check className="w-3 h-3 text-[#E85D3F] shrink-0" />}
+            </div>
+            <EraserStrokeSample
+              eraserStyle={preset.id}
+              settings={toolSettings.eraser}
+              compact
+            />
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderCompactCategoryGrid = (cat: CompactCategoryId) => {
+    const entries =
+      cat === 'recent'
+        ? validRecentEntries
+        : cat === 'pinned'
+        ? validPinnedEntries
+        : (() => {
+            const setLookup = new Map<string, string>();
+            for (const s of activeLibrary.sets) {
+              for (const id of s.brushIds) {
+                if (!setLookup.has(id)) setLookup.set(id, s.name);
+              }
+            }
+            return allLibraryBrushEntries.filter(
+              (entry) => classifyBrushCategory(entry.baseTool, entry.label, setLookup.get(entry.id)) === cat
+            );
+          })();
+
+    if (entries.length === 0) {
+      return (
+        <div className="px-5 py-10 text-center space-y-1">
+          <p className="text-xs font-medium text-[#646472]">
+            {cat === 'recent'
+              ? 'No recent brushes yet'
+              : cat === 'pinned'
+              ? 'No starred brushes yet'
+              : 'No brushes in this category yet'}
+          </p>
+          <p className="text-[10.5px] text-[#787886]">
+            {cat === 'pinned'
+              ? 'Tap the star icon on any brush tile'
+              : 'Pick a different tab or tap + to add brushes'}
+          </p>
         </div>
-      ) : (
-        <>
-          <div className="divide-y divide-black/[0.06]">
-            {validRecentEntries.map((entry) => renderBrushRow(entry, { showFind: true }))}
-          </div>
-          <div className="px-3 py-2 flex justify-end">
+      );
+    }
+
+    return (
+      <div className="p-2 space-y-1.5">
+        {cat === 'recent' && validRecentEntries.length > 0 && (
+          <div className="flex justify-end px-0.5">
             <button
               type="button"
               onClick={handleClearRecent}
               className="text-[10.5px] font-medium text-[#646472] hover:text-rose-600 transition"
             >
-              Clear
+              Clear Recents
             </button>
           </div>
-        </>
-      )}
-    </div>
-  );
+        )}
+        <div className="grid grid-cols-2 gap-1.5">
+          {entries.map((entry) => renderBrushRow(entry, { showFind: true }))}
+        </div>
+      </div>
+    );
+  };
 
-  const renderPinnedPane = () => (
-    <div>
-      {validPinnedEntries.length === 0 ? (
-        <div className="px-5 py-12 text-center space-y-1">
-          <Star className="w-5 h-5 mx-auto text-amber-500/60" />
-          <p className="text-xs font-medium text-[#646472]">No favorite brushes yet</p>
-          <p className="text-[10.5px] text-[#646472]">Tap the star on any brush to keep it handy</p>
-        </div>
-      ) : (
-        <div className="divide-y divide-black/[0.06]">
-          {validPinnedEntries.map((entry) => renderBrushRow(entry, { showFind: true }))}
-        </div>
-      )}
-    </div>
-  );
+  const renderRecentPane = () => renderCompactCategoryGrid('recent');
+  const renderPinnedPane = () => renderCompactCategoryGrid('pinned');
 
   const renderSetPane = (set: BrushSetCollection) => {
     const entries = set.brushIds
@@ -3467,9 +3661,8 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
     return (
       <div>
-        {/* Compact Set Actions Bar (only visible when tapping active set again in rail) */}
         {setActionsOpen && (
-          <div className="sticky top-0 z-10 px-2.5 py-2 bg-[#F3F4F6]/96 backdrop-blur-md border-b border-black/10 flex flex-wrap items-center gap-1.5">
+          <div className="px-2.5 py-2 bg-[#F3F4F6] border-b border-black/10 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() =>
@@ -3586,7 +3779,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-black/[0.06]">
+          <div className="p-2 grid grid-cols-2 gap-1.5">
             {entries.map((entry, idx) =>
               renderBrushRow(entry, {
                 setId: set.id,
@@ -3707,24 +3900,566 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           </div>
         )}
 
-        <div className="divide-y divide-black/[0.06]">
+        <div className="p-2 grid grid-cols-2 gap-1.5">
           {matchingBrushes.map((entry) => renderBrushRow(entry, { showFind: true }))}
         </div>
       </div>
     );
   };
 
-  const activeSetObj = activeLibrary.sets.find((s) => s.id === activePane);
+  type AccordionItem = {
+    key: string;
+    pinId: string;
+    searchText: string;
+    family: ToolFamilyId;
+    glyph: TipGlyphKind;
+    active: boolean;
+    isDownloaded?: boolean;
+    entry?: ResolvedBrushEntry;
+    stampStyle?: BrushStampStyle;
+    utilityKind?: 'smudge' | 'eraser';
+    blendModeType?: BlendToolMode;
+    eraserStyle?: EraserStyle;
+  };
+
+  type AccordionFamilyGroup = {
+    id: ToolFamilyId;
+    signatureItem: AccordionItem;
+    items: AccordionItem[];
+  };
+
+  const isDownloadedBrush = (libId: string, preset: CustomBrushPreset): boolean => {
+    const isCuratedDefault =
+      libId === 'lib-studio-default' || libId === 'lib-classic-default';
+    return (
+      preset.id.startsWith('cb-imp') ||
+      preset.id.startsWith('cb-orig') ||
+      preset.id.startsWith('cb-dl') ||
+      Boolean(preset.settings.shaderParams?.tipImageDataUrl) ||
+      !isCuratedDefault
+    );
+  };
+
+  const resolveEffectiveFamily = (id: string, baseTool: ToolType, label?: string): ToolFamilyId =>
+    getBrushFamilyOverride(familyOverrides, id) ?? resolveFamilyForTool(baseTool, label, false);
+
+  const finalizeFamilies = (map: Map<ToolFamilyId, AccordionItem[]>): AccordionFamilyGroup[] => {
+    const out: AccordionFamilyGroup[] = [];
+    for (const famId of ASSIGNABLE_TOOL_FAMILIES) {
+      const items = map.get(famId) ?? [];
+      if (items.length === 0) continue;
+      const sigBrush = getSignatureBrushForFamily(famId);
+      const sigItem = items.find((it) => it.entry?.baseTool === sigBrush) ?? items[0];
+      out.push({ id: famId, signatureItem: sigItem, items });
+    }
+    return out;
+  };
+
+  const buildAccordionFamilies = (): AccordionFamilyGroup[] => {
+    const map = new Map<ToolFamilyId, AccordionItem[]>();
+    ASSIGNABLE_TOOL_FAMILIES.forEach((f) => map.set(f, []));
+
+    for (const tool of BRUSH_TOOLS) {
+      if (!profile.allowedBrushes.includes(tool)) continue;
+      const settings = toolSettings[tool] ?? DEFAULT_TOOL_SETTINGS[tool];
+      const stamps = BRUSH_STAMP_PRESETS[tool] ?? [];
+      const currentStamp = settings.stampStyle ?? 'classic';
+      const label = TOOL_DESCRIPTIONS[tool]?.label ?? tool;
+      const fam = resolveEffectiveFamily(tool, tool, label);
+      const bucket = map.get(fam) ?? map.get('fx')!;
+
+      const resolved: ResolvedBrushEntry = {
+        id: tool,
+        isCustom: false,
+        baseTool: tool,
+        label,
+        settings,
+        isModified: isBuiltInBrushModified(tool, settings),
+      };
+
+      if (
+        stamps.length > 0 &&
+        (fam === 'pencil' ||
+          fam === 'ink' ||
+          fam === 'marker' ||
+          fam === 'paint' ||
+          fam === 'pastel' ||
+          fam === 'water')
+      ) {
+        for (const stamp of stamps) {
+          const isActive =
+            isBrushActive &&
+            !activeCustomBrushId &&
+            activeBrush === tool &&
+            currentStamp === stamp.id;
+          bucket.push({
+            key: `${tool}:${stamp.id}`,
+            pinId: tool,
+            searchText: `${resolved.label} ${stamp.label} ${stamp.desc} ${tool} ${fam}`.toLowerCase(),
+            family: fam,
+            glyph: inferTipGlyph(tool, stamp.id, `${resolved.label} ${stamp.label}`, settings),
+            active: isActive,
+            entry: resolved,
+            stampStyle: stamp.id,
+          });
+        }
+      } else {
+        const isActive = isBrushActive && !activeCustomBrushId && activeBrush === tool;
+        bucket.push({
+          key: tool,
+          pinId: tool,
+          searchText: `${resolved.label} ${tool} ${fam}`.toLowerCase(),
+          family: fam,
+          glyph: inferTipGlyph(tool, currentStamp, resolved.label, settings),
+          active: isActive,
+          entry: resolved,
+          stampStyle: currentStamp,
+        });
+      }
+    }
+
+    const smudgeBucket = map.get('smudge')!;
+    const activeBlendMode = toolSettings.blend?.blendModeType ?? 'smudge';
+    for (const preset of BLEND_TOOL_PRESETS) {
+      smudgeBucket.push({
+        key: `blend:${preset.id}`,
+        pinId: `blend:${preset.id}`,
+        searchText: `smudge blend blur ${preset.id} ${preset.label}`.toLowerCase(),
+        family: 'smudge',
+        glyph:
+          preset.id === 'watercolor'
+            ? 'droplet'
+            : preset.id === 'soften'
+            ? 'mediumCircle'
+            : 'taperedDrop',
+        active: activeTool === 'blend' && activeBlendMode === preset.id,
+        utilityKind: 'smudge',
+        blendModeType: preset.id,
+      });
+    }
+
+    const eraserBucket = map.get('eraser')!;
+    const activeEraserStyle = toolSettings.eraser?.eraserStyle ?? 'hard';
+    for (const preset of ERASER_STYLE_PRESETS) {
+      eraserBucket.push({
+        key: `eraser:${preset.id}`,
+        pinId: `eraser:${preset.id}`,
+        searchText: `eraser erase ${preset.id} ${preset.label}`.toLowerCase(),
+        family: 'eraser',
+        glyph:
+          preset.id === 'hard'
+            ? 'squareBox'
+            : preset.id === 'soft'
+            ? 'mediumCircle'
+            : preset.id === 'kneaded'
+            ? 'scallopedCircle'
+            : 'diagonalHatch',
+        active: activeTool === 'eraser' && activeEraserStyle === preset.id,
+        utilityKind: 'eraser',
+        eraserStyle: preset.id,
+      });
+    }
+
+    const seenCustomIds = new Set<string>();
+    const customList = Object.values(activeLibrary.customBrushes);
+    for (const preset of customList) {
+      if (!profile.allowedBrushes.includes(preset.baseTool)) continue;
+      const downloaded = isDownloadedBrush(activeLibrary.id, preset);
+      const assignedFamily = getBrushFamilyOverride(familyOverrides, preset.id);
+      if (downloaded && !assignedFamily) continue;
+      seenCustomIds.add(preset.id);
+      const fam = assignedFamily ?? resolveFamilyForTool(preset.baseTool, preset.name, false);
+      const bucket = map.get(fam) ?? map.get('fx')!;
+      const resolved: ResolvedBrushEntry = {
+        id: preset.id,
+        isCustom: true,
+        baseTool: preset.baseTool,
+        label: preset.name,
+        settings: preset.settings,
+        customBrush: preset,
+        isModified: false,
+      };
+      bucket.push({
+        key: `custom:${preset.id}`,
+        pinId: preset.id,
+        searchText: `${preset.name} ${preset.baseTool} ${fam} custom ${downloaded ? 'downloaded imported' : ''}`.toLowerCase(),
+        family: fam,
+        glyph: inferTipGlyph(preset.baseTool, preset.settings.stampStyle, preset.name, preset.settings),
+        active: isBrushActive && activeCustomBrushId === preset.id,
+        isDownloaded: downloaded,
+        entry: resolved,
+        stampStyle: preset.settings.stampStyle ?? 'classic',
+      });
+    }
+
+    for (const lib of libraries) {
+      if (lib.id === activeLibrary.id) continue;
+      for (const preset of Object.values(lib.customBrushes)) {
+        if (seenCustomIds.has(preset.id)) continue;
+        if (!profile.allowedBrushes.includes(preset.baseTool)) continue;
+        const downloaded = isDownloadedBrush(lib.id, preset);
+        const assignedFamily = getBrushFamilyOverride(familyOverrides, preset.id);
+        if (!downloaded || !assignedFamily) continue;
+        seenCustomIds.add(preset.id);
+        const bucket = map.get(assignedFamily) ?? map.get('fx')!;
+        const resolved: ResolvedBrushEntry = {
+          id: preset.id,
+          isCustom: true,
+          baseTool: preset.baseTool,
+          label: preset.name,
+          settings: preset.settings,
+          customBrush: preset,
+          isModified: false,
+        };
+        bucket.push({
+          key: `custom:${preset.id}`,
+          pinId: preset.id,
+          searchText: `${preset.name} ${preset.baseTool} ${lib.name} ${assignedFamily} downloaded imported`.toLowerCase(),
+          family: assignedFamily,
+          glyph: inferTipGlyph(
+            preset.baseTool,
+            preset.settings.stampStyle,
+            preset.name,
+            preset.settings
+          ),
+          active: isBrushActive && activeCustomBrushId === preset.id,
+          isDownloaded: true,
+          entry: resolved,
+          stampStyle: preset.settings.stampStyle ?? 'classic',
+        });
+      }
+    }
+
+    return finalizeFamilies(map);
+  };
+
+  const buildUnassignedDownloadedItems = (): AccordionItem[] => {
+    const items: AccordionItem[] = [];
+    const seen = new Set<string>();
+    for (const lib of libraries) {
+      for (const preset of Object.values(lib.customBrushes)) {
+        if (seen.has(preset.id)) continue;
+        if (!profile.allowedBrushes.includes(preset.baseTool)) continue;
+        if (!isDownloadedBrush(lib.id, preset)) continue;
+        if (getBrushFamilyOverride(familyOverrides, preset.id)) continue;
+        seen.add(preset.id);
+        const fam = resolveFamilyForTool(preset.baseTool, preset.name, false);
+        const resolved: ResolvedBrushEntry = {
+          id: preset.id,
+          isCustom: true,
+          baseTool: preset.baseTool,
+          label: preset.name,
+          settings: preset.settings,
+          customBrush: preset,
+          isModified: false,
+        };
+        items.push({
+          key: `downloaded:${preset.id}`,
+          pinId: preset.id,
+          searchText: `${preset.name} ${preset.baseTool} ${lib.name} ${fam} downloaded imported`.toLowerCase(),
+          family: fam,
+          glyph: inferTipGlyph(
+            preset.baseTool,
+            preset.settings.stampStyle,
+            preset.name,
+            preset.settings
+          ),
+          active: isBrushActive && activeCustomBrushId === preset.id,
+          isDownloaded: true,
+          entry: resolved,
+          stampStyle: preset.settings.stampStyle ?? 'classic',
+        });
+      }
+    }
+    return items;
+  };
+
+  const buildOtherCollectionFamilies = (): AccordionFamilyGroup[] | null => {
+    if (collectionTab !== 'other') return null;
+    const map = new Map<ToolFamilyId, AccordionItem[]>();
+    ASSIGNABLE_TOOL_FAMILIES.forEach((f) => map.set(f, []));
+    const seen = new Set<string>();
+    for (const lib of libraries) {
+      if (lib.id === activeLibrary.id) continue;
+      for (const preset of Object.values(lib.customBrushes)) {
+        if (seen.has(preset.id)) continue;
+        if (!profile.allowedBrushes.includes(preset.baseTool)) continue;
+        seen.add(preset.id);
+        const downloaded = isDownloadedBrush(lib.id, preset);
+        const fam = resolveEffectiveFamily(preset.id, preset.baseTool, preset.name);
+        const bucket = map.get(fam) ?? map.get('fx')!;
+        const resolved: ResolvedBrushEntry = {
+          id: preset.id,
+          isCustom: true,
+          baseTool: preset.baseTool,
+          label: preset.name,
+          settings: preset.settings,
+          customBrush: preset,
+          isModified: false,
+        };
+        bucket.push({
+          key: `other:${preset.id}`,
+          pinId: preset.id,
+          searchText: `${preset.name} ${preset.baseTool} ${lib.name} ${fam} custom ${downloaded ? 'downloaded imported' : ''}`.toLowerCase(),
+          family: fam,
+          glyph: inferTipGlyph(
+            preset.baseTool,
+            preset.settings.stampStyle,
+            preset.name,
+            preset.settings
+          ),
+          active: isBrushActive && activeCustomBrushId === preset.id,
+          isDownloaded: downloaded,
+          entry: resolved,
+          stampStyle: preset.settings.stampStyle ?? 'classic',
+        });
+      }
+    }
+    return finalizeFamilies(map);
+  };
+
+  const normalFamilies = buildAccordionFamilies();
+  const unassignedDownloadedItems = buildUnassignedDownloadedItems();
+  const otherCollectionFamilies = buildOtherCollectionFamilies();
+  const activeAccordionFamilies = otherCollectionFamilies ?? normalFamilies;
+  const allFlatItems = [...normalFamilies.flatMap((f) => f.items), ...unassignedDownloadedItems];
+  const trimmedQuery = query.trim().toLowerCase();
+
+  const visibleFlatItems = trimmedQuery
+    ? allFlatItems.filter((it) => it.searchText.includes(trimmedQuery))
+    : favoritesOnly
+    ? allFlatItems.filter((it) => pinnedIds.includes(it.pinId))
+    : collectionTab === 'downloaded'
+    ? unassignedDownloadedItems
+    : null;
+
+  const handleEquipAccordionItem = (item: AccordionItem) => {
+    setLastPickedByFamily((prev) => {
+      const next = {
+        ...prev,
+        [`${collectionTab}:${item.family}`]: item.key,
+        ...(collectionTab === 'normal' ? { [item.family]: item.key } : {}),
+      };
+      try {
+        localStorage.setItem('atelier_last_picked_family_v1', JSON.stringify(next));
+      } catch {
+        return next;
+      }
+      return next;
+    });
+    if (item.utilityKind === 'smudge' && item.blendModeType) {
+      onSelectUtilityTool('blend', { blendModeType: item.blendModeType });
+      onClose();
+      return;
+    }
+    if (item.utilityKind === 'eraser' && item.eraserStyle) {
+      onSelectUtilityTool('eraser', { eraserStyle: item.eraserStyle });
+      onClose();
+      return;
+    }
+    if (item.entry) {
+      handleEquipResolvedBrush(item.entry, item.stampStyle);
+    }
+  };
+
+  const handleAssignFamily = (family: ToolFamilyId) => {
+    if (!assignTarget) return;
+    const next = saveBrushFamilyOverride(assignTarget.id, family);
+    setFamilyOverrides(next);
+    if (collectionTab === 'normal') {
+      setExpandedFamily(family);
+    }
+    notify(`Assigned "${assignTarget.name}" to ${TOOL_FAMILY_LABELS[family]}`);
+    setAssignTarget(null);
+  };
+
+  const handleToggleAutoAssign = () => {
+    setAutoAssign((prev) => {
+      const next = !prev;
+      saveAutoAssignNewBrushes(next);
+      notify(next ? 'Auto-assign enabled for new brushes' : 'Auto-assign turned off');
+      return next;
+    });
+  };
+
+  const handleAddAllDownloaded = () => {
+    if (unassignedDownloadedItems.length === 0) return;
+    const entries: Record<string, ToolFamilyId> = {};
+    for (const item of unassignedDownloadedItems) {
+      if (!item.entry) continue;
+      entries[item.entry.id] = resolveFamilyForTool(item.entry.baseTool, item.entry.label, false);
+    }
+    const count = Object.keys(entries).length;
+    if (count === 0) return;
+    const next = saveBrushFamilyOverrides(entries);
+    setFamilyOverrides(next);
+    notify(`Added ${count} ${count === 1 ? 'brush' : 'brushes'} to main tool families`);
+  };
+
+  useEffect(() => {
+    if (!autoAssign || unassignedDownloadedItems.length === 0) return;
+    const entries: Record<string, ToolFamilyId> = {};
+    for (const item of unassignedDownloadedItems) {
+      if (!item.entry) continue;
+      entries[item.entry.id] = resolveFamilyForTool(item.entry.baseTool, item.entry.label, false);
+    }
+    if (Object.keys(entries).length === 0) return;
+    const next = saveBrushFamilyOverrides(entries);
+    setFamilyOverrides(next);
+  }, [autoAssign, libraries, familyOverrides]);
+
+  const renderStrokePreview = (item: AccordionItem, compact = true) => {
+    if (item.utilityKind === 'smudge') {
+      return <UtilityStrokeSample kind="smudge" variant={item.blendModeType ?? 'smudge'} />;
+    }
+    if (item.utilityKind === 'eraser') {
+      return <UtilityStrokeSample kind="eraser" variant={item.eraserStyle ?? 'hard'} />;
+    }
+    if (item.entry) {
+      return (
+        <HorizontalStrokeSample
+          brush={item.entry.baseTool}
+          stampStyle={item.stampStyle ?? item.entry.settings.stampStyle ?? 'classic'}
+          settings={item.entry.settings}
+          color={color}
+          compact={compact}
+          monochrome
+        />
+      );
+    }
+    return null;
+  };
+
+  const renderSubBrushRow = (item: AccordionItem) => {
+    const isPinned = pinnedIds.includes(item.pinId);
+    const canAssign = Boolean(item.entry);
+
+    const openAssignForItem = () => {
+      if (!item.entry) return;
+      navigator.vibrate?.(12);
+      setAssignTarget({
+        id: item.entry.id,
+        name: item.entry.label,
+        baseTool: item.entry.baseTool,
+        currentFamily: item.family,
+      });
+    };
+
+    return (
+      <div
+        key={item.key}
+        className={`h-[48px] px-3 flex items-center gap-2.5 transition-colors select-none ${
+          item.active
+            ? 'bg-[#E85D3F]/[0.11] text-[#141418]'
+            : 'hover:bg-black/[0.04] active:bg-black/[0.07] text-[#141418]'
+        }`}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            if (!canAssign) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            clearAccordionPressTimer();
+            accordionPressTriggeredRef.current = false;
+            accordionPressStartRef.current = { x: e.clientX, y: e.clientY };
+            accordionPressTimerRef.current = window.setTimeout(() => {
+              accordionPressTimerRef.current = null;
+              accordionPressTriggeredRef.current = true;
+              openAssignForItem();
+            }, 420);
+          }}
+          onPointerMove={(e) => {
+            const start = accordionPressStartRef.current;
+            if (!start) return;
+            if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+              clearAccordionPressTimer();
+            }
+          }}
+          onPointerUp={clearAccordionPressTimer}
+          onPointerCancel={clearAccordionPressTimer}
+          onPointerLeave={clearAccordionPressTimer}
+          onContextMenu={(e) => {
+            if (!canAssign) return;
+            e.preventDefault();
+            clearAccordionPressTimer();
+            openAssignForItem();
+          }}
+          onClick={() => {
+            if (accordionPressTriggeredRef.current) {
+              accordionPressTriggeredRef.current = false;
+              return;
+            }
+            handleEquipAccordionItem(item);
+          }}
+          aria-label={item.entry?.label ?? item.utilityKind ?? item.family}
+          aria-pressed={item.active}
+          className="flex-1 min-w-0 h-full flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D3F]/60 rounded-lg"
+        >
+          <span
+            className={`w-7 h-7 flex items-center justify-center shrink-0 ${
+              item.active ? 'text-[#E85D3F]' : 'text-[#52525E]'
+            }`}
+          >
+            <TipShapeGlyph kind={item.glyph} active={item.active} className="w-[22px] h-[22px]" />
+          </span>
+          <span className="flex-1 min-w-0 block overflow-hidden">
+            {renderStrokePreview(item, true)}
+          </span>
+          {item.isDownloaded && (
+            <span
+              title="Downloaded brush"
+              aria-label="Downloaded brush"
+              className={`w-5 h-5 flex items-center justify-center shrink-0 ${
+                item.active ? 'text-[#E85D3F]' : 'text-[#7A7A88]'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5 stroke-[2.2]" />
+            </span>
+          )}
+        </button>
+
+        {item.active && (
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => togglePin(item.pinId, e)}
+              aria-label={isPinned ? 'Unstar brush' : 'Star brush'}
+              aria-pressed={isPinned}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                isPinned
+                  ? 'text-[#E85D3F]'
+                  : 'text-[#646472] hover:text-[#141418] hover:bg-black/[0.06]'
+              }`}
+            >
+              <Star className={`w-4 h-4 ${isPinned ? 'fill-current' : ''}`} />
+            </button>
+            {item.entry && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openBrushStudioForEntry(item.entry!);
+                }}
+                aria-label="Open Brush Studio"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-90 transition"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-0 sm:items-end sm:justify-start sm:p-4 sm:pl-[max(16px,env(safe-area-inset-left,0px))] sm:pr-[max(16px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] sm:pb-[max(16px,env(safe-area-inset-bottom,0px))] bg-black/15"
+      className="fixed inset-0 z-40 flex items-end justify-center px-3 pb-[calc(94px+env(safe-area-inset-bottom,0px))] pt-[max(12px,env(safe-area-inset-top,0px))] bg-black/15"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      {/* Hidden Universal Multi-Format Brush File Importer */}
       <input
         ref={fileInputRef}
         type="file"
@@ -3739,679 +4474,435 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Brush Library"
-        className={`relative w-full sm:max-w-[min(412px,calc(100vw-32px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/95 backdrop-blur-xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden transition-[height,max-height] duration-200 ${
-          sheetCompact
-            ? 'h-[48dvh] max-h-[min(48dvh,380px)] [@media(max-height:500px)]:h-[72dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-20px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
-            : 'h-[min(68dvh,var(--studio-panel-max-h,74dvh))] max-h-[min(var(--studio-panel-max-h,74dvh),540px)] [@media(max-height:500px)]:h-[86dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
-        }`}
         onPointerDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => {
-          if (e.touches.length === 2) {
-            const dx = e.touches[0].clientX - e.touches[1].clientX;
-            const dy = e.touches[0].clientY - e.touches[1].clientY;
-            pinchStartDistRef.current = Math.hypot(dx, dy);
-            pinchTriggeredRef.current = false;
-          }
-        }}
-        onTouchMove={(e) => {
-          if (
-            e.touches.length === 2 &&
-            pinchStartDistRef.current !== null &&
-            !pinchTriggeredRef.current
-          ) {
-            const dx = e.touches[0].clientX - e.touches[1].clientX;
-            const dy = e.touches[0].clientY - e.touches[1].clientY;
-            const dist = Math.hypot(dx, dy);
-            if (pinchStartDistRef.current - dist > 28) {
-              pinchTriggeredRef.current = true;
-              setPlusMenuOpen(false);
-              setLibraryMenuOpen((prev) => {
-                const next = !prev;
-                if (next) notify('Pinch gesture: Brush Libraries');
-                return next;
-              });
-            }
-          }
-        }}
-        onTouchEnd={(e) => {
-          if (e.touches.length < 2) {
-            pinchStartDistRef.current = null;
-            pinchTriggeredRef.current = false;
-          }
-        }}
+        className="relative w-full max-w-[380px] max-h-[min(68dvh,540px)] rounded-[28px] bg-white/95 backdrop-blur-xl border border-black/10 shadow-[0_18px_48px_rgba(20,20,24,0.22)] flex flex-col overflow-hidden"
       >
-        {/* Pocket-style grey swipe handle (tap or drag to resize compact / full height) */}
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label={sheetCompact ? 'Expand brush library height' : 'Compact brush library height'}
-          title="Tap or swipe handle to resize Brush Library"
-          onClick={() => {
-            if (handleDidDragRef.current) {
-              handleDidDragRef.current = false;
-              return;
-            }
-            setSheetCompact((prev) => !prev);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setSheetCompact((prev) => !prev);
-            }
-          }}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            handleDragStartYRef.current = e.clientY;
-            handleDidDragRef.current = false;
-          }}
-          onPointerUp={(e) => {
-            if (handleDragStartYRef.current !== null) {
-              const dy = e.clientY - handleDragStartYRef.current;
-              if (dy > 76 && sheetCompact) {
-                handleDidDragRef.current = true;
-                onClose();
-              } else if (dy > 18) {
-                handleDidDragRef.current = true;
-                setSheetCompact(true);
-              } else if (dy < -18) {
-                handleDidDragRef.current = true;
-                setSheetCompact(false);
-              }
-            }
-            handleDragStartYRef.current = null;
-          }}
-          onPointerCancel={() => {
-            handleDragStartYRef.current = null;
-          }}
-          className="pt-2 pb-1 flex justify-center shrink-0 cursor-pointer hover:bg-black/[0.04] transition"
-        >
-          <div className="w-11 h-1 rounded-full bg-black/20" />
-        </div>
-
-        {/* Minimal Search + Blends Filter Top Bar */}
-        <div className="flex items-center gap-1.5 px-3 pb-2 pt-1 border-b border-black/10 shrink-0">
-          <div className="relative flex-1 flex items-center">
-            <Search className="w-3.5 h-3.5 text-[#787886] absolute left-3 pointer-events-none" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search brushes..."
-              aria-label="Search brushes and tools"
-              className="w-full h-9 pl-8.5 pr-8 rounded-xl bg-[#F3F4F6] border border-black/10 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                className="absolute right-1.5 w-7 h-7 rounded-lg flex items-center justify-center text-[#646472] hover:text-[#141418]"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-          {profile.showMixTab && (
-            <button
-              type="button"
-              onClick={() => setBlendOnlyFilter((prev) => !prev)}
-              aria-pressed={blendOnlyFilter}
-              aria-label="Filter to brushes that blend colors on canvas"
-              title={blendOnlyFilter ? 'Showing blending brushes only' : 'Show only brushes that blend'}
-              className={`h-9 px-2.5 shrink-0 flex items-center gap-1 rounded-xl border text-[11px] font-semibold transition active:scale-95 ${
-                blendOnlyFilter
-                  ? 'bg-sky-500/15 border-sky-600/50 text-sky-800'
-                  : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
-              }`}
-            >
-              <Droplets className={`w-3.5 h-3.5 ${blendOnlyFilter ? 'text-sky-600' : ''}`} />
-              <span>Blends</span>
-            </button>
-          )}
-          {onOpenOnlineBrushes && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenOnlineBrushes();
-              }}
-              aria-label="Search brushes online or check Downloaded Brushes folder"
-              title="Get brushes online & watch Downloaded Brushes folder"
-              className="relative w-9 h-9 shrink-0 flex items-center justify-center rounded-xl bg-[#F3F4F6] border border-black/10 text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition active:scale-95"
-            >
-              {detectedBrushCount > 0 ? (
-                <FolderSearch className="w-4 h-4 text-[#E85D3F]" />
-              ) : (
-                <Globe className="w-4 h-4 text-[#E85D3F]" />
-              )}
-              {detectedBrushCount > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E85D3F] ring-2 ring-white"
-                />
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close brush library"
-            className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition active:scale-95"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* + Create / Import Dropdown */}
-        {plusMenuOpen && profile.showCustomBrushCreation && (
-          <div className="px-3.5 py-2.5 bg-[#F6F7F9] border-b border-black/10 flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setPlusMenuOpen(false);
-                setInlinePrompt({ mode: 'new-brush', name: '', baseTool: 'brush' });
-              }}
-              className="min-h-[36px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#D94F32] text-white text-xs font-semibold flex items-center gap-1.5 transition"
-            >
-              <Brush className="w-3.5 h-3.5" />
-              <span>New Brush</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setPlusMenuOpen(false);
-                setInlinePrompt({ mode: 'new-set', value: '' });
-              }}
-              className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
-            >
-              <FolderPlus className="w-3.5 h-3.5 text-[#E85D3F]" />
-              <span>New Set</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setPlusMenuOpen(false);
-                fileInputRef.current?.click();
-              }}
-              className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
-            >
-              <Upload className="w-3.5 h-3.5 text-sky-600" />
-              <span>Import Any File</span>
-            </button>
-
-            {onOpenOnlineBrushes && (
+        <div className="h-[44px] px-2 flex items-center justify-between border-b border-black/[0.08] shrink-0">
+          {searchOpen ? (
+            <div className="flex-1 flex items-center gap-1.5 px-1">
+              <Search className="w-4 h-4 text-[#646472] shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search brushes"
+                className="flex-1 min-w-0 h-8 bg-transparent text-[13px] text-[#141418] focus:outline-none"
+              />
               <button
                 type="button"
                 onClick={() => {
-                  setPlusMenuOpen(false);
-                  onClose();
-                  onOpenOnlineBrushes();
+                  setQuery('');
+                  setSearchOpen(false);
                 }}
-                className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-black/[0.05] border border-black/10 text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
+                aria-label="Close search"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-90 transition shrink-0"
               >
-                <Globe className="w-3.5 h-3.5 text-[#E85D3F]" />
-                <span>Online Brushes</span>
+                <X className="w-4 h-4" />
               </button>
-            )}
-          </div>
-        )}
-
-        {/* Libraries Switcher Panel (Procreate 5.4 Multiple Libraries) */}
-        {libraryMenuOpen && (
-          <div className="px-3.5 py-3 bg-[#F6F7F9] border-b border-black/10 space-y-2.5 shrink-0 max-h-[260px] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#646472]">
-                Brush Libraries ({libraries.length})
-              </span>
-              <div className="flex items-center gap-1.5">
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => {
-                    setLibraryMenuOpen(false);
-                    setInlinePrompt({ mode: 'new-library', value: '' });
+                    setPlusMenuOpen(false);
+                    setUploadChoicesOpen(false);
+                    setFavoritesOnly((v) => !v);
                   }}
-                  className="h-7 px-2.5 rounded-lg bg-[#E85D3F] hover:bg-[#D94F32] text-white text-[11px] font-semibold flex items-center gap-1"
+                  aria-label="Favorites"
+                  title="Favorites"
+                  aria-pressed={favoritesOnly}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                    favoritesOnly
+                      ? 'text-[#E85D3F] bg-[#E85D3F]/12'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                  }`}
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>New Library</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              {libraries.map((lib) => {
-                const isActive = lib.id === activeLibrary.id;
-                const totalBrushes = lib.sets.reduce((sum, s) => sum + s.brushIds.length, 0);
-                return (
-                  <div
-                    key={lib.id}
-                    className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 ${
-                      isActive
-                        ? 'bg-[#E85D3F]/12 border-[#E85D3F]/55'
-                        : 'bg-white border-black/10 hover:bg-black/[0.03]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onChangeActiveLibraryId(lib.id);
-                        setActivePane(lib.sets[0]?.id ?? 'recent');
-                        setLibraryMenuOpen(false);
-                      }}
-                      className="flex-1 min-w-0 text-left"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-xs font-semibold truncate ${
-                            isActive ? 'text-[#C84023]' : 'text-[#141418]'
-                          }`}
-                        >
-                          {lib.name}
-                        </span>
-                        {lib.isDefault && (
-                          <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-black/[0.06] text-[#52525E]">
-                            Default
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-[#646472]">
-                        {lib.sets.length} {lib.sets.length === 1 ? 'set' : 'sets'} · {totalBrushes}{' '}
-                        brushes
-                      </div>
-                    </button>
-
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setInlinePrompt({
-                            mode: 'rename-library',
-                            libraryId: lib.id,
-                            value: lib.name,
-                          })
-                        }
-                        title="Rename library"
-                        className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicateLibrary(lib)}
-                        title="Duplicate library"
-                        className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleShareLibrary(lib)}
-                        title="Export library"
-                        className="w-7 h-7 rounded-lg text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] flex items-center justify-center"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                      </button>
-                      {!lib.isDefault && libraries.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLibrary(lib)}
-                          title="Delete library"
-                          className="w-7 h-7 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-500/12 flex items-center justify-center"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="pt-1 border-t border-black/10 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setLibraryMenuOpen(false);
-                  fileInputRef.current?.click();
-                }}
-                className="text-[11px] font-medium text-sky-700 hover:text-sky-800 flex items-center gap-1"
-              >
-                <Upload className="w-3 h-3" />
-                <span>Import Library / Set</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRestoreDefaultLibrary}
-                className="text-[11px] font-medium text-[#646472] hover:text-amber-700 flex items-center gap-1"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Restore Default Sets</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Inline Modal-Free Forms (New Brush, New Set, New Library, Rename) */}
-        {inlinePrompt && (
-          <div className="px-3.5 py-2.5 bg-[#F6F7F9] border-b border-[#E85D3F]/35 shrink-0">
-            {inlinePrompt.mode === 'new-brush' ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleCreateNewBrush(inlinePrompt.name, inlinePrompt.baseTool);
-                }}
-                className="space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#141418]">
-                    Create New Custom Brush
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setInlinePrompt(null)}
-                    className="text-[11px] text-[#646472] hover:text-[#141418]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={inlinePrompt.name}
-                    onChange={(e) =>
-                      setInlinePrompt({ ...inlinePrompt, name: e.target.value })
-                    }
-                    placeholder={`${TOOL_DESCRIPTIONS[inlinePrompt.baseTool].label} Custom`}
-                    className="flex-1 h-9 px-3 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
-                  />
-                  <button
-                    type="submit"
-                    className="h-9 px-3.5 rounded-xl bg-[#E85D3F] hover:bg-[#D94F32] text-white text-xs font-semibold shrink-0"
-                  >
-                    Create
-                  </button>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[10px] text-[#646472]">Base natural engine:</div>
-                  <div className="flex flex-wrap gap-1 max-h-[82px] overflow-y-auto">
-                    {NEW_BRUSH_BASE_OPTIONS.filter((toolId) =>
-                      profile.allowedBrushes.includes(toolId)
-                    ).map((toolId) => {
-                      const active = inlinePrompt.baseTool === toolId;
-                      return (
-                        <button
-                          key={toolId}
-                          type="button"
-                          onClick={() =>
-                            setInlinePrompt({ ...inlinePrompt, baseTool: toolId })
-                          }
-                          className={`px-2 py-1 rounded-lg text-[10.5px] font-medium transition ${
-                            active
-                              ? 'bg-[#E85D3F] text-white'
-                              : 'bg-black/[0.06] text-[#282832] hover:bg-black/[0.12]'
-                          }`}
-                        >
-                          {TOOL_DESCRIPTIONS[toolId].label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </form>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (inlinePrompt.mode === 'new-library') {
-                    handleCreateLibrary(inlinePrompt.value);
-                  } else if (inlinePrompt.mode === 'rename-library') {
-                    handleRenameLibrary(inlinePrompt.libraryId, inlinePrompt.value);
-                  } else if (inlinePrompt.mode === 'new-set') {
-                    handleCreateSet(inlinePrompt.value);
-                  } else if (inlinePrompt.mode === 'rename-set') {
-                    handleRenameSet(inlinePrompt.setId, inlinePrompt.value);
-                  } else if (inlinePrompt.mode === 'rename-brush') {
-                    handleRenameCustomBrush(inlinePrompt.brushId, inlinePrompt.value);
-                  }
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={inlinePrompt.value}
-                  onChange={(e) =>
-                    setInlinePrompt({ ...inlinePrompt, value: e.target.value })
-                  }
-                  placeholder={
-                    inlinePrompt.mode === 'new-library'
-                      ? 'Library name...'
-                      : inlinePrompt.mode === 'new-set'
-                      ? 'Brush set name...'
-                      : 'Enter new name...'
-                  }
-                  className="flex-1 h-9 px-3 rounded-xl bg-white border border-black/12 text-xs text-[#141418] placeholder:text-[#787886] focus:outline-none focus:border-[#E85D3F]"
-                />
-                <button
-                  type="submit"
-                  className="h-9 px-3 rounded-xl bg-[#E85D3F] hover:bg-[#D94F32] text-white text-xs font-semibold shrink-0"
-                >
-                  Save
+                  <Star className={`w-[17px] h-[17px] ${favoritesOnly ? 'fill-current' : ''}`} />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setInlinePrompt(null)}
-                  className="h-9 px-2.5 rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#52525E] text-xs font-medium shrink-0"
+                  onClick={() => {
+                    setFavoritesOnly(false);
+                    setPlusMenuOpen(false);
+                    setUploadChoicesOpen(false);
+                    setCollectionTab('downloaded');
+                  }}
+                  aria-label="Downloaded brushes"
+                  title="Downloaded brushes"
+                  aria-pressed={!favoritesOnly && collectionTab === 'downloaded'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                    !favoritesOnly && collectionTab === 'downloaded'
+                      ? 'text-[#E85D3F] bg-[#E85D3F]/12'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                  }`}
                 >
-                  Cancel
+                  <Download className="w-[17px] h-[17px]" />
                 </button>
-              </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFavoritesOnly(false);
+                    setPlusMenuOpen(false);
+                    setUploadChoicesOpen(false);
+                    setCollectionTab('normal');
+                  }}
+                  aria-label="Normal brushes"
+                  title="Normal brushes"
+                  aria-pressed={!favoritesOnly && collectionTab === 'normal'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                    !favoritesOnly && collectionTab === 'normal'
+                      ? 'text-[#E85D3F] bg-[#E85D3F]/12'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                  }`}
+                >
+                  <PenTool className="w-[17px] h-[17px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFavoritesOnly(false);
+                    setPlusMenuOpen(false);
+                    setUploadChoicesOpen(false);
+                    setCollectionTab('other');
+                  }}
+                  aria-label="Other brush set"
+                  title="Other brush set"
+                  aria-pressed={!favoritesOnly && collectionTab === 'other'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                    !favoritesOnly && collectionTab === 'other'
+                      ? 'text-[#E85D3F] bg-[#E85D3F]/12'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                  }`}
+                >
+                  <Library className="w-[17px] h-[17px]" />
+                </button>
+              </div>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    setUploadChoicesOpen(false);
+                    setSearchOpen(true);
+                  }}
+                  aria-label="Search brushes"
+                  title="Search"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-90 transition"
+                >
+                  <Search className="w-[17px] h-[17px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlusMenuOpen((v) => {
+                      const next = !v;
+                      if (!next) setUploadChoicesOpen(false);
+                      return next;
+                    });
+                  }}
+                  aria-label="Add or import brush"
+                  title="Add or import"
+                  aria-expanded={plusMenuOpen}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                    plusMenuOpen
+                      ? 'text-[#E85D3F] bg-[#E85D3F]/12 rotate-45'
+                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                  }`}
+                >
+                  <Plus className="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close"
+                  title="Close"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-90 transition"
+                >
+                  <X className="w-[17px] h-[17px]" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        <AnimatePresence initial={false}>
+          {plusMenuOpen && !searchOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.05 }
+                  : { duration: 0.16, ease: [0.16, 1, 0.3, 1] }
+              }
+              className="overflow-hidden border-b border-black/[0.08] shrink-0"
+            >
+              {uploadChoicesOpen ? (
+                <div className="h-[46px] px-3 flex items-center justify-around bg-[#F6F7F9]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setUploadChoicesOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    aria-label="Import local brush file"
+                    title="Import local file (.abr / .brush / .brushset)"
+                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
+                  >
+                    <Upload className="w-[19px] h-[19px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setUploadChoicesOpen(false);
+                      if (onOpenCc0Brushes) {
+                        onOpenCc0Brushes();
+                      } else {
+                        onOpenOnlineBrushes?.();
+                      }
+                    }}
+                    aria-label="Download free CC0 open-source brushes"
+                    title="Free CC0 Open-Source Brushes"
+                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#E85D3F] hover:bg-black/[0.07] active:scale-90 transition"
+                  >
+                    <Globe className="w-[19px] h-[19px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadChoicesOpen(false)}
+                    aria-label="Back"
+                    title="Back"
+                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#646472] hover:bg-black/[0.07] active:scale-90 transition"
+                  >
+                    <X className="w-[17px] h-[17px]" />
+                  </button>
+                </div>
+              ) : (
+                <div className="h-[46px] px-3 flex items-center justify-around bg-[#F6F7F9]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      if (onCreateNewBrushInStudio) {
+                        onCreateNewBrushInStudio();
+                      } else {
+                        handleCreateNewBrush('', activeBrush);
+                      }
+                    }}
+                    aria-label="Create new brush in Brush Studio"
+                    title="New Brush"
+                    className="relative w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
+                  >
+                    <Brush className="w-[19px] h-[19px]" />
+                    <Plus className="w-3 h-3 text-[#E85D3F] absolute top-1.5 right-1.5 stroke-[2.8]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadChoicesOpen(true)}
+                    aria-label="Import file or download CC0 open-source brushes"
+                    title="Import / Free CC0 Brushes"
+                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
+                  >
+                    <Upload className="w-[19px] h-[19px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      if (onOpenPhotoTipCreator) {
+                        onOpenPhotoTipCreator();
+                      } else {
+                        onOpenBrushStudio?.(activeBrush, null);
+                      }
+                    }}
+                    aria-label="Create tip or grain from photo"
+                    title="Tip / Grain from Photo"
+                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
+                  >
+                    <Camera className="w-[19px] h-[19px]" />
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {!favoritesOnly && !trimmedQuery && collectionTab === 'downloaded' && (
+          <div className="h-[42px] px-2.5 flex items-center justify-between gap-2 border-b border-black/[0.08] bg-[#F8F8FA] shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleAutoAssign}
+              aria-pressed={autoAssign}
+              className={`min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 transition active:scale-95 ${
+                autoAssign
+                  ? 'bg-[#E85D3F] text-white'
+                  : 'bg-black/[0.06] text-[#3F3F48] hover:bg-black/[0.1]'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Auto-assign</span>
+            </button>
+            {unassignedDownloadedItems.length > 0 && (
+              <button
+                type="button"
+                onClick={handleAddAllDownloaded}
+                className="min-h-[30px] px-2.5 rounded-full bg-[#141418] hover:bg-[#272730] text-white text-[11px] font-semibold flex items-center gap-1 transition active:scale-95"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add All ({unassignedDownloadedItems.length})</span>
+              </button>
             )}
           </div>
         )}
 
-        {/* 2-Pane Split Body: Brush Sets (Left) + Visual Strokes (Right) */}
-        <div className="flex flex-1 min-h-0 overflow-hidden">
-          {!showFilteredResults && (
-            <nav
-              aria-label="Brush sets"
-              className="w-[98px] sm:w-[116px] shrink-0 bg-[#F3F4F6] border-r border-black/10 flex flex-col min-h-0"
-            >
-              <div
-                className="flex-1 overflow-y-auto py-1.5 px-1.5 flex flex-col gap-0.5 no-scrollbar"
-                style={{ touchAction: 'pan-y' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setActivePane('recent')}
-                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
-                    activePane === 'recent'
-                      ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
-                  }`}
+        <div
+          ref={rightPaneRef}
+          className="flex-1 min-h-0 overflow-y-auto divide-y divide-black/[0.06]"
+          style={{ touchAction: 'pan-y' }}
+        >
+          {visibleFlatItems ? (
+            visibleFlatItems.length > 0 ? (
+              visibleFlatItems.map(renderSubBrushRow)
+            ) : (
+              <div className="h-[120px] flex items-center justify-center gap-3 text-[#9494A3]">
+                {favoritesOnly ? (
+                  <Star className="w-7 h-7 stroke-[1.5]" />
+                ) : trimmedQuery ? (
+                  <Search className="w-7 h-7 stroke-[1.5]" />
+                ) : collectionTab === 'downloaded' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenCc0Brushes) {
+                        onOpenCc0Brushes();
+                      } else {
+                        onOpenOnlineBrushes?.();
+                      }
+                    }}
+                    aria-label="Browse free CC0 open-source brushes"
+                    title="Free CC0 Open-Source Brushes"
+                    className="w-12 h-12 rounded-full bg-[#E85D3F]/12 text-[#E85D3F] flex items-center justify-center hover:bg-[#E85D3F]/20 active:scale-95 transition"
+                  >
+                    <Globe className="w-6 h-6" />
+                  </button>
+                ) : (
+                  <Search className="w-7 h-7 stroke-[1.5]" />
+                )}
+              </div>
+            )
+          ) : activeAccordionFamilies.length === 0 ? (
+            <div className="h-[120px] flex items-center justify-center gap-3 text-[#9494A3]">
+              <Library className="w-7 h-7 stroke-[1.5]" />
+            </div>
+          ) : (
+            activeAccordionFamilies.map((family) => {
+              const isExpanded = expandedFamily === family.id;
+              const hasActiveChild = family.items.some((it) => it.active);
+              const lastKey =
+                lastPickedByFamily[`${collectionTab}:${family.id}`] ??
+                lastPickedByFamily[family.id];
+              const lastPickedItem =
+                family.items.find((it) => it.key === lastKey) ??
+                family.items.find((it) => it.active) ??
+                family.signatureItem;
+              return (
+                <section
+                  key={`${collectionTab}:${family.id}`}
+                  aria-label={TOOL_FAMILY_LABELS[family.id]}
                 >
-                  <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Recent</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActivePane('pinned')}
-                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
-                    activePane === 'pinned'
-                      ? 'bg-amber-500 text-white shadow-sm'
-                      : 'text-amber-600 hover:text-amber-700 hover:bg-black/[0.06]'
-                  }`}
-                >
-                  <Star className="w-3.5 h-3.5 fill-current shrink-0" />
-                  <span className="truncate">Starred</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActivePane('tools')}
-                  className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
-                    activePane === 'tools'
-                      ? 'bg-[#E85D3F] text-white shadow-sm'
-                      : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
-                  }`}
-                >
-                  <Droplets className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Tools</span>
-                </button>
-
-                <div className="my-1 border-t border-black/10" />
-
-                {visibleSets.map((set) => {
-                  const Icon =
-                    (set.icon && SET_ICON_MAP[set.icon]) ||
-                    (set.defaultCategory ? CATEGORY_RAIL_ICONS[set.defaultCategory] : Layers);
-                  const active = activePane === set.id;
-                  return (
-                    <button
-                      key={set.id}
-                      type="button"
-                      onClick={() => {
-                        if (active) {
-                          if (profile.showCustomBrushCreation) {
-                            setActiveSetMenuId((prev) => (prev === set.id ? null : set.id));
-                          }
-                        } else {
-                          setActiveSetMenuId(null);
-                          setActivePane(set.id);
-                        }
-                      }}
-                      className={`min-h-[36px] px-2 rounded-lg text-left flex items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
-                        active
-                          ? 'bg-[#E85D3F] text-white shadow-sm'
-                          : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06]'
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedFamily((prev) => (prev === family.id ? null : family.id))
+                    }
+                    aria-label={TOOL_FAMILY_LABELS[family.id]}
+                    aria-expanded={isExpanded}
+                    className="w-full h-[56px] px-3 flex items-center gap-2.5 text-left transition-colors hover:bg-black/[0.03] active:bg-black/[0.06]"
+                  >
+                    <span
+                      className={`w-8 h-11 flex items-center justify-center shrink-0 ${
+                        hasActiveChild || isExpanded ? 'text-[#141418]' : 'text-[#3F3F48]'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate flex-1">{set.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                      <FamilyToolGlyph
+                        family={family.id}
+                        active={hasActiveChild || isExpanded}
+                        className="w-7 h-10"
+                      />
+                    </span>
+                    <span className="flex-1 min-w-0 block overflow-hidden">
+                      {isExpanded ? (
+                        renderStrokePreview(lastPickedItem, false)
+                      ) : (
+                        <span
+                          className={`block text-[15px] font-semibold tracking-tight truncate ${
+                            hasActiveChild ? 'text-[#141418]' : 'text-[#3F3F48]'
+                          }`}
+                        >
+                          {TOOL_FAMILY_LABELS[family.id]}
+                        </span>
+                      )}
+                    </span>
+                    <span className="w-6 h-6 flex items-center justify-center text-[#8E8E9E] shrink-0">
+                      {isExpanded ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </span>
+                  </button>
 
-              {/* Compact Icon-Only Footer Controls (Add/Import · Libraries · Brush Studio) */}
-              {(profile.showCustomBrushCreation ||
-                profile.showBrushStudio ||
-                profile.showStrokeSmoothing) && (
-                <div
-                  className={`p-1.5 border-t border-black/10 grid gap-1 shrink-0 ${
-                    profile.showCustomBrushCreation ? 'grid-cols-3' : 'grid-cols-1'
-                  }`}
-                >
-                  {profile.showCustomBrushCreation && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLibraryMenuOpen(false);
-                          setPlusMenuOpen((prev) => !prev);
-                        }}
-                        aria-label="Create or import brushes"
-                        aria-expanded={plusMenuOpen}
-                        title="New brush, set, or import"
-                        className={`h-8 rounded-lg flex items-center justify-center transition active:scale-95 ${
-                          plusMenuOpen
-                            ? 'bg-[#E85D3F] text-white'
-                            : 'bg-black/[0.06] hover:bg-black/[0.12] text-[#282832]'
-                        }`}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setLibraryMenuOpen((prev) => !prev);
-                        }}
-                        aria-label="Switch brush library"
-                        aria-expanded={libraryMenuOpen}
-                        title={`Libraries (${activeLibrary.name})`}
-                        className={`h-8 rounded-lg flex items-center justify-center transition active:scale-95 ${
-                          libraryMenuOpen
-                            ? 'bg-[#E85D3F] text-white'
-                            : 'bg-black/[0.06] hover:bg-black/[0.12] text-[#282832]'
-                        }`}
-                      >
-                        <Library className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                  {(profile.showBrushStudio || profile.showStrokeSmoothing) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isBrushActive && onOpenBrushStudio && profile.showBrushStudio) {
-                          onOpenBrushStudio(activeBrush, activeCustomPreset);
-                        } else {
-                          onOpenAdvanced(activeTool, activeCustomPreset);
+                  <AnimatePresence initial={false}>
+                    {isExpanded && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0.05 }
+                            : { duration: 0.18, ease: [0.16, 1, 0.3, 1] }
                         }
-                      }}
-                      aria-label={`Open ${
-                        profile.showBrushStudio ? 'Brush Studio' : 'Brush Settings'
-                      } for ${activeToolDisplayTitle}`}
-                      title={`Edit ${activeToolDisplayTitle}`}
-                      className="h-8 rounded-lg bg-[#E85D3F]/14 hover:bg-[#E85D3F]/24 text-[#C84023] flex items-center justify-center transition active:scale-95"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              )}
-            </nav>
-          )}
-
-          {/* Right Pane: Brushes or Tools */}
-          <div
-            ref={rightPaneRef}
-            className="flex-1 min-w-0 overflow-y-auto"
-            style={{ touchAction: 'pan-y' }}
-          >
-            {!showFilteredResults &&
-              activePane !== 'tools' &&
-              activePane !== 'pinned' &&
-              validPinnedEntries.length > 0 && (
-                <div className="border-b-2 border-black/[0.08] bg-[#FAFAFC]">
-                  <div className="px-3 py-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-600 border-b border-black/[0.06]">
-                    <span className="flex items-center gap-1">
-                      <Star className="w-3 h-3 fill-current" />
-                      Favorites
-                    </span>
-                    <span className="font-mono tabular-nums opacity-75">
-                      {validPinnedEntries.length}
-                    </span>
-                  </div>
-                  <div className="divide-y divide-black/[0.06]">
-                    {validPinnedEntries.map((entry) =>
-                      renderBrushRow(entry, { setId: 'favorites-top', showFind: true })
+                        className="overflow-hidden border-t border-black/[0.05] divide-y divide-black/[0.04]"
+                      >
+                        {family.items.map(renderSubBrushRow)}
+                      </motion.div>
                     )}
-                  </div>
-                </div>
-              )}
-
-            {showFilteredResults
-              ? renderSearchResults()
-              : activePane === 'tools'
-              ? renderToolsPane()
-              : activePane === 'recent'
-              ? renderRecentPane()
-              : activePane === 'pinned'
-              ? renderPinnedPane()
-              : activeSetObj
-              ? renderSetPane(activeSetObj)
-              : renderRecentPane()}
-          </div>
+                  </AnimatePresence>
+                </section>
+              );
+            })
+          )}
         </div>
       </motion.div>
+
+      <BrushFamilyAssignPopup
+        open={Boolean(assignTarget)}
+        brushName={assignTarget?.name ?? ''}
+        currentFamily={assignTarget?.currentFamily ?? 'paint'}
+        suggestedFamily={
+          assignTarget
+            ? resolveFamilyForTool(assignTarget.baseTool, assignTarget.name, false)
+            : undefined
+        }
+        onAutoAssign={
+          assignTarget
+            ? () =>
+                handleAssignFamily(
+                  resolveFamilyForTool(assignTarget.baseTool, assignTarget.name, false)
+                )
+            : undefined
+        }
+        onSelect={handleAssignFamily}
+        onClose={() => setAssignTarget(null)}
+      />
     </AnimatedPopoverBackdrop>
   );
 };
-

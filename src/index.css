@@ -248,7 +248,9 @@ html[data-theme="dark"] .bg-\[\#F3F4F6\]\/95 {
 }
 
 html[data-theme="dark"] .bg-\[\#F6F7F9\],
-html[data-theme="dark"] .bg-\[\#F5F6F8\],
+html[data-theme="dark"] .bg-\[\#F5F6F8\]:not([data-keep-light]),
+html[data-theme="dark"] .bg-\[\#F7F7F9\],
+html[data-theme="dark"] .bg-\[\#F8F8FA\],
 html[data-theme="dark"] .bg-\[\#F3F4F6\],
 html[data-theme="dark"] .bg-\[\#F8F9FB\],
 html[data-theme="dark"] .bg-\[\#FAFAFC\],
@@ -256,8 +258,13 @@ html[data-theme="dark"] .bg-\[\#F4F0FA\],
 html[data-theme="dark"] .bg-\[\#EEF0F4\],
 html[data-theme="dark"] .bg-\[\#ECEFF3\],
 html[data-theme="dark"] .bg-\[\#ECEEF2\],
+html[data-theme="dark"] .bg-\[\#EAEBEF\],
 html[data-theme="dark"] .bg-\[\#E8EBF0\] {
   background-color: #252833;
+}
+
+html[data-theme="dark"] [data-keep-light].bg-\[\#F5F6F8\] {
+  background-color: #F5F6F8;
 }
 
 /* Remaining tinted popover surfaces & hover states in dark mode */
@@ -760,3 +767,12 @@ html[data-a11y-motion="reduce"] .splash-fill {
     transition-duration: 0.01ms !important;
   }
 }
+
+.accordion-stroke-canvas {
+  filter: none;
+}
+
+html[data-theme="dark"] .accordion-stroke-canvas {
+  filter: invert(0.94) contrast(1.08);
+}
+

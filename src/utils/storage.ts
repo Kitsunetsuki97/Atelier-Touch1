@@ -53,10 +53,10 @@ const BRUSH_LIBRARIES_KEY_LEGACY = 'atelier_brush_libraries_v1';
 const BRUSH_LIBRARIES_KEY = 'atelier_brush_libraries_v2';
 const ACTIVE_BRUSH_LIBRARY_KEY = 'atelier_active_brush_library_v1';
 
-export const DEFAULT_DOCK_SLOTS: ToolType[] = ['brush', 'pen', 'pencil', 'eraser', 'blend'];
+export const DEFAULT_DOCK_SLOTS: ToolType[] = ['pencil', 'brush', 'pastel', 'eraser', 'blend'];
 
 export const DEFAULT_FLOATING_LAYOUT: FloatingLayoutConfig = {
-  layers: { dock: 'top-right', x: 0.92, y: 0.1, scale: 1 },
+  layers: { dock: 'bottom-right', x: 0.92, y: 0.91, scale: 1 },
   colors: { dock: 'bottom-left', x: 0.08, y: 0.91, scale: 1 },
   dock: { dock: 'bottom-center', x: 0.5, y: 0.92, scale: 1 },
   assist: { dock: 'right-center', x: 0.93, y: 0.5, scale: 1 },

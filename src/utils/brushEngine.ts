@@ -39,6 +39,14 @@ import {
 } from './geometricPatterns';
 import { mixKubelkaMunkHex, sampleKubelkaMunkPalette } from './kubelkaMunk';
 import { HISTORY_TILE_SIZE } from './tiledHistory';
+import {
+  ProceduralTipId,
+  SeamlessGrainId,
+  getProceduralTipCanvas,
+  getSeamlessGrainCanvas,
+} from './proceduralTextures';
+import { getExternalBrushTipCanvas } from '../assets/textures/brushTipManifest';
+import { getGlobalCanvasPaperState, getPaperHeightfield } from './paperTexture';
 
 export type VectorToolType = Exclude<ToolType, 'fill' | 'blend'>;
 
@@ -151,6 +159,10 @@ export interface ActiveStrokeSession {
   patternAngleRad: number;
   // Phase 4: Exposed Brush Studio Shader & Custom .ABR Tip Parameters
   shaderParams?: BrushShaderParams;
+  // Tactile grain UV offset jitter (randomized per stroke when grainOffsetJitter > 0)
+  grainOffsetX: number;
+  grainOffsetY: number;
+  nextDualDist: number;
   patternOrigin: { x: number; y: number };
   patternAngleLocked: boolean;
   patternLockedAngleRad: number;
@@ -1549,6 +1561,9 @@ export function createStrokeSession(
     patternScale: clamp(settings.patternScale ?? 1, 0.5, 2.0),
     patternAngleRad: ((settings.patternAngle ?? 0) * Math.PI) / 180,
     patternOrigin: { x, y },
+    grainOffsetX: (((seed * 2654435761) >>> 0) % 1000) / 1000,
+    grainOffsetY: (((seed * 2246822519) >>> 0) % 1000) / 1000,
+    nextDualDist: 0,
     patternAngleLocked: false,
     patternLockedAngleRad: 0,
     geoPatternHasPainted: false,
@@ -1686,8 +1701,9 @@ function drawCapsuleSpan(
   const pts0 = getSymmetryPoints(x0, y0, session.canvasWidth, session.canvasHeight, session.symmetry);
   const pts1 = getSymmetryPoints(x1, y1, session.canvasWidth, session.canvasHeight, session.symmetry);
   const angles = getSymmetryAngles(angle, session.symmetry);
-  const avgR = (r0 + r1) * 0.5;
-  const maxR = Math.max(r0, r1);
+  const fineScale = !isEraser && session.stampStyle === 'fine' ? 0.52 : 1;
+  const avgR = (r0 + r1) * 0.5 * fineScale;
+  const maxR = Math.max(r0, r1) * fineScale;
   const fanFactor = !isEraser ? computeBristleFanFactor(session, pressure) : 0;
   const dryFactor =
     !isEraser && session.tool === 'brush'
@@ -2957,6 +2973,7 @@ function stampSinglePoint(
     session.shaderParams &&
     (session.shaderParams.enabled ||
       Boolean(session.shaderParams.tipImageDataUrl) ||
+      Boolean(session.shaderParams.proceduralTipId) ||
       session.shaderParams.tipShape !== 'default')
   ) {
     renderShaderBrushStamp(
@@ -3063,38 +3080,62 @@ function stampSinglePoint(
       return;
     }
 
+    if (session.stampStyle === 'fine') {
+      const fineR = Math.max(0.45, r * 0.52);
+      for (let idx = 0; idx < symPts.length; idx++) {
+        const p = symPts[idx];
+        expandBoundsForPoint(session, p.x, p.y, fineR + 2);
+        ctx.fillStyle = activeHex;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, fineR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
     if (session.stampStyle === 'textured') {
-      // World-locked paper-tooth Dry Liner (pen) or canvas-tooth Dry Bristle (brush)
-      const kind: DryMediaKind = isBrush ? 'gouacheDry' : 'pencil';
-      const rx = Math.max(0.9, r * (isBrush ? 1.24 : 1.06));
-      const ry = Math.max(0.7, r * (isBrush ? 0.62 : 0.96));
-      const flow = isBrush
-        ? clamp(0.42 + pressure * 0.44, 0.32, 0.88)
-        : clamp(0.55 + pressure * 0.4, 0.42, 0.95);
+      if (!isBrush) {
+        const perpSpread = Math.max(1.2, r * 0.95);
+        const dotCount = 2;
+        for (let idx = 0; idx < symPts.length; idx++) {
+          const p = symPts[idx];
+          const nx = -Math.sin(symAngles[idx]);
+          const ny = Math.cos(symAngles[idx]);
+          expandBoundsForPoint(session, p.x, p.y, perpSpread + r * 0.4 + 2);
+          for (let d = 0; d < dotCount; d++) {
+            const off = (nextRand(session) - 0.5) * 2 * perpSpread;
+            const along = (nextRand(session) - 0.5) * perpSpread * 0.7;
+            const tx = Math.cos(symAngles[idx]);
+            const ty = Math.sin(symAngles[idx]);
+            const dotR = Math.max(0.55, r * (0.14 + nextRand(session) * 0.14));
+            ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${(0.72 + nextRand(session) * 0.26).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(p.x + nx * off + tx * along, p.y + ny * off + ty * along, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        return;
+      }
+      const kind: DryMediaKind = 'gouacheDry';
+      const rx = Math.max(0.9, r * 1.24);
+      const ry = Math.max(0.7, r * 0.62);
+      const flow = clamp(0.42 + pressure * 0.44, 0.32, 0.88);
       for (let idx = 0; idx < symPts.length; idx++) {
         const p = symPts[idx];
         expandBoundsForPoint(session, p.x, p.y, Math.max(rx, ry) + 3);
-        if (!isBrush && r < 2.0) {
-          // Fine dry technical pen at micro sizes preserves crisp ink continuity
-          ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${flow.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, Math.max(0.45, r * 0.92), 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          stampWorldTexturedDab(
-            ctx,
-            p.x,
-            p.y,
-            rx,
-            ry,
-            isBrush ? symAngles[idx] : symAngles[idx] + 0.15,
-            isBrush ? 0.48 : 0.34,
-            rgb,
-            kind,
-            pBucket,
-            flow
-          );
-        }
+        stampWorldTexturedDab(
+          ctx,
+          p.x,
+          p.y,
+          rx,
+          ry,
+          symAngles[idx],
+          0.48,
+          rgb,
+          kind,
+          pBucket,
+          flow
+        );
       }
       return;
     }
@@ -3241,39 +3282,134 @@ function stampSinglePoint(
   if (tool === 'pencil') {
     const r = computeTaperedRadius(session, pressure, distanceAlongStroke, 0.48);
     const isPrimary = session.brushFlavor === 'primary-pencil';
+    const isFine = session.stampStyle === 'fine';
+    const isBlock = session.stampStyle === 'block';
     const isFlat = session.stampStyle === 'flat';
-    const isRough = session.stampStyle === 'textured';
+    const isHatch = session.stampStyle === 'textured';
     const pBucket = clamp(Math.round(pressure * 4), 0, 4);
-    const kind: DryMediaKind = isRough ? 'pencilRough' : 'pencil';
+
+    if (isFine) {
+      const fineR = Math.max(0.45, r * 0.42);
+      for (let idx = 0; idx < symPts.length; idx++) {
+        const p = symPts[idx];
+        const tooth = 0.48 + 0.52 * paperTooth(p.x, p.y, 0.96);
+        expandBoundsForPoint(session, p.x, p.y, fineR + 2);
+        ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${clamp((0.52 + pressure * 0.42) * tooth, 0.24, 0.92).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, fineR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
+    if (isBlock) {
+      const rx = Math.max(1.2, r * 1.24 * (1 + fanFactor * 0.25));
+      const ry = Math.max(1.0, r * 0.92);
+      const flow = clamp(0.58 * (0.55 + pressure * 0.52), 0.26, 0.92);
+      for (let idx = 0; idx < symPts.length; idx++) {
+        const p = symPts[idx];
+        expandBoundsForPoint(session, p.x, p.y, Math.max(rx, ry) + 4);
+        stampWorldTexturedDab(
+          ctx,
+          p.x,
+          p.y,
+          rx,
+          ry,
+          symAngles[idx] + 0.24,
+          0.52,
+          rgb,
+          'pencilRough',
+          pBucket,
+          flow
+        );
+      }
+      return;
+    }
+
+    if (isFlat) {
+      const haloR = Math.max(2.2, r * 1.95 * (1 + fanFactor * 0.3));
+      const shadeAngle =
+        session.pointerType === 'pen' && session.sPenAzimuthEnabled
+          ? session.tiltAzimuthRad
+          : strokeAngle;
+      for (let idx = 0; idx < symPts.length; idx++) {
+        const p = symPts[idx];
+        expandBoundsForPoint(session, p.x, p.y, haloR + 5);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(shadeAngle);
+        ctx.scale(1.18, 0.78);
+        const tooth = 0.62 + 0.38 * paperTooth(p.x, p.y, 0.78);
+        const aCore = clamp((0.26 + pressure * 0.34) * tooth, 0.14, 0.62);
+        const grad = ctx.createRadialGradient(0, 0, haloR * 0.08, 0, 0, haloR);
+        grad.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${aCore.toFixed(3)})`);
+        grad.addColorStop(0.52, `rgba(${rgb.r},${rgb.g},${rgb.b},${(aCore * 0.52).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        stampWorldTexturedDab(
+          ctx,
+          p.x,
+          p.y,
+          haloR * 0.85,
+          haloR * 0.56,
+          shadeAngle,
+          0.42,
+          rgb,
+          'pencil',
+          pBucket,
+          clamp(0.24 + pressure * 0.22, 0.14, 0.48)
+        );
+      }
+      return;
+    }
+
+    if (isHatch) {
+      const hatchHalfLen = Math.max(4.5, r * 2.15);
+      const lineW = Math.max(0.75, r * 0.16);
+      const hatchAngle =
+        (session.pointerType === 'pen' && session.sPenAzimuthEnabled
+          ? session.tiltAzimuthRad
+          : -Math.PI / 4) +
+        (nextRand(session) - 0.5) * 0.08;
+      const hx = Math.cos(hatchAngle);
+      const hy = Math.sin(hatchAngle);
+      const stepPx = Math.max(1.0, lineW * 1.15);
+      const subSteps = Math.max(6, Math.min(36, Math.ceil((hatchHalfLen * 2) / stepPx)));
+      for (let idx = 0; idx < symPts.length; idx++) {
+        const p = symPts[idx];
+        expandBoundsForPoint(session, p.x, p.y, hatchHalfLen + 4);
+        for (let s = 0; s <= subSteps; s++) {
+          const frac = (s / subSteps) * 2 - 1;
+          const px = p.x + hx * frac * hatchHalfLen;
+          const py = p.y + hy * frac * hatchHalfLen;
+          const tooth = 0.45 + 0.55 * paperTooth(px, py, 0.88);
+          const alpha = clamp((0.36 + pressure * 0.44) * tooth, 0.16, 0.78);
+          ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, lineW * (0.82 + 0.36 * tooth), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      return;
+    }
+
     const jitter = r * (isPrimary ? 0.03 + scatterRandomness * 0.1 : 0.04 + scatterRandomness * 0.24);
     const jx = (nextRand(session) - 0.5) * jitter;
     const jy = (nextRand(session) - 0.5) * jitter;
-
-    const rx = isFlat
-      ? Math.max(1.2, r * (1.75 + fanFactor * 0.55))
-      : Math.max(0.8, r * (isRough ? 1.12 : isPrimary ? 0.92 : 0.96) * (1 + fanFactor * 0.28));
-    const ry = isFlat
-      ? Math.max(0.7, r * (0.48 + fanFactor * 0.2))
-      : Math.max(0.8, r * (isRough ? 1.04 : isPrimary ? 0.88 : 0.92));
-    const flow = clamp(
-      (isFlat ? 0.34 : isRough ? 0.44 : isPrimary ? 0.62 : 0.52) * (0.52 + pressure * 0.58),
-      0.2,
-      0.92
-    );
-    const shadeAngle = isFlat
-      ? session.pointerType === 'pen' && session.sPenAzimuthEnabled
-        ? session.tiltAzimuthRad
-        : -0.48
-      : strokeAngle;
+    const rx = Math.max(0.8, r * (isPrimary ? 0.9 : 0.94) * (1 + fanFactor * 0.28));
+    const ry = Math.max(0.8, r * (isPrimary ? 0.86 : 0.9));
+    const flow = clamp((isPrimary ? 0.62 : 0.54) * (0.52 + pressure * 0.58), 0.2, 0.92);
 
     for (let idx = 0; idx < symPts.length; idx++) {
       const p = symPts[idx];
       const cx = p.x + jx;
       const cy = p.y + jy;
       expandBoundsForPoint(session, cx, cy, Math.max(rx, ry) + 4);
-
-      if (r < 2.3 && !isFlat && !isRough) {
-        // Ultra-fine graphite point: Primary Pencil keeps crisp micro paper-tooth breaks even at hairline widths
+      if (r < 2.3) {
         const toothMod = isPrimary ? 0.42 + 0.58 * paperTooth(cx, cy, 0.92) : 1;
         ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${clamp((0.46 + pressure * 0.48) * toothMod, 0.22, 0.94).toFixed(3)})`;
         ctx.beginPath();
@@ -3286,10 +3422,10 @@ function stampSinglePoint(
           cy,
           rx,
           ry,
-          isFlat ? shadeAngle : symAngles[idx],
-          isFlat ? 0.58 : isRough ? 0.5 : isPrimary ? 0.24 : 0.36,
+          symAngles[idx],
+          isPrimary ? 0.24 : 0.36,
           rgb,
-          kind,
+          'pencil',
           pBucket,
           flow
         );
@@ -7534,6 +7670,7 @@ function rasterizeQuadraticSpan(
       session.shaderParams &&
         (session.shaderParams.enabled ||
           session.shaderParams.tipImageDataUrl ||
+          session.shaderParams.proceduralTipId ||
           session.shaderParams.tipShape !== 'default')
     );
 
@@ -7833,8 +7970,18 @@ function rasterizeQuadraticSpan(
     return accum > distStart ? accum - distStart : approxLen;
   }
 
+  const needsCpuPixelTooth = Boolean(
+    hasCustomShader &&
+      session.shaderParams &&
+      (session.smoothedVelocity ?? 0) <= 0.45 &&
+      (((session.shaderParams.grainDepth ?? 0) > 0.28 && session.size >= 20) ||
+        (session.shaderParams.dualBrushEnabled &&
+          session.shaderParams.dualCombineMode === 'colorBurn'))
+  );
   const spacing = hasCustomShader && session.shaderParams
-    ? Math.max(1.0, minLocalR * 2 * clamp(session.shaderParams.spacing, 0.05, 1.25))
+    ? needsCpuPixelTooth
+      ? Math.max(1.8, minLocalR * 2 * Math.max(0.11, clamp(session.shaderParams.spacing, 0.04, 1.25)))
+      : Math.max(1.0, minLocalR * 2 * Math.max(0.055, clamp(session.shaderParams.spacing, 0.04, 1.25)))
     : session.tool === 'speechBubble'
       ? Math.max(28, minLocalR * 2.35)
       : session.tool === 'bubbles' ||
@@ -7897,7 +8044,13 @@ function rasterizeQuadraticSpan(
       : session.tool === 'gouache'
       ? Math.max(1.4, minLocalR * 0.18)
       : session.tool === 'pencil'
-      ? Math.max(0.8, minLocalR * 0.22)
+      ? session.stampStyle === 'textured'
+        ? Math.max(2.6, minLocalR * 0.54)
+        : session.stampStyle === 'fine'
+        ? Math.max(0.6, minLocalR * 0.16)
+        : Math.max(0.8, minLocalR * 0.22)
+      : session.tool === 'pen' && session.stampStyle === 'textured'
+      ? Math.max(3.2, minLocalR * 0.82)
       : session.tool === 'crayon' || session.tool === 'charcoal' || session.tool === 'pastel'
       ? Math.max(1.8, minLocalR * 0.24)
       : session.tool === 'airbrush'
@@ -7922,10 +8075,20 @@ function rasterizeQuadraticSpan(
     session.tool === 'rain' ||
     session.tool === 'flowers' ||
     (session.tool === 'water' && minLocalR > 32);
-  const maxSteps = isHeavyStampTool ? 42 : 96;
+  const maxSteps =
+    hasCustomShader && needsCpuPixelTooth
+      ? 24
+      : hasCustomShader
+      ? (session.shaderParams?.grainDepth ?? 0) > 0.16 || session.shaderParams?.dualBrushEnabled
+        ? 28
+        : 44
+      : isHeavyStampTool
+      ? 36
+      : 64;
   const steps = Math.max(1, Math.min(maxSteps, Math.ceil(approxLen / spacing)));
   let prevX = p0.x;
   let prevY = p0.y;
+  const isGlazeShader = Boolean(hasCustomShader && session.shaderParams?.strokeGlazeMode);
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
@@ -7939,7 +8102,7 @@ function rasterizeQuadraticSpan(
         : session.lastAngle;
     session.lastAngle = segAngle;
     const drawAngle = resolveStylusAngle(session, segAngle);
-    const spanAlpha = computeStylusSpanAlpha(session, sp);
+    const spanAlpha = isGlazeShader ? 1 : computeStylusSpanAlpha(session, sp);
     if (spanAlpha < 0.995) {
       ctx.save();
       ctx.globalAlpha *= spanAlpha;
@@ -8110,7 +8273,7 @@ export function renderStrokeSegment(
   if (dist < minStep) return;
 
   const rawDt = timestamp - session.lastPoint.timestamp;
-  const dt = clamp(rawDt > 0 ? rawDt : 8, 6, 48);
+  const dt = clamp(rawDt > 0 ? rawDt : 4, 2, 48);
   const instantVel = Math.min(6.5, dist / dt);
   session.smoothedVelocity = session.smoothedVelocity * 0.72 + instantVel * 0.28;
 
@@ -8225,7 +8388,13 @@ export function renderStrokeSegment(
   };
 
   // Adaptive cubic subdivision: fast wide sweeps get 2-3 cubic sub-spans; tight micro-moves stay 1 span
-  const subDivs = dist > 26 ? 3 : dist > 10 ? 2 : 1;
+  const subDivs = session.shaderParams?.enabled
+    ? dist > 60
+      ? 2
+      : 1
+    : dist > 44
+    ? 2
+    : 1;
   let totalSpanLen = 0;
   let subStart = c1;
 
@@ -9643,7 +9812,7 @@ export function renderBrushFootprint(
 
   // Phase 4: Custom .ABR tip or Brush Studio shader footprint preview
   const sp = settings.shaderParams;
-  if (sp && (sp.enabled || sp.tipImageDataUrl || sp.tipShape !== 'default')) {
+  if (sp && (sp.enabled || sp.tipImageDataUrl || sp.proceduralTipId || sp.tipShape !== 'default')) {
     const previewR = minDim * 0.38;
     const rgb = hexToRgb(previewHex);
     const dummySession = createStrokeSession(
@@ -9822,6 +9991,8 @@ const customTipImageCache = new Map<string, HTMLImageElement>();
 const tintedTipCache = new Map<string, HTMLCanvasElement>();
 const MAX_TINTED_TIP_CACHE = 48;
 let shaderGrainScratchCanvas: HTMLCanvasElement | null = null;
+let shaderGpuScratchCanvas: HTMLCanvasElement | null = null;
+const grainPatternCache = new Map<string, HTMLCanvasElement>();
 
 export function preloadCustomBrushTip(
   dataUrl: string,
@@ -9886,6 +10057,166 @@ function getTintedCustomTipCanvas(dataUrl: string, hexColor: string): HTMLCanvas
     }
   }
   return c;
+}
+
+function getTintedProceduralTipCanvas(
+  tipId: ProceduralTipId,
+  hexColor: string
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const external = getExternalBrushTipCanvas(tipId);
+  const key = external ? `ext:${tipId}:${hexColor}` : `proc:${tipId}:${hexColor}`;
+  const hit = tintedTipCache.get(key);
+  if (hit) return hit;
+
+  const src = external ?? getProceduralTipCanvas(tipId, 512);
+  const w = 256;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const tctx = c.getContext('2d');
+  if (!tctx) return null;
+
+  tctx.imageSmoothingEnabled = true;
+  tctx.imageSmoothingQuality = 'high';
+  tctx.drawImage(src, 0, 0, w, h);
+  tctx.globalCompositeOperation = 'source-in';
+  tctx.fillStyle = hexColor;
+  tctx.fillRect(0, 0, w, h);
+
+  tintedTipCache.set(key, c);
+  if (tintedTipCache.size > MAX_TINTED_TIP_CACHE) {
+    const oldestKey = tintedTipCache.keys().next().value;
+    if (oldestKey) {
+      const oldCanvas = tintedTipCache.get(oldestKey);
+      if (oldCanvas) {
+        oldCanvas.width = 0;
+        oldCanvas.height = 0;
+      }
+      tintedTipCache.delete(oldestKey);
+    }
+  }
+  return c;
+}
+
+const grainCanvasCache = new Map<string, HTMLCanvasElement>();
+const grainElevationCache = new Map<string, { size: number; data: Float32Array }>();
+let dualTipScratchCanvas: HTMLCanvasElement | null = null;
+
+function smoothstepRange(edge0: number, edge1: number, x: number): number {
+  const span = edge1 - edge0;
+  if (Math.abs(span) < 1e-5) return x >= edge1 ? 1 : 0;
+  const t = clamp((x - edge0) / span, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Returns a normalized 0..1 elevation heightfield (`0` = deep valley, `1` = high peak)
+ * for either the global canvas paper, a custom user grain image, or a procedural grain ID.
+ */
+function resolveGrainElevationField(
+  sp: BrushShaderParams
+): { size: number; data: Float32Array } | null {
+  if (typeof document === 'undefined') return null;
+
+  // Global canvas paper tooth override when enabled per brush or globally
+  const globalPaper = getGlobalCanvasPaperState();
+  const useGlobalPaper =
+    globalPaper.mode !== 'smooth' &&
+    (sp.useCanvasPaperGrain || (globalPaper.useAsBrushGrain && (sp.grainDepth ?? 0) > 0.08));
+
+  if (useGlobalPaper) {
+    const data = getPaperHeightfield(globalPaper.mode);
+    const size = Math.round(Math.sqrt(data.length));
+    if (size > 0 && size * size === data.length) {
+      return { size, data };
+    }
+  }
+
+  if (sp.grainImageDataUrl) {
+    const key = `img:${sp.grainImageDataUrl.slice(0, 64)}:${sp.grainImageDataUrl.length}`;
+    const hit = grainElevationCache.get(key);
+    if (hit) return hit;
+
+    const img = preloadCustomBrushTip(sp.grainImageDataUrl);
+    if (img && img.complete && img.naturalWidth > 0) {
+      const size = 256;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const gctx = c.getContext('2d', { willReadFrequently: true });
+      if (!gctx) return null;
+      gctx.drawImage(img, 0, 0, size, size);
+      const px = gctx.getImageData(0, 0, size, size).data;
+      const data = new Float32Array(size * size);
+      for (let i = 0; i < data.length; i++) {
+        const off = i * 4;
+        // Alpha mask preferred (white-on-black photo grains), else luminance
+        const a = px[off + 3] / 255;
+        const lum = (0.299 * px[off] + 0.587 * px[off + 1] + 0.114 * px[off + 2]) / 255;
+        data[i] = a < 0.99 ? a : lum;
+      }
+      const entry = { size, data };
+      grainElevationCache.set(key, entry);
+      if (grainElevationCache.size > 20) {
+        const oldest = grainElevationCache.keys().next().value;
+        if (oldest) grainElevationCache.delete(oldest);
+      }
+      return entry;
+    }
+  }
+
+  const grainId: SeamlessGrainId | undefined = sp.grainTextureId;
+  if (grainId) {
+    const key = `proc:${grainId}`;
+    const hit = grainElevationCache.get(key);
+    if (hit) return hit;
+
+    const src = getSeamlessGrainCanvas(grainId, 256);
+    const size = 256;
+    const gctx = src.getContext('2d', { willReadFrequently: true });
+    if (gctx) {
+      const px = gctx.getImageData(0, 0, size, size).data;
+      const data = new Float32Array(size * size);
+      for (let i = 0; i < data.length; i++) {
+        // Procedural seamless grain canvas encodes alpha as paper tooth elevation
+        data[i] = px[i * 4 + 3] / 255;
+      }
+      const entry = { size, data };
+      grainElevationCache.set(key, entry);
+      return entry;
+    }
+  }
+
+  // Fallback to default cold-press paper heightfield if grainDepth is explicitly raised
+  if (globalPaper.mode !== 'smooth') {
+    const data = getPaperHeightfield(globalPaper.mode);
+    const size = Math.round(Math.sqrt(data.length));
+    if (size > 0 && size * size === data.length) {
+      return { size, data };
+    }
+  }
+
+  // Keep reference to cached canvas map clean
+  if (grainCanvasCache.size > 32) {
+    grainCanvasCache.clear();
+  }
+  return null;
+}
+
+function getSecondaryDualTipCanvas(
+  sp: BrushShaderParams,
+  hexColor: string
+): HTMLCanvasElement | null {
+  if (!sp.dualBrushEnabled) return null;
+  if (sp.dualTipImageDataUrl) {
+    return getTintedCustomTipCanvas(sp.dualTipImageDataUrl, hexColor);
+  }
+  if (sp.dualTipId) {
+    return getTintedProceduralTipCanvas(sp.dualTipId, hexColor);
+  }
+  return null;
 }
 
 function drawProceduralShaderTip(
@@ -10050,40 +10381,132 @@ function renderShaderBrushStamp(
   const baseRadius = Math.max(0.75, session.size * 0.5);
   const pSize = clamp(sp.pressureSize ?? 0.72, 0, 1);
   const pOp = clamp(sp.pressureOpacity ?? 0.25, 0, 1);
+  const tiltSizeAmt = clamp(sp.tiltSize ?? 0, 0, 1);
+  const tiltAngleAmt = clamp(sp.tiltAngle ?? 0, 0, 1);
+  const velSizeAmt = clamp(sp.velocityToSize ?? sp.velocitySize ?? 0, -1, 1);
+  const velDryBreak = clamp(sp.velocityToDryBreak ?? 0, 0, 1);
+  const dwellBleed = clamp(sp.dwellBleed ?? 0, 0, 1);
+  const glazeMode = Boolean(sp.strokeGlazeMode);
+  const fadeRate = clamp(sp.fadeRate ?? 0, 0, 1);
+  const gamma = clamp(sp.pressureCurveGamma ?? 1, 0.25, 4);
+  const safePressure = clamp(pressure, 0.04, 1);
+  const curvedPressure = Math.pow(safePressure, gamma);
 
-  const pressureSizeScale = 1 - pSize + pSize * clamp(pressure, 0.08, 1);
+  const pressureSizeScale =
+    typeof sp.minSize === 'number'
+      ? clamp(sp.minSize, 0.04, 1) + (1 - clamp(sp.minSize, 0.04, 1)) * curvedPressure
+      : 1 - pSize + pSize * clamp(curvedPressure, 0.06, 1);
+
+  const tiltMag = clamp(session.smoothedTiltMag ?? 0, 0, 1);
+  const tiltSizeScale = 1 + tiltSizeAmt * tiltMag * 1.15;
+  const velNorm = clamp((session.smoothedVelocity ?? 0) / 1.8, 0, 1);
+  const velocitySizeScale = clamp(1 + velSizeAmt * velNorm * 0.62, 0.38, 1.55);
+  const dwellFactor =
+    dwellBleed > 0.01 && velNorm < 0.28 ? 1 + dwellBleed * (1 - velNorm / 0.28) * 0.1 : 1;
+
   const taperFactor =
     session.taper > 0.02 && distanceAlongStroke < session.size * 1.4
-      ? clamp(0.35 + (distanceAlongStroke / Math.max(1, session.size * 1.4)) * 0.65, 0.28, 1)
+      ? clamp(0.38 + (distanceAlongStroke / Math.max(1, session.size * 1.4)) * 0.62, 0.28, 1)
       : 1;
+  const fadeDist = Math.max(40, session.size * (12 - fadeRate * 8.5));
+  const fadeScale =
+    fadeRate > 0.01 ? clamp(1 - (distanceAlongStroke / fadeDist) * fadeRate, 0.06, 1) : 1;
   const sizeJitterScale =
     sp.sizeJitter > 0.005 ? 1 - sp.sizeJitter * 0.68 * nextRand(session) : 1;
-  const stampR = Math.max(0.75, baseRadius * pressureSizeScale * taperFactor * sizeJitterScale);
+  const stampR = Math.max(
+    0.85,
+    baseRadius *
+      pressureSizeScale *
+      tiltSizeScale *
+      velocitySizeScale *
+      dwellFactor *
+      taperFactor *
+      sizeJitterScale
+  );
 
-  const pressureAlphaScale = 1 - pOp + pOp * clamp(pressure, 0.12, 1);
+  const pressureAlphaScale = sp.pressureToOpacityCurve
+    ? clamp(
+        sp.pressureToOpacityCurve[0] +
+          (sp.pressureToOpacityCurve[1] - sp.pressureToOpacityCurve[0]) * curvedPressure,
+        0.04,
+        1
+      )
+    : 1 - pOp + pOp * clamp(safePressure, 0.12, 1);
   const opacityJitterScale =
     sp.opacityJitter > 0.005 ? 1 - sp.opacityJitter * 0.72 * nextRand(session) : 1;
-  const grainAlphaMod =
-    sp.grainDepth > 0.04
-      ? 1 -
-        sp.grainDepth *
-          0.35 *
-          (0.5 +
-            0.5 *
-              Math.sin(symPts[0].x * 0.12 * sp.grainScale) *
-              Math.cos(symPts[0].y * 0.12 * sp.grainScale))
+  const drySkipAtten =
+    velDryBreak > 0.2 && velNorm > 0.72 && nextRand(session) < velDryBreak * (velNorm - 0.72) * 0.85
+      ? 0.52
       : 1;
-  const finalAlpha = clamp(pressureAlphaScale * opacityJitterScale * grainAlphaMod, 0.04, 1);
+
+  const grainDepth = clamp(sp.grainDepth ?? 0.12, 0, 1);
+  const grainDepthMin = clamp(sp.grainDepthMin ?? 0, 0, grainDepth);
+  const grainScale = clamp(sp.grainScale ?? 1, 0.4, 2.8);
+  const grainMode = sp.grainMode ?? 'texturized';
+  const grainMovement = clamp(sp.grainMovement ?? 0.5, 0, 1);
+  const grainZoomMode = sp.grainZoomMode ?? 'cropped';
+  const grainFollowAngle = Boolean(sp.grainFollowStrokeAngle);
+  const grainOffsetJitter = clamp(sp.grainOffsetJitter ?? 0.45, 0, 1);
+  const toothSoftness = clamp(sp.toothSoftness ?? 0.36, 0.02, 1);
+  const grainContrast = clamp(sp.grainContrast ?? 1.2, 0.4, 3);
+  const grainBrightness = clamp(sp.grainBrightness ?? 0, -0.5, 0.5);
+  const wetness = clamp(session.wetness ?? 0, 0, 1);
+
+  const effectiveGrainDepth = clamp(grainDepth + velDryBreak * velNorm * 0.38, 0, 1);
+  const useGpuGrainPattern = effectiveGrainDepth > 0.14 && Boolean(sp.grainTextureId);
+  const useCpuTooth =
+    velNorm <= 0.3 &&
+    effectiveGrainDepth > 0.28 &&
+    (stampR >= 10 || wetness > 0.45);
+  const elevationField = useCpuTooth ? resolveGrainElevationField(sp) : null;
+  const dualTipCanvas = getSecondaryDualTipCanvas(sp, activeHex);
+  const dualCombineMode = sp.dualCombineMode ?? 'multiply';
+  const dualScale = clamp(sp.dualScale ?? 1.0, 0.35, 2.2);
+  const dualScatter = clamp(sp.dualScatter ?? 0.12, 0, 1);
+  const dualSpacing = clamp(sp.dualSpacing ?? 0.2, 0.05, 1.2);
+  const useCpuColorBurn =
+    Boolean(dualTipCanvas) && dualCombineMode === 'colorBurn' && velNorm <= 0.3;
+
+  let shouldStampDual = Boolean(dualTipCanvas);
+  if (dualTipCanvas && distanceAlongStroke > 0) {
+    const dualStepPx = Math.max(2, session.size * dualSpacing);
+    if (distanceAlongStroke < session.nextDualDist) {
+      shouldStampDual = false;
+    } else {
+      session.nextDualDist = distanceAlongStroke + dualStepPx;
+    }
+  } else if (dualTipCanvas) {
+    session.nextDualDist = Math.max(2, session.size * dualSpacing);
+  }
+
+  const finalAlpha = glazeMode
+    ? 1
+    : clamp(pressureAlphaScale * opacityJitterScale * fadeScale * drySkipAtten, 0.04, 1);
 
   const staticAngleRad = ((sp.angle || 0) * Math.PI) / 180;
+  const isFixedNib = sp.nibAngleMode === 'fixedAngle';
   const jitterAngleRad =
-    sp.angleJitter > 0.005 ? (nextRand(session) * 2 - 1) * Math.PI * sp.angleJitter : 0;
+    !isFixedNib && sp.angleJitter > 0.005 ? (nextRand(session) * 2 - 1) * Math.PI * sp.angleJitter : 0;
+  const tiltAzimuthOffset =
+    !isFixedNib && tiltAngleAmt > 0.01 && tiltMag > 0.04 ? (session.tiltAzimuthRad ?? 0) * tiltAngleAmt : 0;
   const roundness = clamp(sp.roundness ?? 1, 0.15, 1);
   const scatterOffset =
     sp.scatter > 0.005 ? (nextRand(session) * 2 - 1) * stampR * 2.4 * sp.scatter : 0;
 
-  const customTipCanvas =
-    sp.tipImageDataUrl ? getTintedCustomTipCanvas(sp.tipImageDataUrl, activeHex) : null;
+  const tipCanvas = sp.tipImageDataUrl
+    ? getTintedCustomTipCanvas(sp.tipImageDataUrl, activeHex)
+    : sp.proceduralTipId
+    ? getTintedProceduralTipCanvas(sp.proceduralTipId, activeHex)
+    : null;
+
+  const needsCpuScratch = Boolean(
+    typeof document !== 'undefined' && (elevationField || (useCpuColorBurn && shouldStampDual))
+  );
+  const needsGpuScratch = Boolean(
+    typeof document !== 'undefined' &&
+      !needsCpuScratch &&
+      ((dualTipCanvas && shouldStampDual) || useGpuGrainPattern)
+  );
 
   for (let i = 0; i < symPts.length; i++) {
     const pt = symPts[i];
@@ -10092,9 +10515,216 @@ function renderShaderBrushStamp(
     const perpY = Math.cos(segAngle);
     const sx = pt.x + perpX * scatterOffset;
     const sy = pt.y + perpY * scatterOffset;
-    const totalAngle = (sp.followStrokeAngle ? segAngle : 0) + staticAngleRad + jitterAngleRad;
+    const totalAngle = isFixedNib
+      ? staticAngleRad
+      : (sp.followStrokeAngle ? segAngle : 0) + staticAngleRad + jitterAngleRad + tiltAzimuthOffset;
 
     expandBoundsForPoint(session, sx, sy, stampR + 8);
+
+    if (needsCpuScratch || needsGpuScratch) {
+      const SCRATCH_CAP = 200;
+      const dim = Math.max(8, Math.min(SCRATCH_CAP, Math.ceil(stampR * 2.25) + 4));
+      let scratch: HTMLCanvasElement;
+      let sctx: CanvasRenderingContext2D | null;
+      if (needsCpuScratch) {
+        if (!shaderGrainScratchCanvas) {
+          shaderGrainScratchCanvas = document.createElement('canvas');
+          shaderGrainScratchCanvas.width = SCRATCH_CAP;
+          shaderGrainScratchCanvas.height = SCRATCH_CAP;
+        }
+        scratch = shaderGrainScratchCanvas;
+        sctx = scratch.getContext('2d', { willReadFrequently: true });
+      } else {
+        if (!shaderGpuScratchCanvas) {
+          shaderGpuScratchCanvas = document.createElement('canvas');
+          shaderGpuScratchCanvas.width = SCRATCH_CAP;
+          shaderGpuScratchCanvas.height = SCRATCH_CAP;
+        }
+        scratch = shaderGpuScratchCanvas;
+        sctx = scratch.getContext('2d');
+      }
+
+      if (sctx) {
+        const half = dim * 0.5;
+        sctx.clearRect(0, 0, dim, dim);
+
+        sctx.save();
+        sctx.translate(half, half);
+        sctx.rotate(totalAngle);
+        if (roundness < 0.995) sctx.scale(1, roundness);
+        sctx.globalCompositeOperation = 'source-over';
+        if (tipCanvas) {
+          const aspect = tipCanvas.height / Math.max(1, tipCanvas.width);
+          const drawW = Math.min(dim - 2, stampR * 2);
+          const drawH = drawW * aspect;
+          sctx.drawImage(tipCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+        } else {
+          drawProceduralShaderTip(
+            sctx,
+            sp.tipShape === 'custom' ? 'round' : sp.tipShape,
+            Math.min(stampR, half - 1),
+            clamp(sp.hardness ?? 0.82, 0, 1),
+            0,
+            grainScale,
+            rgb,
+            session
+          );
+        }
+        sctx.restore();
+
+        if (dualTipCanvas && shouldStampDual) {
+          const dualR = Math.min(half - 1, stampR * dualScale);
+          const dualJitterX = (nextRand(session) * 2 - 1) * stampR * 0.85 * dualScatter;
+          const dualJitterY = (nextRand(session) * 2 - 1) * stampR * 0.85 * dualScatter;
+          const dualAng = totalAngle + (nextRand(session) * 2 - 1) * Math.PI * 0.5 * dualScatter;
+          const daspect = dualTipCanvas.height / Math.max(1, dualTipCanvas.width);
+
+          if (!useCpuColorBurn) {
+            sctx.save();
+            sctx.globalCompositeOperation =
+              dualCombineMode === 'subtract' ? 'destination-out' : 'destination-in';
+            if (dualCombineMode === 'subtract') {
+              sctx.globalAlpha = 0.85;
+            }
+            sctx.translate(half + dualJitterX, half + dualJitterY);
+            sctx.rotate(dualAng);
+            sctx.drawImage(dualTipCanvas, -dualR, -dualR * daspect, dualR * 2, dualR * 2 * daspect);
+            sctx.restore();
+          } else {
+            if (!dualTipScratchCanvas) {
+              dualTipScratchCanvas = document.createElement('canvas');
+              dualTipScratchCanvas.width = SCRATCH_CAP;
+              dualTipScratchCanvas.height = SCRATCH_CAP;
+            }
+            const dctx = dualTipScratchCanvas.getContext('2d', { willReadFrequently: true });
+            if (dctx) {
+              dctx.clearRect(0, 0, dim, dim);
+              dctx.save();
+              dctx.translate(half + dualJitterX, half + dualJitterY);
+              dctx.rotate(dualAng);
+              dctx.drawImage(dualTipCanvas, -dualR, -dualR * daspect, dualR * 2, dualR * 2 * daspect);
+              dctx.restore();
+
+              const pImg = sctx.getImageData(0, 0, dim, dim);
+              const dImg = dctx.getImageData(0, 0, dim, dim);
+              const pd = pImg.data;
+              const dd = dImg.data;
+              for (let pIdx = 3; pIdx < pd.length; pIdx += 4) {
+                const pa = pd[pIdx];
+                if (pa === 0) continue;
+                const a1 = pa / 255;
+                const a2 = dd[pIdx] / 255;
+                const combined = a2 <= 0.01 ? 0 : Math.max(0, 1 - (1 - a1) / Math.max(0.08, a2)) * a2;
+                pd[pIdx] = Math.round(clamp(combined, 0, 1) * 255);
+              }
+              sctx.putImageData(pImg, 0, 0);
+            }
+          }
+        }
+
+        if (needsCpuScratch && elevationField && useCpuTooth) {
+          const img = sctx.getImageData(0, 0, dim, dim);
+          const d = img.data;
+          const field = elevationField.data;
+          const fSize = elevationField.size;
+          const fMask = fSize - 1;
+          const isPow2 = (fSize & fMask) === 0;
+
+          const basePeriod =
+            grainZoomMode === 'followSize'
+              ? Math.max(24, stampR * 3.8)
+              : Math.max(48, 256 / grainScale);
+          const texelsPerPx = fSize / basePeriod;
+
+          const jitterU = session.grainOffsetX * grainOffsetJitter * fSize;
+          const jitterV = session.grainOffsetY * grainOffsetJitter * fSize;
+
+          const dragFactor = grainMode === 'moving' ? grainMovement : 1;
+          const originX = grainMode === 'moving' ? sx * dragFactor : sx;
+          const originY = grainMode === 'moving' ? sy * dragFactor : sy;
+
+          const rotGrain = grainMode === 'moving' && grainFollowAngle;
+          const cosG = rotGrain ? Math.cos(-segAngle) : 1;
+          const sinG = rotGrain ? Math.sin(-segAngle) : 0;
+
+          const activeDepth = clamp(
+            grainDepthMin + (effectiveGrainDepth - grainDepthMin) * (1 - safePressure * 0.42 + velDryBreak * velNorm * 0.42),
+            0,
+            1
+          );
+          const dryThreshold = clamp(1 - safePressure * 1.12 + velDryBreak * velNorm * 0.58, -0.08, 0.94);
+          const softHalf = Math.max(0.03, toothSoftness * 0.45);
+          const wetBlend = smoothstepRange(0.32, 0.85, wetness);
+
+          for (let py = 0; py < dim; py++) {
+            const ly = py - half;
+            const rowOff = py * dim * 4;
+            for (let px = 0; px < dim; px++) {
+              const aIdx = rowOff + px * 4 + 3;
+              const rawAlpha = d[aIdx];
+              if (rawAlpha === 0) continue;
+
+              const lx = px - half;
+              const rx = rotGrain ? lx * cosG - ly * sinG : lx;
+              const ry = rotGrain ? lx * sinG + ly * cosG : ly;
+
+              const u = (originX + rx) * texelsPerPx + jitterU;
+              const v = (originY + ry) * texelsPerPx + jitterV;
+              let gx = Math.floor(u);
+              let gy = Math.floor(v);
+              if (isPow2) {
+                gx &= fMask;
+                gy &= fMask;
+              } else {
+                gx = ((gx % fSize) + fSize) % fSize;
+                gy = ((gy % fSize) + fSize) % fSize;
+              }
+
+              let g = field[gy * fSize + gx];
+              g = clamp((g - 0.5) * grainContrast + 0.5 + grainBrightness, 0, 1);
+
+              const dryDeposit = smoothstepRange(dryThreshold - softHalf, dryThreshold + softHalf, g);
+              const valleyPool = clamp(0.32 + (1 - g) * 0.85, 0.25, 1.15);
+              const targetDeposit = dryDeposit * (1 - wetBlend) + valleyPool * wetBlend;
+
+              const toothFactor = clamp(1 - activeDepth + activeDepth * targetDeposit, 0, 1);
+              d[aIdx] = Math.round(rawAlpha * toothFactor);
+            }
+          }
+          sctx.putImageData(img, 0, 0);
+        } else if (useGpuGrainPattern && sp.grainTextureId) {
+          let grainImg = grainPatternCache.get(sp.grainTextureId);
+          if (!grainImg) {
+            grainImg = getSeamlessGrainCanvas(sp.grainTextureId, 128);
+            grainPatternCache.set(sp.grainTextureId, grainImg);
+          }
+          const dragFactor = grainMode === 'moving' ? grainMovement : 1;
+          const offX = -(((sx * dragFactor + session.grainOffsetX * grainOffsetJitter * 128) % 128) + 128) % 128;
+          const offY = -(((sy * dragFactor + session.grainOffsetY * grainOffsetJitter * 128) % 128) + 128) % 128;
+          const grainAlpha = clamp(
+            grainDepthMin + (effectiveGrainDepth - grainDepthMin) * (0.95 - safePressure * 0.45 + velDryBreak * velNorm * 0.4),
+            0.05,
+            0.78
+          );
+          const pat = sctx.createPattern(grainImg, 'repeat');
+          if (pat) {
+            sctx.save();
+            sctx.globalCompositeOperation = 'destination-out';
+            sctx.globalAlpha = grainAlpha;
+            sctx.translate(offX, offY);
+            sctx.fillStyle = pat;
+            sctx.fillRect(-offX, -offY, dim, dim);
+            sctx.restore();
+          }
+        }
+
+        ctx.save();
+        ctx.globalAlpha *= finalAlpha;
+        ctx.drawImage(scratch, 0, 0, dim, dim, sx - half, sy - half, dim, dim);
+        ctx.restore();
+        continue;
+      }
+    }
 
     ctx.save();
     ctx.globalAlpha *= finalAlpha;
@@ -10104,19 +10734,19 @@ function renderShaderBrushStamp(
       ctx.scale(1, roundness);
     }
 
-    if (customTipCanvas) {
+    if (tipCanvas) {
       const drawW = stampR * 2;
-      const aspect = customTipCanvas.height / Math.max(1, customTipCanvas.width);
+      const aspect = tipCanvas.height / Math.max(1, tipCanvas.width);
       const drawH = drawW * aspect;
-      ctx.drawImage(customTipCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.drawImage(tipCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     } else {
       drawProceduralShaderTip(
         ctx,
         sp.tipShape === 'custom' ? 'round' : sp.tipShape,
         stampR,
         clamp(sp.hardness ?? 0.82, 0, 1),
-        clamp(sp.grainDepth ?? 0.12, 0, 1),
-        clamp(sp.grainScale ?? 1, 0.4, 2.8),
+        grainDepth,
+        grainScale,
         rgb,
         session
       );

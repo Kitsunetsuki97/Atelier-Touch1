@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
+  ChevronDown,
   Download,
   Droplets,
   Eraser,
@@ -19,6 +20,7 @@ import {
   BrushToolType,
   CustomBrushPreset,
   DEFAULT_BRUSH_SHADER_PARAMS,
+  DualBrushCombineMode,
   TOOL_DESCRIPTIONS,
   ToolSettings,
   getEffectiveMixSpeed,
@@ -33,6 +35,13 @@ import {
   stampInitialPoint,
 } from '../utils/brushEngine';
 import { decodeAbrFile, encodeAbrBrushPack } from '../utils/abrCodec';
+import {
+  PROCEDURAL_TIP_CATALOG,
+  SEAMLESS_GRAIN_CATALOG,
+  getProceduralTipDataUrl,
+  getSeamlessGrainDataUrl,
+} from '../utils/proceduralTextures';
+import { TipGrainCreatorModal } from './TipGrainCreatorModal';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 
 interface BrushStudioModalProps {
@@ -48,7 +57,7 @@ interface BrushStudioModalProps {
   onShowToast?: (message: string) => void;
 }
 
-type StudioTab = 'stroke' | 'shape' | 'grain' | 'dynamics';
+type StudioTab = 'stroke' | 'shape' | 'dual' | 'grain' | 'dynamics';
 
 const TIP_SHAPE_OPTIONS: { id: BrushTipShapeId; label: string }[] = [
   { id: 'round', label: 'Round' },
@@ -110,9 +119,15 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   const [padLightBg, setPadLightBg] = useState<boolean>(true);
   const [hasUserDrawn, setHasUserDrawn] = useState<boolean>(false);
   const [exportingAbr, setExportingAbr] = useState<boolean>(false);
+  const [creatorOpen, setCreatorOpen] = useState<boolean>(false);
+  const [creatorMode, setCreatorMode] = useState<'tip' | 'grain'>('tip');
+  const [openGrainTooth, setOpenGrainTooth] = useState<boolean>(false);
+  const [openGrainMixing, setOpenGrainMixing] = useState<boolean>(false);
 
   const padCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const padSessionRef = useRef<ActiveStrokeSession | null>(null);
+  const padGlazeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const padBaseCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tipUploadRef = useRef<HTMLInputElement | null>(null);
   const abrImportRef = useRef<HTMLInputElement | null>(null);
 
@@ -145,7 +160,6 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     [onUpdateSettings, settings.shaderParams]
   );
 
-  // Render an automatic expressive S-curve preview whenever settings change & user hasn't sketched on the pad
   const renderSamplePreview = useCallback(() => {
     const canvas = padCanvasRef.current;
     if (!canvas) return;
@@ -158,7 +172,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
     const previewSettings: ToolSettings = {
       ...settings,
-      size: Math.min(72, Math.max(8, settings.size)),
+      size: Math.min(72, Math.max(5, settings.size)),
     };
     const strokeHex =
       padLightBg && (padColor.toUpperCase() === '#F4F4F6' || padColor.toUpperCase() === '#FFFFFF')
@@ -166,34 +180,98 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         : !padLightBg && padColor.toUpperCase() === '#141418'
         ? '#F4F4F6'
         : padColor;
+    const isGlaze = Boolean(previewSettings.shaderParams?.enabled && previewSettings.shaderParams?.strokeGlazeMode);
 
-    const startX = w * 0.12;
-    const startY = h * 0.56;
-    const session = createStrokeSession(
-      brushTool,
-      strokeHex,
-      previewSettings,
-      startX,
-      startY,
-      0.22,
-      'pen',
-      100,
-      w,
-      h,
-      'off',
-      777
-    );
-    stampInitialPoint(ctx, session);
+    const drawPass = (
+      pts: { x: number; y: number; pressure: number; dt: number }[],
+      seed: number
+    ) => {
+      const passCanvas = isGlaze ? document.createElement('canvas') : null;
+      if (passCanvas) {
+        passCanvas.width = w;
+        passCanvas.height = h;
+      }
+      const targetCtx = passCanvas ? passCanvas.getContext('2d') ?? ctx : ctx;
+      let tMs = 100;
+      const session = createStrokeSession(
+        brushTool,
+        strokeHex,
+        previewSettings,
+        pts[0].x,
+        pts[0].y,
+        pts[0].pressure,
+        'pen',
+        tMs,
+        w,
+        h,
+        'off',
+        seed
+      );
+      stampInitialPoint(targetCtx, session);
+      for (let i = 1; i < pts.length; i++) {
+        tMs += pts[i].dt;
+        renderStrokeSegment(targetCtx, session, pts[i].x, pts[i].y, pts[i].pressure, tMs);
+      }
+      finishStrokeTaper(targetCtx, session);
+      if (passCanvas) {
+        ctx.save();
+        ctx.globalAlpha = previewSettings.opacity;
+        ctx.drawImage(passCanvas, 0, 0);
+        ctx.restore();
+      }
+    };
 
-    const steps = 48;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const x = w * (0.12 + t * 0.76);
-      const y = h * (0.52 - Math.sin(t * Math.PI * 2) * 0.24);
-      const pressure = Math.sin(t * Math.PI) * 0.85 + 0.15;
-      renderStrokeSegment(ctx, session, x, y, pressure, 100 + i * 12);
+    const mainPts: { x: number; y: number; pressure: number; dt: number }[] = [];
+    for (let i = 0; i <= 54; i++) {
+      const t = i / 54;
+      if (t < 0.28) {
+        const u = t / 0.28;
+        mainPts.push({
+          x: w * (0.08 + u * 0.2),
+          y: h * (0.72 - Math.sin(u * Math.PI * 0.6) * 0.38),
+          pressure: 0.14 + u * 0.74,
+          dt: 20,
+        });
+      } else if (t < 0.58) {
+        const u = (t - 0.28) / 0.3;
+        mainPts.push({
+          x: w * (0.28 + u * 0.34),
+          y: h * (0.34 + Math.sin(u * Math.PI) * 0.3),
+          pressure: 0.88 + Math.sin(u * Math.PI) * 0.12,
+          dt: 22,
+        });
+      } else if (t < 0.74) {
+        const u = (t - 0.58) / 0.16;
+        mainPts.push({
+          x: w * (0.62 + u * 0.01),
+          y: h * (0.3 + u * 0.44),
+          pressure: 0.86 - u * 0.24,
+          dt: 12,
+        });
+      } else {
+        const u = (t - 0.74) / 0.26;
+        mainPts.push({
+          x: w * (0.63 + u * 0.29),
+          y: h * (0.74 - Math.pow(u, 0.85) * 0.46),
+          pressure: Math.max(0.05, 0.62 * (1 - Math.pow(u, 0.72))),
+          dt: 5,
+        });
+      }
     }
-    finishStrokeTaper(ctx, session);
+
+    const crossPts: { x: number; y: number; pressure: number; dt: number }[] = [];
+    for (let i = 0; i <= 18; i++) {
+      const t = i / 18;
+      crossPts.push({
+        x: w * (0.34 + t * 0.22),
+        y: h * (0.14 + t * 0.72),
+        pressure: 0.48 + Math.sin(t * Math.PI) * 0.34,
+        dt: 18,
+      });
+    }
+
+    drawPass(mainPts, 777);
+    drawPass(crossPts, 799);
   }, [brushTool, padColor, padLightBg, settings]);
 
   useEffect(() => {
@@ -260,7 +338,40 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       'off'
     );
     padSessionRef.current = session;
-    stampInitialPoint(ctx, session);
+    if (session.shaderParams?.enabled && session.shaderParams?.strokeGlazeMode) {
+      if (!padGlazeCanvasRef.current) {
+        padGlazeCanvasRef.current = document.createElement('canvas');
+      }
+      if (!padBaseCanvasRef.current) {
+        padBaseCanvasRef.current = document.createElement('canvas');
+      }
+      const glazeCanvas = padGlazeCanvasRef.current;
+      const baseCanvas = padBaseCanvasRef.current;
+      if (glazeCanvas.width !== canvas.width || glazeCanvas.height !== canvas.height) {
+        glazeCanvas.width = canvas.width;
+        glazeCanvas.height = canvas.height;
+      }
+      if (baseCanvas.width !== canvas.width || baseCanvas.height !== canvas.height) {
+        baseCanvas.width = canvas.width;
+        baseCanvas.height = canvas.height;
+      }
+      const bctx = baseCanvas.getContext('2d');
+      const gctx = glazeCanvas.getContext('2d');
+      if (bctx) {
+        bctx.clearRect(0, 0, baseCanvas.width, baseCanvas.height);
+        bctx.drawImage(canvas, 0, 0);
+      }
+      if (gctx) {
+        gctx.clearRect(0, 0, glazeCanvas.width, glazeCanvas.height);
+        stampInitialPoint(gctx, session);
+        ctx.save();
+        ctx.globalAlpha = session.opacity;
+        ctx.drawImage(glazeCanvas, 0, 0);
+        ctx.restore();
+      }
+    } else {
+      stampInitialPoint(ctx, session);
+    }
   };
 
   const handlePadPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -269,23 +380,58 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     const ctx = canvas?.getContext('2d');
     if (!session || !canvas || !ctx) return;
     e.stopPropagation();
-    const pt = getPadPoint(e);
-    renderStrokeSegment(
-      ctx,
-      session,
-      pt.x,
-      pt.y,
-      e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.72,
-      performance.now()
-    );
+    const nativeEv = e.nativeEvent as PointerEvent;
+    const coalesced =
+      typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
+    const list = coalesced.length > 0 ? coalesced : [nativeEv];
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    const glazeCanvas = padGlazeCanvasRef.current;
+    const baseCanvas = padBaseCanvasRef.current;
+    const useGlaze = Boolean(baseCanvas && glazeCanvas && session.shaderParams?.strokeGlazeMode);
+    const targetCtx = useGlaze && glazeCanvas ? glazeCanvas.getContext('2d') : ctx;
+    if (!targetCtx) return;
+
+    for (let i = 0; i < list.length; i++) {
+      const ev = list[i];
+      const px = (ev.clientX - rect.left) * scaleX;
+      const py = (ev.clientY - rect.top) * scaleY;
+      const pressure = ev.pointerType === 'pen' && ev.pressure > 0 ? ev.pressure : 0.72;
+      renderStrokeSegment(targetCtx, session, px, py, pressure, ev.timeStamp || performance.now());
+    }
+
+    if (useGlaze && baseCanvas && glazeCanvas) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(baseCanvas, 0, 0);
+      ctx.save();
+      ctx.globalAlpha = session.opacity;
+      ctx.drawImage(glazeCanvas, 0, 0);
+      ctx.restore();
+    }
   };
 
   const handlePadPointerUp = () => {
     const session = padSessionRef.current;
     const canvas = padCanvasRef.current;
     const ctx = canvas?.getContext('2d');
-    if (session && ctx) {
-      finishStrokeTaper(ctx, session);
+    const glazeCanvas = padGlazeCanvasRef.current;
+    const baseCanvas = padBaseCanvasRef.current;
+    if (session && canvas && ctx) {
+      if (baseCanvas && glazeCanvas && session.shaderParams?.strokeGlazeMode) {
+        const gctx = glazeCanvas.getContext('2d');
+        if (gctx) {
+          finishStrokeTaper(gctx, session);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(baseCanvas, 0, 0);
+          ctx.save();
+          ctx.globalAlpha = session.opacity;
+          ctx.drawImage(glazeCanvas, 0, 0);
+          ctx.restore();
+        }
+      } else {
+        finishStrokeTaper(ctx, session);
+      }
     }
     padSessionRef.current = null;
   };
@@ -418,19 +564,19 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         role="dialog"
         aria-label="Brush Shader Studio"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[min(800px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] max-h-[min(84dvh,calc(100dvh-16px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] [@media(max-height:500px)]:max-h-[calc(100dvh-12px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
+        className="w-full max-w-[min(820px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] h-[min(90dvh,calc(100dvh-16px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] md:h-auto md:max-h-[min(84dvh,calc(100dvh-24px))] [@media(max-height:500px)]:max-h-[calc(100dvh-12px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
       >
         {/* Top Bar */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-black/10 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-black/10 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <Sliders className="w-4 h-4 text-[#E85D3F] shrink-0" />
             <div className="min-w-0">
               <div className="text-[14px] font-semibold leading-tight truncate">
-                Brush Shader Studio
+                Brush Studio
               </div>
               <div className="text-[11px] text-[#52525E] truncate">
                 {customBrush?.name ?? TOOL_DESCRIPTIONS[brushTool]?.label ?? 'Brush'} ·{' '}
-                {shader.enabled ? 'Custom Shader Active' : 'Native Engine'}
+                {shader.enabled ? 'Custom Shader' : 'Native Engine'}
               </div>
             </div>
           </div>
@@ -438,25 +584,27 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
             <button
               type="button"
               onClick={() => abrImportRef.current?.click()}
-              className="min-h-[38px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11.5px] font-medium flex items-center gap-1.5 transition whitespace-nowrap"
+              title="Import local .ABR brush file"
+              className="hidden sm:flex min-h-[34px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[#141418] text-[11px] font-semibold items-center gap-1 transition whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-3 h-3" />
               <span>Import .ABR</span>
             </button>
             <button
               type="button"
               onClick={handleExportAbr}
               disabled={exportingAbr}
-              className="min-h-[38px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11.5px] font-medium flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
+              title="Export current brush as .ABR"
+              className="hidden sm:flex min-h-[34px] px-2.5 rounded-lg bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[#141418] text-[11px] font-semibold items-center gap-1 transition whitespace-nowrap disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3 h-3" />
               <span>Export .ABR</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Brush Studio"
-              className="min-w-[40px] min-h-[40px] rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition"
+              className="min-w-[36px] min-h-[36px] rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -480,18 +628,18 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         />
 
         {/* Body: Live Drawing Pad + Parameter Inspector */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_320px] overflow-hidden">
-          {/* Left: Interactive Live Stroke Test Pad */}
-          <div className="flex flex-col p-3.5 sm:p-4 border-b md:border-b-0 md:border-r border-black/10 min-h-[210px] md:min-h-0">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-1.5">
+        <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[1fr_340px] overflow-hidden">
+          {/* Top (mobile) / Left (desktop): Interactive Live Stroke Test Pad */}
+          <div className="flex flex-col p-3 sm:p-4 border-b md:border-b-0 md:border-r border-black/10 shrink-0 md:min-h-0">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-1.5 min-w-0">
                 {PAD_SWATCHES.map((hex) => (
                   <button
                     key={hex}
                     type="button"
                     onClick={() => setPadColor(hex)}
                     aria-label={`Test ink ${hex}`}
-                    className={`w-6 h-6 rounded-full border transition ${
+                    className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border shrink-0 transition ${
                       padColor.toUpperCase() === hex.toUpperCase()
                         ? 'border-[#E85D3F] ring-2 ring-[#E85D3F]/30 scale-110'
                         : 'border-black/20'
@@ -500,18 +648,18 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   />
                 ))}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setPadLightBg((v) => !v)}
-                  className="min-h-[32px] px-2.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] transition"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] whitespace-nowrap transition"
                 >
                   {padLightBg ? 'Dark Pad' : 'Light Pad'}
                 </button>
                 <button
                   type="button"
                   onClick={handleClearPad}
-                  className="min-h-[32px] px-2.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] flex items-center gap-1 transition"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap transition"
                 >
                   <Eraser className="w-3 h-3" />
                   <span>Clear</span>
@@ -520,7 +668,8 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
             </div>
 
             <div
-              className={`relative flex-1 min-h-[155px] md:min-h-[320px] rounded-xl border border-black/12 overflow-hidden touch-none select-none ${
+              data-keep-light={padLightBg ? '' : undefined}
+              className={`relative h-[108px] md:h-auto md:flex-1 md:min-h-[320px] rounded-xl border border-black/12 overflow-hidden touch-none select-none ${
                 padLightBg ? 'bg-[#F5F6F8]' : 'bg-[#121216]'
               }`}
             >
@@ -536,17 +685,17 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
               />
               {!hasUserDrawn && (
                 <div
-                  className={`pointer-events-none absolute bottom-2.5 left-3 text-[11px] ${
-                    padLightBg ? 'text-[#646472]' : 'text-[#8E8E9E]'
+                  className={`pointer-events-none absolute bottom-1.5 left-2.5 right-2.5 text-[10.5px] truncate ${
+                    padLightBg ? 'text-neutral-600' : 'text-neutral-400'
                   }`}
                 >
-                  Draw here with stylus, touch, or mouse to test live brush physics
+                  Draw here to test live brush physics
                 </div>
               )}
             </div>
 
-            {/* Preset Save Strip */}
-            <div className="mt-3 flex items-center gap-2">
+            {/* Desktop Preset Save Strip (mobile uses footer bar so controls stay tall) */}
+            <div className="hidden md:flex mt-3 items-center gap-2">
               <input
                 type="text"
                 value={presetName}
@@ -570,17 +719,23 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                 <span>Save Preset</span>
               </button>
             </div>
+
+            {/* Desktop Compliance Note */}
+            <div className="hidden md:block mt-2 text-[10.5px] text-[#646472] leading-snug">
+              Imported brushes stay on your device; please ensure you have rights to any third-party brush packs you use.
+            </div>
           </div>
 
-          {/* Right: Categorized Shader Parameter Controls */}
-          <div className="flex flex-col min-h-0 overflow-hidden">
-            {/* 4-Tab Selector */}
-            <div className="grid grid-cols-4 gap-1 p-2 border-b border-black/10 shrink-0">
+          {/* Bottom (mobile) / Right (desktop): Categorized Shader Parameter Controls */}
+          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            {/* 5-Tab Selector */}
+            <div className="flex items-center gap-1 p-2 border-b border-black/10 overflow-x-auto no-scrollbar shrink-0">
               {(
                 [
                   { id: 'stroke', label: 'Stroke' },
                   { id: 'shape', label: 'Shape' },
-                  { id: 'grain', label: 'Pigment' },
+                  { id: 'dual', label: 'Dual' },
+                  { id: 'grain', label: 'Grain' },
                   { id: 'dynamics', label: 'Dynamics' },
                 ] as { id: StudioTab; label: string }[]
               ).map((tab) => (
@@ -588,7 +743,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[38px] rounded-lg text-[11.5px] font-semibold transition whitespace-nowrap ${
+                  className={`flex-1 min-w-fit min-h-[36px] px-2.5 rounded-lg text-[11.5px] font-semibold transition whitespace-nowrap ${
                     activeTab === tab.id
                       ? 'bg-[#E85D3F] text-white'
                       : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.05]'
@@ -691,34 +846,117 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Custom .ABR / PNG Tip Bitmap Slot */}
-                  <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10">
-                    <div className="w-12 h-12 rounded-lg bg-[#1C1C22] border border-black/15 flex items-center justify-center overflow-hidden shrink-0">
-                      {shader.tipImageDataUrl ? (
-                        <img
-                          src={shader.tipImageDataUrl}
-                          alt="Custom brush tip"
-                          className="w-10 h-10 object-contain"
-                        />
-                      ) : (
-                        <Sparkles className="w-4 h-4 text-[#9898A6]" />
+                  {/* 17 Deterministic 512px Procedural Tips */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-medium text-[#141418]">
+                        Procedural Tips (512px)
+                      </span>
+                      {shader.proceduralTipId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateShader({ proceduralTipId: undefined, tipShape: 'round' })
+                          }
+                          className="text-[10.5px] font-medium text-[#E85D3F] hover:underline"
+                        >
+                          Clear
+                        </button>
                       )}
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[12px] font-medium text-[#141418] truncate">
-                        {shader.tipSourceName ?? 'Custom Tip Image'}
+                    <div className="grid grid-cols-3 gap-1.5 max-h-[168px] overflow-y-auto pr-0.5">
+                      {PROCEDURAL_TIP_CATALOG.map((tip) => {
+                        const active =
+                          shader.enabled &&
+                          !shader.tipImageDataUrl &&
+                          shader.proceduralTipId === tip.id;
+                        return (
+                          <button
+                            key={tip.id}
+                            type="button"
+                            onClick={() =>
+                              updateShader({
+                                proceduralTipId: tip.id,
+                                tipShape: 'custom',
+                                tipImageDataUrl: undefined,
+                                tipSourceName: tip.label,
+                              })
+                            }
+                            title={tip.label}
+                            className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 transition ${
+                              active
+                                ? 'bg-[#E85D3F]/12 border-[#E85D3F] text-[#141418]'
+                                : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:bg-[#ECEEF2]'
+                            }`}
+                          >
+                            <div className="w-9 h-9 rounded-lg bg-[#1A1A20] flex items-center justify-center overflow-hidden">
+                              <img
+                                src={getProceduralTipDataUrl(tip.id, 96)}
+                                alt={tip.label}
+                                className="w-8 h-8 object-contain"
+                                loading="lazy"
+                              />
+                            </div>
+                            <span className="text-[10px] font-medium leading-tight text-center line-clamp-1 w-full">
+                              {tip.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Custom Tip Bitmap Slot + Make Tip from Image */}
+                  <div className="space-y-2 p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-lg bg-[#1C1C22] border border-black/15 flex items-center justify-center overflow-hidden shrink-0">
+                        {shader.tipImageDataUrl ? (
+                          <img
+                            src={shader.tipImageDataUrl}
+                            alt="Custom brush tip"
+                            className="w-10 h-10 object-contain"
+                          />
+                        ) : shader.proceduralTipId ? (
+                          <img
+                            src={getProceduralTipDataUrl(shader.proceduralTipId, 96)}
+                            alt="Active procedural tip"
+                            className="w-10 h-10 object-contain"
+                          />
+                        ) : (
+                          <Sparkles className="w-4 h-4 text-[#9898A6]" />
+                        )}
                       </div>
-                      <div className="text-[10.5px] text-[#52525E]">
-                        {shader.tipImageDataUrl ? 'Sampled bitmap active' : 'Load PNG or .ABR tip'}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[12px] font-medium text-[#141418] truncate">
+                          {shader.tipSourceName ?? 'Custom Tip Image'}
+                        </div>
+                        <div className="text-[10.5px] text-[#52525E]">
+                          {shader.tipImageDataUrl
+                            ? 'Sampled bitmap active'
+                            : shader.proceduralTipId
+                            ? 'Procedural 512px tip active'
+                            : 'Load PNG or photo mask'}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => tipUploadRef.current?.click()}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-black/[0.06] hover:bg-black/[0.11] text-[11px] font-semibold text-[#141418] flex items-center gap-1 shrink-0 transition"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>Load</span>
+                      </button>
                     </div>
                     <button
                       type="button"
-                      onClick={() => tipUploadRef.current?.click()}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-black/[0.06] hover:bg-black/[0.11] text-[11px] font-semibold text-[#141418] flex items-center gap-1 shrink-0 transition"
+                      onClick={() => {
+                        setCreatorMode('tip');
+                        setCreatorOpen(true);
+                      }}
+                      className="w-full min-h-[34px] rounded-lg bg-white hover:bg-[#FAFAFC] border border-black/12 text-[11.5px] font-semibold text-[#141418] flex items-center justify-center gap-1.5 transition"
                     >
-                      <ImagePlus className="w-3.5 h-3.5" />
-                      <span>Load</span>
+                      <Sparkles className="w-3.5 h-3.5 text-[#E85D3F]" />
+                      <span>Make Tip from Image</span>
                     </button>
                   </div>
 
@@ -767,238 +1005,807 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                 </>
               )}
 
-              {activeTab === 'grain' && (
+              {activeTab === 'dual' && (
                 <>
-                  {/* Canvas Color Mixing Controls */}
-                  {(() => {
-                    const effectiveMix = getEffectiveMixSpeed(settings);
-                    const mixOn = effectiveMix > 0.05;
-                    return (
-                      <div className="p-3 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2.5">
-                        <ShaderSliderRow
-                          label="Canvas Color Mix Speed"
-                          valueLabel={
-                            mixOn
-                              ? `${getMixSpeedLabel(effectiveMix)} · ${Math.round(effectiveMix * 100)}%`
-                              : 'Off'
-                          }
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={effectiveMix}
-                          onChange={(v) => onUpdateSettings({ mixSpeed: v })}
-                        />
-
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {[
-                            { label: 'Off', val: 0 },
-                            { label: 'Slow', val: 0.25 },
-                            { label: 'Fast', val: 0.75 },
-                            { label: 'Instant', val: 1 },
-                          ].map((preset) => {
-                            const active =
-                              preset.val === 0
-                                ? effectiveMix <= 0.05
-                                : Math.abs(effectiveMix - preset.val) <= 0.12;
-                            return (
-                              <button
-                                key={preset.label}
-                                type="button"
-                                onClick={() => onUpdateSettings({ mixSpeed: preset.val })}
-                                className={`h-8 rounded-lg text-[11px] font-semibold border transition ${
-                                  active
-                                    ? preset.val === 0
-                                      ? 'bg-black/10 border-black/25 text-[#141418]'
-                                      : 'bg-sky-500/15 border-sky-600/50 text-sky-800'
-                                    : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
-                                }`}
-                              >
-                                {preset.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={Boolean(settings.mixDryPaint)}
-                          disabled={!mixOn}
-                          onClick={() =>
-                            onUpdateSettings({ mixDryPaint: !settings.mixDryPaint })
-                          }
-                          className="w-full min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FAFAFC] disabled:opacity-40 border border-black/10 flex items-center justify-between text-left transition"
-                        >
-                          <div>
-                            <div className="text-[12px] font-semibold text-[#141418]">
-                              Mix Over Dry Paint
-                            </div>
-                            <div className="text-[10.5px] text-[#52525E]">
-                              {settings.mixDryPaint
-                                ? 'Blends both wet & already-dry strokes'
-                                : 'Only blends with freshly painted wet strokes'}
-                            </div>
-                          </div>
-                          <span
-                            className={`text-[11px] font-semibold shrink-0 ${
-                              settings.mixDryPaint ? 'text-sky-700' : 'text-[#646472]'
-                            }`}
-                          >
-                            {settings.mixDryPaint ? 'Wet & Dry' : 'Wet Only'}
-                          </span>
-                        </button>
-                      </div>
-                    );
-                  })()}
-
                   <button
                     type="button"
+                    role="switch"
+                    aria-checked={Boolean(shader.dualBrushEnabled)}
                     onClick={() =>
-                      onUpdateSettings({ pigmentMixing: !(settings.pigmentMixing ?? true) })
+                      updateShader({
+                        dualBrushEnabled: !shader.dualBrushEnabled,
+                        dualTipId: shader.dualTipId ?? 'charcoalChunk',
+                      })
                     }
-                    className="w-full min-h-[46px] px-3 rounded-xl bg-[#F3F4F6] hover:bg-[#ECEEF2] border border-black/10 flex items-center justify-between text-left transition"
+                    className={`w-full min-h-[44px] px-3 rounded-xl border flex items-center justify-between text-left transition ${
+                      shader.dualBrushEnabled
+                        ? 'bg-[#E85D3F]/10 border-[#E85D3F]/60 text-[#141418]'
+                        : 'bg-[#F3F4F6] border-black/10 text-[#52525E]'
+                    }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <Droplets className="w-4 h-4 text-[#E85D3F] shrink-0" />
-                      <div>
-                        <div className="text-[12px] font-semibold text-[#141418]">
-                          Kubelka-Munk Pigment Mix
-                        </div>
-                        <div className="text-[10.5px] text-[#52525E]">
-                          Spectral color physics (blue + yellow → green)
-                        </div>
+                    <div>
+                      <div className="text-[12px] font-semibold text-[#141418]">
+                        Dual-Brush Combining
+                      </div>
+                      <div className="text-[10.5px] text-[#52525E]">
+                        Mask Primary Tip with a Secondary Tip texture
                       </div>
                     </div>
                     <span
                       className={`text-[11px] font-semibold ${
-                        (settings.pigmentMixing ?? true) ? 'text-[#E85D3F]' : 'text-[#646472]'
+                        shader.dualBrushEnabled ? 'text-[#E85D3F]' : 'text-[#646472]'
                       }`}
                     >
-                      {(settings.pigmentMixing ?? true) ? 'On' : 'Off'}
+                      {shader.dualBrushEnabled ? 'On' : 'Off'}
                     </span>
                   </button>
 
-                  <ShaderSliderRow
-                    label="Paint Wetness"
-                    valueLabel={`${Math.round((settings.wetness ?? 0) * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={settings.wetness ?? 0}
-                    onChange={(v) => onUpdateSettings({ wetness: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Paper Grain Depth"
-                    valueLabel={`${Math.round(shader.grainDepth * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={shader.grainDepth}
-                    onChange={(v) => updateShader({ grainDepth: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Grain Scale"
-                    valueLabel={`${shader.grainScale.toFixed(1)}×`}
-                    min={0.4}
-                    max={2.8}
-                    step={0.1}
-                    value={shader.grainScale}
-                    onChange={(v) => updateShader({ grainScale: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Bristle Spread"
-                    valueLabel={`${Math.round((settings.bristleSpread ?? 0) * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={settings.bristleSpread ?? 0}
-                    onChange={(v) => onUpdateSettings({ bristleSpread: v })}
-                  />
+                  {shader.dualBrushEnabled && (
+                    <>
+                      <div className="space-y-1.5">
+                        <div className="text-[11.5px] font-semibold text-[#141418]">
+                          Combine Mode
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'multiply', label: 'Multiply' },
+                              { id: 'subtract', label: 'Subtract' },
+                              { id: 'colorBurn', label: 'Color Burn' },
+                            ] as { id: DualBrushCombineMode; label: string }[]
+                          ).map((mode) => {
+                            const active = (shader.dualCombineMode ?? 'multiply') === mode.id;
+                            return (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() => updateShader({ dualCombineMode: mode.id })}
+                                className={`min-h-[34px] rounded-xl text-[11px] font-semibold border transition ${
+                                  active
+                                    ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                                    : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:bg-[#ECEEF2]'
+                                }`}
+                              >
+                                {mode.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11.5px] font-semibold text-[#141418]">
+                          Secondary Tip
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 max-h-[168px] overflow-y-auto pr-0.5">
+                          {PROCEDURAL_TIP_CATALOG.map((tip) => {
+                            const active = shader.dualTipId === tip.id;
+                            return (
+                              <button
+                                key={tip.id}
+                                type="button"
+                                onClick={() =>
+                                  updateShader({
+                                    dualTipId: tip.id,
+                                    dualTipImageDataUrl: undefined,
+                                    dualTipSourceName: tip.label,
+                                  })
+                                }
+                                title={tip.label}
+                                className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 transition ${
+                                  active
+                                    ? 'bg-[#E85D3F]/12 border-[#E85D3F] text-[#141418]'
+                                    : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:bg-[#ECEEF2]'
+                                }`}
+                              >
+                                <div className="w-8 h-8 rounded-lg bg-[#1A1A20] flex items-center justify-center overflow-hidden">
+                                  <img
+                                    src={getProceduralTipDataUrl(tip.id, 96)}
+                                    alt={tip.label}
+                                    className="w-7 h-7 object-contain"
+                                    loading="lazy"
+                                  />
+                                </div>
+                                <span className="text-[9.5px] font-medium leading-tight text-center line-clamp-1 w-full">
+                                  {tip.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <ShaderSliderRow
+                        label="Secondary Scale"
+                        valueLabel={`${Math.round((shader.dualScale ?? 1) * 100)}%`}
+                        min={0.35}
+                        max={2.2}
+                        step={0.05}
+                        value={shader.dualScale ?? 1}
+                        onChange={(v) => updateShader({ dualScale: v })}
+                      />
+                      <ShaderSliderRow
+                        label="Secondary Spacing"
+                        valueLabel={`${Math.round((shader.dualSpacing ?? 0.2) * 100)}%`}
+                        min={0.05}
+                        max={1.2}
+                        step={0.01}
+                        value={shader.dualSpacing ?? 0.2}
+                        onChange={(v) => updateShader({ dualSpacing: v })}
+                      />
+                      <ShaderSliderRow
+                        label="Secondary Scatter"
+                        valueLabel={`${Math.round((shader.dualScatter ?? 0.12) * 100)}%`}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={shader.dualScatter ?? 0.12}
+                        onChange={(v) => updateShader({ dualScatter: v })}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'grain' && (
+                <>
+                  {/* 1. Seamless Periodic Paper Grain Selector */}
+                  <div className="space-y-2.5 p-3 rounded-xl bg-[#F3F4F6] border border-black/10">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-semibold text-[#141418]">
+                        Seamless Paper Grain
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreatorMode('grain');
+                          setCreatorOpen(true);
+                        }}
+                        className="text-[10.5px] font-semibold text-[#E85D3F] hover:underline"
+                      >
+                        Make from Image
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 max-h-[144px] overflow-y-auto pr-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateShader({
+                            grainTextureId: undefined,
+                            grainImageDataUrl: undefined,
+                          })
+                        }
+                        className={`min-h-[54px] rounded-xl border text-[10.5px] font-medium transition ${
+                          !shader.grainTextureId && !shader.grainImageDataUrl
+                            ? 'bg-[#E85D3F]/12 border-[#E85D3F] text-[#141418]'
+                            : 'bg-white border-black/10 text-[#52525E] hover:bg-[#FAFAFC]'
+                        }`}
+                      >
+                        None
+                      </button>
+                      {SEAMLESS_GRAIN_CATALOG.map((grain) => {
+                        const active =
+                          !shader.grainImageDataUrl && shader.grainTextureId === grain.id;
+                        return (
+                          <button
+                            key={grain.id}
+                            type="button"
+                            onClick={() =>
+                              updateShader({
+                                grainTextureId: grain.id,
+                                grainImageDataUrl: undefined,
+                                grainDepth: Math.max(shader.grainDepth, 0.25),
+                              })
+                            }
+                            title={grain.label}
+                            className={`p-1 rounded-xl border flex flex-col items-center gap-1 transition ${
+                              active
+                                ? 'bg-[#E85D3F]/12 border-[#E85D3F] text-[#141418]'
+                                : 'bg-white border-black/10 text-[#52525E] hover:bg-[#FAFAFC]'
+                            }`}
+                          >
+                            <div className="w-8 h-8 rounded-md bg-[#1A1A20] overflow-hidden">
+                              <img
+                                src={getSeamlessGrainDataUrl(grain.id, 96)}
+                                alt={grain.label}
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                              />
+                            </div>
+                            <span className="text-[9.5px] font-medium leading-tight text-center line-clamp-1 w-full">
+                              {grain.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {shader.grainImageDataUrl && (
+                      <div className="flex items-center justify-between text-[10.5px] text-[#52525E] pt-0.5">
+                        <span>Custom seamless photo grain active</span>
+                        <button
+                          type="button"
+                          onClick={() => updateShader({ grainImageDataUrl: undefined })}
+                          className="text-[#E85D3F] font-semibold hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                    <div className="pt-1 border-t border-black/8">
+                      <ShaderSliderRow
+                        label="Grain Scale"
+                        valueLabel={`${shader.grainScale.toFixed(1)}×`}
+                        min={0.4}
+                        max={2.8}
+                        step={0.1}
+                        value={shader.grainScale}
+                        onChange={(v) => updateShader({ grainScale: v })}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. Grain Mode & Behavior */}
+                  <div className="p-3 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-semibold text-[#141418]">
+                        Grain Behavior
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(shader.useCanvasPaperGrain)}
+                        onClick={() =>
+                          updateShader({ useCanvasPaperGrain: !shader.useCanvasPaperGrain })
+                        }
+                        className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-lg border transition ${
+                          shader.useCanvasPaperGrain
+                            ? 'bg-[#E85D3F]/14 border-[#E85D3F]/50 text-[#C84023]'
+                            : 'bg-white border-black/10 text-[#646472]'
+                        }`}
+                      >
+                        {shader.useCanvasPaperGrain ? 'Canvas Paper On' : 'Use Canvas Paper'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'texturized', label: 'Texturized (Fixed)' },
+                          { id: 'moving', label: 'Moving (Stamp)' },
+                        ] as const
+                      ).map((m) => {
+                        const active = (shader.grainMode ?? 'texturized') === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => updateShader({ grainMode: m.id })}
+                            className={`min-h-[34px] rounded-lg text-[11px] font-semibold border transition ${
+                              active
+                                ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                                : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(shader.grainMode ?? 'texturized') === 'moving' && (
+                      <div className="space-y-2.5 pt-1 border-t border-black/8">
+                        <ShaderSliderRow
+                          label="Movement / Drag"
+                          valueLabel={
+                            (shader.grainMovement ?? 0.5) < 0.15
+                              ? 'Smeared'
+                              : (shader.grainMovement ?? 0.5) > 0.85
+                              ? 'Rolling'
+                              : `${Math.round((shader.grainMovement ?? 0.5) * 100)}%`
+                          }
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={shader.grainMovement ?? 0.5}
+                          onChange={(v) => updateShader({ grainMovement: v })}
+                        />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(
+                            [
+                              { id: 'cropped', label: 'Zoom: Cropped' },
+                              { id: 'followSize', label: 'Follow Size' },
+                            ] as const
+                          ).map((z) => {
+                            const active = (shader.grainZoomMode ?? 'cropped') === z.id;
+                            return (
+                              <button
+                                key={z.id}
+                                type="button"
+                                onClick={() => updateShader({ grainZoomMode: z.id })}
+                                className={`min-h-[30px] rounded-lg text-[10.5px] font-semibold border transition ${
+                                  active
+                                    ? 'bg-[#141418] border-[#141418] text-white'
+                                    : 'bg-white border-black/10 text-[#52525E]'
+                                }`}
+                              >
+                                {z.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(shader.grainFollowStrokeAngle)}
+                          onClick={() =>
+                            updateShader({
+                              grainFollowStrokeAngle: !shader.grainFollowStrokeAngle,
+                            })
+                          }
+                          className="w-full min-h-[32px] px-2.5 rounded-lg bg-white border border-black/10 flex items-center justify-between text-[11px] font-medium"
+                        >
+                          <span>Rotation Follow Stroke</span>
+                          <span
+                            className={`font-semibold ${
+                              shader.grainFollowStrokeAngle ? 'text-[#E85D3F]' : 'text-[#646472]'
+                            }`}
+                          >
+                            {shader.grainFollowStrokeAngle ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    <ShaderSliderRow
+                      label="Offset Jitter (per stroke)"
+                      valueLabel={`${Math.round((shader.grainOffsetJitter ?? 0.45) * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.grainOffsetJitter ?? 0.45}
+                      onChange={(v) => updateShader({ grainOffsetJitter: v })}
+                    />
+                  </div>
+
+                  {/* 3. Collapsible Paper Tooth Physics */}
+                  <div className="rounded-xl bg-[#F3F4F6] border border-black/10 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setOpenGrainTooth((v) => !v)}
+                      aria-expanded={openGrainTooth}
+                      className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/[0.03] transition"
+                    >
+                      <span className="text-[12px] font-semibold text-[#141418]">
+                        Paper Tooth Physics
+                      </span>
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#52525E]">
+                        <span className="font-mono tabular-nums">
+                          {Math.round(shader.grainDepth * 100)}% depth
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            openGrainTooth ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </div>
+                    </button>
+                    {openGrainTooth && (
+                      <div className="px-3 pb-3 pt-1 space-y-3 border-t border-black/8">
+                        <ShaderSliderRow
+                          label="Paper Grain Depth"
+                          valueLabel={`${Math.round(shader.grainDepth * 100)}%`}
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={shader.grainDepth}
+                          onChange={(v) => updateShader({ grainDepth: v })}
+                        />
+                        <ShaderSliderRow
+                          label="Depth Minimum"
+                          valueLabel={`${Math.round((shader.grainDepthMin ?? 0) * 100)}%`}
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={shader.grainDepthMin ?? 0}
+                          onChange={(v) => updateShader({ grainDepthMin: v })}
+                        />
+                        <ShaderSliderRow
+                          label="Tooth Softness"
+                          valueLabel={`${Math.round((shader.toothSoftness ?? 0.36) * 100)}%`}
+                          min={0.04}
+                          max={1}
+                          step={0.02}
+                          value={shader.toothSoftness ?? 0.36}
+                          onChange={(v) => updateShader({ toothSoftness: v })}
+                        />
+                        <ShaderSliderRow
+                          label="Grain Contrast"
+                          valueLabel={`${(shader.grainContrast ?? 1.2).toFixed(2)}×`}
+                          min={0.4}
+                          max={3}
+                          step={0.05}
+                          value={shader.grainContrast ?? 1.2}
+                          onChange={(v) => updateShader({ grainContrast: v })}
+                        />
+                        <ShaderSliderRow
+                          label="Grain Brightness"
+                          valueLabel={`${Math.round((shader.grainBrightness ?? 0) * 100)}%`}
+                          min={-0.5}
+                          max={0.5}
+                          step={0.02}
+                          value={shader.grainBrightness ?? 0}
+                          onChange={(v) => updateShader({ grainBrightness: v })}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4. Collapsible Wet Mixing & Bristles */}
+                  {(() => {
+                    const effectiveMix = getEffectiveMixSpeed(settings);
+                    const mixOn = effectiveMix > 0.05;
+                    return (
+                      <div className="rounded-xl bg-[#F3F4F6] border border-black/10 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setOpenGrainMixing((v) => !v)}
+                          aria-expanded={openGrainMixing}
+                          className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/[0.03] transition"
+                        >
+                          <span className="text-[12px] font-semibold text-[#141418] flex items-center gap-1.5">
+                            <Droplets className="w-3.5 h-3.5 text-[#E85D3F]" />
+                            <span>Wet Mixing &amp; Bristles</span>
+                          </span>
+                          <div className="flex items-center gap-1.5 text-[11px] text-[#52525E]">
+                            <span className="font-mono tabular-nums">
+                              {mixOn ? `${Math.round(effectiveMix * 100)}% mix` : 'Dry'}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform ${
+                                openGrainMixing ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </div>
+                        </button>
+                        {openGrainMixing && (
+                          <div className="px-3 pb-3 pt-2 space-y-3 border-t border-black/8">
+                            <ShaderSliderRow
+                              label="Canvas Color Mix Speed"
+                              valueLabel={
+                                mixOn
+                                  ? `${getMixSpeedLabel(effectiveMix)} · ${Math.round(
+                                      effectiveMix * 100
+                                    )}%`
+                                  : 'Off'
+                              }
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={effectiveMix}
+                              onChange={(v) => onUpdateSettings({ mixSpeed: v })}
+                            />
+
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {[
+                                { label: 'Off', val: 0 },
+                                { label: 'Slow', val: 0.25 },
+                                { label: 'Fast', val: 0.75 },
+                                { label: 'Instant', val: 1 },
+                              ].map((preset) => {
+                                const active =
+                                  preset.val === 0
+                                    ? effectiveMix <= 0.05
+                                    : Math.abs(effectiveMix - preset.val) <= 0.12;
+                                return (
+                                  <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() => onUpdateSettings({ mixSpeed: preset.val })}
+                                    className={`h-8 rounded-lg text-[11px] font-semibold border transition ${
+                                      active
+                                        ? preset.val === 0
+                                          ? 'bg-black/10 border-black/25 text-[#141418]'
+                                          : 'bg-sky-500/15 border-sky-600/50 text-sky-800'
+                                        : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={Boolean(settings.mixDryPaint)}
+                              disabled={!mixOn}
+                              onClick={() =>
+                                onUpdateSettings({ mixDryPaint: !settings.mixDryPaint })
+                              }
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FAFAFC] disabled:opacity-40 border border-black/10 flex items-center justify-between text-left transition"
+                            >
+                              <div>
+                                <div className="text-[12px] font-semibold text-[#141418]">
+                                  Mix Over Dry Paint
+                                </div>
+                                <div className="text-[10.5px] text-[#52525E]">
+                                  {settings.mixDryPaint
+                                    ? 'Blends both wet & already-dry strokes'
+                                    : 'Only blends with freshly painted wet strokes'}
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[11px] font-semibold shrink-0 ${
+                                  settings.mixDryPaint ? 'text-sky-700' : 'text-[#646472]'
+                                }`}
+                              >
+                                {settings.mixDryPaint ? 'Wet & Dry' : 'Wet Only'}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  pigmentMixing: !(settings.pigmentMixing ?? true),
+                                })
+                              }
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FAFAFC] border border-black/10 flex items-center justify-between text-left transition"
+                            >
+                              <div>
+                                <div className="text-[12px] font-semibold text-[#141418]">
+                                  Kubelka-Munk Pigment Mix
+                                </div>
+                                <div className="text-[10.5px] text-[#52525E]">
+                                  Spectral color physics (blue + yellow → green)
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[11px] font-semibold ${
+                                  (settings.pigmentMixing ?? true)
+                                    ? 'text-[#E85D3F]'
+                                    : 'text-[#646472]'
+                                }`}
+                              >
+                                {(settings.pigmentMixing ?? true) ? 'On' : 'Off'}
+                              </span>
+                            </button>
+
+                            <ShaderSliderRow
+                              label="Paint Wetness"
+                              valueLabel={`${Math.round((settings.wetness ?? 0) * 100)}%`}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={settings.wetness ?? 0}
+                              onChange={(v) => onUpdateSettings({ wetness: v })}
+                            />
+                            <ShaderSliderRow
+                              label="Bristle Spread"
+                              valueLabel={`${Math.round((settings.bristleSpread ?? 0) * 100)}%`}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={settings.bristleSpread ?? 0}
+                              onChange={(v) => onUpdateSettings({ bristleSpread: v })}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </>
               )}
 
               {activeTab === 'dynamics' && (
                 <>
-                  <ShaderSliderRow
-                    label="Pressure → Size"
-                    valueLabel={`${Math.round(shader.pressureSize * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={shader.pressureSize}
-                    onChange={(v) => updateShader({ pressureSize: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Pressure → Opacity"
-                    valueLabel={`${Math.round(shader.pressureOpacity * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={shader.pressureOpacity}
-                    onChange={(v) => updateShader({ pressureOpacity: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Size Jitter"
-                    valueLabel={`${Math.round(shader.sizeJitter * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={shader.sizeJitter}
-                    onChange={(v) => updateShader({ sizeJitter: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Opacity Jitter"
-                    valueLabel={`${Math.round(shader.opacityJitter * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={shader.opacityJitter}
-                    onChange={(v) => updateShader({ opacityJitter: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Angle Jitter"
-                    valueLabel={`${Math.round(shader.angleJitter * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={shader.angleJitter}
-                    onChange={(v) => updateShader({ angleJitter: v })}
-                  />
-                  <ShaderSliderRow
-                    label="Color Jitter"
-                    valueLabel={`${Math.round((settings.colorRandomness ?? 0) * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={settings.colorRandomness ?? 0}
-                    onChange={(v) => onUpdateSettings({ colorRandomness: v })}
-                  />
+                  <div className="p-3 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-3">
+                    <div className="text-[11.5px] font-semibold text-[#141418]">Pressure</div>
+                    <ShaderSliderRow
+                      label="Pressure → Size"
+                      valueLabel={`${Math.round(shader.pressureSize * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.pressureSize}
+                      onChange={(v) => updateShader({ pressureSize: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Pressure → Opacity"
+                      valueLabel={`${Math.round(shader.pressureOpacity * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.pressureOpacity}
+                      onChange={(v) => updateShader({ pressureOpacity: v })}
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-3">
+                    <div className="text-[11.5px] font-semibold text-[#141418]">Jitter</div>
+                    <ShaderSliderRow
+                      label="Size Jitter"
+                      valueLabel={`${Math.round(shader.sizeJitter * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.sizeJitter}
+                      onChange={(v) => updateShader({ sizeJitter: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Opacity Jitter"
+                      valueLabel={`${Math.round(shader.opacityJitter * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.opacityJitter}
+                      onChange={(v) => updateShader({ opacityJitter: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Angle Jitter"
+                      valueLabel={`${Math.round(shader.angleJitter * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.angleJitter}
+                      onChange={(v) => updateShader({ angleJitter: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Color Jitter"
+                      valueLabel={`${Math.round((settings.colorRandomness ?? 0) * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={settings.colorRandomness ?? 0}
+                      onChange={(v) => onUpdateSettings({ colorRandomness: v })}
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-3">
+                    <div className="text-[11.5px] font-semibold text-[#141418]">
+                      Tilt, Velocity &amp; Fade
+                    </div>
+                    <ShaderSliderRow
+                      label="Tilt → Size"
+                      valueLabel={`${Math.round((shader.tiltSize ?? 0) * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.tiltSize ?? 0}
+                      onChange={(v) => updateShader({ tiltSize: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Tilt → Angle"
+                      valueLabel={`${Math.round((shader.tiltAngle ?? 0) * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.tiltAngle ?? 0}
+                      onChange={(v) => updateShader({ tiltAngle: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Velocity → Size"
+                      valueLabel={`${Math.round((shader.velocitySize ?? 0) * 100)}%`}
+                      min={-1}
+                      max={1}
+                      step={0.02}
+                      value={shader.velocitySize ?? 0}
+                      onChange={(v) => updateShader({ velocitySize: v })}
+                    />
+                    <ShaderSliderRow
+                      label="Stroke Fade Rate"
+                      valueLabel={`${Math.round((shader.fadeRate ?? 0) * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={shader.fadeRate ?? 0}
+                      onChange={(v) => updateShader({ fadeRate: v })}
+                    />
+                  </div>
                 </>
               )}
             </div>
 
             {/* Footer Actions */}
-            <div className="px-4 py-3 border-t border-black/10 flex items-center justify-between gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleResetShader}
-                className="min-h-[40px] px-3 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] text-xs font-medium flex items-center gap-1.5 transition"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[40px] px-4 rounded-xl bg-[#141418] hover:bg-[#282832] text-white text-xs font-semibold flex items-center gap-1.5 transition"
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>Done</span>
-              </button>
+            <div className="px-3.5 sm:px-4 py-2.5 border-t border-black/10 bg-[#F6F7F9] space-y-2 shrink-0">
+              {/* Mobile Save Preset Strip */}
+              <div className="flex md:hidden items-center gap-1.5">
+                <input
+                  type="text"
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="Preset name"
+                  aria-label="Brush preset name"
+                  className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white border border-black/12 text-[12px] text-[#141418] placeholder:text-[#646472] focus:outline-none focus:border-[#E85D3F]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = presetName.trim() || 'Custom Shader Brush';
+                    onSaveAsPreset(clean, {
+                      ...settings,
+                      shaderParams: { ...shader, enabled: true },
+                    });
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11.5px] font-semibold flex items-center gap-1 transition shrink-0 whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleResetShader}
+                    className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] text-[11.5px] font-medium flex items-center gap-1 transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => abrImportRef.current?.click()}
+                    title="Import local .ABR file"
+                    className="sm:hidden min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11.5px] font-medium flex items-center gap-1 transition"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>.ABR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportAbr}
+                    disabled={exportingAbr}
+                    title="Export .ABR file"
+                    className="sm:hidden min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11.5px] font-medium flex items-center gap-1 transition disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[36px] px-4 rounded-xl bg-[#141418] hover:bg-[#282832] text-white text-[12px] font-semibold flex items-center gap-1.5 transition"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Done</span>
+                </button>
+              </div>
+              <p className="md:hidden text-[10px] text-[#646472] leading-snug">
+                Imported brushes stay on your device; please ensure you have rights to any third-party brush packs you use.
+              </p>
             </div>
           </div>
         </div>
       </motion.div>
+
+      <TipGrainCreatorModal
+        open={creatorOpen}
+        initialMode={creatorMode}
+        onClose={() => setCreatorOpen(false)}
+        onSaveTip={(tipName, dataUrl) => {
+          preloadCustomBrushTip(dataUrl);
+          updateShader({
+            tipShape: 'custom',
+            proceduralTipId: undefined,
+            tipImageDataUrl: dataUrl,
+            tipSourceName: tipName,
+          });
+          onShowToast?.(`Applied photo tip "${tipName}"`);
+        }}
+        onSaveGrain={(grainName, dataUrl) => {
+          preloadCustomBrushTip(dataUrl);
+          updateShader({
+            grainTextureId: undefined,
+            grainImageDataUrl: dataUrl,
+            grainDepth: Math.max(shader.grainDepth, 0.3),
+          });
+          onShowToast?.(`Applied seamless grain "${grainName}"`);
+        }}
+        onShowToast={onShowToast}
+      />
     </AnimatedPopoverBackdrop>
   );
 };
