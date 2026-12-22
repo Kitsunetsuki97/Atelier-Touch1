@@ -6,7 +6,7 @@ import {
   ViewportTransform,
 } from '../types/studio';
 import { hexToRgb } from './color';
-import { KUBELKA_MUNK_GLSL } from './kubelkaMunk';
+import { subscribePaperHeightmapLoaded } from '../assets/textures/paperManifest';
 import { getPaperTextureTiles, isDarkPaperHex } from './paperTexture';
 
 /**
@@ -175,27 +175,17 @@ in vec2 vDocPos;
 
 uniform sampler2D uTileTex;
 uniform float uOpacity;
-uniform float uPigmentGlaze;
-uniform vec3 uBackdropRgb;
-
-${KUBELKA_MUNK_GLSL}
 
 out vec4 outColor;
 
 void main() {
   vec4 tex = texture(uTileTex, vUv);
-  float a = tex.a * uOpacity;
-  if (a <= 0.001) {
+  if (tex.a * uOpacity <= 0.001) {
     discard;
   }
-  vec3 rgb = tex.rgb;
-  // Optional Kubelka-Munk spectral glazing tint for translucent wet strokes on paper
-  if (uPigmentGlaze > 0.5 && a < 0.98) {
-    vec3 km = kmMixPigment(uBackdropRgb, rgb, clamp(a, 0.0, 1.0));
-    rgb = mix(rgb, km, 0.42);
-  }
-  // Output premultiplied alpha for crisp halo-free GPU compositing
-  outColor = vec4(rgb * a, a);
+  // Uploaded tile textures use UNPACK_PREMULTIPLY_ALPHA_WEBGL so linear filtering stays halo-free
+  // and live/committed strokes composite identically with zero color pop on lift.
+  outColor = tex * uOpacity;
 }
 `;
 
@@ -228,7 +218,6 @@ uniform float uRotation;
 uniform float uMirror;
 
 uniform float uIsDarkBg;
-uniform float uIsWatercolorRag;
 uniform float uMultAlpha;
 uniform float uBurnAlpha;
 uniform float uReliefAlpha;
@@ -413,6 +402,7 @@ export class WebGLTiledRenderer {
 
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
+  private unsubscribePaperLoaded: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, callbacks?: WebGLTiledRendererCallbacks) {
     this.canvas = canvas;
@@ -457,6 +447,16 @@ export class WebGLTiledRenderer {
 
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+    this.unsubscribePaperLoaded = subscribePaperHeightmapLoaded((mode) => {
+      const existing = this.paperTextures.get(mode);
+      if (existing) {
+        if (this.gl && !this.contextLost && !this.gl.isContextLost()) {
+          this.gl.deleteTexture(existing.baseTex);
+          this.gl.deleteTexture(existing.reliefTex);
+        }
+        this.paperTextures.delete(mode);
+      }
+    });
     this.initGL();
   }
 
@@ -552,8 +552,6 @@ export class WebGLTiledRenderer {
       uRect: gl.getUniformLocation(tileProg, 'uRect'),
       uTileTex: gl.getUniformLocation(tileProg, 'uTileTex'),
       uOpacity: gl.getUniformLocation(tileProg, 'uOpacity'),
-      uPigmentGlaze: gl.getUniformLocation(tileProg, 'uPigmentGlaze'),
-      uBackdropRgb: gl.getUniformLocation(tileProg, 'uBackdropRgb'),
     };
 
     this.paperPostLocs = {
@@ -567,7 +565,6 @@ export class WebGLTiledRenderer {
       uRotation: gl.getUniformLocation(paperPostProg, 'uRotation'),
       uMirror: gl.getUniformLocation(paperPostProg, 'uMirror'),
       uIsDarkBg: gl.getUniformLocation(paperPostProg, 'uIsDarkBg'),
-      uIsWatercolorRag: gl.getUniformLocation(paperPostProg, 'uIsWatercolorRag'),
       uMultAlpha: gl.getUniformLocation(paperPostProg, 'uMultAlpha'),
       uBurnAlpha: gl.getUniformLocation(paperPostProg, 'uBurnAlpha'),
       uReliefAlpha: gl.getUniformLocation(paperPostProg, 'uReliefAlpha'),
@@ -905,7 +902,7 @@ export class WebGLTiledRenderer {
       }
 
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
       if (isNewTex) {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -967,7 +964,7 @@ export class WebGLTiledRenderer {
     }
 
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
     if (isNewTex) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -1040,7 +1037,6 @@ export class WebGLTiledRenderer {
       liveStrokeOpacity,
       liveStrokeDirtyRect,
       liveStrokeIsEraser,
-      liveStrokePigmentGlaze,
       canvasWidth,
       canvasHeight,
       viewport,
@@ -1201,17 +1197,15 @@ export class WebGLTiledRenderer {
     gl.uniform1f(this.tileLocs.uRotation, rot);
     gl.uniform1f(this.tileLocs.uMirror, mirrorVal);
     gl.uniform1i(this.tileLocs.uTileTex, 0);
-    gl.uniform3f(this.tileLocs.uBackdropRgb, bgR, bgG, bgB);
 
     // Crisp nearest-neighbor when zoomed past 400% for pixel precision, bilinear otherwise
     const magFilter = viewport.scale >= 4 ? gl.NEAREST : gl.LINEAR;
 
     gl.activeTexture(gl.TEXTURE0);
 
-    const drawEntryTiles = (entry: GpuLayerEntry, opacity: number, pigmentGlaze: boolean) => {
+    const drawEntryTiles = (entry: GpuLayerEntry, opacity: number) => {
       if (entry.tiles.size === 0 || opacity <= 0.001) return;
       gl.uniform1f(this.tileLocs.uOpacity, opacity);
-      gl.uniform1f(this.tileLocs.uPigmentGlaze, pigmentGlaze ? 1.0 : 0.0);
       for (const tile of entry.tiles.values()) {
         if (
           tile.x + tile.w < visMinX ||
@@ -1238,7 +1232,7 @@ export class WebGLTiledRenderer {
       if (!src) continue;
 
       const entry = this.syncLayer(gl, layer.id, src);
-      drawEntryTiles(entry, layer.opacity, false);
+      drawEntryTiles(entry, layer.opacity);
 
       // Composite active live stroke right above the active layer on GPU
       if (layer.id === activeLayerId && liveStrokeCanvas && !liveStrokeIsEraser) {
@@ -1248,7 +1242,7 @@ export class WebGLTiledRenderer {
           this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
         }
         const syncedLive = this.syncLayer(gl, LIVE_LAYER_ID, liveStrokeCanvas);
-        drawEntryTiles(syncedLive, liveStrokeOpacity * layer.opacity, liveStrokePigmentGlaze);
+        drawEntryTiles(syncedLive, liveStrokeOpacity * layer.opacity);
       }
     }
 
@@ -1307,7 +1301,6 @@ export class WebGLTiledRenderer {
       gl.uniform1f(this.paperPostLocs.uRotation, rot);
       gl.uniform1f(this.paperPostLocs.uMirror, mirrorVal);
       gl.uniform1f(this.paperPostLocs.uIsDarkBg, isDarkBg ? 1.0 : 0.0);
-      gl.uniform1f(this.paperPostLocs.uIsWatercolorRag, isWatercolorRag ? 1.0 : 0.0);
       gl.uniform1f(this.paperPostLocs.uMultAlpha, multAlpha);
       gl.uniform1f(this.paperPostLocs.uBurnAlpha, burnAlpha);
       gl.uniform1f(this.paperPostLocs.uReliefAlpha, reliefAlpha);
@@ -1340,6 +1333,10 @@ export class WebGLTiledRenderer {
     }
     this.paperFbo = null;
     this.paperFboTex = null;
+    if (this.unsubscribePaperLoaded) {
+      this.unsubscribePaperLoaded();
+      this.unsubscribePaperLoaded = null;
+    }
     this.canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.gl = null;

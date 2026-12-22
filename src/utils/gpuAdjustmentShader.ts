@@ -312,12 +312,33 @@ class GpuAdjustmentProcessor {
   private lutScratch = new Uint8Array(256 * 4);
   private lastLutKey: string | null = null;
   private failed = false;
+  private contextLost = false;
+  private readonly handleContextLost = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.lastLutKey = null;
+    this.gl = null;
+    this.prog = null;
+    this.vao = null;
+    this.srcTex = null;
+    this.lutTex = null;
+  };
+  private readonly handleContextRestored = () => {
+    this.contextLost = false;
+    this.lastLutKey = null;
+    this.failed = false;
+  };
 
   private ensureInit(): boolean {
+    if (this.contextLost) return false;
     if (this.gl && this.prog && this.vao && this.srcTex && this.lutTex) return true;
     if (this.failed || typeof document === 'undefined') return false;
 
-    const canvas = document.createElement('canvas');
+    const canvas = this.canvas ?? document.createElement('canvas');
+    if (!this.canvas) {
+      canvas.addEventListener('webglcontextlost', this.handleContextLost);
+      canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+    }
     canvas.width = 4;
     canvas.height = 4;
     const gl = canvas.getContext('webgl2', {
@@ -433,11 +454,15 @@ class GpuAdjustmentProcessor {
     config: AdjustmentConfig,
     opacity: number
   ): HTMLCanvasElement | null {
-    if (!this.ensureInit() || !this.gl || !this.canvas || !this.prog || !this.vao) {
+    if (this.contextLost || !this.ensureInit() || !this.gl || !this.canvas || !this.prog || !this.vao) {
       return null;
     }
     const gl = this.gl;
-    if (gl.isContextLost()) return null;
+    if (gl.isContextLost()) {
+      this.contextLost = true;
+      this.lastLutKey = null;
+      return null;
+    }
 
     const w = source.width;
     const h = source.height;
@@ -500,10 +525,60 @@ class GpuAdjustmentProcessor {
     gl.bindVertexArray(null);
     return this.canvas;
   }
+
+  public dispose(): void {
+    const gl = this.gl;
+    if (gl && !gl.isContextLost()) {
+      if (this.srcTex) gl.deleteTexture(this.srcTex);
+      if (this.lutTex) gl.deleteTexture(this.lutTex);
+      if (this.vao) gl.deleteVertexArray(this.vao);
+      if (this.prog) gl.deleteProgram(this.prog);
+    }
+    if (this.canvas) {
+      this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+      this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+    }
+    this.canvas = null;
+    this.gl = null;
+    this.prog = null;
+    this.vao = null;
+    this.srcTex = null;
+    this.lutTex = null;
+    this.locs = {};
+    this.lastLutKey = null;
+    this.contextLost = false;
+  }
 }
 
 let sharedGpuProcessor: GpuAdjustmentProcessor | null = null;
 let cpuFallbackCanvas: HTMLCanvasElement | null = null;
+
+function hueToRgbChannel(p: number, q: number, tInput: number): number {
+  let t = tInput;
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 0.5) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}
+
+/**
+ * Releases the shared WebGL2 adjustment processor and CPU fallback scratch canvas.
+ */
+export function disposeGpuAdjustmentProcessor(): void {
+  if (sharedGpuProcessor) {
+    sharedGpuProcessor.dispose();
+    sharedGpuProcessor = null;
+  }
+  if (cpuFallbackCanvas) {
+    cpuFallbackCanvas.width = 0;
+    cpuFallbackCanvas.height = 0;
+    cpuFallbackCanvas = null;
+  }
+}
 
 function applyAdjustmentCpuFallback(
   source: HTMLCanvasElement,
@@ -565,13 +640,52 @@ function applyAdjustmentCpuFallback(
       ng = Math.round(g + (lut[lum * 4 + 1] - g) * gInt);
       nb = Math.round(b + (lut[lum * 4 + 2] - b) * gInt);
     } else if (config.type === 'hsl') {
+      const rn = r / 255;
+      const gn = g / 255;
+      const bn = b / 255;
+      const maxC = Math.max(rn, gn, bn);
+      const minC = Math.min(rn, gn, bn);
+      let l = (maxC + minC) * 0.5;
+      const d = maxC - minC;
+      let h = 0;
+      let s = 0;
+      if (d >= 1e-5) {
+        s = l > 0.5 ? d / (2 - maxC - minC) : d / (maxC + minC);
+        if (maxC === rn) {
+          h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        } else if (maxC === gn) {
+          h = (bn - rn) / d + 2;
+        } else {
+          h = (rn - gn) / d + 4;
+        }
+        h /= 6;
+      }
+      const hueShift = config.hsl.hue / 360;
+      h = ((h + hueShift) % 1 + 1) % 1;
       const sat = clamp(config.hsl.saturation / 100, -1, 1);
+      if (sat >= 0) {
+        s = clamp(s + (1 - s) * sat, 0, 1);
+      } else {
+        s = clamp(s * (1 + sat), 0, 1);
+      }
       const lit = clamp(config.hsl.lightness / 100, -1, 1);
-      const gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const satScale = 1 + sat;
-      nr = clamp(Math.round(gray + (r - gray) * satScale + lit * 160), 0, 255);
-      ng = clamp(Math.round(gray + (g - gray) * satScale + lit * 160), 0, 255);
-      nb = clamp(Math.round(gray + (b - gray) * satScale + lit * 160), 0, 255);
+      if (lit >= 0) {
+        l = clamp(l + (1 - l) * lit * 0.72, 0, 1);
+      } else {
+        l = clamp(l * (1 + lit * 0.82), 0, 1);
+      }
+      if (s < 1e-5) {
+        const v = Math.round(clamp(l, 0, 1) * 255);
+        nr = v;
+        ng = v;
+        nb = v;
+      } else {
+        const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+        const p = 2 * l - q;
+        nr = clamp(Math.round(hueToRgbChannel(p, q, h + 1 / 3) * 255), 0, 255);
+        ng = clamp(Math.round(hueToRgbChannel(p, q, h) * 255), 0, 255);
+        nb = clamp(Math.round(hueToRgbChannel(p, q, h - 1 / 3) * 255), 0, 255);
+      }
     }
 
     d[i] = Math.round(r + (nr - r) * op);

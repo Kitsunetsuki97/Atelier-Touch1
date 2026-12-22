@@ -490,6 +490,15 @@ export function rescaleVectorStrokeCoordinates(
   }));
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
  * Exports all visible vector ink layers into a crisp, standards-compliant standalone SVG document.
  */
@@ -505,16 +514,21 @@ export function exportVectorLayersToSvg(
   ];
 
   if (background && background !== 'transparent') {
-    lines.push(`  <rect width="100%" height="100%" fill="${background}" />`);
+    lines.push(`  <rect width="100%" height="100%" fill="${escapeXml(background)}" />`);
   }
 
   for (const layer of layers) {
     if (layer.kind !== 'vector' || !layer.visible) continue;
     const strokes = layer.vectorStrokes ?? [];
     if (strokes.length === 0) continue;
-    const safeName = layer.name.replace(/[<>&"]/g, '');
+    const safeId = escapeXml(layer.id);
+    const safeName = escapeXml(layer.name);
+    const blendAttr =
+      layer.blendMode && layer.blendMode !== 'source-over'
+        ? ` style="mix-blend-mode: ${escapeXml(layer.blendMode)}"`
+        : '';
     lines.push(
-      `  <g id="${layer.id}" data-name="${safeName}" opacity="${clamp(layer.opacity, 0, 1).toFixed(3)}">`
+      `  <g id="${safeId}" data-name="${safeName}" opacity="${clamp(layer.opacity, 0, 1).toFixed(3)}"${blendAttr}>`
     );
     for (const stroke of strokes) {
       const poly = buildVariableWidthOutline(stroke);
@@ -525,7 +539,7 @@ export function exportVectorLayersToSvg(
       }
       d += ' Z';
       lines.push(
-        `    <path d="${d}" fill="${stroke.color}" fill-opacity="${clamp(stroke.opacity, 0, 1).toFixed(3)}" />`
+        `    <path d="${d}" fill="${escapeXml(stroke.color)}" fill-opacity="${clamp(stroke.opacity, 0, 1).toFixed(3)}" />`
       );
     }
     lines.push(`  </g>`);

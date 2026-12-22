@@ -21,141 +21,34 @@ import { DEFAULT_TOOL_SETTINGS, parseImportedBrushPayload } from './storage';
  *   - Clip Studio:     .sut (SQLite sub-tool with carved PNG brush tips)
  *   - Atelier JSON:    .json, .brush.json, .brushset.json, .brushlibrary, .atelierbrush
  *   - Archives:        .zip (recursively extracts all supported brush files)
- *   - Image stamps:    .png, .jpg, .jpeg, .webp, .svg, .bmp, .gif
+ *   - Image stamps:    .png, .jpg, .jpeg, .webp, .bmp, .gif
  */
 
-export const SUPPORTED_BRUSH_EXTENSIONS = [
-  'abr',
-  'brush',
-  'brushset',
-  'skbrushes',
-  'gbr',
-  'gih',
-  'vbr',
-  'myb',
-  'kpp',
-  'bundle',
-  'sut',
-  'json',
-  'brushlibrary',
-  'atelierbrush',
-  'zip',
-  'png',
-  'jpg',
-  'jpeg',
-  'webp',
-  'svg',
-  'bmp',
-  'gif',
-] as const;
+import {
+  SUPPORTED_BRUSH_EXTENSIONS,
+  BRUSH_FILE_ACCEPT,
+  BRUSH_FORMAT_SUMMARY,
+  getFileExtension,
+  isSupportedBrushFilename,
+  getBrushFormatLabel,
+  cleanBrushPackName,
+} from './brushFormatUtils';
 
-export const BRUSH_FILE_ACCEPT = [
-  '.abr',
-  '.brush',
-  '.brushset',
-  '.skbrushes',
-  '.gbr',
-  '.gih',
-  '.vbr',
-  '.myb',
-  '.kpp',
-  '.bundle',
-  '.sut',
-  '.json',
-  '.brushlibrary',
-  '.atelierbrush',
-  '.zip',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.svg',
-  '.bmp',
-  '.gif',
-  'application/json',
-  'application/zip',
-  'image/*',
-].join(',');
-
-export const BRUSH_FORMAT_SUMMARY =
-  '.abr · .brush · .brushset · .skbrushes · .bundle · .gbr · .gih · .vbr · .myb · .kpp · .sut · .json · .zip · .png';
+export {
+  SUPPORTED_BRUSH_EXTENSIONS,
+  BRUSH_FILE_ACCEPT,
+  BRUSH_FORMAT_SUMMARY,
+  getFileExtension,
+  isSupportedBrushFilename,
+  getBrushFormatLabel,
+  cleanBrushPackName,
+};
 
 export interface DecodedBrushPack {
   packName: string;
   formatLabel: string;
   sourceSubtitle: string;
   brushes: CustomBrushPreset[];
-}
-
-export function getFileExtension(filename: string): string {
-  const clean = filename.split('?')[0].split('#')[0].toLowerCase();
-  const dot = clean.lastIndexOf('.');
-  return dot >= 0 ? clean.slice(dot + 1) : '';
-}
-
-export function isSupportedBrushFilename(filename: string): boolean {
-  const ext = getFileExtension(filename);
-  return (SUPPORTED_BRUSH_EXTENSIONS as readonly string[]).includes(ext);
-}
-
-export function getBrushFormatLabel(filename: string): string {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith('.brushlibrary.json') || lower.endsWith('.brushlibrary')) return 'LIBRARY';
-  if (lower.endsWith('.brushset.json') || lower.endsWith('.brushset')) return 'BRUSHSET';
-  if (lower.endsWith('.atelierbrush')) return 'ATELIER';
-  const ext = getFileExtension(lower);
-  switch (ext) {
-    case 'abr':
-      return 'ABR';
-    case 'brush':
-      return 'PROCREATE';
-    case 'gbr':
-      return 'GBR';
-    case 'gih':
-      return 'GIH';
-    case 'vbr':
-      return 'VBR';
-    case 'myb':
-      return 'MYB';
-    case 'kpp':
-    case 'bundle':
-      return 'KRITA';
-    case 'skbrushes':
-      return 'SKETCHBOOK';
-    case 'sut':
-      return 'CSP';
-    case 'zip':
-      return 'ZIP';
-    case 'json':
-      return 'JSON';
-    case 'svg':
-      return 'SVG';
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'webp':
-    case 'bmp':
-    case 'gif':
-      return ext.toUpperCase();
-    default:
-      return 'BRUSH';
-  }
-}
-
-export function cleanBrushPackName(filename: string): string {
-  const base = filename
-    .split('/')
-    .pop()
-    ?.split('\\')
-    .pop() || 'Imported Brush';
-  return (
-    base
-      .replace(/\.(brushlibrary|brushset|brush|atelierbrush)\.json$/i, '')
-      .replace(/\.[a-z0-9]{2,12}$/i, '')
-      .replace(/[-_]+/g, ' ')
-      .trim()
-      .slice(0, 40) || 'Imported Brush'
-  );
 }
 
 function makePresetFromTip(
@@ -249,39 +142,64 @@ function rgbaToAlphaTipDataUrl(
   const sctx = src.getContext('2d');
   if (!sctx) return null;
 
-  const img = sctx.createImageData(width, height);
-  const d = img.data;
-  let maxAlpha = 0;
+  try {
+    const img = sctx.createImageData(width, height);
+    const d = img.data;
+    let maxAlpha = 0;
 
-  for (let i = 0; i < width * height; i++) {
-    const off = i * 4;
-    if (isGrayscale) {
-      const a = rgba[i] ?? 0;
-      if (a > maxAlpha) maxAlpha = a;
-      d[off] = 255;
-      d[off + 1] = 255;
-      d[off + 2] = 255;
-      d[off + 3] = a;
-    } else {
-      const r = rgba[off] ?? 0;
-      const g = rgba[off + 1] ?? 0;
-      const b = rgba[off + 2] ?? 0;
-      const a = rgba[off + 3] ?? 255;
-      // Convert RGB luminance * alpha into a crisp white-alpha stamp tip
-      const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-      const effectiveA = a < 250 ? a : 255 - lum;
-      const finalA = Math.max(0, Math.min(255, effectiveA));
-      if (finalA > maxAlpha) maxAlpha = finalA;
-      d[off] = 255;
-      d[off + 1] = 255;
-      d[off + 2] = 255;
-      d[off + 3] = finalA;
+    // For opaque RGB tips, infer background polarity from the 4 corners
+    let invertOpaqueLum = true;
+    if (!isGrayscale && width > 0 && height > 0) {
+      const cornerIdx = [
+        0,
+        (width - 1) * 4,
+        (height - 1) * width * 4,
+        ((height - 1) * width + (width - 1)) * 4,
+      ];
+      let lumSum = 0;
+      for (let c = 0; c < cornerIdx.length; c++) {
+        const off = cornerIdx[c];
+        const r = rgba[off] ?? 0;
+        const g = rgba[off + 1] ?? 0;
+        const b = rgba[off + 2] ?? 0;
+        lumSum += 0.299 * r + 0.587 * g + 0.114 * b;
+      }
+      invertOpaqueLum = lumSum / cornerIdx.length >= 128;
     }
-  }
 
-  if (maxAlpha < 4) return null;
-  sctx.putImageData(img, 0, 0);
-  return downscaleCanvasToDataUrl(src, 224);
+    for (let i = 0; i < width * height; i++) {
+      const off = i * 4;
+      if (isGrayscale) {
+        const a = rgba[i] ?? 0;
+        if (a > maxAlpha) maxAlpha = a;
+        d[off] = 255;
+        d[off + 1] = 255;
+        d[off + 2] = 255;
+        d[off + 3] = a;
+      } else {
+        const r = rgba[off] ?? 0;
+        const g = rgba[off + 1] ?? 0;
+        const b = rgba[off + 2] ?? 0;
+        const a = rgba[off + 3] ?? 255;
+        // Convert RGB luminance * alpha into a crisp white-alpha stamp tip
+        const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+        const effectiveA = a < 250 ? a : invertOpaqueLum ? 255 - lum : lum;
+        const finalA = Math.max(0, Math.min(255, effectiveA));
+        if (finalA > maxAlpha) maxAlpha = finalA;
+        d[off] = 255;
+        d[off + 1] = 255;
+        d[off + 2] = 255;
+        d[off + 3] = finalA;
+      }
+    }
+
+    if (maxAlpha < 4) return null;
+    sctx.putImageData(img, 0, 0);
+    return downscaleCanvasToDataUrl(src, 224);
+  } finally {
+    src.width = 0;
+    src.height = 0;
+  }
 }
 
 function downscaleCanvasToDataUrl(src: HTMLCanvasElement, maxDim = 224): string {
@@ -320,8 +238,12 @@ export async function imageBytesToBrushTipDataUrl(
   mime = 'image/png',
   maxDim = 224
 ): Promise<string> {
+  if (/svg/i.test(mime)) {
+    throw new Error('SVG brush tips are disabled for security. Please use PNG, WebP, or JPEG.');
+  }
   const blob = bytesToBlob(bytes, mime);
   const url = URL.createObjectURL(blob);
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -336,7 +258,7 @@ export async function imageBytesToBrushTipDataUrl(
     const cw = Math.max(8, Math.round(w * scale));
     const ch = Math.max(8, Math.round(h * scale));
 
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = cw;
     canvas.height = ch;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -406,6 +328,10 @@ export async function imageBytesToBrushTipDataUrl(
     ctx.putImageData(imgData, 0, 0);
     return canvas.toDataURL('image/png');
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     URL.revokeObjectURL(url);
   }
 }
@@ -549,26 +475,33 @@ function decodeVbrPack(text: string, filename: string): DecodedBrushPack {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const cx = size / 2;
-    const cy = size / 2;
-    const rx = size * 0.42;
-    const ry = rx / aspect;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((angle * Math.PI) / 180);
-    ctx.scale(1, ry / rx);
-    const grad = ctx.createRadialGradient(0, 0, rx * hardness * 0.85, 0, 0, rx);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  let tipDataUrl = '';
+  try {
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const cx = size / 2;
+      const cy = size / 2;
+      const rx = size * 0.42;
+      const ry = rx / aspect;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((angle * Math.PI) / 180);
+      ctx.scale(1, ry / rx);
+      const grad = ctx.createRadialGradient(0, 0, rx * hardness * 0.85, 0, 0, rx);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    tipDataUrl = c.toDataURL('image/png');
+  } finally {
+    c.width = 0;
+    c.height = 0;
   }
-  const preset = makePresetFromTip(c.toDataURL('image/png'), name, 'vbr', 0, {
+  const preset = makePresetFromTip(tipDataUrl, name, 'vbr', 0, {
     spacing,
     size: radius,
     hardness,
@@ -613,24 +546,31 @@ function decodeMybPack(text: string, filename: string): DecodedBrushPack {
   const tipCanvas = document.createElement('canvas');
   tipCanvas.width = 128;
   tipCanvas.height = 128;
-  const ctx = tipCanvas.getContext('2d');
-  if (ctx) {
-    ctx.save();
-    ctx.translate(64, 64);
-    ctx.rotate((angle * Math.PI) / 180);
-    ctx.scale(1, roundness);
-    const r = 54;
-    const g = ctx.createRadialGradient(0, 0, r * hardness * 0.8, 0, 0, r);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  let tipDataUrl = '';
+  try {
+    const ctx = tipCanvas.getContext('2d');
+    if (ctx) {
+      ctx.save();
+      ctx.translate(64, 64);
+      ctx.rotate((angle * Math.PI) / 180);
+      ctx.scale(1, roundness);
+      const r = 54;
+      const g = ctx.createRadialGradient(0, 0, r * hardness * 0.8, 0, 0, r);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    tipDataUrl = tipCanvas.toDataURL('image/png');
+  } finally {
+    tipCanvas.width = 0;
+    tipCanvas.height = 0;
   }
 
-  const preset = makePresetFromTip(tipCanvas.toDataURL('image/png'), packName, 'myb', 0, {
+  const preset = makePresetFromTip(tipDataUrl, packName, 'myb', 0, {
     baseTool: scatter > 0.35 ? 'pastel' : 'brush',
     size,
     opacity,
@@ -860,6 +800,9 @@ async function decodeProcreateBrushFolder(
   });
 }
 
+const MAX_ZIP_ENTRIES = 500;
+const MAX_ZIP_UNCOMPRESSED_BYTES = 60 * 1024 * 1024;
+
 async function decodeZipOrProcreatePack(
   buffer: ArrayBuffer,
   filename: string
@@ -871,6 +814,20 @@ async function decodeZipOrProcreatePack(
   const entries = Object.values(zip.files).filter(
     (f) => !f.dir && !f.name.includes('__MACOSX') && !f.name.startsWith('.')
   );
+  if (entries.length > MAX_ZIP_ENTRIES) {
+    throw new Error(`Brush archive has too many files (${entries.length} > ${MAX_ZIP_ENTRIES})`);
+  }
+  let declaredBytes = 0;
+  for (const entry of entries) {
+    const rawSize = Number((entry as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0);
+    if (Number.isFinite(rawSize) && rawSize > 0) {
+      declaredBytes += rawSize;
+      if (declaredBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new Error('Brush archive exceeds the 60 MB uncompressed size limit');
+      }
+    }
+  }
+  let cumulativeBytes = 0;
 
   // Check for Procreate brushset.plist
   const plistFile = entries.find((f) => /(^|\/)brushset\.plist$/i.test(f.name));
@@ -930,12 +887,19 @@ async function decodeZipOrProcreatePack(
     if (!isSupportedBrushFilename(f.name)) continue;
     try {
       const innerBuf = await f.async('arraybuffer');
+      cumulativeBytes += innerBuf.byteLength;
+      if (cumulativeBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new Error('Brush archive exceeds the 60 MB uncompressed size limit');
+      }
       const innerDecoded = await decodeAnyBrushBuffer(innerBuf, f.name);
       for (const b of innerDecoded.brushes) {
         if (brushes.length >= 48) break;
         brushes.push(b);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('60 MB uncompressed')) {
+        throw err;
+      }
       continue;
     }
   }
@@ -1023,15 +987,15 @@ export async function decodeAnyBrushBuffer(
     return decodeSutPack(buffer, filename);
   }
 
-  // Image stamp / tip files
-  const isImageExt = ['png', 'jpg', 'jpeg', 'webp', 'svg', 'bmp', 'gif'].includes(ext);
-  const isImageMime = Boolean(mimeType && mimeType.startsWith('image/'));
+  // Image stamp / tip files (SVG excluded for security)
+  const isImageExt = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(ext);
+  const isImageMime = Boolean(
+    mimeType && mimeType.startsWith('image/') && !/svg/i.test(mimeType)
+  );
   if (isImageExt || isImageMime) {
     const mime =
-      mimeType && mimeType.startsWith('image/')
+      mimeType && mimeType.startsWith('image/') && !/svg/i.test(mimeType)
         ? mimeType
-        : ext === 'svg'
-        ? 'image/svg+xml'
         : ext === 'jpg' || ext === 'jpeg'
         ? 'image/jpeg'
         : ext === 'webp'
@@ -1161,7 +1125,8 @@ function escapeXml(str: string): string {
 }
 
 /**
- * Exports a brush or set as a multi-brush `.brushset` ZIP archive (compatible with Procreate & Atelier).
+ * Exports a brush or set as a multi-brush `.brushset` ZIP archive.
+ * Note: metadata is written in Atelier's `Brush.json` format rather than Procreate's binary `Brush.archive`.
  */
 export async function encodeBrushsetZip(
   setName: string,

@@ -93,6 +93,34 @@ export function getPaperHeightfield(mode: PaperTextureMode): Float32Array {
   const cached = heightfieldCache.get(mode);
   if (cached) return cached;
 
+  if (external && external.length > 0) {
+    const srcSide = Math.round(Math.sqrt(external.length));
+    if (srcSide > 1 && srcSide * srcSide === external.length) {
+      const resampled = new Float32Array(PAPER_TILE_SIZE * PAPER_TILE_SIZE);
+      const scale = srcSide / PAPER_TILE_SIZE;
+      for (let y = 0; y < PAPER_TILE_SIZE; y++) {
+        const sy = y * scale;
+        const y0 = Math.floor(sy) % srcSide;
+        const y1 = (y0 + 1) % srcSide;
+        const fy = sy - Math.floor(sy);
+        const row0 = y0 * srcSide;
+        const row1 = y1 * srcSide;
+        const dstRow = y * PAPER_TILE_SIZE;
+        for (let x = 0; x < PAPER_TILE_SIZE; x++) {
+          const sx = x * scale;
+          const x0 = Math.floor(sx) % srcSide;
+          const x1 = (x0 + 1) % srcSide;
+          const fx = sx - Math.floor(sx);
+          const top = external[row0 + x0] + (external[row0 + x1] - external[row0 + x0]) * fx;
+          const bot = external[row1 + x0] + (external[row1 + x1] - external[row1 + x0]) * fx;
+          resampled[dstRow + x] = top + (bot - top) * fy;
+        }
+      }
+      heightfieldCache.set(mode, resampled);
+      return resampled;
+    }
+  }
+
   const size = PAPER_TILE_SIZE;
   const field = new Float32Array(size * size);
 
@@ -388,10 +416,16 @@ function getCachedPattern(
 }
 
 export function isDarkPaperHex(bg: string): boolean {
-  if (!bg.startsWith('#') || bg.length < 7) return false;
-  const r = parseInt(bg.slice(1, 3), 16);
-  const g = parseInt(bg.slice(3, 5), 16);
-  const b = parseInt(bg.slice(5, 7), 16);
+  if (!bg.startsWith('#')) return false;
+  let hex = bg.slice(1);
+  if (hex.length === 3 || hex.length === 4) {
+    hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  }
+  if (hex.length < 6) return false;
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
   return (r * 299 + g * 587 + b * 114) / 1000 < 95;
 }
 

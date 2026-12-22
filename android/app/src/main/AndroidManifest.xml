@@ -24,6 +24,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.abr" />
+                <data android:pathPattern=".*\\..*\\.abr" />
+                <data android:pathPattern=".*\\.brush" />
+                <data android:pathPattern=".*\\..*\\.brush" />
+                <data android:pathPattern=".*\\.brushset" />
+                <data android:pathPattern=".*\\..*\\.brushset" />
+                <data android:pathPattern=".*\\.psd" />
+                <data android:pathPattern=".*\\..*\\.psd" />
+                <data android:pathPattern=".*\\.atelier" />
+                <data android:pathPattern=".*\\..*\\.atelier" />
+            </intent-filter>
+
         </activity>
 
         <provider

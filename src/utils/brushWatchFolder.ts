@@ -1,5 +1,5 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
-import { getBrushFormatLabel, isSupportedBrushFilename } from './brushFileCodec';
+import { getBrushFormatLabel, isSupportedBrushFilename } from './brushFormatUtils';
 import { isCapacitorNative } from './nativeAndroid';
 
 /**

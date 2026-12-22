@@ -113,8 +113,8 @@ export function captureSparseTilePatch(
       const afterTile = afterCtx.getImageData(tileX0, tileY0, w, h);
       const beforeTile = sliceImageData(
         beforeImageData,
-        tileX0 - beforeRect.x,
-        tileY0 - beforeRect.y,
+        tileX0 - rx0,
+        tileY0 - ry0,
         w,
         h
       );

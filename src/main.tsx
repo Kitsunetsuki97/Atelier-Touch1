@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { OpeningSplash } from './components/OpeningSplash.tsx';
+import { isCapacitorNative } from './utils/nativeAndroid.ts';
 import './index.css';
 
-if (import.meta.env.PROD) {
+const runningInNativeCapacitor = isCapacitorNative();
+
+if (import.meta.env.PROD && !runningInNativeCapacitor) {
   try {
     registerSW({
       immediate: true,
@@ -17,7 +20,7 @@ if (import.meta.env.PROD) {
     console.warn('Service worker unavailable:', err);
   }
 } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-  // Self-heal browsers that previously cached a dev service worker (dev-sw.js)
+  // Self-heal dev browsers and native Capacitor APKs that previously registered a service worker
   navigator.serviceWorker
     .getRegistrations()
     .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
@@ -73,31 +76,40 @@ const initialBoot = readInitialBootPrefs();
 document.documentElement.dataset.theme = initialBoot.theme;
 const metaTheme = document.querySelector('meta[name="theme-color"]');
 if (metaTheme) {
-  metaTheme.setAttribute('content', initialBoot.theme === 'dark' ? '#111217' : '#ECEEF2');
+  metaTheme.setAttribute('content', initialBoot.theme === 'dark' ? '#121215' : '#ECEEF2');
 }
 
 type AppComponent = React.ComponentType<{ skipOpeningSplash?: boolean }>;
 
 function RootBootstrap() {
   const [AppComp, setAppComp] = useState<AppComponent | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [appSettled, setAppSettled] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
 
-  // Let the lightweight splash paint and begin moving before parsing/mounting the full studio
+  // Start loading the full studio on the first painted frame so the splash animates immediately
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setTimeout(() => {
+    setLoadError(null);
+    const rafId = window.requestAnimationFrame(() => {
       import('./App.tsx')
         .then((mod) => {
           if (!cancelled) setAppComp(() => mod.default);
         })
         .catch((err) => {
           console.error('Failed to load Atelier Touch:', err);
+          if (!cancelled) {
+            setLoadError(
+              err instanceof Error && err.message
+                ? err.message
+                : 'Unable to load the studio bundle.'
+            );
+          }
         });
-    }, 180);
+    });
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(rafId);
     };
   }, []);
 
@@ -110,6 +122,11 @@ function RootBootstrap() {
     raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
         settleTimer = window.setTimeout(() => {
+          try {
+            sessionStorage.removeItem('atelier_preload_reloaded');
+          } catch {
+            // Ignore storage access errors in restricted iframes
+          }
           setAppSettled(true);
         }, 120);
       });
@@ -125,11 +142,35 @@ function RootBootstrap() {
     setSplashDone(true);
   }, []);
 
-  const showSplash = !splashDone || !appSettled;
+  const handleRetryLoad = useCallback(() => {
+    window.location.reload();
+  }, []);
+
+  const showSplash = !loadError && (!splashDone || !appSettled);
 
   return (
     <ErrorBoundary>
       {AppComp ? <AppComp skipOpeningSplash /> : null}
+      {loadError ? (
+        <div
+          role="alert"
+          className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#121215] text-[#F4F4F5]"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#1B1B20] p-6 text-center shadow-2xl">
+            <h1 className="text-lg font-semibold tracking-tight mb-2">
+              Couldn&apos;t open the studio
+            </h1>
+            <p className="text-sm text-[#A1A1AA] mb-5">{loadError}</p>
+            <button
+              type="button"
+              onClick={handleRetryLoad}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E85D3F] hover:bg-[#d85033] px-5 py-2.5 text-sm font-semibold text-white transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      ) : null}
       <OpeningSplash
         visible={showSplash}
         reduceMotion={initialBoot.reduceMotion}

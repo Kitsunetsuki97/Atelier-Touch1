@@ -1,4 +1,4 @@
-import { BlendMode, LayerMeta } from '../types/studio';
+import { BlendMode, LayerMeta, getMaxRasterLayers } from '../types/studio';
 import { clamp } from './color';
 
 /**
@@ -31,6 +31,7 @@ export interface DecodedPsdDocument {
   width: number;
   height: number;
   layers: DecodedPsdLayer[];
+  trimmedCount?: number;
 }
 
 const BLEND_TO_PSD_KEY: Record<BlendMode, string> = {
@@ -297,9 +298,24 @@ export function encodePsdDocument(params: {
   const validLayers = layers.filter((l) => l.meta.kind !== 'adjustment');
   const layerInfoWriter = new BinaryWriter();
 
+  // Pre-read flattened composite pixels so we only mark alpha transparency when actually used
+  const fctx = flattenedCanvas.getContext('2d', { willReadFrequently: true });
+  const flatRgba = fctx
+    ? fctx.getImageData(0, 0, width, height).data
+    : new Uint8ClampedArray(width * height * 4);
+  let hasFlatTransparency = false;
+  if (includeBackgroundAlpha) {
+    for (let i = 3; i < flatRgba.length; i += 4) {
+      if (flatRgba[i] < 255) {
+        hasFlatTransparency = true;
+        break;
+      }
+    }
+  }
+
   // Negative layer count indicates the first alpha channel in merged data represents transparency
   layerInfoWriter.writeInt16(
-    includeBackgroundAlpha ? -validLayers.length : validLayers.length
+    hasFlatTransparency ? -validLayers.length : validLayers.length
   );
 
   // Pre-encode channel data for every layer so we know exact channel lengths for the Layer Records
@@ -417,10 +433,6 @@ export function encodePsdDocument(params: {
   writer.writeBytes(layerMaskBytes);
 
   // 5. Merged Image Data Section (4 planar PackBits RLE channels: R, G, B, A)
-  const fctx = flattenedCanvas.getContext('2d', { willReadFrequently: true });
-  const flatRgba = fctx
-    ? fctx.getImageData(0, 0, width, height).data
-    : new Uint8ClampedArray(width * height * 4);
   const totalPx = width * height;
   const flatPlanes = [
     new Uint8Array(totalPx),
@@ -500,7 +512,7 @@ function decodeChannelBytes(
     }
     const rowBuf = new Uint8Array(rowByteWidth);
     for (let y = 0; y < h; y++) {
-      const rc = rowCounts[y];
+      const rc = Math.min(rowCounts[y], Math.max(0, bytes.length - pos));
       rowBuf.fill(0);
       decodePackBitsRow(bytes, pos, rc, rowBuf, 0, rowByteWidth);
       pos += rc;
@@ -558,17 +570,26 @@ export function decodePsdDocument(
 
   let pos = 26;
   // Skip Color Mode Data
+  if (pos + 4 > bytes.length) {
+    throw new Error('Unexpected end of PSD file (Color Mode section)');
+  }
   const colorModeLen = view.getUint32(pos, false);
   pos += 4 + colorModeLen;
 
   // Skip Image Resources
+  if (pos + 4 > bytes.length) {
+    throw new Error('Unexpected end of PSD file (Image Resources section)');
+  }
   const imgResLen = view.getUint32(pos, false);
   pos += 4 + imgResLen;
 
   // Parse Layer and Mask Information Section
+  if (pos + 4 > bytes.length) {
+    throw new Error('Unexpected end of PSD file (Layer and Mask section)');
+  }
   const layerMaskLen = view.getUint32(pos, false);
   pos += 4;
-  const layerMaskEnd = pos + layerMaskLen;
+  const layerMaskEnd = Math.min(bytes.length, pos + layerMaskLen);
 
   const decodedLayers: DecodedPsdLayer[] = [];
 
@@ -580,7 +601,7 @@ export function decodePsdDocument(
     if (layerInfoLen > 2 && pos + 2 <= layerInfoEnd) {
       const rawLayerCount = view.getInt16(pos, false);
       pos += 2;
-      const layerCount = Math.abs(rawLayerCount);
+      const layerCount = Math.min(256, Math.abs(rawLayerCount));
 
       interface ParsedRecord {
         top: number;
@@ -602,16 +623,21 @@ export function decodePsdDocument(
         const left = view.getInt32(pos + 4, false);
         const bottom = view.getInt32(pos + 8, false);
         const right = view.getInt32(pos + 12, false);
-        const chCount = view.getUint16(pos + 16, false);
+        const rawChCount = view.getUint16(pos + 16, false);
+        const chCount = Math.min(16, rawChCount);
         pos += 18;
 
         const chInfos: { id: number; length: number }[] = [];
-        for (let ci = 0; ci < chCount; ci++) {
+        for (let ci = 0; ci < rawChCount && pos + 6 <= layerInfoEnd; ci++) {
           const chId = view.getInt16(pos, false);
           const chLen = view.getUint32(pos + 2, false);
-          chInfos.push({ id: chId, length: chLen });
+          if (ci < chCount) {
+            chInfos.push({ id: chId, length: chLen });
+          }
           pos += 6;
         }
+
+        if (pos + 16 > layerInfoEnd) break;
 
         // Blend mode signature ('8BIM') + 4-byte key
         const blendKey = readAscii(bytes, pos + 4, 4);
@@ -777,7 +803,7 @@ export function decodePsdDocument(
       let rIdx = 0;
       for (let c = 0; c < chCount; c++) {
         for (let y = 0; y < height; y++) {
-          const rc = rowCounts[rIdx++];
+          const rc = Math.min(rowCounts[rIdx++], Math.max(0, bytes.length - imgPos));
           rowBuf.fill(0);
           decodePackBitsRow(bytes, imgPos, rc, rowBuf, 0, rowByteW);
           imgPos += rc;
@@ -828,8 +854,14 @@ export function decodePsdDocument(
     });
   }
 
-  // Cap imported layers to 12 to respect studio layer budget cleanly
-  const trimmedLayers = decodedLayers.slice(0, 12);
+  // Cap imported layers using the studio's canvas-size-aware raster layer limit
+  const maxLayers = getMaxRasterLayers(width, height);
+  const trimmedLayers = decodedLayers.slice(0, maxLayers);
+  const trimmedCount = Math.max(0, decodedLayers.length - trimmedLayers.length);
+  for (let i = maxLayers; i < decodedLayers.length; i++) {
+    decodedLayers[i].canvas.width = 0;
+    decodedLayers[i].canvas.height = 0;
+  }
   const cleanTitle = filename.replace(/\.psd$/i, '').trim() || 'Imported PSD';
 
   return {
@@ -837,5 +869,6 @@ export function decodePsdDocument(
     width,
     height,
     layers: trimmedLayers,
+    ...(trimmedCount > 0 ? { trimmedCount } : {}),
   };
 }

@@ -140,7 +140,7 @@ function normalizeTipCanvasAlpha(ctx: CanvasRenderingContext2D, size: number): v
   const d = img.data;
   const total = size * size;
   let hasTransparency = false;
-  for (let i = 3; i < d.length; i += 64) {
+  for (let i = 3; i < d.length; i += 4) {
     if (d[i] < 245) {
       hasTransparency = true;
       break;
@@ -173,7 +173,17 @@ function normalizeTipCanvasAlpha(ctx: CanvasRenderingContext2D, size: number): v
   ctx.putImageData(img, 0, 0);
 }
 
-export function registerLocalBrushTip(id: ProceduralTipId, url: string, size = 256): void {
+function resolvePreferredTipSize(): number {
+  const mem = typeof navigator !== 'undefined' ? (navigator as { deviceMemory?: number }).deviceMemory : undefined;
+  if (typeof mem === 'number' && mem > 0 && mem < 4) return 256;
+  return 512;
+}
+
+export function registerLocalBrushTip(
+  id: ProceduralTipId,
+  url: string,
+  size = resolvePreferredTipSize()
+): void {
   if (typeof window === 'undefined' || !url || attemptedTipUrls.has(url)) return;
   attemptedTipUrls.add(url);
   BRUSH_TIP_ASSET_MANIFEST[id].localTipUrl = url;
@@ -181,22 +191,27 @@ export function registerLocalBrushTip(id: ProceduralTipId, url: string, size = 2
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => {
+    const c = document.createElement('canvas');
     try {
-      const c = document.createElement('canvas');
       c.width = size;
       c.height = size;
       const ctx = c.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return;
+      if (!ctx) {
+        c.width = 0;
+        c.height = 0;
+        return;
+      }
       ctx.drawImage(img, 0, 0, size, size);
       normalizeTipCanvasAlpha(ctx, size);
       loadedTipCanvases.set(id, c);
       tipReadyListeners.forEach((cb) => cb(id));
     } catch {
-      // Keep procedural tip fallback silently
+      c.width = 0;
+      c.height = 0;
     }
   };
   img.onerror = () => {
-    // Missing optional CC0 file is expected; fall back gracefully
+    attemptedTipUrls.delete(url);
   };
   img.src = url;
 }

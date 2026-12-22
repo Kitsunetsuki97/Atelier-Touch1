@@ -157,7 +157,7 @@ const BlendModeCirclesIcon: React.FC<{ variant: 'opaque' | 'darken' | 'lighten' 
   if (variant === 'opaque') {
     return (
       <svg viewBox="0 0 28 28" className="w-[26px] h-[26px] shrink-0" fill="none" aria-hidden="true">
-        <circle cx="11.5" cy="11.8" r="6.2" fill="#141418" />
+        <circle cx="11.5" cy="11.8" r="6.2" fill="var(--ink)" />
         <circle cx="16.6" cy="16.2" r="6.2" fill="#8C8C9A" />
       </svg>
     );
@@ -169,7 +169,7 @@ const BlendModeCirclesIcon: React.FC<{ variant: 'opaque' | 'darken' | 'lighten' 
         <circle cx="16.6" cy="16.2" r="6.2" fill="#727280" fillOpacity="0.82" />
         <path
           d="M15.8 10.6a6.2 6.2 0 0 1-5.6 7.4 6.2 6.2 0 0 1 5.6-7.4Z"
-          fill="#141418"
+          fill="var(--ink)"
           fillOpacity="0.92"
         />
       </svg>
@@ -177,7 +177,7 @@ const BlendModeCirclesIcon: React.FC<{ variant: 'opaque' | 'darken' | 'lighten' 
   }
   return (
     <svg viewBox="0 0 28 28" className="w-[26px] h-[26px] shrink-0" fill="none" aria-hidden="true">
-      <circle cx="11.5" cy="11.8" r="6.2" fill="#141418" />
+      <circle cx="11.5" cy="11.8" r="6.2" fill="var(--ink)" />
       <circle cx="16.6" cy="16.2" r="6.2" fill="#B8B8C6" fillOpacity="0.55" />
     </svg>
   );

@@ -353,10 +353,9 @@ const CLEAN_MODE_BRUSHES: BrushToolType[] = [
 export function loadCleanMode(): boolean {
   try {
     const raw = localStorage.getItem(CLEAN_MODE_STORAGE_KEY);
-    if (raw === '0') return false;
-    return true;
+    return raw === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 

@@ -29,6 +29,7 @@ export interface DecodedAbrPack {
 
 export interface AbrBrushMetadata {
   name?: string;
+  sampledDataId?: string;
   diameter?: number;
   spacing?: number;
   hardness?: number;
@@ -153,43 +154,51 @@ function alphaMaskToTipDataUrl(alpha: Uint8Array, width: number, height: number)
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = width;
   srcCanvas.height = height;
-  const sctx = srcCanvas.getContext('2d');
-  if (!sctx) return null;
+  try {
+    const sctx = srcCanvas.getContext('2d');
+    if (!sctx) return null;
 
-  const img = sctx.createImageData(width, height);
-  const d = img.data;
-  let maxAlpha = 0;
-  for (let i = 0; i < width * height; i++) {
-    const a = alpha[i] ?? 0;
-    if (a > maxAlpha) maxAlpha = a;
-    const off = i * 4;
-    d[off] = 255;
-    d[off + 1] = 255;
-    d[off + 2] = 255;
-    d[off + 3] = a;
-  }
-  if (maxAlpha < 4) return null;
-  sctx.putImageData(img, 0, 0);
+    const img = sctx.createImageData(width, height);
+    const d = img.data;
+    let maxAlpha = 0;
+    for (let i = 0; i < width * height; i++) {
+      const a = alpha[i] ?? 0;
+      if (a > maxAlpha) maxAlpha = a;
+      const off = i * 4;
+      d[off] = 255;
+      d[off + 1] = 255;
+      d[off + 2] = 255;
+      d[off + 3] = a;
+    }
+    if (maxAlpha < 4) return null;
+    sctx.putImageData(img, 0, 0);
 
-  // Fit inside max 256x256 square for fast stamping and compact IndexedDB storage
-  const maxDim = 256;
-  if (width <= maxDim && height <= maxDim) {
-    return srcCanvas.toDataURL('image/png');
+    // Fit inside max 256x256 square for fast stamping and compact IndexedDB storage
+    const maxDim = 256;
+    if (width <= maxDim && height <= maxDim) {
+      return srcCanvas.toDataURL('image/png');
+    }
+    const scale = Math.min(maxDim / width, maxDim / height);
+    const outW = Math.max(8, Math.round(width * scale));
+    const outH = Math.max(8, Math.round(height * scale));
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    try {
+      const octx = outCanvas.getContext('2d');
+      if (!octx) return srcCanvas.toDataURL('image/png');
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
+      octx.drawImage(srcCanvas, 0, 0, outW, outH);
+      return outCanvas.toDataURL('image/png');
+    } finally {
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+    }
+  } finally {
+    srcCanvas.width = 0;
+    srcCanvas.height = 0;
   }
-  const scale = Math.min(maxDim / width, maxDim / height);
-  const outW = Math.max(8, Math.round(width * scale));
-  const outH = Math.max(8, Math.round(height * scale));
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = outW;
-  outCanvas.height = outH;
-  const octx = outCanvas.getContext('2d');
-  if (!octx) return srcCanvas.toDataURL('image/png');
-  octx.imageSmoothingEnabled = true;
-  octx.imageSmoothingQuality = 'high';
-  octx.drawImage(srcCanvas, 0, 0, outW, outH);
-  srcCanvas.width = 0;
-  srcCanvas.height = 0;
-  return outCanvas.toDataURL('image/png');
 }
 
 function decodeSampledBitmapAt(
@@ -219,26 +228,26 @@ function decodeSampledBitmapAt(
   let pos = headerOffset + 19;
 
   const rawRows = new Uint8Array(rowBytes * height);
+  const safeEnd = Math.min(bytes.length, blockEnd);
   if (compression === 0) {
-    const safeAvailable = Math.min(bytes.length, blockEnd + 4) - pos;
+    const safeAvailable = safeEnd - pos;
     if (safeAvailable < rowBytes) return null;
     const copyLen = Math.min(rawRows.length, safeAvailable);
     rawRows.set(bytes.subarray(pos, pos + copyLen));
   } else {
-    if (pos + height * 2 > bytes.length || pos + height * 2 > blockEnd + 4) return null;
+    if (pos + height * 2 > safeEnd) return null;
     const rowCounts = new Uint16Array(height);
     for (let y = 0; y < height; y++) {
       rowCounts[y] = view.getUint16(pos, false);
       pos += 2;
     }
-    const maxDataEnd = Math.min(bytes.length, blockEnd + 4);
     for (let y = 0; y < height; y++) {
       const declaredCount = rowCounts[y];
-      if (pos >= maxDataEnd) {
+      if (pos >= safeEnd) {
         // Remaining rows stay zero-padded
         break;
       }
-      const clampedCount = Math.min(declaredCount, maxDataEnd - pos);
+      const clampedCount = Math.min(declaredCount, safeEnd - pos);
       decodePackBitsRow(bytes, pos, clampedCount, rawRows, y * rowBytes, rowBytes);
       pos += declaredCount;
     }
@@ -373,10 +382,78 @@ function readDescValue(cur: DescriptorCursor, typeCode: string, depth: number): 
       return cur.readInt32();
     case 'bool':
       return cur.readBool();
-    case 'tdta': {
+    case 'tdta':
+    case 'alis':
+    case 'Pth ': {
       const len = cur.readUint32();
       if (len === null || len > cur.remaining()) return undefined;
       cur.pos += len;
+      return null;
+    }
+    case 'type':
+    case 'GlbC': {
+      const className = cur.readUnicodeString();
+      const classId = cur.readIdOrKey();
+      if (className === null || classId === null) return undefined;
+      return null;
+    }
+    case 'UnFl': {
+      const unit = cur.readAsciiFixed(4);
+      const count = cur.readUint32();
+      if (unit === null || count === null || count > 4096 || cur.pos + count * 8 > cur.end) {
+        return undefined;
+      }
+      cur.pos += count * 8;
+      return null;
+    }
+    case 'larg': {
+      if (cur.remaining() < 8) return undefined;
+      cur.pos += 8;
+      return null;
+    }
+    case 'name':
+      return cur.readUnicodeString();
+    case 'Idnt':
+    case 'indx':
+      return cur.readInt32();
+    case 'Clss': {
+      const className = cur.readUnicodeString();
+      const classId = cur.readIdOrKey();
+      if (className === null || classId === null) return undefined;
+      return null;
+    }
+    case 'prop': {
+      const className = cur.readUnicodeString();
+      const classId = cur.readIdOrKey();
+      const keyId = cur.readIdOrKey();
+      if (className === null || classId === null || keyId === null) return undefined;
+      return null;
+    }
+    case 'Enmr': {
+      const className = cur.readUnicodeString();
+      const classId = cur.readIdOrKey();
+      const enumType = cur.readIdOrKey();
+      const enumVal = cur.readIdOrKey();
+      if (className === null || classId === null || enumType === null || enumVal === null) {
+        return undefined;
+      }
+      return null;
+    }
+    case 'rele': {
+      const className = cur.readUnicodeString();
+      const classId = cur.readIdOrKey();
+      const value = cur.readInt32();
+      if (className === null || classId === null || value === null) return undefined;
+      return null;
+    }
+    case 'obj ': {
+      const count = cur.readUint32();
+      if (count === null || count > 256) return undefined;
+      for (let i = 0; i < count; i++) {
+        const refType = cur.readAsciiFixed(4);
+        if (!refType) return undefined;
+        if (readDescValue(cur, refType, depth + 1) === undefined) return undefined;
+      }
       return null;
     }
     default:
@@ -401,6 +478,7 @@ function readDescObject(cur: DescriptorCursor, depth: number): DescObject | null
     if (!key || !typeCode) break;
     const value = readDescValue(cur, typeCode, depth + 1);
     if (value === undefined) break;
+    if (value === null) continue;
     props[key] = value;
   }
   return { classId, props };
@@ -435,10 +513,16 @@ function extractBrushMetaFromDescObject(obj: DescObject): AbrBrushMetadata {
   if (typeof obj.props['Nm  '] === 'string' && obj.props['Nm  '].trim()) {
     meta.name = obj.props['Nm  '].trim().slice(0, 32);
   }
+  if (typeof obj.props.sampledData === 'string' && obj.props.sampledData.trim()) {
+    meta.sampledDataId = obj.props.sampledData.trim();
+  }
 
   const brsh = obj.props.Brsh as DescObject | undefined;
   if (brsh && typeof brsh === 'object' && 'props' in brsh) {
     const bp = brsh.props;
+    if (typeof bp.sampledData === 'string' && bp.sampledData.trim()) {
+      meta.sampledDataId = bp.sampledData.trim();
+    }
     const dmtr = asNumericValue(bp.Dmtr);
     if (dmtr !== undefined) meta.diameter = Math.max(4, Math.min(220, dmtr));
 
@@ -657,6 +741,7 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
     const descMetadata: AbrBrushMetadata[] = [];
 
     // First pass: extract structured `8BIMdesc` metadata if present
+    const descBySampledId = new Map<string, AbrBrushMetadata>();
     let scanPos = 4;
     while (scanPos + 12 <= bytes.length) {
       const sig = readAscii(bytes, scanPos, 4);
@@ -671,7 +756,12 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
 
       if (tag === 'desc') {
         const parsed = parseAbrDescriptors(bytes, view, secStart, secEnd);
-        descMetadata.push(...parsed);
+        for (const item of parsed) {
+          if (item.sampledDataId) {
+            descBySampledId.set(item.sampledDataId, item);
+          }
+          descMetadata.push(item);
+        }
       }
       scanPos = secEnd + (secLen % 4 === 0 ? 0 : 4 - (secLen % 4));
     }
@@ -716,7 +806,12 @@ export function decodeAbrFile(buffer: ArrayBuffer, filename = 'Imported Brushes.
           if (decoded) {
             const dataUrl = alphaMaskToTipDataUrl(decoded.alpha, decoded.width, decoded.height);
             if (dataUrl) {
-              const meta = descMetadata[brushes.length] ?? {};
+              const trimmedId = idStr.trim();
+              const meta =
+                descBySampledId.get(idStr) ??
+                descBySampledId.get(trimmedId) ??
+                descMetadata[brushes.length] ??
+                {};
               const fallbackName = `${packName} ${brushes.length + 1}`;
               const finalName = meta.name
                 ? meta.name.slice(0, 32)
@@ -794,12 +889,17 @@ async function extractBrushTipAlpha(
     );
   }
 
-  const data = ctx.getImageData(0, 0, size, size).data;
-  for (let i = 0; i < size * size; i++) {
-    alpha[i] = data[i * 4 + 3];
+  try {
+    const data = ctx.getImageData(0, 0, size, size).data;
+    for (let i = 0; i < size * size; i++) {
+      alpha[i] = data[i * 4 + 3];
+    }
+  } catch {
+    // Tainted canvas or readback failure: return empty mask safely
+  } finally {
+    c.width = 0;
+    c.height = 0;
   }
-  c.width = 0;
-  c.height = 0;
   return alpha;
 }
 
@@ -840,6 +940,25 @@ class AbrBinaryWriter {
     this.writeBytes(b);
   }
 
+  writeUnicodeString(text: string): void {
+    this.writeUint32(text.length);
+    const b = new Uint8Array(text.length * 2);
+    const dv = new DataView(b.buffer);
+    for (let i = 0; i < text.length; i++) {
+      dv.setUint16(i * 2, text.charCodeAt(i), false);
+    }
+    this.writeBytes(b);
+  }
+
+  writeIdOrKey(key: string): void {
+    if (key.length === 4) {
+      this.writeUint32(0);
+    } else {
+      this.writeUint32(key.length);
+    }
+    this.writeAscii(key);
+  }
+
   writeZeros(count: number): void {
     if (count > 0) this.writeBytes(new Uint8Array(count));
   }
@@ -860,6 +979,8 @@ export async function encodeAbrBrushPack(
 ): Promise<Blob> {
   const tipSize = 128;
   const sampWriter = new AbrBinaryWriter();
+  const usedIds = new Set<string>();
+  const exportedEntries: { name: string; idStr: string; settings: ToolSettings }[] = [];
 
   for (let i = 0; i < brushes.length; i++) {
     const b = brushes[i];
@@ -869,8 +990,14 @@ export async function encodeAbrBrushPack(
       b.name
         .replace(/[^a-zA-Z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
-        .slice(0, 28) || `brush-${i + 1}`;
-    const idStr = `atelier-${slug}`;
+        .slice(0, 24) || `brush-${i + 1}`;
+    let idStr = `atelier-${slug}`;
+    let suffix = i + 1;
+    while (usedIds.has(idStr)) {
+      idStr = `atelier-${slug.slice(0, 20)}-${suffix++}`;
+    }
+    usedIds.add(idStr);
+    exportedEntries.push({ name: b.name.slice(0, 64), idStr, settings: b.settings });
 
     const compressedRows: Uint8Array[] = [];
     for (let y = 0; y < tipSize; y++) {
@@ -901,7 +1028,31 @@ export async function encodeAbrBrushPack(
     sampWriter.writeZeros(pad);
   }
 
+  // Build `8BIMdesc` section preserving full Unicode (including non-ASCII) names & sampledData IDs
+  const descWriter = new AbrBinaryWriter();
+  descWriter.writeUint32(16); // Descriptor version
+  descWriter.writeUnicodeString('');
+  descWriter.writeIdOrKey('null');
+  descWriter.writeUint32(1); // root property count: Brsh list
+  descWriter.writeIdOrKey('Brsh');
+  descWriter.writeAscii('VlLs');
+  descWriter.writeUint32(exportedEntries.length);
+
+  for (const item of exportedEntries) {
+    descWriter.writeAscii('Objc');
+    descWriter.writeUnicodeString('');
+    descWriter.writeIdOrKey('brushPreset');
+    descWriter.writeUint32(2); // Nm  + sampledData
+    descWriter.writeIdOrKey('Nm  ');
+    descWriter.writeAscii('TEXT');
+    descWriter.writeUnicodeString(item.name);
+    descWriter.writeIdOrKey('sampledData');
+    descWriter.writeAscii('TEXT');
+    descWriter.writeUnicodeString(item.idStr);
+  }
+
   const sampBytes = sampWriter.toUint8Array();
+  const descBytes = descWriter.toUint8Array();
   const root = new AbrBinaryWriter();
   root.writeUint16(6);
   root.writeUint16(2);
@@ -909,8 +1060,12 @@ export async function encodeAbrBrushPack(
   root.writeAscii('samp');
   root.writeUint32(sampBytes.length);
   root.writeBytes(sampBytes);
-  const secPad = sampBytes.length % 4 === 0 ? 0 : 4 - (sampBytes.length % 4);
-  root.writeZeros(secPad);
+  root.writeZeros(sampBytes.length % 4 === 0 ? 0 : 4 - (sampBytes.length % 4));
+  root.writeAscii('8BIM');
+  root.writeAscii('desc');
+  root.writeUint32(descBytes.length);
+  root.writeBytes(descBytes);
+  root.writeZeros(descBytes.length % 4 === 0 ? 0 : 4 - (descBytes.length % 4));
 
   const finalBytes = root.toUint8Array();
   return new Blob([finalBytes.buffer as ArrayBuffer], { type: 'application/octet-stream' });

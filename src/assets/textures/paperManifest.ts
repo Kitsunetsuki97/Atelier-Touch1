@@ -133,28 +133,33 @@ function decodeImageToHeightfield(img: HTMLImageElement, targetSize: number): Fl
   const c = document.createElement('canvas');
   c.width = targetSize;
   c.height = targetSize;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.drawImage(img, 0, 0, targetSize, targetSize);
-  const data = ctx.getImageData(0, 0, targetSize, targetSize).data;
-  const field = new Float32Array(targetSize * targetSize);
-  let minV = 1;
-  let maxV = 0;
-  for (let i = 0; i < field.length; i++) {
-    const off = i * 4;
-    const lum = (0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2]) / 255;
-    field[i] = lum;
-    if (lum < minV) minV = lum;
-    if (lum > maxV) maxV = lum;
-  }
-  const span = maxV - minV;
-  if (span > 0.08) {
-    const inv = 1 / span;
+  try {
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, targetSize, targetSize);
+    const data = ctx.getImageData(0, 0, targetSize, targetSize).data;
+    const field = new Float32Array(targetSize * targetSize);
+    let minV = 1;
+    let maxV = 0;
     for (let i = 0; i < field.length; i++) {
-      field[i] = (field[i] - minV) * inv;
+      const off = i * 4;
+      const lum = (0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2]) / 255;
+      field[i] = lum;
+      if (lum < minV) minV = lum;
+      if (lum > maxV) maxV = lum;
     }
+    const span = maxV - minV;
+    if (span > 0.08) {
+      const inv = 1 / span;
+      for (let i = 0; i < field.length; i++) {
+        field[i] = (field[i] - minV) * inv;
+      }
+    }
+    return field;
+  } finally {
+    c.width = 0;
+    c.height = 0;
   }
-  return field;
 }
 
 /**
@@ -183,7 +188,7 @@ export function registerLocalPaperHeightmap(
     }
   };
   img.onerror = () => {
-    // Missing optional CC0 file is expected; fall back gracefully with no errors
+    attemptedUrls.delete(url);
   };
   img.src = url;
 }

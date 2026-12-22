@@ -18,10 +18,27 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#ECEEF2" />
+    <meta name="theme-color" content="#121215" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('atelier_interface_prefs_v1');
+          var mode = raw ? (JSON.parse(raw).themeMode || 'dark') : 'dark';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode;
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.backgroundColor = theme === 'light' ? '#ECEEF2' : '#121215';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'light' ? '#ECEEF2' : '#121215');
+        } catch (e) {
+          document.documentElement.dataset.theme = 'dark';
+          document.documentElement.style.backgroundColor = '#121215';
+        }
+      })();
+    </script>
     <meta name="apple-mobile-web-app-title" content="Atelier" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
@@ -33,7 +50,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#ECEEF2] text-[#141418] antialiased selection:bg-[#E85D3F]/20">
+  <body class="bg-[#121215] text-[#F4F4F5] antialiased selection:bg-[#E85D3F]/20">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

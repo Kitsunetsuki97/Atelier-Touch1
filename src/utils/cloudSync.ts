@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import { BlendMode, CanvasBgMode, LayerMeta } from '../types/studio';
@@ -37,6 +38,9 @@ export interface CloudSyncedLayerData {
   opacity: number;
   blendMode: BlendMode;
   imageDataUrl: string;
+  kind?: LayerMeta['kind'];
+  adjustment?: LayerMeta['adjustment'];
+  vectorStrokes?: LayerMeta['vectorStrokes'];
 }
 
 export interface CloudUserProfileData {
@@ -59,25 +63,34 @@ function sanitizeBgMode(bg: CanvasBgMode): string {
 
 function sanitizeSwatches(swatches: string[]): string[] {
   return swatches
-    .filter((s) => typeof s === 'string' && s.trim().length >= 4 && s.trim().length <= 16)
+    .filter((s): s is string => typeof s === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(s.trim()))
     .map((s) => s.trim())
     .slice(0, 48);
 }
 
 function isCanvasVisuallyBlank(source: HTMLCanvasElement): boolean {
-  const probeW = Math.min(64, Math.max(1, source.width));
-  const probeH = Math.min(64, Math.max(1, source.height));
+  const maxProbe = 256;
+  const w = Math.max(1, source.width);
+  const h = Math.max(1, source.height);
+  const scale = Math.min(1, maxProbe / Math.max(w, h));
+  const probeW = Math.max(1, Math.round(w * scale));
+  const probeH = Math.max(1, Math.round(h * scale));
   const probe = document.createElement('canvas');
   probe.width = probeW;
   probe.height = probeH;
-  const ctx = probe.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return false;
-  ctx.drawImage(source, 0, 0, probeW, probeH);
-  const data = ctx.getImageData(0, 0, probeW, probeH).data;
-  for (let i = 3; i < data.length; i += 4) {
-    if (data[i] !== 0) return false;
+  try {
+    const ctx = probe.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.drawImage(source, 0, 0, probeW, probeH);
+    const data = ctx.getImageData(0, 0, probeW, probeH).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] !== 0) return false;
+    }
+    return true;
+  } finally {
+    probe.width = 0;
+    probe.height = 0;
   }
-  return true;
 }
 
 /**
@@ -105,19 +118,24 @@ export function compressCanvasForCloud(
     const off = document.createElement('canvas');
     off.width = w;
     off.height = h;
-    const ctx = off.getContext('2d');
-    if (!ctx) return '';
-    if (opaqueBackdrop) {
-      ctx.fillStyle = opaqueBackdrop;
-      ctx.fillRect(0, 0, w, h);
-    }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(source, 0, 0, w, h);
     try {
-      return quality !== undefined ? off.toDataURL(mime, quality) : off.toDataURL(mime);
-    } catch {
-      return off.toDataURL('image/png');
+      const ctx = off.getContext('2d');
+      if (!ctx) return '';
+      if (opaqueBackdrop) {
+        ctx.fillStyle = opaqueBackdrop;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, 0, 0, w, h);
+      try {
+        return quality !== undefined ? off.toDataURL(mime, quality) : off.toDataURL(mime);
+      } catch {
+        return off.toDataURL('image/png');
+      }
+    } finally {
+      off.width = 0;
+      off.height = 0;
     }
   };
 
@@ -157,7 +175,7 @@ export function compressCanvasForCloud(
     const out = tryEncode(sc, mime, q);
     if (out.length > 0 && out.length <= maxChars) return out;
   }
-  return '';
+  throw new Error('Layer image is too complex to compress under the 730 KB cloud sync limit.');
 }
 
 export async function ensureUserStudioProfile(
@@ -165,6 +183,9 @@ export async function ensureUserStudioProfile(
   preferredBrush: string,
   swatches: string[]
 ): Promise<void> {
+  if (!user.emailVerified) {
+    throw new Error('Please verify your email address before syncing to the cloud.');
+  }
   const uid = user.uid;
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
@@ -240,6 +261,10 @@ export async function syncArtworkToCloud(params: {
     preferredBrush,
     swatches,
   } = params;
+
+  if (!user.emailVerified) {
+    throw new Error('Please verify your email address before syncing artwork to the cloud.');
+  }
 
   const uid = user.uid;
   const safeArtworkId = sanitizeDocId(artworkId, 'art');
@@ -317,6 +342,8 @@ export async function syncArtworkToCloud(params: {
     const safeOpacity = Math.min(1, Math.max(0, Number.isFinite(layer.opacity) ? layer.opacity : 1));
     const safeBlend = String(layer.blendMode || 'source-over').slice(0, 40);
 
+    // Note: non-destructive metadata (kind/adjustment/vectorStrokes) should be added here
+    // once firestore.rules expands its CloudArtworkLayer field allowlist to accept them.
     try {
       if (existingLayerIds.has(safeLayerId)) {
         await updateDoc(layerRef, {
@@ -347,14 +374,17 @@ export async function syncArtworkToCloud(params: {
     }
   }
 
-  // Delete stale layers removed locally
-  for (const oldId of existingLayerIds) {
-    if (!keptLayerIds.has(oldId)) {
-      try {
-        await deleteDoc(doc(db, 'users', uid, 'artworks', safeArtworkId, 'layers', oldId));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `${layersColPath}/${oldId}`);
+  // Delete stale layers removed locally using a single batched write
+  const staleLayerIds = Array.from(existingLayerIds).filter((oldId) => !keptLayerIds.has(oldId));
+  if (staleLayerIds.length > 0) {
+    try {
+      const batch = writeBatch(db);
+      for (const oldId of staleLayerIds) {
+        batch.delete(doc(db, 'users', uid, 'artworks', safeArtworkId, 'layers', oldId));
       }
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, layersColPath);
     }
   }
 
@@ -419,6 +449,15 @@ export async function loadCloudArtworkLayers(
         opacity: typeof d.opacity === 'number' ? d.opacity : 1,
         blendMode: (typeof d.blendMode === 'string' ? d.blendMode : 'source-over') as BlendMode,
         imageDataUrl: typeof d.imageDataUrl === 'string' ? d.imageDataUrl : '',
+        ...(d.kind === 'raster' || d.kind === 'vector' || d.kind === 'adjustment'
+          ? { kind: d.kind }
+          : {}),
+        ...(d.adjustment && typeof d.adjustment === 'object'
+          ? { adjustment: d.adjustment as LayerMeta['adjustment'] }
+          : {}),
+        ...(Array.isArray(d.vectorStrokes)
+          ? { vectorStrokes: d.vectorStrokes as LayerMeta['vectorStrokes'] }
+          : {}),
       });
     });
     layers.sort((a, b) => a.orderIndex - b.orderIndex);
@@ -438,8 +477,12 @@ export async function deleteCloudArtwork(uid: string, artworkId: string): Promis
         limit(64)
       )
     );
-    for (const d of snap.docs) {
-      await deleteDoc(d.ref);
+    if (snap.docs.length > 0) {
+      const batch = writeBatch(db);
+      for (const d of snap.docs) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, layersPath);

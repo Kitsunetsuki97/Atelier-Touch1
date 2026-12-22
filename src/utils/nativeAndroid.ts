@@ -22,14 +22,15 @@ export function isNativeAndroid(): boolean {
 }
 
 /**
- * Configures native Android status bar styling to match Atelier Touch's dark studio chrome.
+ * Configures native Android status bar styling to match Atelier Touch's active theme.
  */
-export async function initNativeAndroidChrome(): Promise<void> {
+export async function initNativeAndroidChrome(theme: 'dark' | 'light' = 'dark'): Promise<void> {
   if (!isCapacitorNative()) return;
   try {
-    await StatusBar.setOverlaysWebView({ overlay: false });
-    await StatusBar.setStyle({ style: Style.Light });
-    await StatusBar.setBackgroundColor({ color: '#ECEEF2' });
+    const isDark = theme === 'dark';
+    await StatusBar.setOverlaysWebView({ overlay: true });
+    await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
+    await StatusBar.setBackgroundColor({ color: isDark ? '#121215' : '#ECEEF2' });
   } catch {
     // Ignore on platforms where StatusBar plugin is unavailable
   }
@@ -130,14 +131,21 @@ export async function exportNativePng(
   if (!isCapacitorNative()) return null;
 
   const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-  const safeName = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+  const rawLeaf = fileName.replace(/\\/g, '/').split('/').pop() ?? 'artwork';
+  const cleanedBase = rawLeaf
+    .replace(/\.\./g, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 120) || 'artwork';
+  const safeName = cleanedBase.toLowerCase().endsWith('.png') ? cleanedBase : `${cleanedBase}.png`;
 
   if (openShareSheet) {
     try {
       const written = await Filesystem.writeFile({
-        path: safeName,
+        path: `AtelierShare/${safeName}`,
         data: base64Data,
         directory: Directory.Cache,
+        recursive: true,
       });
       await Share.share({
         title: 'Atelier Touch Artwork',
@@ -163,9 +171,10 @@ export async function exportNativePng(
   } catch {
     try {
       const cached = await Filesystem.writeFile({
-        path: safeName,
+        path: `AtelierShare/${safeName}`,
         data: base64Data,
         directory: Directory.Cache,
+        recursive: true,
       });
       await Share.share({
         title: 'Save Atelier Touch Artwork',

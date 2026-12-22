@@ -33,13 +33,41 @@ service cloud.firestore {
     }
 
     function parentUserExistsAndOwned(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId)) &&
-        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+      let userDoc = get(/databases/$(database)/documents/users/$(userId));
+      return userDoc != null && userDoc.data.ownerId == request.auth.uid;
     }
 
     function parentArtworkExistsAndOwned(userId, artworkId) {
-      return exists(/databases/$(database)/documents/users/$(userId)/artworks/$(artworkId)) &&
-        get(/databases/$(database)/documents/users/$(userId)/artworks/$(artworkId)).data.ownerId == request.auth.uid;
+      let artworkDoc = get(/databases/$(database)/documents/users/$(userId)/artworks/$(artworkId));
+      return artworkDoc != null && artworkDoc.data.ownerId == request.auth.uid;
+    }
+
+    function isValidImageDataUrl(value, maxBytes) {
+      return value is string &&
+        value.size() <= maxBytes &&
+        (value == '' || value.matches('^data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isAllowedBlendMode(mode) {
+      return mode is string && mode in [
+        'source-over',
+        'multiply',
+        'color-burn',
+        'screen',
+        'overlay',
+        'soft-light',
+        'darken',
+        'lighten',
+        'color-dodge',
+        'difference'
+      ];
+    }
+
+    function isValidHexSwatch(swatch) {
+      return swatch is string &&
+        swatch.size() >= 4 &&
+        swatch.size() <= 9 &&
+        swatch.matches('^#[0-9a-fA-F]{3,8}$');
     }
 
     // Pillar 2: Validation Blueprints (Anti-Update-Gap)
@@ -72,7 +100,13 @@ service cloud.firestore {
         data.preferredBrush.size() <= 64 &&
         data.swatches is list &&
         data.swatches.size() <= 48 &&
-        (data.swatches.size() == 0 || (data.swatches[0] is string && data.swatches[0].size() >= 4 && data.swatches[0].size() <= 16)) &&
+        // Firestore Rules v2 cannot iterate arbitrarily over all 48 list items;
+        // checking [0] and [size - 1] only spot-checks boundary entries (middle items are NOT
+        // validated by rules and rely on client-side sanitizeSwatches() validation).
+        (data.swatches.size() == 0 || (
+          isValidHexSwatch(data.swatches[0]) &&
+          isValidHexSwatch(data.swatches[data.swatches.size() - 1])
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -125,8 +159,7 @@ service cloud.firestore {
         data.frameCount is number &&
         data.frameCount >= 1 &&
         data.frameCount <= 120 &&
-        data.previewDataUrl is string &&
-        data.previewDataUrl.size() <= 120000 &&
+        isValidImageDataUrl(data.previewDataUrl, 120000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -173,11 +206,9 @@ service cloud.firestore {
         data.opacity is number &&
         data.opacity >= 0 &&
         data.opacity <= 1 &&
-        data.blendMode is string &&
-        data.blendMode.size() >= 1 &&
-        data.blendMode.size() <= 40 &&
-        data.imageDataUrl is string &&
-        data.imageDataUrl.size() <= 750000 &&
+        isAllowedBlendMode(data.blendMode) &&
+        // Layer pixel blobs remain inline until migrated to Firebase Storage; restrict to safe raster data URLs.
+        isValidImageDataUrl(data.imageDataUrl, 750000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }

@@ -89,7 +89,8 @@ function compositeLayerSlice(
     // Non-clipped Adjustment Layer: applies live GPU shader to everything already composited in destCanvas
     if (isAdj && !isClipped) {
       if (layer.visible && layer.adjustment && layer.opacity > 0.002) {
-        const adjusted = runGpuAdjustmentShader(destCanvas, layer.adjustment, layer.opacity);
+        const adjOpacity = layer.blendMode === 'source-over' ? layer.opacity : 1;
+        const adjusted = runGpuAdjustmentShader(destCanvas, layer.adjustment, adjOpacity);
         destCtx.save();
         destCtx.setTransform(1, 0, 0, 1, 0, 0);
         if (layer.blendMode === 'source-over') {
@@ -266,4 +267,22 @@ export function compositePhase2LayerStack(ctx: CompositeStackContext): HTMLCanva
   }
 
   return docScratchCanvas;
+}
+
+/**
+ * Releases all module-level full-resolution compositor scratch canvases to free memory.
+ */
+export function disposeCompositorScratch(): void {
+  const canvases = [docScratchCanvas, groupScratchCanvas, clipScratchCanvas, clipBaseScratchCanvas];
+  for (let i = 0; i < canvases.length; i++) {
+    const c = canvases[i];
+    if (c) {
+      c.width = 0;
+      c.height = 0;
+    }
+  }
+  docScratchCanvas = null;
+  groupScratchCanvas = null;
+  clipScratchCanvas = null;
+  clipBaseScratchCanvas = null;
 }

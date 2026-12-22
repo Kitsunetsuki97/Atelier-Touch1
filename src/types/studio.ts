@@ -1260,6 +1260,7 @@ export interface VectorPoint {
   x: number;
   y: number;
   p: number;
+  t?: number;
   color?: string;
   tiltMag?: number;
   azimuth?: number;
@@ -1489,6 +1490,8 @@ export const PAPER_TEXTURE_PRESETS: {
   desc: string;
 }[] = [
   { id: 'smooth', label: 'Smooth Bristol', desc: 'Clean plate board for crisp ink' },
+  { id: 'hot-press', label: 'Hot-Press Rag', desc: 'Silky pressed cotton with subtle tooth' },
+  { id: 'sketch', label: 'Fine Sketchbook', desc: 'Subtle drafting tooth for graphite & pencil' },
   { id: 'cold-press', label: 'Cold-Press Watercolor', desc: 'Balanced cotton rag paper tooth' },
   { id: 'rough-watercolor', label: 'Rough Cotton Rag', desc: 'Deep valleys & dry-brush gaps' },
   { id: 'canvas-weave', label: 'Stretched Linen Canvas', desc: 'Woven warp & weft linen threads' },

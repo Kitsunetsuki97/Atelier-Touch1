@@ -85,7 +85,8 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 120000,
-          "description": "Compact JPEG preview thumbnail data URL."
+          "pattern": "^(|data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Compact WebP/PNG/JPEG preview thumbnail data URL or empty string."
         },
         "createdAt": {
           "type": "string",
@@ -152,13 +153,26 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40,
+          "enum": [
+            "source-over",
+            "multiply",
+            "color-burn",
+            "screen",
+            "overlay",
+            "soft-light",
+            "darken",
+            "lighten",
+            "color-dodge",
+            "difference"
+          ],
           "description": "Layer blend mode identifier."
         },
         "imageDataUrl": {
           "type": "string",
           "minLength": 0,
           "maxLength": 750000,
-          "description": "Compressed WebP/PNG layer image data URL safely below Firestore 1MB limit."
+          "pattern": "^(|data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Compressed WebP/PNG/JPEG layer image data URL safely below Firestore 1MB limit, or empty string."
         },
         "createdAt": {
           "type": "string",

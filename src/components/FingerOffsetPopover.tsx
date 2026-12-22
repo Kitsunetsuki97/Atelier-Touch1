@@ -236,7 +236,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
                   stroke="#E85D3F"
                   strokeWidth="1"
                 />
-                <circle cx={tipX} cy={tipY} r="1.5" fill="#141418" />
+                <circle cx={tipX} cy={tipY} r="1.5" fill="var(--ink)" />
               </svg>
 
               {/* Finger Anchor */}

@@ -232,11 +232,19 @@ function drawHomographyTriangle(
     const vx = px - cx;
     const vy = py - cy;
     const len = Math.hypot(vx, vy) || 1;
-    return { x: px + (vx / len) * 0.55, y: py + (vy / len) * 0.55 };
+    return { x: px + (vx / len) * 0.15, y: py + (vy / len) * 0.15 };
   };
   const e0 = expand(dx0, dy0);
   const e1 = expand(dx1, dy1);
   const e2 = expand(dx2, dy2);
+
+  const sxMin = Math.max(0, Math.floor(Math.min(sx0, sx1, sx2)) - 2);
+  const syMin = Math.max(0, Math.floor(Math.min(sy0, sy1, sy2)) - 2);
+  const sxMax = Math.min(img.width, Math.ceil(Math.max(sx0, sx1, sx2)) + 2);
+  const syMax = Math.min(img.height, Math.ceil(Math.max(sy0, sy1, sy2)) + 2);
+  const sw = sxMax - sxMin;
+  const sh = syMax - syMin;
+  if (sw <= 0 || sh <= 0) return;
 
   ctx.save();
   ctx.beginPath();
@@ -246,7 +254,7 @@ function drawHomographyTriangle(
   ctx.closePath();
   ctx.clip();
   ctx.transform(m11, m12, m21, m22, mdx, mdy);
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(img, sxMin, syMin, sw, sh, sxMin, syMin, sw, sh);
   ctx.restore();
 }
 

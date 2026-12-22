@@ -106,14 +106,7 @@ import {
   FolderSearch,
   Globe,
 } from 'lucide-react';
-import { decodeAbrFile, encodeAbrBrushPack } from '../utils/abrCodec';
-import {
-  BRUSH_FILE_ACCEPT,
-  decodeAnyBrushFile,
-  encodeBrushTipPng,
-  encodeBrushsetZip,
-  encodeGbrBrush,
-} from '../utils/brushFileCodec';
+import { BRUSH_FILE_ACCEPT } from '../utils/brushFormatUtils';
 import {
   createStrokeSession,
   finishStrokeTaper,
@@ -1153,7 +1146,7 @@ const BlendModeBadge: React.FC<{ mode: BlendToolMode; active: boolean }> = ({ mo
           d="M7 22 C13 12, 22 10, 35 16 C28 21, 18 25, 7 22 Z"
           fill="url(#smudgeBadgeGrad)"
         />
-        <circle cx="11" cy="19" r="3.4" fill="#141418" opacity="0.82" />
+        <circle cx="11" cy="19" r="3.4" fill="var(--ink)" opacity="0.82" />
       </svg>
     ) : mode === 'watercolor' ? (
       <svg viewBox="0 0 42 34" className="w-full h-full">
@@ -1200,16 +1193,16 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
   >
     {styleId === 'hard' && (
       <svg viewBox="0 0 42 34" className="w-full h-full">
-        <circle cx="21" cy="17" r="9.5" fill="#141418" />
+        <circle cx="21" cy="17" r="9.5" fill="var(--ink)" />
       </svg>
     )}
     {styleId === 'soft' && (
       <svg viewBox="0 0 42 34" className="w-full h-full">
         <defs>
           <radialGradient id="softEraserBadge" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#141418" stopOpacity="0.92" />
-            <stop offset="50%" stopColor="#141418" stopOpacity="0.4" />
-            <stop offset="100%" stopColor="#141418" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--ink)" stopOpacity="0.92" />
+            <stop offset="50%" stopColor="var(--ink)" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="var(--ink)" stopOpacity="0" />
           </radialGradient>
         </defs>
         <circle cx="21" cy="17" r="12.5" fill="url(#softEraserBadge)" />
@@ -1219,9 +1212,9 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
       <svg viewBox="0 0 42 34" className="w-full h-full">
         <defs>
           <radialGradient id="kneadedEraserBadge" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#141418" stopOpacity="0.52" />
-            <stop offset="72%" stopColor="#141418" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="#141418" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--ink)" stopOpacity="0.52" />
+            <stop offset="72%" stopColor="var(--ink)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--ink)" stopOpacity="0" />
           </radialGradient>
         </defs>
         <ellipse
@@ -1231,7 +1224,8 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
           ry="8"
           transform="rotate(-18 21 17)"
           fill="url(#kneadedEraserBadge)"
-          stroke="rgba(20,20,24,0.38)"
+          stroke="var(--ink)"
+          strokeOpacity="0.38"
           strokeWidth="0.9"
           strokeDasharray="2.5 2"
         />
@@ -1239,7 +1233,7 @@ const EraserStyleBadge: React.FC<{ styleId: EraserStyle; active: boolean }> = ({
     )}
     {styleId === 'textured' && (
       <svg viewBox="0 0 42 34" className="w-full h-full">
-        <g fill="#141418">
+        <g fill="var(--ink)">
           <circle cx="21" cy="17" r="3.4" opacity="0.9" />
           <circle cx="16" cy="14" r="2.1" opacity="0.76" />
           <circle cx="26" cy="15" r="2.2" opacity="0.8" />
@@ -1382,8 +1376,24 @@ const HorizontalStrokeSample: React.FC<{
   const ref = useRef<HTMLCanvasElement | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
+  );
 
-  const previewHex = monochrome ? '#141418' : getStrokePreviewColor(brush, color);
+  useEffect(() => {
+    if (!monochrome || typeof document === 'undefined') return;
+    const sync = () => setIsDarkTheme(document.documentElement.dataset.theme === 'dark');
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, [monochrome]);
+
+  const previewHex = monochrome
+    ? isDarkTheme
+      ? '#F2F3F7'
+      : '#141418'
+    : getStrokePreviewColor(brush, color);
   const multiSig =
     !monochrome && settings.multiColorEnabled
       ? `${settings.multiColorMode ?? 'gradient'}:${settings.multiColorOrientation ?? 'horizontal'}:${(settings.multiColors ?? []).join(',')}`
@@ -1674,14 +1684,14 @@ const UtilityStrokeSample: React.FC<{
       <svg
         viewBox="0 0 240 30"
         fill="none"
-        className="w-full h-[26px] block accordion-stroke-canvas"
+        className="w-full h-[26px] block"
         aria-hidden="true"
       >
         <defs>
           <linearGradient id={`sm-${variant}`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#141418" stopOpacity={water ? '0.68' : '0.82'} />
-            <stop offset="48%" stopColor="#141418" stopOpacity={soft ? '0.32' : '0.42'} />
-            <stop offset="100%" stopColor="#141418" stopOpacity="0.04" />
+            <stop offset="0%" stopColor="var(--ink)" stopOpacity={water ? '0.68' : '0.82'} />
+            <stop offset="48%" stopColor="var(--ink)" stopOpacity={soft ? '0.32' : '0.42'} />
+            <stop offset="100%" stopColor="var(--ink)" stopOpacity="0.04" />
           </linearGradient>
         </defs>
         <path
@@ -1706,7 +1716,7 @@ const UtilityStrokeSample: React.FC<{
     <svg
       viewBox="0 0 240 30"
       fill="none"
-      className="w-full h-[26px] block accordion-stroke-canvas"
+      className="w-full h-[26px] block"
       aria-hidden="true"
     >
       <defs>
@@ -1724,7 +1734,7 @@ const UtilityStrokeSample: React.FC<{
       </defs>
       <path
         d="M12 22L28 8M26 22L42 8M40 22L56 8M54 22L70 8M68 22L84 8M82 22L98 8M96 22L112 8M110 22L126 8M124 22L140 8M138 22L154 8M152 22L168 8M166 22L182 8M180 22L196 8M194 22L210 8M208 22L224 8"
-        stroke="#141418"
+        stroke="var(--ink)"
         strokeWidth="1.5"
         strokeOpacity="0.28"
         strokeLinecap="round"
@@ -1732,7 +1742,7 @@ const UtilityStrokeSample: React.FC<{
       />
       <path
         d="M18 16C74 11 162 20 222 14"
-        stroke="#141418"
+        stroke="var(--ink)"
         strokeWidth={softEdge ? '12' : '9'}
         strokeLinecap="round"
         strokeOpacity="0.06"
@@ -2503,6 +2513,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
   const handleExportBrushAbr = async (entry: ResolvedBrushEntry) => {
     try {
+      const { encodeAbrBrushPack } = await import('../utils/abrCodec');
       const blob = await encodeAbrBrushPack([
         { name: entry.label, baseTool: entry.baseTool, settings: entry.settings },
       ]);
@@ -2517,6 +2528,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
   const handleExportBrushGbr = async (entry: ResolvedBrushEntry) => {
     try {
+      const { encodeGbrBrush } = await import('../utils/brushFileCodec');
       const blob = await encodeGbrBrush({
         name: entry.label,
         baseTool: entry.baseTool,
@@ -2533,6 +2545,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
   const handleExportBrushPng = async (entry: ResolvedBrushEntry) => {
     try {
+      const { encodeBrushTipPng } = await import('../utils/brushFileCodec');
       const blob = await encodeBrushTipPng({
         name: entry.label,
         baseTool: entry.baseTool,
@@ -2680,6 +2693,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       return;
     }
     try {
+      const { encodeAbrBrushPack } = await import('../utils/abrCodec');
       const blob = await encodeAbrBrushPack(
         brushes.map((b) => ({ name: b.name, baseTool: b.baseTool, settings: b.settings }))
       );
@@ -2698,13 +2712,14 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       return;
     }
     try {
+      const { encodeBrushsetZip } = await import('../utils/brushFileCodec');
       const blob = await encodeBrushsetZip(
         set.name,
         brushes.map((b) => ({ name: b.name, baseTool: b.baseTool, settings: b.settings }))
       );
       triggerAbrDownload(blob, `${slugifyFilename(set.name)}.brushset`);
       setActiveSetMenuId(null);
-      notify(`Exported "${set.name}.brushset" (${brushes.length} brushes)`);
+      notify(`Exported "${set.name}.brushset" (${brushes.length} brushes, Atelier Brush.json format)`);
     } catch {
       notify('Could not export .brushset pack');
     }
@@ -2879,6 +2894,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           }
         }
 
+        const { decodeAnyBrushFile } = await import('../utils/brushFileCodec');
         const decoded = await decodeAnyBrushFile(file);
         if (decoded.brushes.length === 0) continue;
 
@@ -2910,6 +2926,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           // Legacy .abr fallback in case binary parser wants direct error messaging
           try {
             if (file.name.toLowerCase().endsWith('.abr')) {
+              const { decodeAbrFile } = await import('../utils/abrCodec');
               const buffer = await file.arrayBuffer();
               decodeAbrFile(buffer, file.name);
             }

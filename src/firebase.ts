@@ -7,8 +7,9 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { isCapacitorNative } from './utils/nativeAndroid';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -46,16 +47,7 @@ interface CapacitorBridgeWindow extends Window {
 }
 
 export function isCapacitorNativePlatform(): boolean {
-  if (typeof window === 'undefined') return false;
-  const cap = (window as CapacitorBridgeWindow).Capacitor;
-  if (!cap) return false;
-  if (typeof cap.isNativePlatform === 'function') {
-    return Boolean(cap.isNativePlatform());
-  }
-  if (typeof cap.getPlatform === 'function') {
-    return cap.getPlatform() !== 'web';
-  }
-  return false;
+  return isCapacitorNative();
 }
 
 function isEmbeddedAndroidWebView(): boolean {
@@ -74,6 +66,10 @@ export async function signInWithGoogle(): Promise<UserCredential> {
   const plugins = cap?.Plugins;
   const isNative = isCapacitorNativePlatform();
 
+  // Note: Neither @capgo/capacitor-social-login nor @capacitor-firebase/authentication
+  // is installed in package.json yet. APK sign-in requires installing and syncing one
+  // of those plugins (`bunx cap sync android`) plus registering the Android SHA-1
+  // signing fingerprint(s) in Google Cloud Console / Firebase project settings.
   if (isNative || isEmbeddedAndroidWebView()) {
     let idToken: string | undefined;
 
@@ -148,13 +144,12 @@ export interface FirestoreErrorInfo {
   path: string | null;
   authInfo: {
     userId?: string | null;
-    email?: string | null;
+    hasEmail?: boolean;
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
     providerInfo?: {
       providerId?: string | null;
-      email?: string | null;
     }[];
   };
 }
@@ -168,14 +163,13 @@ export function handleFirestoreError(
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
+      hasEmail: Boolean(auth.currentUser?.email),
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
       providerInfo:
         auth.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
-          email: provider.email,
         })) || [],
     },
     operationType,
@@ -184,15 +178,3 @@ export function handleFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();

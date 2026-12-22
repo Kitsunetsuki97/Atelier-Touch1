@@ -24,6 +24,11 @@
     var(--rainbow-6),
     var(--rainbow-7)
   );
+  --surface: #FFFFFF;
+  --surface-muted: #F5F6F8;
+  --ink: #141418;
+  --ink-inverse: #FFFFFF;
+  --border: rgba(20, 20, 24, 0.12);
   /* Display-aware sizing defaults (updated live by adaptiveLayout.ts) */
   --studio-ui-scale: 1.06;
   --studio-display-scale: 1.06;
@@ -56,9 +61,16 @@
     -webkit-user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+    background-color: #121215;
+    color: #F2F3F7;
+    font-family: var(--font-sans);
+  }
+
+  html[data-theme="light"],
+  html[data-theme="light"] body,
+  html[data-theme="light"] #root {
     background-color: #ECEEF2;
     color: #141418;
-    font-family: var(--font-sans);
   }
 }
 
@@ -190,6 +202,11 @@ html[data-a11y-contrast="high"] [role="tab"]:focus-visible {
 /* Studio Dark Mode — UI chrome only; artwork canvas pixels & color swatches stay untouched */
 html[data-theme="dark"] {
   color-scheme: dark;
+  --surface: rgba(27, 29, 36, 0.96);
+  --surface-muted: #252833;
+  --ink: #F2F3F7;
+  --ink-inverse: #141418;
+  --border: rgba(255, 255, 255, 0.12);
   --studio-tool-body: #252834;
   --studio-tool-accent: #C7CCD8;
   --studio-tool-accent-active: #F4F5F8;
@@ -201,12 +218,12 @@ html[data-theme="dark"] {
 html[data-theme="dark"],
 html[data-theme="dark"] body,
 html[data-theme="dark"] #root {
-  background-color: #111217;
-  color: #F2F3F7;
+  background-color: #121215;
+  color: var(--ink);
 }
 
 html[data-theme="dark"] .studio-desk-dots {
-  background-color: #111217;
+  background-color: #121215;
   background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
   background-size: 20px 20px;
 }
@@ -233,8 +250,8 @@ html[data-theme="dark"] .bg-\[\#FAFBFD\] {
 }
 
 html[data-theme="dark"] [data-opening-splash] {
-  background-color: #111217 !important;
-  color: #F2F3F7 !important;
+  background-color: #121215 !important;
+  color: var(--ink) !important;
 }
 
 html[data-theme="dark"] [data-splash-track] {
@@ -260,7 +277,7 @@ html[data-theme="dark"] .bg-\[\#ECEFF3\],
 html[data-theme="dark"] .bg-\[\#ECEEF2\],
 html[data-theme="dark"] .bg-\[\#EAEBEF\],
 html[data-theme="dark"] .bg-\[\#E8EBF0\] {
-  background-color: #252833;
+  background-color: var(--surface-muted);
 }
 
 html[data-theme="dark"] [data-keep-light].bg-\[\#F5F6F8\] {
@@ -442,6 +459,24 @@ html[data-theme="dark"] .border-white {
   border-color: #252833;
 }
 
+/* Semantic studio theme utility classes */
+.bg-studio-surface {
+  background-color: var(--surface);
+}
+.bg-studio-muted {
+  background-color: var(--surface-muted);
+}
+.bg-studio-ink {
+  background-color: var(--ink);
+  color: var(--ink-inverse);
+}
+.text-studio-ink {
+  color: var(--ink);
+}
+.border-studio-border {
+  border-color: var(--border);
+}
+
 /* Primary & secondary ink */
 html[data-theme="dark"] .text-\[\#141418\],
 html[data-theme="dark"] .text-\[\#282832\],
@@ -449,17 +484,7 @@ html[data-theme="dark"] .text-\[\#262630\],
 html[data-theme="dark"] .text-\[\#141418\]\/90,
 html[data-theme="dark"] .text-\[\#141418\]\/85,
 html[data-theme="dark"] .text-\[\#141418\]\/80 {
-  color: #F2F3F7;
-}
-
-/* Invert monochrome brush stroke previews inside Brush Library so dark ink strokes read crisply on charcoal */
-html[data-theme="dark"] [aria-label="Brush Library"] canvas {
-  filter: invert(0.92) brightness(1.08);
-}
-
-/* Keep dark-filled mini icon circles legible inside dark-mode dialogs */
-html[data-theme="dark"] [role="dialog"] svg circle[fill="#141418"] {
-  fill: #F2F3F7;
+  color: var(--ink);
 }
 
 html[data-theme="dark"] .text-\[\#3C3C46\],
@@ -477,21 +502,17 @@ html[data-theme="dark"] .hover\:text-\[\#141418\]:hover {
   color: #FFFFFF;
 }
 
-/* Flip neutral dark active pills (selected tabs, QuickMenu pills, layer count badge) to crisp light pills */
-html[data-theme="dark"] .bg-\[\#141418\] {
-  background-color: #F2F3F7;
+/* Keep active dark pill buttons legible without overriding color swatches or inline backgrounds */
+html[data-theme="dark"] .bg-\[\#141418\].text-white:not([style*="background-color"]) {
+  background-color: var(--ink);
+  color: var(--ink-inverse);
 }
 
-html[data-theme="dark"] .bg-\[\#141418\].text-white,
-html[data-theme="dark"] .bg-\[\#141418\] .text-white {
-  color: #141418;
-}
-
-html[data-theme="dark"] .bg-\[\#141418\]\/25 {
+html[data-theme="dark"] .bg-\[\#141418\]\/25:not([style*="background-color"]) {
   background-color: rgba(242, 243, 247, 0.3);
 }
 
-html[data-theme="dark"] .bg-\[\#141418\]\/55 {
+html[data-theme="dark"] .bg-\[\#141418\]\/55:not([style*="background-color"]) {
   background-color: rgba(242, 243, 247, 0.58);
 }
 
@@ -770,9 +791,5 @@ html[data-a11y-motion="reduce"] .splash-fill {
 
 .accordion-stroke-canvas {
   filter: none;
-}
-
-html[data-theme="dark"] .accordion-stroke-canvas {
-  filter: invert(0.94) contrast(1.08);
 }
 

@@ -1,3 +1,5 @@
+import { isCapacitorNative } from './nativeAndroid';
+
 export interface CurrentBuildInfo {
   repo: string;
   commitSha: string;
@@ -81,11 +83,7 @@ function writeStorage(key: string, value: string): void {
 }
 
 export function isNativeCapacitorApp(): boolean {
-  if (typeof window === 'undefined') return false;
-  const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
+  return isCapacitorNative();
 }
 
 export function normalizeGithubRepo(raw: string): string {
@@ -246,6 +244,69 @@ function parseReleaseMetadata(data: GitHubReleasePayload, repo: string): AppUpda
   };
 }
 
+function parseVersionJsonPayload(data: unknown, repo: string): AppUpdateInfo | null {
+  if (!data || typeof data !== 'object') return null;
+  const rec = data as Record<string, unknown>;
+  const versionName = typeof rec.versionName === 'string' ? rec.versionName.trim() : '';
+  const buildRaw = Number(rec.buildNumber);
+  const buildNumber = Number.isFinite(buildRaw) && buildRaw > 0 ? Math.floor(buildRaw) : 0;
+  const commitSha = typeof rec.commitSha === 'string' ? rec.commitSha.trim() : '';
+  if (!versionName && !buildNumber && !commitSha) return null;
+
+  const shortSha =
+    typeof rec.shortSha === 'string' && rec.shortSha.trim()
+      ? rec.shortSha.trim().slice(0, 7)
+      : commitSha
+      ? commitSha.slice(0, 7)
+      : '';
+  const resolvedVersion = versionName || (buildNumber > 0 ? `1.0.${buildNumber}` : 'latest');
+  const builtAt = typeof rec.builtAt === 'string' ? rec.builtAt.trim() : '';
+  const releaseNotes =
+    typeof rec.releaseNotes === 'string' && rec.releaseNotes.trim()
+      ? rec.releaseNotes.trim()
+      : 'A newer build is ready to install.';
+  const defaultApkUrl = `https://github.com/${repo}/releases/download/latest/atelier-touch-version-${resolvedVersion}.apk`;
+  const apkUrl =
+    typeof rec.apkUrl === 'string' && rec.apkUrl.startsWith('https://github.com/')
+      ? rec.apkUrl
+      : defaultApkUrl;
+  const releaseUrl =
+    typeof rec.releaseUrl === 'string' && rec.releaseUrl.startsWith('https://github.com/')
+      ? rec.releaseUrl
+      : `https://github.com/${repo}/releases/tag/latest`;
+  const assetSizeBytes =
+    typeof rec.assetSizeBytes === 'number' && rec.assetSizeBytes > 0 ? rec.assetSizeBytes : null;
+  const updateKey = commitSha || `${resolvedVersion}-${buildNumber || builtAt || 'latest'}`;
+
+  return {
+    repo,
+    commitSha,
+    shortSha,
+    buildNumber,
+    versionName: resolvedVersion,
+    builtAt,
+    releaseNotes,
+    apkUrl,
+    releaseUrl,
+    assetSizeBytes,
+    updateKey,
+  };
+}
+
+async function fetchVersionJsonFromUrl(url: string, repo: string): Promise<AppUpdateInfo | null> {
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as unknown;
+    return parseVersionJsonPayload(json, repo);
+  } catch {
+    return null;
+  }
+}
+
 function isBuildNewer(latest: AppUpdateInfo, current: CurrentBuildInfo): boolean {
   if (
     latest.commitSha &&
@@ -313,6 +374,31 @@ export async function checkForAppUpdate(options?: {
   }
 
   try {
+    const directVersionInfo = await fetchVersionJsonFromUrl(
+      `https://github.com/${repo}/releases/download/latest/version.json`,
+      repo
+    );
+    if (directVersionInfo) {
+      const now = Date.now();
+      writeStorage(STORAGE_LAST_CHECK_KEY, String(now));
+      const newer = current.isConfiguredBuild
+        ? isBuildNewer(directVersionInfo, current)
+        : force;
+      return {
+        status: newer ? 'update-available' : 'up-to-date',
+        update: newer ? directVersionInfo : null,
+        current,
+        message: newer
+          ? current.isConfiguredBuild
+            ? `New build v${directVersionInfo.versionName} is ready.`
+            : `Latest GitHub build v${directVersionInfo.versionName} is ready.`
+          : current.isConfiguredBuild
+          ? `Up to date · v${current.versionName}${current.shortSha ? ` (${current.shortSha})` : ''}`
+          : 'Running local build.',
+        checkedAt: now,
+      };
+    }
+
     let response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
@@ -326,7 +412,14 @@ export async function checkForAppUpdate(options?: {
       if (listRes.ok) {
         const list = (await listRes.json()) as GitHubReleasePayload[];
         if (Array.isArray(list) && list.length > 0) {
-          const parsedFallback = parseReleaseMetadata(list[0], repo);
+          const fallbackRelease = list[0];
+          const versionAsset = (fallbackRelease.assets ?? []).find(
+            (a) => (a.name ?? '').toLowerCase() === 'version.json' && a.browser_download_url
+          );
+          const parsedFallback =
+            (versionAsset?.browser_download_url
+              ? await fetchVersionJsonFromUrl(versionAsset.browser_download_url, repo)
+              : null) ?? parseReleaseMetadata(fallbackRelease, repo);
           const now = Date.now();
           writeStorage(STORAGE_LAST_CHECK_KEY, String(now));
           if (!parsedFallback) {
@@ -393,7 +486,13 @@ export async function checkForAppUpdate(options?: {
     }
 
     const releaseJson = (await response.json()) as GitHubReleasePayload;
-    const latest = parseReleaseMetadata(releaseJson, repo);
+    const versionAsset = (releaseJson.assets ?? []).find(
+      (a) => (a.name ?? '').toLowerCase() === 'version.json' && a.browser_download_url
+    );
+    const latest =
+      (versionAsset?.browser_download_url
+        ? await fetchVersionJsonFromUrl(versionAsset.browser_download_url, repo)
+        : null) ?? parseReleaseMetadata(releaseJson, repo);
     const now = Date.now();
     writeStorage(STORAGE_LAST_CHECK_KEY, String(now));
 

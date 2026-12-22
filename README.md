@@ -11,7 +11,7 @@ A high-performance, mobile-first and desktop-ready drawing and painting studio b
 - **Kubelka-Munk Spectral Pigment Mixing & Wet Paint Physics:** True physical pigment blending (blue + yellow mixes cleanly to green rather than muddy gray), bristle fanning, pressure-sensitive Smudge/Blur/Water Blend with a customizable **Smoothing Curve** editor, and live wet-on-wet paint curing.
 - **Hybrid Raster, Vector Ink & Non-Destructive Layers:** Multi-layer compositing with collapsible **Layer Groups**, **Clipping Masks**, **Alpha Lock**, real-time **Adjustment Layers** (Hue/Saturation/Lightness, Curves, Brightness/Contrast, Color Balance, Vignette), resolution-independent **Vector Ink** layers, non-destructive layer transforms, and real procedural paper textures.
 - **Adaptive Phone, Tablet & Desktop PWA Layouts:** Automatic form-factor detection and manual mode switching (**Auto / Phone / Tablet / Desktop**) with one-handed phone thumb-zone controls, a customizable floating layout editor, an optional docked **Desktop Quick-Access Studio Rail**, and smooth Motion spring animations across popovers and sliders.
-- **Export, Interchange & Offline-First Android:** Local IndexedDB autosave gallery, **PNG / JPEG / Layered `.PSD` / `.atelier` project / WebM Time-Lapse** export, PWA offline caching, and native Android packaging via Capacitor 7 (S Pen pressure/tilt/azimuth/hover/barrel button support, Filesystem save, native share sheet, and linear haptics).
+- **Export, Interchange & Offline-First Android:** Local IndexedDB autosave gallery, **PNG / JPEG / Layered `.PSD` / `.atelier` project / WebM Time-Lapse** export, PWA offline caching, and native Android packaging via Capacitor 9 (S Pen pressure/tilt/azimuth/hover/barrel button support, Filesystem save, native share sheet, and linear haptics).
 
 ---
 
@@ -83,7 +83,7 @@ Precision input refinements and eyedropper redesign:
 
 Native Android packaging, expanded brush & stamp library, Quick Tones picker, and studio-wide UX polish:
 
-- **Native Android App (Capacitor):** Packaged Atelier Touch as a native Android app (`com.ateliertouch.studio`) with Capacitor 7, adding dark status bar theming, Android system back-button handling, native linear haptics, Android Filesystem/Share PNG export, full S Pen pointer/tilt/pressure support, and `ANDROID_BUILD.md`.
+- **Native Android App (Capacitor):** Packaged Atelier Touch as a native Android app (`com.ateliertouch.studio`) with Capacitor 9, adding dark status bar theming, Android system back-button handling, native linear haptics, Android Filesystem/Share PNG export, full S Pen pointer/tilt/pressure support, and `ANDROID_BUILD.md`.
 - **Live Tool Dynamics Preview:** Connected the stroke preview viewer directly to all brush dynamics sliders so changes to size, opacity, taper, thinness, smoothing, scatter, and color variation update the preview stroke in real time.
 - **Categorized Texture Library:** Added a full suite of procedural textures and organized the Brush Toolbox into clear sections: **Nature** (grass, leaves, foliage, bark, clouds, sand, snow), **Animal** (hair, fur, scales, feathers, spots), **Material** (wood, stone, fabric, brick, metal, leather), and **FX** (light, bubbles, sparkles, stars, smoke).
 - **Workflow Cleanup & Quality-of-Life Additions:**

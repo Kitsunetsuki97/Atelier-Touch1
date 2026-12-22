@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <external-path name="atelier_exports" path="Documents/AtelierTouch/" />
+    <external-path name="atelier_brushes" path="Documents/AtelierTouch/Brushes/" />
+    <cache-path name="atelier_share_cache" path="AtelierShare/" />
 </paths>

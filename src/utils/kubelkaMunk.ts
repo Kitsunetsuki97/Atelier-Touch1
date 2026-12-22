@@ -180,7 +180,7 @@ float kmReflectanceToKS(float r) {
 }
 
 float kmKSToReflectance(float ks) {
-  return 1.0 + ks - sqrt(ks * ks + 2.0 * ks);
+  return 1.0 / (1.0 + ks + sqrt(ks * ks + 2.0 * ks));
 }
 
 vec3 kmMixPigment(vec3 srgbA, vec3 srgbB, float t) {

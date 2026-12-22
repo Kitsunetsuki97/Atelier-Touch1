@@ -1,6 +1,5 @@
 import {
   BRUSH_STAMP_PRESETS,
-  BRUSH_TOOLS,
   BrushLibraryCollection,
   BrushLibraryExportPayload,
   BrushSetCollection,
@@ -8,6 +7,7 @@ import {
   CanvasBgMode,
   CustomBrushPreset,
   DEFAULT_BLEND_SMOOTHING_CURVE,
+  DEFAULT_BRUSH_SHADER_PARAMS,
   FingerPointerConfig,
   FloatingDockAnchor,
   FloatingLayoutConfig,
@@ -21,6 +21,7 @@ import {
   SavedLayerRecord,
   SavedProjectRecord,
   SavedReferenceRecord,
+  TOOL_DESCRIPTIONS,
   ToolSettings,
   ToolType,
 } from '../types/studio';
@@ -32,10 +33,79 @@ import {
   buildDefaultBrushLibraries,
   buildStudioBrushLibrary,
 } from './brushLibraryPresets';
+import { saveUserTexture } from './userBrushStore';
+
+const VALID_SOURCE_KINDS = new Set<NonNullable<CustomBrushPreset['sourceKind']>>([
+  'builtin',
+  'procedural',
+  'userImported',
+  'userPhoto',
+]);
+
+const ALL_BRUSH_TOOLS: BrushToolType[] = (Object.keys(TOOL_DESCRIPTIONS) as ToolType[]).filter(
+  (k): k is BrushToolType => k !== 'blend' && k !== 'eraser' && k !== 'fill'
+);
+
+function isQuotaError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: number };
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014
+  );
+}
+
+function notifyStorageQuotaExceeded(message: string): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('atelier:storage-quota', { detail: { message } }));
+  }
+}
+
+function stripInlineTextureBlobsForLocalStorage(
+  settings: ToolSettings,
+  ownerKey: string
+): ToolSettings {
+  const sp = settings.shaderParams;
+  if (!sp) return settings;
+  const hasTipData = typeof sp.tipImageDataUrl === 'string' && sp.tipImageDataUrl.startsWith('data:');
+  const hasGrainData =
+    typeof sp.grainImageDataUrl === 'string' && sp.grainImageDataUrl.startsWith('data:');
+  if (!hasTipData && !hasGrainData) return settings;
+
+  const clonedShader = { ...sp };
+  const safeOwner = ownerKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  if (hasTipData && sp.tipImageDataUrl) {
+    void saveUserTexture({
+      id: `tip-${safeOwner}`,
+      name: sp.tipSourceName || ownerKey,
+      kind: 'tip',
+      dataUrl: sp.tipImageDataUrl,
+      createdAt: Date.now(),
+    });
+    delete clonedShader.tipImageDataUrl;
+  }
+  if (hasGrainData && sp.grainImageDataUrl) {
+    void saveUserTexture({
+      id: `grain-${safeOwner}`,
+      name: sp.tipSourceName || ownerKey,
+      kind: 'grain',
+      dataUrl: sp.grainImageDataUrl,
+      createdAt: Date.now(),
+    });
+    delete clonedShader.grainImageDataUrl;
+  }
+  return {
+    ...settings,
+    shaderParams: clonedShader,
+  };
+}
 
 const DB_NAME = 'atelier-touch-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'projects';
+const BRUSH_ASSETS_STORE = 'brushAssets';
 const CURRENT_PROJECT_ID = 'active-artwork';
 const ACTIVE_PROJECT_KEY = 'atelier_active_project_id_v1';
 
@@ -931,9 +1001,15 @@ export function setActiveArtworkId(id: string): void {
   }
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) {
+    return cachedDbPromise;
+  }
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      cachedDbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -943,10 +1019,160 @@ function openDB(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(BRUSH_ASSETS_STORE)) {
+        db.createObjectStore(BRUSH_ASSETS_STORE, { keyPath: 'brushId' });
+      }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
+    request.onblocked = () => {
+      cachedDbPromise = null;
+      reject(new Error('IndexedDB upgrade blocked'));
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDbPromise = null;
+      reject(request.error ?? new Error('Failed to open IndexedDB'));
+    };
   });
+  return cachedDbPromise;
+}
+
+export interface BrushAssetRecord {
+  brushId: string;
+  tipImageDataUrl?: string;
+  grainImageDataUrl?: string;
+  dualTipImageDataUrl?: string;
+  updatedAt: number;
+}
+
+export async function saveBrushAssetsToIDB(
+  entries: Array<Omit<BrushAssetRecord, 'updatedAt'> & { updatedAt?: number }>
+): Promise<void> {
+  const validEntries = entries.filter(
+    (entry) =>
+      Boolean(entry.brushId) &&
+      (entry.tipImageDataUrl !== undefined ||
+        entry.grainImageDataUrl !== undefined ||
+        entry.dualTipImageDataUrl !== undefined)
+  );
+  if (validEntries.length === 0) return;
+
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(BRUSH_ASSETS_STORE, 'readwrite');
+      const store = tx.objectStore(BRUSH_ASSETS_STORE);
+      const now = Date.now();
+
+      for (const entry of validEntries) {
+        const getReq = store.get(entry.brushId);
+        getReq.onsuccess = () => {
+          const existing = getReq.result as BrushAssetRecord | undefined;
+          const merged: BrushAssetRecord = {
+            brushId: entry.brushId,
+            tipImageDataUrl:
+              entry.tipImageDataUrl !== undefined
+                ? entry.tipImageDataUrl
+                : existing?.tipImageDataUrl,
+            grainImageDataUrl:
+              entry.grainImageDataUrl !== undefined
+                ? entry.grainImageDataUrl
+                : existing?.grainImageDataUrl,
+            dualTipImageDataUrl:
+              entry.dualTipImageDataUrl !== undefined
+                ? entry.dualTipImageDataUrl
+                : existing?.dualTipImageDataUrl,
+            updatedAt: entry.updatedAt ?? now,
+          };
+          store.put(merged);
+        };
+      }
+
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Failed to save brush assets'));
+      tx.onabort = () => reject(tx.error ?? new Error('Brush assets transaction aborted'));
+    });
+  } catch (err) {
+    console.warn('[storage] Failed to persist brush assets to IndexedDB:', err);
+  }
+}
+
+export async function hydrateBrushLibrariesFromIDB(
+  libraries: BrushLibraryCollection[]
+): Promise<BrushLibraryCollection[]> {
+  if (libraries.length === 0) return libraries;
+
+  try {
+    const db = await openDB();
+    const records = await new Promise<BrushAssetRecord[]>((resolve, reject) => {
+      const tx = db.transaction(BRUSH_ASSETS_STORE, 'readonly');
+      const store = tx.objectStore(BRUSH_ASSETS_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as BrushAssetRecord[] | undefined) ?? []);
+      req.onerror = () => reject(req.error ?? new Error('Failed to load brush assets'));
+    });
+    if (records.length === 0) return libraries;
+
+    const assetMap = new Map<string, BrushAssetRecord>();
+    for (const rec of records) {
+      if (rec?.brushId) assetMap.set(rec.brushId, rec);
+    }
+
+    let anyChanged = false;
+    const nextLibraries = libraries.map((lib) => {
+      let libChanged = false;
+      const nextCustom: Record<string, CustomBrushPreset> = {};
+      for (const [cid, preset] of Object.entries(lib.customBrushes)) {
+        const asset = assetMap.get(cid);
+        const sp = preset.settings.shaderParams;
+        if (asset && sp) {
+          const fillTip =
+            !sp.tipImageDataUrl && typeof asset.tipImageDataUrl === 'string' && asset.tipImageDataUrl.length > 0;
+          const fillGrain =
+            !sp.grainImageDataUrl &&
+            typeof asset.grainImageDataUrl === 'string' &&
+            asset.grainImageDataUrl.length > 0;
+          const fillDualTip =
+            !sp.dualTipImageDataUrl &&
+            typeof asset.dualTipImageDataUrl === 'string' &&
+            asset.dualTipImageDataUrl.length > 0;
+          if (fillTip || fillGrain || fillDualTip) {
+            libChanged = true;
+            anyChanged = true;
+            nextCustom[cid] = {
+              ...preset,
+              settings: {
+                ...preset.settings,
+                shaderParams: {
+                  ...sp,
+                  ...(fillTip ? { tipImageDataUrl: asset.tipImageDataUrl } : {}),
+                  ...(fillGrain ? { grainImageDataUrl: asset.grainImageDataUrl } : {}),
+                  ...(fillDualTip ? { dualTipImageDataUrl: asset.dualTipImageDataUrl } : {}),
+                },
+              },
+            };
+            continue;
+          }
+        }
+        nextCustom[cid] = preset;
+      }
+      return libChanged ? { ...lib, customBrushes: nextCustom } : lib;
+    });
+
+    return anyChanged ? nextLibraries : libraries;
+  } catch (err) {
+    console.warn('[storage] Failed to hydrate brush assets from IndexedDB:', err);
+    return libraries;
+  }
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -978,6 +1204,8 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
 export interface IncrementalSaveCache {
   layerBlobs: Map<string, Blob>;
   dirtyLayerIds: Set<string>;
+  groupMaskBlobs?: Map<string, Blob>;
+  dirtyGroupMaskIds?: Set<string>;
   refDataUrl?: string;
   refBlob?: Blob;
 }
@@ -1055,11 +1283,28 @@ export async function saveProjectToIndexedDB(
 
   const savedGroups: SavedLayerGroupRecord[] = [];
   if (layerGroups && layerGroups.length > 0) {
+    if (saveCache && !saveCache.groupMaskBlobs) {
+      saveCache.groupMaskBlobs = new Map();
+    }
     for (const grp of layerGroups) {
       let maskBlob: Blob | null = null;
       const maskCanvas = groupMaskCanvases?.get(grp.id);
       if (grp.maskEnabled && maskCanvas) {
-        maskBlob = await canvasToBlob(maskCanvas);
+        const cachedMask = saveCache?.groupMaskBlobs?.get(grp.id);
+        const maskDirty =
+          !saveCache || !cachedMask || Boolean(saveCache.dirtyGroupMaskIds?.has(grp.id));
+        if (!maskDirty && cachedMask) {
+          maskBlob = cachedMask;
+        } else {
+          maskBlob = await canvasToBlob(maskCanvas);
+          if (saveCache) {
+            saveCache.groupMaskBlobs?.set(grp.id, maskBlob);
+            saveCache.dirtyGroupMaskIds?.delete(grp.id);
+          }
+        }
+      } else if (saveCache) {
+        saveCache.groupMaskBlobs?.delete(grp.id);
+        saveCache.dirtyGroupMaskIds?.delete(grp.id);
       }
       savedGroups.push({
         id: grp.id,
@@ -1075,13 +1320,22 @@ export async function saveProjectToIndexedDB(
     }
   }
 
-  // Prune cached blobs for layers that no longer exist
+  // Prune cached blobs for layers and groups that no longer exist
   if (saveCache) {
     const activeIds = new Set(layers.map((l) => l.id));
     for (const cachedId of Array.from(saveCache.layerBlobs.keys())) {
       if (!activeIds.has(cachedId)) {
         saveCache.layerBlobs.delete(cachedId);
         saveCache.dirtyLayerIds.delete(cachedId);
+      }
+    }
+    if (saveCache.groupMaskBlobs) {
+      const activeGroupIds = new Set((layerGroups ?? []).map((g) => g.id));
+      for (const cachedGid of Array.from(saveCache.groupMaskBlobs.keys())) {
+        if (!activeGroupIds.has(cachedGid)) {
+          saveCache.groupMaskBlobs.delete(cachedGid);
+          saveCache.dirtyGroupMaskIds?.delete(cachedGid);
+        }
       }
     }
   }
@@ -1146,14 +1400,8 @@ export async function saveProjectToIndexedDB(
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(record);
-    tx.oncomplete = () => {
-      db.close();
-      resolve(updatedAt);
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('IndexedDB write failed'));
-    };
+    tx.oncomplete = () => resolve(updatedAt);
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
   });
 }
 
@@ -1166,14 +1414,8 @@ export async function loadProjectFromIndexedDB(
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(targetId);
-      req.onsuccess = () => {
-        db.close();
-        resolve((req.result as SavedProjectRecord | undefined) ?? null);
-      };
-      req.onerror = () => {
-        db.close();
-        reject(req.error);
-      };
+      req.onsuccess = () => resolve((req.result as SavedProjectRecord | undefined) ?? null);
+      req.onerror = () => reject(req.error);
     });
   } catch {
     return null;
@@ -1188,14 +1430,8 @@ export async function listGalleryArtworks(): Promise<GalleryArtworkSummary[]> {
     const records = await new Promise<SavedProjectRecord[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => {
-        db.close();
-        resolve((req.result as SavedProjectRecord[]) ?? []);
-      };
-      req.onerror = () => {
-        db.close();
-        reject(req.error);
-      };
+      req.onsuccess = () => resolve((req.result as SavedProjectRecord[]) ?? []);
+      req.onerror = () => reject(req.error);
     });
     const now = Date.now();
     const expiredIds: string[] = [];
@@ -1241,14 +1477,8 @@ export async function trashProjectInIndexedDB(projectId: string): Promise<void> 
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(updated);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Failed to move artwork to Recently Deleted'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to move artwork to Recently Deleted'));
   });
 }
 
@@ -1264,14 +1494,8 @@ export async function restoreProjectFromTrashInIndexedDB(projectId: string): Pro
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(updated);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Failed to restore artwork'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to restore artwork'));
   });
 }
 
@@ -1286,14 +1510,8 @@ export async function emptyTrashInIndexedDB(): Promise<void> {
     for (const item of trashed) {
       store.delete(item.id);
     }
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Failed to empty Recently Deleted'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to empty Recently Deleted'));
   });
 }
 
@@ -1302,14 +1520,8 @@ export async function deleteProjectFromIndexedDB(projectId: string): Promise<voi
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).delete(projectId);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Failed to delete artwork'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete artwork'));
   });
 }
 
@@ -1329,14 +1541,8 @@ export async function duplicateProjectInIndexedDB(
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(copy);
-    tx.oncomplete = () => {
-      db.close();
-      resolve(copy);
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Failed to duplicate artwork'));
-    };
+    tx.oncomplete = () => resolve(copy);
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to duplicate artwork'));
   });
 }
 
@@ -1354,14 +1560,8 @@ export async function renameProjectInIndexedDB(
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(updated);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Failed to rename artwork'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to rename artwork'));
   });
 }
 
@@ -1487,9 +1687,14 @@ export function createDefaultToolSettings(): Record<ToolType, ToolSettings> {
   const out = {} as Record<ToolType, ToolSettings>;
   const allKeys = Object.keys(DEFAULT_TOOL_SETTINGS) as ToolType[];
   for (const key of allKeys) {
+    const def = DEFAULT_TOOL_SETTINGS[key];
     out[key] = {
-      ...DEFAULT_TOOL_SETTINGS[key],
-      multiColors: [...DEFAULT_TOOL_SETTINGS[key].multiColors],
+      ...def,
+      multiColors: [...def.multiColors],
+      blendSmoothingCurve: {
+        ...DEFAULT_BLEND_SMOOTHING_CURVE,
+        ...(def.blendSmoothingCurve ?? {}),
+      },
     };
   }
   return out;
@@ -1507,9 +1712,29 @@ export function loadToolSettings(): Record<ToolType, ToolSettings> {
     const parsed = JSON.parse(raw);
     const out = {} as Record<ToolType, ToolSettings>;
     for (const key of allKeys) {
+      const def = DEFAULT_TOOL_SETTINGS[key];
+      const rawEntry = parsed?.[key] && typeof parsed[key] === 'object' ? parsed[key] : {};
       const merged: ToolSettings = {
-        ...DEFAULT_TOOL_SETTINGS[key],
-        ...(parsed?.[key] ?? {}),
+        ...def,
+        ...rawEntry,
+        blendSmoothingCurve: {
+          ...DEFAULT_BLEND_SMOOTHING_CURVE,
+          ...(def.blendSmoothingCurve ?? {}),
+          ...(rawEntry.blendSmoothingCurve && typeof rawEntry.blendSmoothingCurve === 'object'
+            ? rawEntry.blendSmoothingCurve
+            : {}),
+        },
+        ...(def.shaderParams || rawEntry.shaderParams
+          ? {
+              shaderParams: {
+                ...DEFAULT_BRUSH_SHADER_PARAMS,
+                ...(def.shaderParams ?? {}),
+                ...(rawEntry.shaderParams && typeof rawEntry.shaderParams === 'object'
+                  ? rawEntry.shaderParams
+                  : {}),
+              },
+            }
+          : {}),
       };
       if (!Array.isArray(merged.multiColors) || merged.multiColors.length < 2) {
         merged.multiColors = [...RAINBOW_COLORS];
@@ -1530,9 +1755,15 @@ export function loadToolSettings(): Record<ToolType, ToolSettings> {
 
 export function saveToolSettings(settings: Record<ToolType, ToolSettings>): void {
   try {
-    localStorage.setItem(TOOL_SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore storage errors
+    const compact = {} as Record<ToolType, ToolSettings>;
+    for (const key of Object.keys(settings) as ToolType[]) {
+      compact[key] = stripInlineTextureBlobsForLocalStorage(settings[key], `tool-${key}`);
+    }
+    localStorage.setItem(TOOL_SETTINGS_KEY, JSON.stringify(compact));
+  } catch (err) {
+    if (isQuotaError(err)) {
+      notifyStorageQuotaExceeded('Browser storage is full — some brush settings could not be saved.');
+    }
   }
 }
 
@@ -1632,7 +1863,7 @@ export function saveSavedSizeNotches(notches: number[]): void {
 }
 
 export function loadDockToolSlots(): ToolType[] {
-  const activeValidTools: ToolType[] = [...BRUSH_TOOLS, 'blend', 'eraser', 'fill'];
+  const activeValidTools: ToolType[] = [...ALL_BRUSH_TOOLS, 'blend', 'eraser', 'fill'];
   const fallbackPool: ToolType[] = [...DEFAULT_DOCK_SLOTS, ...activeValidTools];
   try {
     const raw = localStorage.getItem(DOCK_TOOL_SLOTS_KEY);
@@ -1718,7 +1949,7 @@ export function loadFloatingLayout(): FloatingLayoutConfig {
           : DEFAULT_FLOATING_LAYOUT[id].y;
       const scale =
         typeof entry.scale === 'number' && Number.isFinite(entry.scale)
-          ? Math.min(1.35, Math.max(0.75, entry.scale))
+          ? Math.min(1.65, Math.max(0.75, entry.scale))
           : 1;
       out[id] = { dock, x, y, scale };
     }
@@ -1765,9 +1996,28 @@ export function sanitizeToolSettingsForBrush(
   raw: Partial<ToolSettings> | undefined
 ): ToolSettings {
   const base = DEFAULT_TOOL_SETTINGS[baseTool] ?? DEFAULT_TOOL_SETTINGS.brush;
+  const rawObj = raw && typeof raw === 'object' ? raw : {};
   const merged: ToolSettings = {
     ...base,
-    ...(raw && typeof raw === 'object' ? raw : {}),
+    ...rawObj,
+    blendSmoothingCurve: {
+      ...DEFAULT_BLEND_SMOOTHING_CURVE,
+      ...(base.blendSmoothingCurve ?? {}),
+      ...(rawObj.blendSmoothingCurve && typeof rawObj.blendSmoothingCurve === 'object'
+        ? rawObj.blendSmoothingCurve
+        : {}),
+    },
+    ...(base.shaderParams || rawObj.shaderParams
+      ? {
+          shaderParams: {
+            ...DEFAULT_BRUSH_SHADER_PARAMS,
+            ...(base.shaderParams ?? {}),
+            ...(rawObj.shaderParams && typeof rawObj.shaderParams === 'object'
+              ? rawObj.shaderParams
+              : {}),
+          },
+        }
+      : {}),
   };
   if (!Array.isArray(merged.multiColors) || merged.multiColors.length < 2) {
     merged.multiColors = [...RAINBOW_COLORS];
@@ -1797,8 +2047,21 @@ export function isBuiltInBrushModified(brushId: BrushToolType, current: ToolSett
     'scatterRandomness',
     'colorRandomness',
     'multiColorEnabled',
+    'multiColorMode',
+    'multiColorOrientation',
     'bristleSpread',
     'wetness',
+    'mixSpeed',
+    'mixDryPaint',
+    'pigmentMixing',
+    'patternPlacement',
+    'patternScale',
+    'patternAngle',
+    'eraserStyle',
+    'blendModeType',
+    'blendPressureEnabled',
+    'blendPressure',
+    'fillTolerance',
   ];
   for (const k of keys) {
     const a = current[k];
@@ -1808,6 +2071,24 @@ export function isBuiltInBrushModified(brushId: BrushToolType, current: ToolSett
     } else if (a !== b) {
       return true;
     }
+  }
+  const curColors = Array.isArray(current.multiColors) ? current.multiColors : [];
+  const defColors = Array.isArray(def.multiColors) ? def.multiColors : [];
+  if (
+    curColors.length !== defColors.length ||
+    curColors.some((c, idx) => c !== defColors[idx])
+  ) {
+    return true;
+  }
+  const curCurve = current.blendSmoothingCurve ?? DEFAULT_BLEND_SMOOTHING_CURVE;
+  const defCurve = def.blendSmoothingCurve ?? DEFAULT_BLEND_SMOOTHING_CURVE;
+  if (
+    Math.abs(curCurve.x1 - defCurve.x1) > 0.005 ||
+    Math.abs(curCurve.y1 - defCurve.y1) > 0.005 ||
+    Math.abs(curCurve.x2 - defCurve.x2) > 0.005 ||
+    Math.abs(curCurve.y2 - defCurve.y2) > 0.005
+  ) {
+    return true;
   }
   if (
     current.shaderParams &&
@@ -1821,7 +2102,7 @@ export function isBuiltInBrushModified(brushId: BrushToolType, current: ToolSett
 }
 
 export function loadBrushLibraries(): BrushLibraryCollection[] {
-  const validBuiltIn = new Set<string>(BRUSH_TOOLS);
+  const validBuiltIn = new Set<string>(ALL_BRUSH_TOOLS);
   const sanitizeLibraryList = (parsed: unknown): BrushLibraryCollection[] => {
     if (!Array.isArray(parsed)) return [];
     const cleaned: BrushLibraryCollection[] = [];
@@ -1842,6 +2123,9 @@ export function loadBrushLibraries(): BrushLibraryCollection[] {
             baseTool,
             settings: sanitizeToolSettingsForBrush(baseTool, entry.settings),
             createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
+            ...(entry.sourceKind && VALID_SOURCE_KINDS.has(entry.sourceKind)
+              ? { sourceKind: entry.sourceKind }
+              : {}),
           };
         }
       }
@@ -1939,11 +2223,70 @@ export function loadBrushLibraries(): BrushLibraryCollection[] {
   }
 }
 
-export function saveBrushLibraries(libraries: BrushLibraryCollection[]): void {
+export function saveBrushLibraries(libraries: BrushLibraryCollection[]): boolean {
+  const assetEntries: Array<Omit<BrushAssetRecord, 'updatedAt'>> = [];
+  const compactLibs = libraries.map((lib) => {
+    const compactCustom: Record<string, CustomBrushPreset> = {};
+    for (const [cid, preset] of Object.entries(lib.customBrushes)) {
+      const sp = preset.settings.shaderParams;
+      if (!sp) {
+        compactCustom[cid] = preset;
+        continue;
+      }
+      const hasTipData =
+        typeof sp.tipImageDataUrl === 'string' && sp.tipImageDataUrl.startsWith('data:');
+      const hasGrainData =
+        typeof sp.grainImageDataUrl === 'string' && sp.grainImageDataUrl.startsWith('data:');
+      const hasDualTipData =
+        typeof sp.dualTipImageDataUrl === 'string' && sp.dualTipImageDataUrl.startsWith('data:');
+
+      if (!hasTipData && !hasGrainData && !hasDualTipData) {
+        compactCustom[cid] = preset;
+        continue;
+      }
+
+      const clonedShader = { ...sp };
+      const assetEntry: Omit<BrushAssetRecord, 'updatedAt'> = { brushId: cid };
+      if (hasTipData && sp.tipImageDataUrl) {
+        assetEntry.tipImageDataUrl = sp.tipImageDataUrl;
+        delete clonedShader.tipImageDataUrl;
+      }
+      if (hasGrainData && sp.grainImageDataUrl) {
+        assetEntry.grainImageDataUrl = sp.grainImageDataUrl;
+        delete clonedShader.grainImageDataUrl;
+      }
+      if (hasDualTipData && sp.dualTipImageDataUrl) {
+        assetEntry.dualTipImageDataUrl = sp.dualTipImageDataUrl;
+        delete clonedShader.dualTipImageDataUrl;
+      }
+      assetEntries.push(assetEntry);
+      compactCustom[cid] = {
+        ...preset,
+        settings: {
+          ...preset.settings,
+          shaderParams: clonedShader,
+        },
+      };
+    }
+    return {
+      ...lib,
+      customBrushes: compactCustom,
+    };
+  });
+
+  if (assetEntries.length > 0) {
+    void saveBrushAssetsToIDB(assetEntries);
+  }
+
   try {
-    localStorage.setItem(BRUSH_LIBRARIES_KEY, JSON.stringify(libraries));
-  } catch {
-    // Ignore storage quota errors
+    localStorage.setItem(BRUSH_LIBRARIES_KEY, JSON.stringify(compactLibs));
+    return true;
+  } catch (err) {
+    console.error('[storage] Failed to save brush libraries to localStorage:', err);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('atelier:storage-quota', { detail: { area: 'brushes' } }));
+    }
+    return false;
   }
 }
 
@@ -1966,7 +2309,7 @@ export function saveActiveBrushLibraryId(id: string): void {
 }
 
 export function parseImportedBrushPayload(rawText: string): BrushLibraryExportPayload | null {
-  const validBuiltIn = new Set<string>(BRUSH_TOOLS);
+  const validBuiltIn = new Set<string>(ALL_BRUSH_TOOLS);
   const sanitizePreset = (raw: unknown, fallbackName: string): CustomBrushPreset | null => {
     if (!raw || typeof raw !== 'object') return null;
     const obj = raw as Partial<CustomBrushPreset>;
@@ -1983,6 +2326,9 @@ export function parseImportedBrushPayload(rawText: string): BrushLibraryExportPa
       baseTool,
       settings: sanitizeToolSettingsForBrush(baseTool, obj.settings),
       createdAt: Date.now(),
+      ...(obj.sourceKind && VALID_SOURCE_KINDS.has(obj.sourceKind)
+        ? { sourceKind: obj.sourceKind }
+        : {}),
     };
   };
 

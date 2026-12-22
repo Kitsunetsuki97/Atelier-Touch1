@@ -208,7 +208,7 @@ function nextRand(session: ActiveStrokeSession): number {
   x ^= x >>> 17;
   x ^= x << 5;
   session.rngState = x;
-  return ((x >>> 0) % 10000) / 10000;
+  return (x >>> 0) / 4294967296;
 }
 
 function paperTooth(x: number, y: number, freq = 0.28): number {
@@ -496,6 +496,23 @@ function getPaperPermeabilityField(mode: PaperTextureMode): Float32Array {
         field[y * size + x] = clamp(0.28 + fiber * 0.44 + fine * 0.28 + laid, 0.14, 1.0);
       }
     }
+  } else if (mode === 'laid-charcoal') {
+    // Laid charcoal paper: tightly spaced horizontal laid ribs crossed by subtle vertical chain lines
+    for (let y = 0; y < size; y++) {
+      const laidRib = Math.sin((y / size) * Math.PI * 96);
+      const ribValley = 0.5 - 0.5 * laidRib;
+      for (let x = 0; x < size; x++) {
+        const chainRaw = Math.abs(Math.sin((x / size) * Math.PI * 10));
+        const chainLine = chainRaw < 0.14 ? 1 - chainRaw / 0.14 : 0;
+        const fiber = wcValueNoise2d(x / 12, y / 4, 24);
+        const fine = wcValueNoise2d(x / 4, y / 4, 64);
+        field[y * size + x] = clamp(
+          0.2 + ribValley * 0.42 + chainLine * 0.24 + fiber * 0.18 + fine * 0.1,
+          0.12,
+          1.0
+        );
+      }
+    }
   } else {
     // Woven linen canvas-weave: pigment wicks along warp/weft thread crevices
     const period = 8;
@@ -554,15 +571,11 @@ function getWatercolorGrainMaskPattern(targetCtx: CanvasRenderingContext2D): Can
 
 function getDryMediaGrainPattern(
   targetCtx: CanvasRenderingContext2D,
-  rgb: { r: number; g: number; b: number },
   kind: DryMediaKind,
   pressureBucket: number
 ): CanvasPattern | null {
-  const qr = rgb.r & 254;
-  const qg = rgb.g & 254;
-  const qb = rgb.b & 254;
   const pBucket = clamp(Math.round(pressureBucket), 0, 4);
-  const key = `${kind}:${qr},${qg},${qb}:${pBucket}`;
+  const key = `${kind}:${pBucket}`;
 
   let ctxMap = dryMediaPatternCache.get(targetCtx);
   if (!ctxMap) {
@@ -574,7 +587,7 @@ function getDryMediaGrainPattern(
 
   let tile = dryMediaTileCache.get(key);
   if (!tile) {
-    if (dryMediaTileCache.size >= 36) {
+    if (dryMediaTileCache.size >= 48) {
       const oldest = dryMediaTileCache.keys().next().value;
       if (oldest !== undefined) dryMediaTileCache.delete(oldest);
     }
@@ -609,16 +622,15 @@ function getDryMediaGrainPattern(
           const thresh = (kind === 'pencilRough' ? 0.56 : 0.48) - pNorm * 0.34;
           const t = clamp((tooth - thresh) / Math.max(0.22, 1 - thresh), 0, 1);
           aNorm = t * t * (3 - 2 * t) * (0.72 + pNorm * 0.28);
-          toneMul = clamp(0.94 + rel * 0.1 + (tooth - 0.5) * 0.1, 0.84, 1.08);
+          toneMul = clamp(0.94 + rel * 0.1 + (tooth - 0.5) * 0.1, 0.84, 1.0);
         } else if (kind === 'crayon' || kind === 'crayonCrumb') {
           const coarse = wcValueNoise2d(x / 8, y / 8, 32);
           const med = wcValueNoise2d(x / 4, y / 4, 64);
           const tooth = h * 0.55 + coarse * 0.28 + med * 0.17;
           const thresh = (kind === 'crayonCrumb' ? 0.58 : 0.5) - pNorm * 0.32;
-          // Crisp waxy cutoff: wax clings thickly to raised peaks and leaves clean valleys
           const t = clamp((tooth - thresh) / 0.22, 0, 1);
           aNorm = t * t * (3 - 2 * t);
-          toneMul = clamp(0.96 + rel * 0.16, 0.84, 1.12);
+          toneMul = clamp(0.96 + rel * 0.16, 0.84, 1.0);
         } else if (kind === 'charcoal') {
           const med = wcValueNoise2d(x / 4, y / 4, 64);
           const fine = wcHash2d(x, y);
@@ -626,14 +638,14 @@ function getDryMediaGrainPattern(
           const thresh = 0.5 - pNorm * 0.34;
           const t = clamp((tooth - thresh) / 0.32, 0, 1);
           aNorm = Math.pow(t, 0.85) * (0.76 + pNorm * 0.24);
-          toneMul = clamp(0.9 + rel * 0.14, 0.78, 1.08);
+          toneMul = clamp(0.9 + rel * 0.14, 0.78, 1.0);
         } else if (kind === 'pastel' || kind === 'oilPastel') {
           const med = wcValueNoise2d(x / 4, y / 4, 64);
           const tooth = h * 0.52 + med * 0.34 + wcValueNoise2d(x / 2, y / 2, 128) * 0.14;
           const thresh = (kind === 'oilPastel' ? 0.34 : 0.44) - pNorm * 0.28;
           const t = clamp((tooth - thresh) / (kind === 'oilPastel' ? 0.24 : 0.34), 0, 1);
           aNorm = t * t * (3 - 2 * t);
-          toneMul = clamp(1.0 + rel * (kind === 'oilPastel' ? 0.2 : 0.14), 0.85, 1.14);
+          toneMul = clamp(0.98 + rel * (kind === 'oilPastel' ? 0.18 : 0.14), 0.85, 1.0);
         } else {
           // gouacheDry: crisp dry-brush paper tooth skip across raised canvas/cold-press peaks
           const med = wcValueNoise2d(x / 4, y / 4, 64);
@@ -641,14 +653,14 @@ function getDryMediaGrainPattern(
           const thresh = 0.52 - pNorm * 0.3;
           const t = clamp((tooth - thresh) / 0.2, 0, 1);
           aNorm = t * t * (3 - 2 * t);
-          toneMul = clamp(0.98 + rel * 0.12, 0.88, 1.1);
+          toneMul = clamp(0.98 + rel * 0.12, 0.88, 1.0);
         }
 
         const idx = i * 4;
-        data[idx] = clamp(Math.round(rgb.r * toneMul), 0, 255);
-        data[idx + 1] = clamp(Math.round(rgb.g * toneMul), 0, 255);
-        data[idx + 2] = clamp(Math.round(rgb.b * toneMul), 0, 255);
-        data[idx + 3] = Math.round(clamp(aNorm, 0, 1) * 255);
+        data[idx] = 255;
+        data[idx + 1] = 255;
+        data[idx + 2] = 255;
+        data[idx + 3] = Math.round(clamp(aNorm * toneMul, 0, 1) * 255);
       }
     }
 
@@ -658,7 +670,7 @@ function getDryMediaGrainPattern(
 
   const pattern = targetCtx.createPattern(tile, 'repeat');
   if (!pattern) return null;
-  if (ctxMap.size >= 36) {
+  if (ctxMap.size >= 48) {
     const oldest = ctxMap.keys().next().value;
     if (oldest !== undefined) ctxMap.delete(oldest);
   }
@@ -666,10 +678,143 @@ function getDryMediaGrainPattern(
   return pattern;
 }
 
+const DRY_MEDIA_SPRITE_SIZE = 96;
+const dryMediaRadialSpriteCache = new Map<number, HTMLCanvasElement>();
+const dryMediaSquareSpriteCache = new Map<number, HTMLCanvasElement>();
+
+function getDryMediaEnvelopeSprite(
+  shape: 'ellipse' | 'square',
+  edgeSoftness: number
+): HTMLCanvasElement | null {
+  const softBucket = clamp(Math.round(clamp(edgeSoftness, 0.04, 0.96) * 20), 1, 19);
+  const cache = shape === 'square' ? dryMediaSquareSpriteCache : dryMediaRadialSpriteCache;
+  const cached = cache.get(softBucket);
+  if (cached) return cached;
+
+  const size = DRY_MEDIA_SPRITE_SIZE;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext('2d');
+  if (!gctx) return null;
+
+  const normSoft = softBucket / 20;
+  if (shape === 'square') {
+    const scalePad = 1 + normSoft * 0.14;
+    const outerHalf = half - 1;
+    const innerHalf = outerHalf * (0.92 / scalePad);
+    const cornerR = Math.max(2, innerHalf * 0.16);
+    gctx.fillStyle = 'rgba(255,255,255,0.45)';
+    gctx.beginPath();
+    gctx.roundRect(half - outerHalf, half - outerHalf, outerHalf * 2, outerHalf * 2, cornerR * 1.4);
+    gctx.fill();
+    gctx.fillStyle = 'rgba(255,255,255,0.96)';
+    gctx.beginPath();
+    gctx.roundRect(half - innerHalf, half - innerHalf, innerHalf * 2, innerHalf * 2, cornerR);
+    gctx.fill();
+  } else {
+    const innerStop = clamp(1 - normSoft, 0.06, 0.94);
+    const grad = gctx.createRadialGradient(half, half, half * innerStop * 0.45, half, half, half);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(innerStop, 'rgba(255,255,255,0.88)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    gctx.fillStyle = grad;
+    gctx.beginPath();
+    gctx.arc(half, half, half, 0, Math.PI * 2);
+    gctx.fill();
+  }
+
+  cache.set(softBucket, c);
+  return c;
+}
+
+type UnitRadialKind = 'brush' | 'softEraser' | 'pencilFlat';
+const unitRadialMaskCache = new Map<UnitRadialKind, HTMLCanvasElement>();
+let unitRadialTintCanvas: HTMLCanvasElement | null = null;
+let unitRadialTintCtx: CanvasRenderingContext2D | null = null;
+let lastUnitRadialTintKey = '';
+
+function getUnitRadialMask(kind: UnitRadialKind): HTMLCanvasElement | null {
+  const cached = unitRadialMaskCache.get(kind);
+  if (cached) return cached;
+
+  const size = DRY_MEDIA_SPRITE_SIZE;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext('2d');
+  if (!gctx) return null;
+
+  let grad: CanvasGradient;
+  if (kind === 'brush') {
+    grad = gctx.createRadialGradient(half, half, half * 0.56, half, half, half);
+    grad.addColorStop(0, 'rgba(255,255,255,0.94)');
+    grad.addColorStop(0.74, 'rgba(255,255,255,0.84)');
+    grad.addColorStop(0.92, 'rgba(255,255,255,0.34)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+  } else if (kind === 'softEraser') {
+    grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0.42, 'rgba(0,0,0,0.52)');
+    grad.addColorStop(0.76, 'rgba(0,0,0,0.14)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+  } else {
+    grad = gctx.createRadialGradient(half, half, half * 0.08, half, half, half);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.52, 'rgba(255,255,255,0.52)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+  }
+
+  gctx.fillStyle = grad;
+  gctx.beginPath();
+  gctx.arc(half, half, half, 0, Math.PI * 2);
+  gctx.fill();
+
+  unitRadialMaskCache.set(kind, c);
+  return c;
+}
+
+function getTintedUnitRadialSprite(
+  kind: UnitRadialKind,
+  rgb: { r: number; g: number; b: number }
+): HTMLCanvasElement | null {
+  const mask = getUnitRadialMask(kind);
+  if (!mask) return null;
+  if (kind === 'softEraser') return mask;
+
+  const key = `${kind}:${rgb.r},${rgb.g},${rgb.b}`;
+  if (unitRadialTintCanvas && lastUnitRadialTintKey === key) {
+    return unitRadialTintCanvas;
+  }
+
+  const size = DRY_MEDIA_SPRITE_SIZE;
+  if (!unitRadialTintCanvas) {
+    unitRadialTintCanvas = document.createElement('canvas');
+    unitRadialTintCanvas.width = size;
+    unitRadialTintCanvas.height = size;
+    unitRadialTintCtx = unitRadialTintCanvas.getContext('2d');
+  }
+  const tctx = unitRadialTintCtx;
+  if (!tctx) return null;
+
+  tctx.globalCompositeOperation = 'source-over';
+  tctx.globalAlpha = 1;
+  tctx.clearRect(0, 0, size, size);
+  tctx.drawImage(mask, 0, 0);
+  tctx.globalCompositeOperation = 'source-in';
+  tctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+  tctx.fillRect(0, 0, size, size);
+  tctx.globalCompositeOperation = 'source-over';
+  lastUnitRadialTintKey = key;
+  return unitRadialTintCanvas;
+}
+
 /**
- * Stamps a soft elliptical dab masked by a world-coordinate-locked dry-media or
- * paper-tooth pattern so consecutive dabs accumulate organically across paper
- * grain without polka-dot artifacts or repeating stamp shimmer.
+ * Stamps a soft elliptical or chamfered dab masked by a world-coordinate-locked
+ * white-RGB dry-media grain pattern and tinted via `source-in`, eliminating
+ * per-dab gradient allocations and color-keyed tile rebuilds.
  */
 function stampWorldTexturedDab(
   ctx: CanvasRenderingContext2D,
@@ -685,28 +830,43 @@ function stampWorldTexturedDab(
   flowAlpha: number,
   shape: 'ellipse' | 'square' = 'ellipse'
 ): void {
-  const maxR = Math.max(rx, ry);
+  const safeRx = Math.max(0.45, rx);
+  const safeRy = Math.max(0.45, ry);
+  const maxR = Math.max(safeRx, safeRy);
   if (maxR < 0.35 || flowAlpha <= 0.002) return;
 
-  const pad = Math.ceil(maxR * (shape === 'square' ? 1.45 : 1)) + 4;
-  const bufSize = Math.min(512, Math.max(16, pad * 2));
-  const half = bufSize / 2;
-  const ox = Math.floor(cx - half);
-  const oy = Math.floor(cy - half);
-  const localCx = cx - ox;
-  const localCy = cy - oy;
+  const drawRx = shape === 'square' ? safeRx * (1 + clamp(edgeSoftness, 0.04, 0.96) * 0.14) : safeRx;
+  const drawRy = shape === 'square' ? safeRy * (1 + clamp(edgeSoftness, 0.04, 0.96) * 0.14) : safeRy;
+  const absCos = Math.abs(Math.cos(rotRad));
+  const absSin = Math.abs(Math.sin(rotRad));
+  const boundHalfX = shape === 'square' ? absCos * drawRx + absSin * drawRy : Math.hypot(drawRx * absCos, drawRy * absSin);
+  const boundHalfY = shape === 'square' ? absSin * drawRx + absCos * drawRy : Math.hypot(drawRx * absSin, drawRy * absCos);
+  const maxScratch = 512;
+  const rawW = Math.max(8, Math.ceil(boundHalfX * 2) + 4);
+  const rawH = Math.max(8, Math.ceil(boundHalfY * 2) + 4);
+  const rawMax = Math.max(rawW, rawH);
+  const dabScale = rawMax > maxScratch ? maxScratch / rawMax : 1;
+  const bufW = Math.max(8, Math.min(maxScratch, Math.ceil(rawW * dabScale)));
+  const bufH = Math.max(8, Math.min(maxScratch, Math.ceil(rawH * dabScale)));
+  const dstW = bufW / dabScale;
+  const dstH = bufH / dabScale;
+  const ox = Math.floor(cx - dstW * 0.5);
+  const oy = Math.floor(cy - dstH * 0.5);
+  const localCx = (cx - ox) * dabScale;
+  const localCy = (cy - oy) * dabScale;
 
-  const dab = getWatercolorDabBuffer(bufSize);
-  if (!dab) {
+  const dab = getWatercolorDabBuffer(Math.max(bufW, bufH));
+  const sprite = getDryMediaEnvelopeSprite(shape, edgeSoftness);
+  if (!dab || !sprite) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(rotRad);
     ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${clamp(flowAlpha, 0, 1)})`;
     ctx.beginPath();
     if (shape === 'square') {
-      ctx.roundRect(-rx, -ry, rx * 2, ry * 2, Math.max(1.5, Math.min(rx, ry) * 0.18));
+      ctx.roundRect(-safeRx, -safeRy, safeRx * 2, safeRy * 2, Math.max(1.5, Math.min(safeRx, safeRy) * 0.18));
     } else {
-      ctx.ellipse(0, 0, Math.max(0.4, rx), Math.max(0.4, ry), 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, safeRx, safeRy, 0, 0, Math.PI * 2);
     }
     ctx.fill();
     ctx.restore();
@@ -715,60 +875,48 @@ function stampWorldTexturedDab(
 
   const dctx = dab.ctx;
   dctx.setTransform(1, 0, 0, 1, 0, 0);
-  dctx.clearRect(0, 0, bufSize, bufSize);
+  dctx.clearRect(0, 0, bufW, bufH);
   dctx.globalCompositeOperation = 'source-over';
   dctx.globalAlpha = 1;
 
-  // 1. Soft elliptical or chamfered blocky dab alpha mask in local buffer coordinates
+  // 1. Draw cached soft radial or chamfered sprite sized tightly to the dab bounds (scaled for >256px radii)
   dctx.save();
   dctx.translate(localCx, localCy);
   dctx.rotate(rotRad);
-  const safeRx = Math.max(0.45, rx);
-  const safeRy = Math.max(0.45, ry);
-  if (shape === 'square') {
-    const cornerR = Math.max(1.5, Math.min(safeRx, safeRy) * 0.16);
-    const outerRx = safeRx * (1 + edgeSoftness * 0.14);
-    const outerRy = safeRy * (1 + edgeSoftness * 0.14);
-    dctx.fillStyle = 'rgba(255,255,255,0.45)';
-    dctx.beginPath();
-    dctx.roundRect(-outerRx, -outerRy, outerRx * 2, outerRy * 2, cornerR * 1.4);
-    dctx.fill();
-    dctx.fillStyle = 'rgba(255,255,255,0.96)';
-    dctx.beginPath();
-    dctx.roundRect(-safeRx * 0.92, -safeRy * 0.92, safeRx * 1.84, safeRy * 1.84, cornerR);
-    dctx.fill();
-  } else {
-    dctx.scale(1, safeRy / safeRx);
-    const innerStop = clamp(1 - edgeSoftness, 0.06, 0.94);
-    const grad = dctx.createRadialGradient(0, 0, safeRx * innerStop * 0.45, 0, 0, safeRx);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(innerStop, 'rgba(255,255,255,0.88)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    dctx.fillStyle = grad;
-    dctx.beginPath();
-    dctx.arc(0, 0, safeRx, 0, Math.PI * 2);
-    dctx.fill();
-  }
+  dctx.drawImage(
+    sprite,
+    -drawRx * dabScale,
+    -drawRy * dabScale,
+    drawRx * 2 * dabScale,
+    drawRy * 2 * dabScale
+  );
   dctx.restore();
 
-  // 2. Mask with world-locked paper-tooth pigment pattern
-  const pattern = getDryMediaGrainPattern(dctx, rgb, kind, pressureBucket);
-  dctx.save();
-  dctx.globalCompositeOperation = 'source-in';
+  // 2. Mask with color-independent world-locked white-RGB paper-tooth pattern
+  const pattern = getDryMediaGrainPattern(dctx, kind, pressureBucket);
   if (pattern) {
+    dctx.save();
+    dctx.globalCompositeOperation = 'source-in';
+    if (dabScale < 1) {
+      dctx.scale(dabScale, dabScale);
+    }
     dctx.translate(-ox, -oy);
     dctx.fillStyle = pattern;
-    dctx.fillRect(ox, oy, bufSize, bufSize);
-  } else {
-    dctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
-    dctx.fillRect(0, 0, bufSize, bufSize);
+    dctx.fillRect(ox, oy, dstW, dstH);
+    dctx.restore();
   }
+
+  // 3. Tint masked dab in one fill pass via source-in
+  dctx.save();
+  dctx.globalCompositeOperation = 'source-in';
+  dctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+  dctx.fillRect(0, 0, bufW, bufH);
   dctx.restore();
 
-  // 3. Blit pixel-aligned textured dab into stroke canvas
+  // 4. Blit pixel-aligned textured dab into stroke canvas
   ctx.save();
   ctx.globalAlpha *= clamp(flowAlpha, 0, 1);
-  ctx.drawImage(dab.canvas, 0, 0, bufSize, bufSize, ox, oy, bufSize, bufSize);
+  ctx.drawImage(dab.canvas, 0, 0, bufW, bufH, ox, oy, dstW, dstH);
   ctx.restore();
 }
 
@@ -1087,18 +1235,45 @@ export function applyWatercolorDiffusion(
     const wctx = wcDiffWorkCanvas.getContext('2d');
     if (wctx) {
       wctx.putImageData(imgData, 0, 0);
-      targetCtx.save();
-      targetCtx.beginPath();
-      targetCtx.rect(dirty.x, dirty.y, dirty.w, dirty.h);
-      targetCtx.clip();
-      if (!alphaLock) {
-        targetCtx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h);
+
+      // Build a mask strictly covering the dilated wet region so dry pixels remain razor-sharp at native resolution
+      if (!wcDiffStrokeCanvas) wcDiffStrokeCanvas = document.createElement('canvas');
+      if (wcDiffStrokeCanvas.width !== gw || wcDiffStrokeCanvas.height !== gh) {
+        wcDiffStrokeCanvas.width = gw;
+        wcDiffStrokeCanvas.height = gh;
       }
-      targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'source-over';
-      targetCtx.imageSmoothingEnabled = true;
-      targetCtx.imageSmoothingQuality = 'high';
-      targetCtx.drawImage(wcDiffWorkCanvas, 0, 0, gw, gh, dirty.x, dirty.y, dirty.w, dirty.h);
-      targetCtx.restore();
+      const mctx = wcDiffStrokeCanvas.getContext('2d');
+      if (mctx) {
+        const maskImg = mctx.createImageData(gw, gh);
+        const maskData = maskImg.data;
+        for (let i = 0; i < count; i++) {
+          const wHere = wetDilated[i];
+          if (wHere <= 0.015) continue;
+          const m = wHere >= 0.06 ? 255 : Math.round(clamp((wHere - 0.015) / 0.045, 0, 1) * 255);
+          maskData[i * 4 + 3] = m;
+        }
+        mctx.putImageData(maskImg, 0, 0);
+
+        // Clip diffused image strictly to the wet mask before upscaling so dry neighbors never bleed into wet paint
+        wctx.save();
+        wctx.globalCompositeOperation = 'destination-in';
+        wctx.drawImage(wcDiffStrokeCanvas, 0, 0);
+        wctx.restore();
+
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.rect(dirty.x, dirty.y, dirty.w, dirty.h);
+        targetCtx.clip();
+        targetCtx.imageSmoothingEnabled = true;
+        targetCtx.imageSmoothingQuality = 'high';
+        if (!alphaLock) {
+          targetCtx.globalCompositeOperation = 'destination-out';
+          targetCtx.drawImage(wcDiffStrokeCanvas, 0, 0, gw, gh, dirty.x, dirty.y, dirty.w, dirty.h);
+        }
+        targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'source-over';
+        targetCtx.drawImage(wcDiffWorkCanvas, 0, 0, gw, gh, dirty.x, dirty.y, dirty.w, dirty.h);
+        targetCtx.restore();
+      }
     }
   }
 }
@@ -1384,7 +1559,7 @@ export function createStrokeSession(
   const ropeStabilization = clamp(settings.ropeStabilization ?? 0, 0, 1);
   const stabilizerMode: StabilizerMode = settings.stabilizerMode ?? 'constant';
   const ropeScreenPx = computeRopeScreenPx(ropeStabilization);
-  const vpScale = Math.max(0.25, accessibilityAssist?.viewportScale ?? 1);
+  const vpScale = Math.max(0.08, accessibilityAssist?.viewportScale ?? 1);
   const ropeRadius = ropeScreenPx > 0 ? ropeScreenPx / vpScale : 0;
   const baseSmoothing = clamp(settings.smoothing ?? 0.35, 0, 1);
   const smoothing = clamp(Math.max(baseSmoothing, motionFiltering * 0.85), 0, 1);
@@ -1538,6 +1713,7 @@ export function createStrokeSession(
         x,
         y,
         p: initialPressure,
+        t: timestamp,
         tiltMag: initTilt.tiltMag,
         azimuth: initTilt.azimuthRad,
         twist: initTwistRad,
@@ -1561,8 +1737,8 @@ export function createStrokeSession(
     patternScale: clamp(settings.patternScale ?? 1, 0.5, 2.0),
     patternAngleRad: ((settings.patternAngle ?? 0) * Math.PI) / 180,
     patternOrigin: { x, y },
-    grainOffsetX: (((seed * 2654435761) >>> 0) % 1000) / 1000,
-    grainOffsetY: (((seed * 2246822519) >>> 0) % 1000) / 1000,
+    grainOffsetX: (((Math.imul(seed, 2654435761)) >>> 0) % 1000) / 1000,
+    grainOffsetY: (((Math.imul(seed, 2246822519)) >>> 0) % 1000) / 1000,
     nextDualDist: 0,
     patternAngleLocked: false,
     patternLockedAngleRad: 0,
@@ -1594,7 +1770,7 @@ function computeTaperedRadius(
     // Real S Pen hardware pressure already controls entry & line weight organically:
     // skip synthetic finger start-fade (which made stroke starts disappear on light touch)
     // and avoid applying a second power exponent on top of the S Pen pressure curve.
-    const penMinRatio = clamp(0.24 + (1 - taper) * 0.56 - thinness * 0.06, 0.18, 0.96);
+    const penMinRatio = clamp(0.06 + (1 - taper) * 0.74 - thinness * 0.05, 0.04, 0.96);
     combined = penMinRatio + (1 - penMinRatio) * clamp(pressure, 0.05, 1);
   } else {
     const minRatio = clamp(0.1 + (1 - taper) * 0.62 - thinness * 0.08, 0.05, 0.96);
@@ -1724,6 +1900,11 @@ function drawCapsuleSpan(
     const stripeW = Math.max(0.6, (avgR * 2) / n);
     ctx.lineWidth = stripeW * 1.15;
 
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR + 4);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR + 4);
+    }
+
     for (let s = 0; s < n; s++) {
       const frac = n === 1 ? 0 : (s / (n - 1)) * 2 - 1; // -1..+1 side-to-side in exact color order
       ctx.strokeStyle = colors[s];
@@ -1732,8 +1913,6 @@ function drawCapsuleSpan(
         const perpY = Math.cos(angles[i]);
         const off0 = frac * Math.max(0, r0 - stripeW * 0.48);
         const off1 = frac * Math.max(0, r1 - stripeW * 0.48);
-        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR + 4);
-        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR + 4);
         ctx.beginPath();
         ctx.moveTo(pts0[i].x + perpX * off0, pts0[i].y + perpY * off0);
         ctx.lineTo(pts1[i].x + perpX * off1, pts1[i].y + perpY * off1);
@@ -1754,18 +1933,27 @@ function drawCapsuleSpan(
   if (!isEraser && session.stampStyle === 'flat') {
     const fillHex = resolvePaintColor(session, distanceAlongStroke, session.stampIndex);
     ctx.fillStyle = fillHex;
-    const nibAngle = -0.62; // ~-35 deg calligraphic nib angle
+    const nibAngle =
+      -0.62 +
+      (session.pointerType === 'pen' && session.sPenAzimuthEnabled && session.smoothedTiltMag > 0.06
+        ? session.tiltAzimuthRad * 0.35
+        : 0) +
+      session.barrelTwistRad;
     const rx = Math.max(0.7, avgR * 1.38);
     const ry = Math.max(0.35, avgR * 0.34);
     const spanDist = Math.hypot(x1 - x0, y1 - y0);
     const subSteps = Math.max(1, Math.min(24, Math.ceil(spanDist / Math.max(0.7, ry * 0.8))));
+
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, rx + 3);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, rx + 3);
+    }
 
     for (let s = 1; s <= subSteps; s++) {
       const t = s / subSteps;
       for (let i = 0; i < pts0.length; i++) {
         const px = pts0[i].x + (pts1[i].x - pts0[i].x) * t;
         const py = pts0[i].y + (pts1[i].y - pts0[i].y) * t;
-        expandBoundsForPoint(session, px, py, rx + 3);
         ctx.save();
         ctx.translate(px, py);
         ctx.rotate(nibAngle);
@@ -1791,6 +1979,11 @@ function drawCapsuleSpan(
     const dotsPerStep = Math.max(5, Math.min(18, Math.round(avgR * 1.1 + 4)));
 
     const spreadMul = 1.0 + session.scatterRandomness * 0.85 + fanFactor * 0.72;
+    const stippleBoundPad = maxR * spreadMul + 4;
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, stippleBoundPad);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, stippleBoundPad);
+    }
     for (let s = 1; s <= subSteps; s++) {
       const t = s / subSteps;
       const dabs: { ox: number; oy: number; dr: number; a: number }[] = [];
@@ -1810,7 +2003,6 @@ function drawCapsuleSpan(
         const py = pts0[i].y + (pts1[i].y - pts0[i].y) * t;
         const perpX = -Math.sin(angles[i]);
         const perpY = Math.cos(angles[i]);
-        expandBoundsForPoint(session, px, py, maxR * spreadMul + 4);
         for (const d of dabs) {
           const dotRgb = isSideBySide
             ? hexToRgb(
@@ -1838,13 +2030,17 @@ function drawCapsuleSpan(
     const splayRadiusMul = 1 + fanFactor * 0.72;
     const coreCoverage = clamp(1 - dryFactor * 0.65 - fanFactor * 0.42, 0.14, 0.94);
 
+    const outerFanPad = maxR * splayRadiusMul + 4;
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, outerFanPad);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, outerFanPad);
+    }
+
     // Soft core body (thins cleanly when splayed or dry-brushed so bristles separate visibly)
     if (coreCoverage > 0.16 && !isSideBySide) {
       ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${coreCoverage})`;
       ctx.lineWidth = Math.max(0.5, avgR * (1.85 - dryFactor * 0.45));
       for (let i = 0; i < pts0.length; i++) {
-        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR * splayRadiusMul + 4);
-        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR * splayRadiusMul + 4);
         ctx.beginPath();
         ctx.moveTo(pts0[i].x, pts0[i].y);
         ctx.lineTo(pts1[i].x, pts1[i].y);
@@ -1894,8 +2090,6 @@ function drawCapsuleSpan(
         );
         ctx.strokeStyle = `rgba(${tone.r},${tone.g},${tone.b},${strandAlpha})`;
         ctx.lineWidth = bWidth;
-        expandBoundsForPoint(session, sx0, sy0, bWidth + 3);
-        expandBoundsForPoint(session, sx1, sy1, bWidth + 3);
         ctx.beginPath();
         ctx.moveTo(sx0, sy0);
         ctx.lineTo(sx1, sy1);
@@ -2009,6 +2203,12 @@ function drawMultiFilamentSpan(
         }))
       : [{ hex: baseHex, offset: 0 }];
 
+    const lightBoundPad = maxR * (isRibbon ? 3.12 : 2.4) + 12;
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, lightBoundPad);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, lightBoundPad);
+    }
+
     for (const layer of glowLayers) {
       const lrgb = hexToRgb(layer.hex);
       const hotCore = shiftRgbTone(lrgb, 140);
@@ -2023,8 +2223,6 @@ function drawMultiFilamentSpan(
         const ay = pts0[i].y + perpY * off0;
         const bx = pts1[i].x + perpX * off1;
         const by = pts1[i].y + perpY * off1;
-        expandBoundsForPoint(session, ax, ay, maxR * 2.4 + 12);
-        expandBoundsForPoint(session, bx, by, maxR * 2.4 + 12);
 
         if (session.stampStyle === 'flat') {
           // Sunbeam Wash: wide continuous feathered atmospheric light shaft
@@ -2100,6 +2298,12 @@ function drawMultiFilamentSpan(
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
+    const hairBoundPad = maxR * widthScale * 1.5 + 4;
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, hairBoundPad);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, hairBoundPad);
+    }
+
     for (let s = 0; s < strandCount; s++) {
       if (isFlyaway && s % 2 === 1 && nextRand(session) < 0.35) continue;
       const frac = strandCount === 1 ? 0 : (s / (strandCount - 1)) * 2 - 1;
@@ -2144,8 +2348,6 @@ function drawMultiFilamentSpan(
         const perpY = Math.cos(angles[i]);
         const off0 = offsetFrac * r0 * widthScale;
         const off1 = offsetFrac * r1 * widthScale;
-        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR * widthScale * 1.5 + 4);
-        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR * widthScale * 1.5 + 4);
         ctx.beginPath();
         ctx.moveTo(pts0[i].x + perpX * off0, pts0[i].y + perpY * off0);
         ctx.lineTo(pts1[i].x + perpX * off1, pts1[i].y + perpY * off1);
@@ -2209,8 +2411,6 @@ function drawMultiFilamentSpan(
             0.45 * (0.5 + 0.5 * Math.sin(mx * 0.42) * Math.sin(my * 0.42));
           if (weave < 0.24 + absF * 0.32 - pressure * 0.14) continue;
 
-          expandBoundsForPoint(session, sx0, sy0, maxR * 0.5 + 5);
-          expandBoundsForPoint(session, sx1, sy1, maxR * 0.5 + 5);
           ctx.beginPath();
           ctx.moveTo(sx0, sy0);
           ctx.lineTo(sx1, sy1);
@@ -2233,6 +2433,12 @@ function drawMultiFilamentSpan(
     ctx.lineCap = isKnife ? 'butt' : 'round';
     ctx.lineJoin = 'round';
 
+    const oilBoundPad = maxR * spreadMul * 1.35 + 4;
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, oilBoundPad);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, oilBoundPad);
+    }
+
     // Rich wet under-body thins cleanly as bristles fan open or when painting dry
     const baseBodyAlpha = clamp(
       (isKnife ? 0.88 : 0.68) * (0.45 + session.wetness * 0.55) * (1 - fanFactor * 0.52),
@@ -2243,8 +2449,6 @@ function drawMultiFilamentSpan(
       ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${baseBodyAlpha})`;
       ctx.lineWidth = Math.max(1.2, avgR * (isKnife ? 2.25 : 1.88) * (1 + fanFactor * 0.25));
       for (let i = 0; i < pts0.length; i++) {
-        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR * spreadMul * 1.35 + 4);
-        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR * spreadMul * 1.35 + 4);
         ctx.beginPath();
         ctx.moveTo(pts0[i].x, pts0[i].y);
         ctx.lineTo(pts1[i].x, pts1[i].y);
@@ -2299,8 +2503,6 @@ function drawMultiFilamentSpan(
           if (tooth < skip) continue;
         }
 
-        expandBoundsForPoint(session, sx0, sy0, maxR * 0.5 + 4);
-        expandBoundsForPoint(session, sx1, sy1, maxR * 0.5 + 4);
         ctx.beginPath();
         ctx.moveTo(sx0, sy0);
         ctx.lineTo(sx1, sy1);
@@ -2325,8 +2527,8 @@ function drawMultiFilamentSpan(
       ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${bodyAlpha.toFixed(3)})`;
       ctx.lineWidth = Math.max(1.5, avgR * 1.96);
       for (let i = 0; i < pts0.length; i++) {
-        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR * spreadMul * 1.3 + 4);
-        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR * spreadMul * 1.3 + 4);
+        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR * (spreadMul * 1.3 + 0.16) + 4);
+        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR * (spreadMul * 1.3 + 0.16) + 4);
         ctx.beginPath();
         ctx.moveTo(pts0[i].x, pts0[i].y);
         ctx.lineTo(pts1[i].x, pts1[i].y);
@@ -2363,8 +2565,6 @@ function drawMultiFilamentSpan(
           const sx1 = pts1[i].x + perpX * off1 + alongX * stagger;
           const sy1 = pts1[i].y + perpY * off1 + alongY * stagger;
 
-          expandBoundsForPoint(session, sx0, sy0, maxR * 0.5 + 4);
-          expandBoundsForPoint(session, sx1, sy1, maxR * 0.5 + 4);
           ctx.beginPath();
           ctx.moveTo(sx0, sy0);
           ctx.lineTo(sx1, sy1);
@@ -2387,6 +2587,12 @@ function drawMultiFilamentSpan(
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
 
+    const acrylicBoundPad = maxR * spreadMul * 1.35 + 4;
+    for (let i = 0; i < pts0.length; i++) {
+      expandBoundsForPoint(session, pts0[i].x, pts0[i].y, acrylicBoundPad);
+      expandBoundsForPoint(session, pts1[i].x, pts1[i].y, acrylicBoundPad);
+    }
+
     const bodyAlpha = clamp(
       0.94 * (0.45 + session.wetness * 0.55) * (1 - fanFactor * 0.56),
       0,
@@ -2396,8 +2602,6 @@ function drawMultiFilamentSpan(
       ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${bodyAlpha})`;
       ctx.lineWidth = Math.max(1.2, avgR * 1.92 * (1 + fanFactor * 0.22));
       for (let i = 0; i < pts0.length; i++) {
-        expandBoundsForPoint(session, pts0[i].x, pts0[i].y, maxR * spreadMul * 1.35 + 4);
-        expandBoundsForPoint(session, pts1[i].x, pts1[i].y, maxR * spreadMul * 1.35 + 4);
         ctx.beginPath();
         ctx.moveTo(pts0[i].x, pts0[i].y);
         ctx.lineTo(pts1[i].x, pts1[i].y);
@@ -2450,8 +2654,6 @@ function drawMultiFilamentSpan(
           if (tooth < skip) continue;
         }
 
-        expandBoundsForPoint(session, sx0, sy0, maxR * 0.5 + 4);
-        expandBoundsForPoint(session, sx1, sy1, maxR * 0.5 + 4);
         ctx.beginPath();
         ctx.moveTo(sx0, sy0);
         ctx.lineTo(sx1, sy1);
@@ -3143,17 +3345,20 @@ function stampSinglePoint(
     // Classic Pen (crisp tapered ink) vs Classic Brush (feathered sable round paint)
     if (isBrush && r >= 2.2) {
       const outerR = r * 1.08;
-      for (const p of symPts) {
-        expandBoundsForPoint(session, p.x, p.y, outerR + 2);
-        const grad = ctx.createRadialGradient(p.x, p.y, outerR * 0.56, p.x, p.y, outerR);
-        grad.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},0.94)`);
-        grad.addColorStop(0.74, `rgba(${rgb.r},${rgb.g},${rgb.b},0.84)`);
-        grad.addColorStop(0.92, `rgba(${rgb.r},${rgb.g},${rgb.b},0.34)`);
-        grad.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, outerR, 0, Math.PI * 2);
-        ctx.fill();
+      const sprite = getTintedUnitRadialSprite('brush', rgb);
+      if (sprite) {
+        for (const p of symPts) {
+          expandBoundsForPoint(session, p.x, p.y, outerR + 2);
+          ctx.drawImage(sprite, p.x - outerR, p.y - outerR, outerR * 2, outerR * 2);
+        }
+      } else {
+        ctx.fillStyle = activeHex;
+        for (const p of symPts) {
+          expandBoundsForPoint(session, p.x, p.y, outerR + 2);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     } else {
       ctx.fillStyle = activeHex;
@@ -3176,17 +3381,13 @@ function stampSinglePoint(
     if (style === 'soft') {
       const outerR = Math.max(1.5, r * 1.28);
       const coreAlpha = clamp(0.18 + pressure * 0.22, 0.12, 0.42);
-      for (const p of symPts) {
-        expandBoundsForPoint(session, p.x, p.y, outerR + 3);
-        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, outerR);
-        grad.addColorStop(0, `rgba(0,0,0,${coreAlpha.toFixed(3)})`);
-        grad.addColorStop(0.42, `rgba(0,0,0,${(coreAlpha * 0.52).toFixed(3)})`);
-        grad.addColorStop(0.76, `rgba(0,0,0,${(coreAlpha * 0.14).toFixed(3)})`);
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, outerR, 0, Math.PI * 2);
-        ctx.fill();
+      const softSprite = getUnitRadialMask('softEraser');
+      if (softSprite) {
+        ctx.globalAlpha *= coreAlpha;
+        for (const p of symPts) {
+          expandBoundsForPoint(session, p.x, p.y, outerR + 3);
+          ctx.drawImage(softSprite, p.x - outerR, p.y - outerR, outerR * 2, outerR * 2);
+        }
       }
       ctx.restore();
       return;
@@ -3332,24 +3533,21 @@ function stampSinglePoint(
         session.pointerType === 'pen' && session.sPenAzimuthEnabled
           ? session.tiltAzimuthRad
           : strokeAngle;
+      const flatSprite = getTintedUnitRadialSprite('pencilFlat', rgb);
       for (let idx = 0; idx < symPts.length; idx++) {
         const p = symPts[idx];
         expandBoundsForPoint(session, p.x, p.y, haloR + 5);
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(shadeAngle);
-        ctx.scale(1.18, 0.78);
         const tooth = 0.62 + 0.38 * paperTooth(p.x, p.y, 0.78);
         const aCore = clamp((0.26 + pressure * 0.34) * tooth, 0.14, 0.62);
-        const grad = ctx.createRadialGradient(0, 0, haloR * 0.08, 0, 0, haloR);
-        grad.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${aCore.toFixed(3)})`);
-        grad.addColorStop(0.52, `rgba(${rgb.r},${rgb.g},${rgb.b},${(aCore * 0.52).toFixed(3)})`);
-        grad.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, haloR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        if (flatSprite) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(shadeAngle);
+          ctx.scale(1.18, 0.78);
+          ctx.globalAlpha *= aCore;
+          ctx.drawImage(flatSprite, -haloR, -haloR, haloR * 2, haloR * 2);
+          ctx.restore();
+        }
         stampWorldTexturedDab(
           ctx,
           p.x,
@@ -8449,6 +8647,7 @@ export function renderStrokeSegment(
       x,
       y,
       p: newPressure,
+      t: timestamp,
       color: session.tool === 'oil' ? session.activeColor : undefined,
       tiltMag: session.smoothedTiltMag,
       azimuth: session.tiltAzimuthRad,

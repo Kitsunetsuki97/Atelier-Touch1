@@ -935,10 +935,47 @@ async function createServer() {
     'jpg',
     'jpeg',
     'webp',
-    'svg',
     'bmp',
     'gif',
   ]);
+
+  const ALLOWED_TEXT_BRUSH_EXTS = new Set([
+    'json',
+    'myb',
+    'vbr',
+    'brushlibrary',
+    'atelierbrush',
+  ]);
+
+  const ALLOWED_BRUSH_EXACT_HOSTS = new Set<string>([
+    'raw.githubusercontent.com',
+    'api.github.com',
+    'github.com',
+    'objects.githubusercontent.com',
+    'api.openverse.org',
+    'live.staticflickr.com',
+    'upload.wikimedia.org',
+    'thumb.wikimedia.org',
+    'commons.wikimedia.org',
+    'openaccess-cdn.clevelandart.org',
+    'www.artic.edu',
+    'images.rawpixel.com',
+    'images.unsplash.com',
+    'images.pexels.com',
+    'ambientcg.com',
+    'www.ambientcg.com',
+    'polyhaven.com',
+    'dl.polyhaven.org',
+    'davidrevoy.com',
+    'www.davidrevoy.com',
+  ]);
+
+  function isAllowedBrushHost(hostname: string): boolean {
+    const host = hostname.toLowerCase();
+    if (ALLOWED_BRUSH_EXACT_HOSTS.has(host)) return true;
+    if (/^farm\d+\.staticflickr\.com$/.test(host)) return true;
+    return false;
+  }
 
   async function validateOutboundPublicBrushUrl(rawUrl: string): Promise<URL> {
     let parsed: URL;
@@ -962,6 +999,9 @@ async function createServer() {
     }
     if (hostname.endsWith('.local') || hostname.endsWith('.internal')) {
       throw new Error('Private hostnames are not allowed');
+    }
+    if (!isAllowedBrushHost(hostname)) {
+      throw new Error('Brush host is not on the verified allowlist');
     }
     const records = await dns.lookup(hostname, { all: true });
     if (!records || records.length === 0) {
@@ -1053,7 +1093,9 @@ async function createServer() {
         const parsedImg = new URL(item.url);
         const parsedThumb = new URL(item.thumbnail);
         if (parsedImg.protocol !== 'https:' || parsedThumb.protocol !== 'https:') continue;
+        if (!isAllowedBrushHost(parsedImg.hostname)) continue;
         const ext = (item.filetype || parsedImg.pathname.split('.').pop() || 'png').toLowerCase();
+        if (ext === 'svg') continue;
         const safeExt = ALLOWED_BRUSH_EXTS.has(ext) ? ext : 'png';
         const title = (item.title || 'Brush Texture').slice(0, 64);
         out.push({
@@ -1113,7 +1155,7 @@ async function createServer() {
     for (const p of Object.values(json.query?.pages ?? {})) {
       const info = p.imageinfo?.[0];
       if (!info || !info.mime) continue;
-      if (!info.mime.startsWith('image/') || info.mime === 'image/gif') continue;
+      if (!info.mime.startsWith('image/') || info.mime === 'image/gif' || info.mime === 'image/svg+xml') continue;
       const rawThumb = info.thumburl || info.url;
       const rawDl = info.url || info.thumburl;
       if (!rawThumb || !rawDl) continue;
@@ -1121,14 +1163,13 @@ async function createServer() {
         const parsedThumb = new URL(rawThumb);
         const parsedDl = new URL(rawDl);
         if (parsedThumb.protocol !== 'https:' || parsedDl.protocol !== 'https:') continue;
+        if (!isAllowedBrushHost(parsedThumb.hostname)) continue;
         const cleanTitle = (p.title || 'Brush Tip')
           .replace(/^File:/, '')
           .replace(/\.[a-z0-9]+$/i, '')
           .replace(/_/g, ' ')
           .slice(0, 64);
-        const ext = info.mime === 'image/svg+xml'
-          ? 'svg'
-          : info.mime === 'image/jpeg'
+        const ext = info.mime === 'image/jpeg'
           ? 'jpg'
           : info.mime === 'image/webp'
           ? 'webp'
@@ -1336,6 +1377,17 @@ async function createServer() {
 
     try {
       let currentUrl = await validateOutboundPublicBrushUrl(rawUrl);
+      const requestedExt = sanitizeBrushFilename(
+        rawFilename || currentUrl.pathname.split('/').pop() || '',
+        'bin'
+      )
+        .split('.')
+        .pop()
+        ?.toLowerCase();
+      if (requestedExt === 'svg') {
+        res.status(415).json({ error: 'SVG brush files are not supported for security reasons.' });
+        return;
+      }
       let upstream: Response | null = null;
 
       for (let hop = 0; hop < 4; hop++) {
@@ -1372,7 +1424,17 @@ async function createServer() {
         .toLowerCase()
         .split(';')[0]
         .trim();
-      if (contentType === 'text/html' || contentType === 'application/xhtml+xml') {
+      if (contentType === 'image/svg+xml' || contentType === 'text/xml' || contentType === 'application/xml') {
+        res.status(415).json({ error: 'SVG brush files are not supported for security reasons.' });
+        return;
+      }
+      if (
+        contentType === 'text/html' ||
+        contentType === 'application/xhtml+xml' ||
+        contentType === 'text/javascript' ||
+        contentType === 'application/javascript' ||
+        contentType === 'text/css'
+      ) {
         res.status(415).json({
           error: 'Link points to a web page instead of a brush file. Download it into your brushes folder instead.',
         });
@@ -1382,16 +1444,30 @@ async function createServer() {
       const urlPathName = currentUrl.pathname.split('/').pop() || 'brush';
       const inferredName = sanitizeBrushFilename(rawFilename || urlPathName, 'bin');
       const inferredExt = inferredName.split('.').pop()?.toLowerCase() || '';
+      if (inferredExt === 'svg') {
+        res.status(415).json({ error: 'SVG brush files are not supported for security reasons.' });
+        return;
+      }
       const isImage = contentType.startsWith('image/');
       const isAllowedExt = ALLOWED_BRUSH_EXTS.has(inferredExt);
-      const isBinaryOrJson =
+      const isTextOrJson = contentType === 'text/plain' || contentType === 'application/json';
+      if (isTextOrJson && !ALLOWED_TEXT_BRUSH_EXTS.has(inferredExt)) {
+        res.status(415).json({
+          error: 'Text or JSON brush files must use a supported brush extension.',
+        });
+        return;
+      }
+      const isBinary =
         contentType === 'application/octet-stream' ||
         contentType === 'application/zip' ||
-        contentType === 'application/json' ||
-        contentType === 'text/plain' ||
         contentType.includes('photoshop');
 
-      if (!isImage && !isAllowedExt && !isBinaryOrJson) {
+      if (
+        !isImage &&
+        !isAllowedExt &&
+        !isBinary &&
+        !(isTextOrJson && ALLOWED_TEXT_BRUSH_EXTS.has(inferredExt))
+      ) {
         res.status(415).json({ error: 'Unsupported remote file type' });
         return;
       }
@@ -1409,6 +1485,8 @@ async function createServer() {
       }
 
       res.setHeader('Content-Type', isImage ? contentType : 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${inferredName}"`);
+      res.setHeader('Content-Security-Policy', 'sandbox');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('X-Brush-Filename', inferredName);
       res.setHeader('Cache-Control', 'public, max-age=1800');
@@ -1522,8 +1600,118 @@ async function createServer() {
   }
 
   const MAX_ROOM_PARTICIPANTS = 2;
+  const MAX_COLLAB_ROOMS = 50;
+  const EMPTY_ROOM_TTL_MS = 2 * 60 * 1000;
+  const MAX_OP_SETTINGS_BYTES = 16 * 1024;
+  const JOIN_WINDOW_MS = 60 * 1000;
+  const MAX_JOINS_PER_WINDOW = 10;
+  const SOCKET_JOIN_COOLDOWN_MS = 1000;
   const PARTNER_COLORS = ['#E85D3F', '#2563EB'];
   const collabRooms = new Map<string, CollabRoom>();
+  const joinRateByIp = new Map<string, number[]>();
+
+  function isAllowedCollabOrigin(req: http.IncomingMessage): boolean {
+    const rawOrigin = req.headers.origin;
+    if (typeof rawOrigin !== 'string' || !rawOrigin.trim()) {
+      return false;
+    }
+    if (rawOrigin === 'capacitor://localhost') return true;
+    let originUrl: URL;
+    try {
+      originUrl = new URL(rawOrigin);
+    } catch {
+      return false;
+    }
+    if (originUrl.protocol !== 'https:' && originUrl.protocol !== 'http:') {
+      return false;
+    }
+    const allowedHosts = new Set<string>();
+    const forwardedHost = req.headers['x-forwarded-host'];
+    if (typeof forwardedHost === 'string') {
+      const first = forwardedHost.split(',')[0]?.trim().toLowerCase();
+      if (first) allowedHosts.add(first);
+    }
+    if (typeof req.headers.host === 'string' && req.headers.host.trim()) {
+      allowedHosts.add(req.headers.host.trim().toLowerCase());
+    }
+    const appUrl = process.env.APP_URL;
+    if (appUrl) {
+      try {
+        allowedHosts.add(new URL(appUrl).host.toLowerCase());
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+    return allowedHosts.has(originUrl.host.toLowerCase());
+  }
+
+  function sanitizeCollabSettings(raw: unknown): Record<string, unknown> | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    let serialized = '';
+    try {
+      serialized = JSON.stringify(raw);
+    } catch {
+      return null;
+    }
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_OP_SETTINGS_BYTES) return null;
+
+    const hasUnsafeValue = (val: unknown, depth: number): boolean => {
+      if (depth > 4) return true;
+      if (val === null || val === undefined || typeof val === 'boolean') return false;
+      if (typeof val === 'number') return !Number.isFinite(val);
+      if (typeof val === 'string') {
+        const trimmed = val.trim().toLowerCase();
+        if (
+          trimmed.startsWith('http://') ||
+          trimmed.startsWith('https://') ||
+          trimmed.startsWith('ftp://') ||
+          trimmed.startsWith('file://') ||
+          trimmed.startsWith('//') ||
+          trimmed.startsWith('javascript:') ||
+          trimmed.startsWith('vbscript:') ||
+          trimmed.startsWith('data:text/') ||
+          trimmed.startsWith('data:image/svg') ||
+          (trimmed.startsWith('data:') && !/^data:image\/(png|jpeg|webp);base64,/.test(trimmed))
+        ) {
+          return true;
+        }
+        return val.length > 2048;
+      }
+      if (Array.isArray(val)) {
+        if (val.length > 64) return true;
+        return val.some((item) => hasUnsafeValue(item, depth + 1));
+      }
+      if (typeof val === 'object') {
+        const entries = Object.entries(val as Record<string, unknown>);
+        if (entries.length > 64) return true;
+        for (const [k, v] of entries) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') return true;
+          if (hasUnsafeValue(v, depth + 1)) return true;
+        }
+        return false;
+      }
+      return true;
+    };
+
+    if (hasUnsafeValue(raw, 0)) return null;
+    return JSON.parse(serialized) as Record<string, unknown>;
+  }
+
+  function checkJoinRateLimit(ipKey: string): boolean {
+    const now = Date.now();
+    const recent = (joinRateByIp.get(ipKey) ?? []).filter((ts) => now - ts < JOIN_WINDOW_MS);
+    if (recent.length >= MAX_JOINS_PER_WINDOW) {
+      joinRateByIp.set(ipKey, recent);
+      return false;
+    }
+    recent.push(now);
+    joinRateByIp.set(ipKey, recent);
+    if (joinRateByIp.size > 500) {
+      const oldestKey = joinRateByIp.keys().next().value;
+      if (oldestKey) joinRateByIp.delete(oldestKey);
+    }
+    return true;
+  }
 
   function sendWsJson(ws: WebSocket, payload: unknown) {
     if (ws.readyState === WebSocket.OPEN) {
@@ -1588,7 +1776,7 @@ async function createServer() {
       if (room.participants.size === 0) {
         if (room.emptySince === null) {
           room.emptySince = now;
-        } else if (now - room.emptySince > 15 * 60 * 1000) {
+        } else if (now - room.emptySince > EMPTY_ROOM_TTL_MS) {
           collabRooms.delete(code);
         }
       } else {
@@ -1604,6 +1792,11 @@ async function createServer() {
       if (reqUrl.pathname !== '/ws/collab') {
         return;
       }
+      if (!isAllowedCollabOrigin(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit('connection', ws, req);
       });
@@ -1612,7 +1805,15 @@ async function createServer() {
     }
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    ws.on('error', () => {});
+    const forwardedIp = req.headers['x-forwarded-for'];
+    const clientIp = (
+      typeof forwardedIp === 'string'
+        ? forwardedIp.split(',')[0]?.trim()
+        : req.socket.remoteAddress
+    ) || 'unknown';
+    let lastJoinAttemptAt = 0;
     let activeRoomCode: string | null = null;
     let activeClientId: string | null = null;
 
@@ -1657,6 +1858,17 @@ async function createServer() {
       if (!msg || typeof msg.type !== 'string') return;
 
       if (msg.type === 'room:join') {
+        const now = Date.now();
+        if (now - lastJoinAttemptAt < SOCKET_JOIN_COOLDOWN_MS || !checkJoinRateLimit(clientIp)) {
+          sendWsJson(ws, {
+            type: 'room:error',
+            code: 'RATE_LIMITED',
+            message: 'Too many join attempts. Please wait a moment and try again.',
+          });
+          return;
+        }
+        lastJoinAttemptAt = now;
+
         const roomCode = sanitizeRoomCode(msg.roomCode);
         if (roomCode.length < 4) {
           sendWsJson(ws, {
@@ -1679,6 +1891,22 @@ async function createServer() {
 
         let room = collabRooms.get(roomCode);
         if (!room) {
+          if (collabRooms.size >= MAX_COLLAB_ROOMS) {
+            for (const [code, candidate] of collabRooms.entries()) {
+              if (candidate.participants.size === 0) {
+                collabRooms.delete(code);
+                if (collabRooms.size < MAX_COLLAB_ROOMS) break;
+              }
+            }
+          }
+          if (collabRooms.size >= MAX_COLLAB_ROOMS) {
+            sendWsJson(ws, {
+              type: 'room:error',
+              code: 'SERVER_BUSY',
+              message: 'Maximum active rooms reached. Please try again shortly.',
+            });
+            return;
+          }
           const w = Number(msg.canvasWidth);
           const h = Number(msg.canvasHeight);
           const canvasWidth = Number.isFinite(w) ? Math.min(4096, Math.max(256, Math.round(w))) : 1600;
@@ -1860,6 +2088,9 @@ async function createServer() {
             .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
           if (points.length === 0) return;
 
+          const safeSettings = sanitizeCollabSettings(rawOp.settings);
+          if (safeSettings === null) return;
+
           validatedOp = {
             id: opId,
             kind: 'stroke',
@@ -1867,10 +2098,7 @@ async function createServer() {
             authorName: sender.name,
             tool: typeof rawOp.tool === 'string' ? rawOp.tool.slice(0, 32) : 'pen',
             color: typeof rawOp.color === 'string' ? rawOp.color.slice(0, 24) : '#141418',
-            settings:
-              rawOp.settings && typeof rawOp.settings === 'object'
-                ? (rawOp.settings as Record<string, unknown>)
-                : {},
+            settings: safeSettings,
             points,
             symmetry: typeof rawOp.symmetry === 'string' ? rawOp.symmetry.slice(0, 24) : 'off',
             seed: Number.isFinite(Number(rawOp.seed)) ? Number(rawOp.seed) : 1,
