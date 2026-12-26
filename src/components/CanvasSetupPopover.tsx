@@ -127,11 +127,18 @@ const PaperPreviewThumb: React.FC<{
   );
 };
 
-const PaperPresetSwatch: React.FC<{
+const PaperTextureRow: React.FC<{
   mode: PaperTextureMode;
+  label: string;
+  desc: string;
+  active: boolean;
+  isCustom: boolean;
   version: number;
-}> = ({ mode, version }) => {
+  onClick: () => void;
+}> = ({ mode, label, desc, active, isCustom, version, onClick }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -143,18 +150,45 @@ const PaperPresetSwatch: React.FC<{
     ctx.fillStyle = '#F7F3EA';
     ctx.fillRect(0, 0, w, h);
     if (mode !== 'smooth') {
-      drawPaperTextureOverlay(ctx, mode, '#F7F3EA', w, h, 0.9, 0.38);
-      drawSurfaceReliefOverlay(ctx, mode, '#F7F3EA', w, h, 0.48, 0.38);
+      drawPaperTextureOverlay(ctx, mode, '#F7F3EA', w, h, 0.96, 0.55);
+      drawSurfaceReliefOverlay(ctx, mode, '#F7F3EA', w, h, 0.48, 0.55);
     }
   }, [mode, version]);
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
       data-keep-light=""
-      className="w-8 h-8 rounded-lg overflow-hidden border border-black/15 shrink-0 bg-[#F7F3EA]"
+      className={`relative w-full h-[52px] rounded-xl overflow-hidden border text-left flex items-center transition active:scale-[0.99] ${
+        active ? 'border-black/30 shadow-sm' : 'border-black/12 hover:border-black/25'
+      }`}
     >
-      <canvas ref={canvasRef} width={64} height={64} className="w-full h-full block" />
-    </div>
+      <canvas
+        ref={canvasRef}
+        width={480}
+        height={104}
+        className="absolute inset-0 w-full h-full object-cover block"
+      />
+      <span
+        aria-hidden="true"
+        className={`relative z-10 w-[5px] h-full shrink-0 transition-opacity ${
+          active ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{ backgroundColor: isDark ? '#E85D3F' : '#141418' }}
+      />
+      <div className="relative z-10 flex-1 min-w-0 px-3.5 flex items-center justify-between gap-2 bg-gradient-to-r from-[#F7F3EA]/78 via-[#F7F3EA]/35 to-transparent h-full">
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold text-[#141418] truncate leading-tight">
+            {label}
+          </div>
+          <div className="text-[10.5px] text-[#3F3F48] truncate leading-tight">
+            {isCustom ? 'Custom CC0 map' : desc}
+          </div>
+        </div>
+      </div>
+    </button>
   );
 };
 
@@ -272,7 +306,7 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Canvas and paper settings"
-        className={`w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[336px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[336px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0">
@@ -455,33 +489,47 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
                     <span className="text-[11px] text-[#646472]">{currentTextureLabel}</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {PAPER_TEXTURE_PRESETS.map((preset) => {
-                      const active = paperTexture === preset.id;
-                      const isCustom = isCustomPaperHeightmapLoaded(preset.id);
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => onChangePaperTexture(preset.id)}
-                          className={`min-h-[48px] p-2 rounded-xl border text-left flex items-center gap-2 transition ${
-                            active
-                              ? 'bg-[#E85D3F]/14 border-[#E85D3F]/70 text-[#141418]'
-                              : 'bg-[#F6F7F9] hover:bg-[#ECEEF2] border-black/10 text-[#52525E]'
-                          }`}
-                        >
-                          <PaperPresetSwatch mode={preset.id} version={paperAssetVersion} />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11.5px] font-semibold truncate text-[#141418]">
-                              {preset.label}
-                            </div>
-                            <div className="text-[10px] text-[#646472] truncate">
-                              {isCustom ? 'Custom CC0 map' : preset.desc}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      className={`relative w-full h-[46px] rounded-xl overflow-hidden border text-left flex items-center cursor-pointer transition ${
+                        background === 'transparent' ? 'studio-checkerboard-sm' : ''
+                      } border-black/15 hover:border-black/30`}
+                      style={
+                        background === 'transparent'
+                          ? undefined
+                          : { backgroundColor: background }
+                      }
+                    >
+                      <span
+                        className="relative z-10 w-[5px] h-full shrink-0"
+                        style={{ backgroundColor: '#E85D3F' }}
+                      />
+                      <span className="relative z-10 px-3.5 flex-1 flex items-center justify-between text-[13px] font-semibold bg-white/60 backdrop-blur-[2px] h-full text-[#141418]">
+                        <span>Color</span>
+                        <span className="font-mono text-[11px] font-medium text-[#3F3F48]">
+                          {background === 'transparent' ? 'Clear' : background.toUpperCase()}
+                        </span>
+                      </span>
+                      <input
+                        type="color"
+                        value={background === 'transparent' ? '#FFFFFF' : background}
+                        onChange={(e) => onChangeBackground(e.target.value.toUpperCase())}
+                        aria-label="Pick paper color"
+                        className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
+                      />
+                    </label>
+                    {PAPER_TEXTURE_PRESETS.map((preset) => (
+                      <PaperTextureRow
+                        key={preset.id}
+                        mode={preset.id}
+                        label={preset.label}
+                        desc={preset.desc}
+                        active={paperTexture === preset.id}
+                        isCustom={isCustomPaperHeightmapLoaded(preset.id)}
+                        version={paperAssetVersion}
+                        onClick={() => onChangePaperTexture(preset.id)}
+                      />
+                    ))}
                   </div>
 
                   {/* Custom Local CC0 Heightmap Upload + Public Domain Links */}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
@@ -92,8 +92,12 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
   const hasPendingAdjust =
     brightness !== 0 || contrast !== 0 || saturation !== 0 || hue !== 0;
 
+  const wasOpenRef = useRef(open);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+
   useEffect(() => {
-    if (!open) {
+    if (wasOpenRef.current && !open) {
       setBrightness(0);
       setContrast(0);
       setSaturation(0);
@@ -102,9 +106,10 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
       setArtFilter('none');
       setGradientMapId(null);
       setStatusMsg(null);
-      onPreviewEffect(null, scope);
+      onPreviewEffect(null, scopeRef.current);
     }
-  }, [open, onPreviewEffect, scope]);
+    wasOpenRef.current = open;
+  }, [open, onPreviewEffect]);
 
   useEffect(() => {
     if (!open) return;
@@ -249,7 +254,7 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
-        className={`relative z-10 pointer-events-auto w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[324px] max-h-[min(var(--studio-panel-max-h,78dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`relative z-10 pointer-events-auto w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[324px] max-h-[min(var(--studio-panel-max-h,78dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile sheet drag handle */}

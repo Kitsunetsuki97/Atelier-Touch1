@@ -1,4 +1,5 @@
 import { PaperTextureMode } from '../types/studio';
+import { hexToRgb } from './color';
 import {
   PAPER_ASSET_MANIFEST,
   getExternalPaperHeightmap,
@@ -377,8 +378,11 @@ export function getPaperTextureTiles(mode: PaperTextureMode): {
   return ensurePaperTiles(mode);
 }
 
+const lastPatternScaleMap = new WeakMap<CanvasPattern, number>();
+
 function applyPatternScale(pattern: CanvasPattern, scale: number): void {
   if (typeof DOMMatrix === 'undefined' || !pattern.setTransform) return;
+  if (lastPatternScaleMap.get(pattern) === scale) return;
   if (!cachedPatternMatrix) {
     cachedPatternMatrix = new DOMMatrix();
   }
@@ -389,6 +393,7 @@ function applyPatternScale(pattern: CanvasPattern, scale: number): void {
   cachedPatternMatrix.e = 0;
   cachedPatternMatrix.f = 0;
   pattern.setTransform(cachedPatternMatrix);
+  lastPatternScaleMap.set(pattern, scale);
 }
 
 function getCachedPattern(
@@ -417,15 +422,7 @@ function getCachedPattern(
 
 export function isDarkPaperHex(bg: string): boolean {
   if (!bg.startsWith('#')) return false;
-  let hex = bg.slice(1);
-  if (hex.length === 3 || hex.length === 4) {
-    hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-  }
-  if (hex.length < 6) return false;
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  const { r, g, b } = hexToRgb(bg);
   return (r * 299 + g * 587 + b * 114) / 1000 < 95;
 }
 

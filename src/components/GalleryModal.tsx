@@ -162,7 +162,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0, transition: PANEL_ENTER_TRANSITION }}
           exit={{ opacity: 0, y: 12, pointerEvents: 'none', transition: PANEL_EXIT_TRANSITION }}
-          className="fixed inset-0 z-50 bg-[#F3F4F6]/96 backdrop-blur-xl flex flex-col"
+          className="fixed inset-0 z-50 bg-[#F3F4F6] flex flex-col"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {/* Hidden file pickers for PSD & Open Project Packages */}

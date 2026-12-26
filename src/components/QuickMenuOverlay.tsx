@@ -421,7 +421,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 bg-black/25"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -499,7 +499,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       {/* Clean Bottom Category Switcher Pills for Separate Bubble Sets */}
       {groups.length > 1 && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-full bg-white/94 backdrop-blur-md border border-black/12 shadow-lg"
+          className="fixed left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-full bg-white/98 border border-black/12 shadow-lg"
           style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 110px)' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -564,7 +564,7 @@ export const CopyPasteMenuOverlay: React.FC<CopyPasteMenuOverlayProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -573,7 +573,7 @@ export const CopyPasteMenuOverlay: React.FC<CopyPasteMenuOverlayProps> = ({
         {...getPanelMotionProps('center')}
         role="dialog"
         aria-label="Copy and Paste menu"
-        className="w-full max-w-sm rounded-2xl bg-white/96 backdrop-blur-xl border border-black/12 shadow-2xl p-3 space-y-2.5"
+        className="w-full max-w-sm rounded-2xl bg-white/98 border border-black/12 shadow-2xl p-3 space-y-2.5"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-1">

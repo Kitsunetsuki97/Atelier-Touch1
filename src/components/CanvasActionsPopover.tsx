@@ -109,7 +109,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label={cleanMode ? 'Symmetry and grid settings' : 'Guides and ruler settings'}
-        className={`w-full sm:w-[320px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-3xl pb-[max(10px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/95 backdrop-blur-2xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full sm:w-[320px] max-h-[min(var(--studio-panel-max-h,76dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-3xl pb-[max(10px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">

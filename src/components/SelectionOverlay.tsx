@@ -284,7 +284,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
             className={`fixed bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 max-w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),520px)] ${fadeClassName}`}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className="flex flex-col gap-1.5 p-2 rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl">
+            <div className="flex flex-col gap-1.5 p-2 rounded-3xl bg-white/98 border border-black/12 shadow-2xl">
               {/* Row 1: Mode Selector + Done/Clear */}
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex-1 min-w-0 flex items-center gap-0.5 p-0.5 rounded-2xl bg-[#EEF0F4] border border-black/10 overflow-x-auto no-scrollbar">

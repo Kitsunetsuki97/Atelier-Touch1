@@ -561,7 +561,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                       aria-expanded={item.ariaExpanded}
                       aria-label={item.label}
                       onClick={item.onClick}
-                      className={`pointer-events-auto -translate-x-1/2 -translate-y-1/2 h-[42px] px-4 rounded-full backdrop-blur-md border shadow-[0_8px_22px_rgba(20,20,24,0.24)] flex items-center gap-1.5 text-[13px] font-semibold leading-none whitespace-nowrap transition-transform duration-150 active:scale-95 hover:scale-105 focus:outline-none ${
+                      className={`pointer-events-auto -translate-x-1/2 -translate-y-1/2 h-[42px] px-4 rounded-full border shadow-[0_8px_22px_rgba(20,20,24,0.24)] flex items-center gap-1.5 text-[13px] font-semibold leading-none whitespace-nowrap transition-transform duration-150 active:scale-95 hover:scale-105 focus:outline-none touch-manipulation ${
                         item.active
                           ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
                           : item.muted

@@ -33,12 +33,12 @@ export const PENCIL_CASE_STORAGE_KEY = 'atelier_pencil_case_v1';
 export const PENCIL_CASE_COLLAPSED_KEY = 'atelier_pencil_case_collapsed_v1';
 
 export const DEFAULT_PENCIL_CASE_SLOTS: PencilCaseSlot[] = [
-  { id: 'slot-graphite', label: 'Graphite', kind: 'brush', brushTool: 'pencil' },
-  { id: 'slot-ink', label: 'Ink Nib', kind: 'brush', brushTool: 'ink' },
-  { id: 'slot-paint', label: 'Wet Paint', kind: 'brush', brushTool: 'water' },
-  { id: 'slot-smudge', label: 'Smudge', kind: 'blend', blendModeType: 'smudge' },
+  { id: 'slot-graphite', label: 'Pencil', kind: 'brush', brushTool: 'pencil' },
+  { id: 'slot-rotring', label: 'Rotring', kind: 'brush', brushTool: 'pen' },
+  { id: 'slot-felt', label: 'Felt Pen', kind: 'brush', brushTool: 'marker' },
+  { id: 'slot-ink', label: 'Pen Brush', kind: 'brush', brushTool: 'ink' },
+  { id: 'slot-paint', label: 'Watercolor', kind: 'brush', brushTool: 'water' },
   { id: 'slot-eraser', label: 'Eraser', kind: 'eraser', eraserStyle: 'hard' },
-  { id: 'slot-custom', label: 'Specialty', kind: 'brush', brushTool: 'charcoal' },
 ];
 
 export function loadPencilCaseSlots(): PencilCaseSlot[] {
@@ -184,7 +184,7 @@ export const PencilCaseDock: React.FC<PencilCaseDockProps> = ({
         style={sideStyle}
         aria-label="Expand Pencil Case"
         title="Expand Pencil Case"
-        className="fixed bottom-[86px] z-30 w-10 h-10 rounded-2xl bg-white/92 backdrop-blur-xl border border-black/12 shadow-lg flex items-center justify-center text-[#141418] hover:border-[#E85D3F]/60 active:scale-95 transition"
+        className="fixed bottom-[86px] z-30 w-10 h-10 rounded-2xl bg-white/98 border border-black/12 shadow-lg flex items-center justify-center text-[#141418] hover:border-[#E85D3F]/60 active:scale-95 transition-transform touch-manipulation"
       >
         <span className="text-[#E85D3F]">{renderSlotIcon(activeSlot, true)}</span>
       </button>
@@ -200,7 +200,7 @@ export const PencilCaseDock: React.FC<PencilCaseDockProps> = ({
     <aside
       aria-label="Pencil Case"
       style={sideStyle}
-      className="fixed bottom-[82px] z-30 w-[44px] py-1 px-1 rounded-2xl bg-white/92 backdrop-blur-xl border border-black/12 shadow-[0_6px_24px_rgba(20,20,24,0.16)] flex flex-col items-center gap-1 select-none touch-none"
+      className="fixed bottom-[82px] z-30 w-[44px] py-1 px-1 rounded-2xl bg-white/98 border border-black/12 shadow-[0_6px_20px_rgba(20,20,24,0.16)] flex flex-col items-center gap-1 select-none touch-none"
     >
       <button
         type="button"
@@ -260,7 +260,7 @@ export const PencilCaseDock: React.FC<PencilCaseDockProps> = ({
               }
               onTapSlot(index);
             }}
-            className={`w-9 h-9 rounded-xl flex items-center justify-center transition ${
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-100 touch-manipulation ${
               active
                 ? 'bg-[#E85D3F] text-white shadow-sm shadow-[#E85D3F]/30'
                 : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.07]'

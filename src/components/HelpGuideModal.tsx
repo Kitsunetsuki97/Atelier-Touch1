@@ -203,7 +203,7 @@ const HELP_ENTRIES: HelpEntry[] = [
     title: 'Brush Library & Categories',
     where: 'Tap Active Tool Slot → Library',
     summary:
-      'Explore Sketching, Inking, Painting, Watercolor, Airbrush, Texture, and Custom brushes. Tap any brush to load it into your active dock slot.',
+      'Explore Sketching, Pastels, Inking, Markers, Painting, Watercolor, Airbrush, and Blend tools. Tap any category to browse its brushes, or tap a brush to load it into your active dock slot.',
   },
   {
     id: 'brush-studio',
@@ -224,10 +224,10 @@ const HELP_ENTRIES: HelpEntry[] = [
   {
     id: 'blend-tool',
     category: 'brushes',
-    title: 'Blend Tool (Smudge, Water Blend, Blur)',
+    title: 'Blend Tool (Smudge, Blur, Water Blend, Stipple, Grain)',
     where: 'Tool Dock → Blend Slot',
     summary:
-      'Push wet pixels smoothly with Smudge, dilute edges with Water Blend, or soften transitions with Blur.',
+      'Push pigment smoothly with Smudge, soften edges with Blur, dilute washes with Water Blend, speckle with Stipple, or rub across paper tooth with Grain.',
   },
   {
     id: 'eraser-styles',
@@ -741,7 +741,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:p-4 bg-black/35 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:p-4 bg-black/40"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -751,7 +751,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
         role="dialog"
         aria-modal="true"
         aria-label="Studio Help Guide"
-        className="w-full max-w-[min(440px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:max-w-[520px] h-[min(var(--studio-panel-max-h,78dvh),640px)] [@media(max-height:500px)]:h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[min(440px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:max-w-[520px] h-[min(var(--studio-panel-max-h,78dvh),640px)] [@media(max-height:500px)]:h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}

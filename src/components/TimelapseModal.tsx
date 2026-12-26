@@ -142,7 +142,7 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) onClose();

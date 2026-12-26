@@ -141,7 +141,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
             className="w-full flex justify-center"
           >
             {minimized ? (
-        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-full bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl">
+        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-full bg-white/98 border border-black/12 shadow-2xl">
           <button
             type="button"
             onClick={handlePrev}
@@ -187,7 +187,7 @@ export const PageAssistBar: React.FC<PageAssistBarProps> = ({
           )}
         </div>
       ) : (
-        <div className="pointer-events-auto w-full rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden">
+        <div className="pointer-events-auto w-full rounded-3xl bg-white/98 border border-black/12 shadow-2xl overflow-hidden">
           {/* Pocket-style Grey Swipe Handle to minimize/maximize */}
           <div
             role="button"

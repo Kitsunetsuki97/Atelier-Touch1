@@ -380,7 +380,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           >
             {/* Visual Architectural Scale Bar */}
             <div
-              className={`w-full h-full rounded-lg border backdrop-blur-md shadow-xl relative overflow-visible ${
+              className={`w-full h-full rounded-lg border shadow-xl relative overflow-visible ${
                 ruler.snapToRuler
                   ? 'bg-white/88 border-[#E85D3F]/80'
                   : 'bg-white/84 border-black/22'
@@ -545,7 +545,7 @@ export const ProportionRulerOverlay: React.FC<ProportionRulerOverlayProps> = ({
           {/* Compact Floating Proportion Ruler Control Bar */}
           {!panelsHidden && (
             <div
-              className="pointer-events-auto fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-xl max-w-[94vw] overflow-x-auto no-scrollbar"
+              className="pointer-events-auto fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1 rounded-2xl bg-white/98 border border-black/12 shadow-xl max-w-[94vw] overflow-x-auto no-scrollbar"
               onPointerDown={(e) => e.stopPropagation()}
             >
               <Ruler className="w-3.5 h-3.5 text-[#E85D3F] ml-1.5 mr-0.5 shrink-0" />

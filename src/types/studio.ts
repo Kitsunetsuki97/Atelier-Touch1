@@ -1,5 +1,5 @@
 import type { SparseTilePatch } from '../utils/tiledHistory';
-import type { ProceduralTipId, SeamlessGrainId } from '../utils/proceduralTextures';
+import type { ProceduralTipId, SeamlessGrainId } from '../utils/brushes';
 
 export type BrushToolType =
   | 'pen'
@@ -102,7 +102,7 @@ export interface BrushStampPreset {
 
 export type AirbrushNozzleMode = 'cone' | 'mist' | 'spatter';
 
-export type BlendToolMode = 'smudge' | 'soften' | 'watercolor';
+export type BlendToolMode = 'smudge' | 'soften' | 'stipple' | 'grain' | 'watercolor';
 
 export type EraserStyle = 'hard' | 'soft' | 'kneaded' | 'textured';
 
@@ -168,17 +168,27 @@ export const BLEND_TOOL_PRESETS: BlendModePreset[] = [
   {
     id: 'smudge',
     label: 'Smudge',
-    desc: 'Pulls & smears paint into neighboring colors',
+    desc: 'Silky finger-smear that pushes and pulls pigment into smooth tails',
   },
   {
     id: 'soften',
     label: 'Blur',
-    desc: 'Softly blurs & melts edges without dragging shapes',
+    desc: 'Softens sharp edges in place with smooth optical Gaussian blur',
   },
   {
     id: 'watercolor',
     label: 'Water Blend',
-    desc: 'Re-wets & diffuses pigment softly along paper grain',
+    desc: 'Dilutes pigment into translucent washes with soft capillary rims',
+  },
+  {
+    id: 'grain',
+    label: 'Grain Rub',
+    desc: 'Dry tortillon rub that drags pigment across rough paper tooth',
+  },
+  {
+    id: 'stipple',
+    label: 'Stipple',
+    desc: 'Breaks and scatters pigment into crisp pointillist sponge dots',
   },
 ];
 
@@ -381,38 +391,23 @@ export interface ToolInfo {
 }
 
 export const BRUSH_TOOLS: BrushToolType[] = [
-  // Draw
   'pencil',
-  'charcoal',
-  'pastel',
-  'crayon',
   'pen',
-  'ink',
   'marker',
-  // Paint
+  'ink',
+  'pastel',
+  'charcoal',
   'water',
-  'brush',
-  'oil',
   'acrylic',
-  'gouache',
-  'paletteKnife',
   'airbrush',
-  // Organic Painterly Media
-  'hair',
-  'fur',
-  'foliage',
-  'clouds',
-  'smoke',
-  'light',
-  'splatter',
 ];
 
 export const TOOL_DESCRIPTIONS: Record<ToolType, ToolInfo> = {
   pen: {
     id: 'pen',
-    label: 'Pen',
+    label: 'Rotring',
     category: 'sketch',
-    shortDesc: 'Crisp tapered ink nib for sharp outlines, fine eyes, and clean line art.',
+    shortDesc: 'Precision technical pen with crisp, speed-responsive ink lines.',
   },
   brush: {
     id: 'brush',
@@ -424,7 +419,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolType, ToolInfo> = {
     id: 'pencil',
     label: 'Pencil',
     category: 'sketch',
-    shortDesc: 'Fine graphite grain for light sketching, delicate details, and cross-hatching.',
+    shortDesc: 'Fine graphite pencil for crisp sketching and tilt-reactive soft shading.',
   },
   crayon: {
     id: 'crayon',
@@ -448,7 +443,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolType, ToolInfo> = {
     id: 'acrylic',
     label: 'Acrylic',
     category: 'paint',
-    shortDesc: 'Thick opaque flat-bristle paint with crisp directional ridges and bold coverage.',
+    shortDesc: 'Thick opaque acrylic paint brush with smooth bristle coverage and pressure taper.',
   },
   airbrush: {
     id: 'airbrush',
@@ -458,21 +453,21 @@ export const TOOL_DESCRIPTIONS: Record<ToolType, ToolInfo> = {
   },
   ink: {
     id: 'ink',
-    label: 'Calligraphy Ink',
+    label: 'Pen Brush',
     category: 'sketch',
-    shortDesc: 'Expressive chisel nib, sumi-e bamboo brush, and razor-sharp manga G-pen.',
+    shortDesc: 'Fluid calligraphy brush pen reactive to pressure and stroke speed.',
   },
   marker: {
     id: 'marker',
-    label: 'Alcohol Marker',
+    label: 'Felt Pen',
     category: 'sketch',
-    shortDesc: 'Translucent layering chisel, flexible brush marker, and smooth chisel highlighter.',
+    shortDesc: 'Smooth felt-tip marker with translucent layering and angled chisel feel.',
   },
   pastel: {
     id: 'pastel',
-    label: 'Soft Pastel',
+    label: 'Oil Pastel',
     category: 'sketch',
-    shortDesc: 'Powdery artist chalk stick, buttery oil pastel smear, and velvet blended pigment.',
+    shortDesc: 'Rich, textured oil pastel with buttery pigment and paper tooth.',
   },
   gouache: {
     id: 'gouache',
@@ -490,7 +485,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolType, ToolInfo> = {
     id: 'water',
     label: 'Watercolor',
     category: 'paint',
-    shortDesc: 'Velvety wet watercolor washes with soft bleeding edges, luminous glazing, and cold-press paper grain.',
+    shortDesc: 'Luminous wet watercolor wash with soft bleeding edges and cold-press granulation.',
   },
   waterSurface: {
     id: 'waterSurface',
@@ -1093,9 +1088,11 @@ export const BRUSH_STAMP_PRESETS: Record<BrushToolType, BrushStampPreset[]> = {
 export type StabilizerMode = 'constant' | 'fast-strokes';
 
 export interface ToolSettings {
-  size: number; // 0.5 - 260 px
-  opacity: number; // 0.01 - 1
-  stampStyle?: BrushStampStyle; // 'classic' | 'flat' | 'textured' footprint variant
+  size: number;
+  minSizePx?: number;
+  maxSizePx?: number;
+  opacity: number;
+  stampStyle?: BrushStampStyle;
   brushFlavor?: BrushFlavor; // specialized artist brush recipe profile
   taper: number; // 0 - 1
   thinness: number; // 0 - 1
@@ -1211,8 +1208,15 @@ export interface BrushShaderParams {
   velocityToSize?: number;
   velocityToDryBreak?: number;
   dwellBleed?: number;
+  entryDwell?: number;
+  exitDwell?: number;
+  dilutionFade?: number;
+  wedgeTaper?: number;
   strokeGlazeMode?: boolean;
+  clearWaterMode?: boolean;
   fadeRate?: number;
+  stippleDotRatio?: number;
+  sketchesPatternId?: string;
 }
 
 export const DEFAULT_BRUSH_SHADER_PARAMS: BrushShaderParams = {
@@ -1250,7 +1254,12 @@ export const DEFAULT_BRUSH_SHADER_PARAMS: BrushShaderParams = {
   velocityToSize: 0,
   velocityToDryBreak: 0,
   dwellBleed: 0,
+  entryDwell: 0,
+  exitDwell: 0,
+  dilutionFade: 0,
+  wedgeTaper: 0,
   strokeGlazeMode: false,
+  clearWaterMode: false,
   tipShape: 'default',
 };
 
@@ -1489,13 +1498,13 @@ export const PAPER_TEXTURE_PRESETS: {
   label: string;
   desc: string;
 }[] = [
-  { id: 'smooth', label: 'Smooth Bristol', desc: 'Clean plate board for crisp ink' },
-  { id: 'hot-press', label: 'Hot-Press Rag', desc: 'Silky pressed cotton with subtle tooth' },
-  { id: 'sketch', label: 'Fine Sketchbook', desc: 'Subtle drafting tooth for graphite & pencil' },
-  { id: 'cold-press', label: 'Cold-Press Watercolor', desc: 'Balanced cotton rag paper tooth' },
-  { id: 'rough-watercolor', label: 'Rough Cotton Rag', desc: 'Deep valleys & dry-brush gaps' },
-  { id: 'canvas-weave', label: 'Stretched Linen Canvas', desc: 'Woven warp & weft linen threads' },
-  { id: 'laid-charcoal', label: 'Laid Charcoal Paper', desc: 'Parallel laid ribs & fine chain lines' },
+  { id: 'smooth', label: 'Plain Smooth', desc: 'Clean plate board for crisp ink' },
+  { id: 'sketch', label: 'Fine Grain', desc: 'Subtle drafting tooth for graphite & pencil' },
+  { id: 'hot-press', label: 'Hot-Press Cotton', desc: 'Silky pressed cotton with fine tooth' },
+  { id: 'cold-press', label: 'Cold-Press Block', desc: 'Balanced cotton rag watercolor tooth' },
+  { id: 'rough-watercolor', label: 'Rough Torchon', desc: 'Deep valleys & dry-brush gaps' },
+  { id: 'canvas-weave', label: 'Linen Canvas', desc: 'Woven warp & weft linen threads' },
+  { id: 'laid-charcoal', label: 'Laid Charcoal', desc: 'Parallel laid ribs & fine chain lines' },
 ];
 
 export const CANVAS_BG_PRESETS: { value: CanvasBgMode; label: string }[] = [

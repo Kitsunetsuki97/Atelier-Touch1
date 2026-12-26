@@ -255,7 +255,7 @@ export const StabilizerPopover: React.FC<StabilizerPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Stroke Stabilizer"
-        className={`w-full max-w-[328px] max-h-[min(74dvh,500px)] flex flex-col rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[328px] max-h-[min(74dvh,500px)] flex flex-col rounded-3xl bg-white/98 border border-black/12 shadow-2xl overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Header */}

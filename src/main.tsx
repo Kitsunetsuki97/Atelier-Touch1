@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { OpeningSplash } from './components/OpeningSplash.tsx';
 import { isCapacitorNative } from './utils/nativeAndroid.ts';
+import App from './App.tsx';
 import './index.css';
 
 const runningInNativeCapacitor = isCapacitorNative();
@@ -79,43 +80,11 @@ if (metaTheme) {
   metaTheme.setAttribute('content', initialBoot.theme === 'dark' ? '#121215' : '#ECEEF2');
 }
 
-type AppComponent = React.ComponentType<{ skipOpeningSplash?: boolean }>;
-
 function RootBootstrap() {
-  const [AppComp, setAppComp] = useState<AppComponent | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [appSettled, setAppSettled] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
 
-  // Start loading the full studio on the first painted frame so the splash animates immediately
   useEffect(() => {
-    let cancelled = false;
-    setLoadError(null);
-    const rafId = window.requestAnimationFrame(() => {
-      import('./App.tsx')
-        .then((mod) => {
-          if (!cancelled) setAppComp(() => mod.default);
-        })
-        .catch((err) => {
-          console.error('Failed to load Atelier Touch:', err);
-          if (!cancelled) {
-            setLoadError(
-              err instanceof Error && err.message
-                ? err.message
-                : 'Unable to load the studio bundle.'
-            );
-          }
-        });
-    });
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(rafId);
-    };
-  }, []);
-
-  // Wait two painted frames + brief settle window so exit fade never collides with App mount work
-  useEffect(() => {
-    if (!AppComp) return;
     let raf1 = 0;
     let raf2 = 0;
     let settleTimer = 0;
@@ -136,41 +105,17 @@ function RootBootstrap() {
       window.cancelAnimationFrame(raf2);
       window.clearTimeout(settleTimer);
     };
-  }, [AppComp]);
+  }, []);
 
   const handleSplashComplete = useCallback(() => {
     setSplashDone(true);
   }, []);
 
-  const handleRetryLoad = useCallback(() => {
-    window.location.reload();
-  }, []);
-
-  const showSplash = !loadError && (!splashDone || !appSettled);
+  const showSplash = !splashDone || !appSettled;
 
   return (
     <ErrorBoundary>
-      {AppComp ? <AppComp skipOpeningSplash /> : null}
-      {loadError ? (
-        <div
-          role="alert"
-          className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#121215] text-[#F4F4F5]"
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#1B1B20] p-6 text-center shadow-2xl">
-            <h1 className="text-lg font-semibold tracking-tight mb-2">
-              Couldn&apos;t open the studio
-            </h1>
-            <p className="text-sm text-[#A1A1AA] mb-5">{loadError}</p>
-            <button
-              type="button"
-              onClick={handleRetryLoad}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E85D3F] hover:bg-[#d85033] px-5 py-2.5 text-sm font-semibold text-white transition cursor-pointer"
-            >
-              Retry
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <App skipOpeningSplash />
       <OpeningSplash
         visible={showSplash}
         reduceMotion={initialBoot.reduceMotion}

@@ -23,7 +23,7 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({ update, onDism
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           role="status"
           aria-live="polite"
-          className="fixed left-1/2 -translate-x-1/2 z-[70] w-[min(calc(100vw-20px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),372px)] rounded-2xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3"
+          className="fixed left-1/2 -translate-x-1/2 z-[70] w-[min(calc(100vw-20px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),372px)] rounded-2xl bg-white/98 border border-black/12 shadow-2xl p-3"
           style={{ top: 'max(12px, env(safe-area-inset-top))' }}
         >
           <div className="flex items-start gap-2.5">

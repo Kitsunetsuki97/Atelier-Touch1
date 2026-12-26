@@ -78,7 +78,7 @@ export function getFloatingWidgetStyle(
     case 'bottom-center':
       return {
         position: 'fixed',
-        bottom: 'env(safe-area-inset-bottom, 0px)',
+        bottom: edgePadBottom,
         left: slideLeft,
         transform: `translateX(-${xOriginPct}%) scale(${s})`,
         transformOrigin: `${xOriginPct}% 100%`,

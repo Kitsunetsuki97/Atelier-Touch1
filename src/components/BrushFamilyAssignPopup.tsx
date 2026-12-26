@@ -45,7 +45,7 @@ export const BrushFamilyAssignPopup: React.FC<BrushFamilyAssignPopupProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReducedMotion ? 0.05 : 0.14 }}
-          className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4"
           onPointerDown={(e) => {
             e.stopPropagation();
             if (e.target === e.currentTarget) onClose();
@@ -61,7 +61,7 @@ export const BrushFamilyAssignPopup: React.FC<BrushFamilyAssignPopupProps> = ({
             aria-modal="true"
             aria-label={`Assign ${brushName} to tool family`}
             onPointerDown={(e) => e.stopPropagation()}
-            className="w-full max-w-[300px] rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl overflow-hidden text-[#141418]"
+            className="w-full max-w-[300px] rounded-2xl bg-white/98 border border-black/12 shadow-2xl overflow-hidden text-[#141418]"
           >
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-black/[0.08]">
               <div className="min-w-0">

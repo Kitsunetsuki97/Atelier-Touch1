@@ -129,7 +129,7 @@ export const SketchSparkModal: React.FC<SketchSparkModalProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2.5 sm:p-4 bg-black/50 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2.5 sm:p-4 bg-black/50"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -139,7 +139,7 @@ export const SketchSparkModal: React.FC<SketchSparkModalProps> = ({
         role="dialog"
         aria-label="Sketch Spark drawing prompts and mood palettes"
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[420px] max-h-[80dvh] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[420px] max-h-[80dvh] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Mobile grab handle */}
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0">
@@ -396,7 +396,7 @@ export const SketchTimerPill: React.FC<SketchTimerPillProps> = ({
             }
           : undefined
       }
-      className={`fixed top-[calc(58px+env(safe-area-inset-top,0px))] sm:top-[calc(64px+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-20px)] flex items-center gap-1 px-1.5 py-1 rounded-full backdrop-blur-xl border shadow-xl transition ${
+      className={`fixed top-[calc(58px+env(safe-area-inset-top,0px))] sm:top-[calc(64px+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-20px)] flex items-center gap-1 px-1.5 py-1 rounded-full border shadow-xl transition ${
         session.completed
           ? 'bg-[#FFF1EC]/95 border-[#E85D3F]/75 text-[#9C2F18]'
           : 'bg-white/92 border-black/12 text-[#141418]'

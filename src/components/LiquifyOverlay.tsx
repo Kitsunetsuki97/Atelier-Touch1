@@ -314,9 +314,23 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
     [onPreviewUpdated, targetCanvas]
   );
 
-  // Initialize displacement field & snapshot when Liquify opens
+  // Initialize displacement field & snapshot when Liquify opens, and release buffers on close
   useEffect(() => {
-    if (!open || !targetCanvas) return;
+    const releaseBuffers = () => {
+      origImageDataRef.current = null;
+      workImageDataRef.current = null;
+      gridMetaRef.current = { cell: 4, gw: 0, gh: 0 };
+      dxRef.current = new Float32Array(0);
+      dyRef.current = new Float32Array(0);
+      scratchDxRef.current = new Float32Array(0);
+      scratchDyRef.current = new Float32Array(0);
+      undoStackRef.current = [];
+    };
+
+    if (!open || !targetCanvas) {
+      releaseBuffers();
+      return;
+    }
     const ctx = targetCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
@@ -342,6 +356,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
 
     return () => {
       stopHoldLoop();
+      releaseBuffers();
     };
   }, [open, stopHoldLoop, targetCanvas]);
 
@@ -662,7 +677,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
           left: `calc(50% + ${(insetLeft - insetRight) / 2}px)`,
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
-        className={`fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl ${fadeClassName}`}
+        className={`fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/98 border border-black/12 shadow-2xl ${fadeClassName}`}
       >
         <button
           type="button"
@@ -725,7 +740,7 @@ export const LiquifyOverlay: React.FC<LiquifyOverlayProps> = ({
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
         {...fadeProps}
-        className={`fixed bottom-[max(10px,env(safe-area-inset-bottom,0px))] -translate-x-1/2 z-40 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),436px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 flex flex-col gap-2 ${fadeClassName}`}
+        className={`fixed bottom-[max(10px,env(safe-area-inset-bottom,0px))] -translate-x-1/2 z-40 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),436px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl p-2.5 flex flex-col gap-2 ${fadeClassName}`}
       >
         {/* Row 1: 6 Tactile Liquify Modes */}
         <div className="grid grid-cols-6 gap-1">

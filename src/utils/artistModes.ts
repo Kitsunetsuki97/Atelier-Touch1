@@ -61,9 +61,14 @@ const BEGINNER_BRUSHES: BrushToolType[] = [
   'pencil',
   'pen',
   'marker',
+  'ink',
+  'pastel',
+  'charcoal',
   'brush',
   'water',
-  'crayon',
+  'acrylic',
+  'oil',
+  'airbrush',
 ];
 
 const CASUAL_BRUSHES: BrushToolType[] = [
@@ -138,7 +143,7 @@ export const ARTIST_MODE_PROFILES: Record<ArtistMode, ArtistModeProfile> = {
     id: 'beginner',
     label: 'Beginner',
     tagline: 'Simple Sketchbook',
-    summary: '6 essential brushes, size & opacity, basic layers, and clean clutter-free menus.',
+    summary: '9 classic sketch pens (7 strokes each), size & opacity, and clean clutter-free menus.',
     allowedBrushes: BEGINNER_BRUSHES,
     allowedUtilities: ['eraser', 'fill'],
     canUseSelection: false,
@@ -342,10 +347,12 @@ const CLEAN_MODE_BRUSHES: BrushToolType[] = [
   'pencil',
   'pen',
   'marker',
+  'ink',
+  'pastel',
+  'charcoal',
   'brush',
   'water',
-  'crayon',
-  'charcoal',
+  'acrylic',
   'oil',
   'airbrush',
 ];
@@ -420,14 +427,14 @@ export function isToolAllowedInMode(tool: ToolType, mode: ArtistMode): boolean {
 export function normalizeToolForMode(tool: ToolType, mode: ArtistMode): ToolType {
   if (isToolAllowedInMode(tool, mode)) return tool;
   if (tool === 'blend') return 'eraser';
-  return 'brush';
+  return 'pencil';
 }
 
 export function normalizeDockSlotsForMode(slots: ToolType[], mode: ArtistMode): ToolType[] {
   const fallbackPool: ToolType[] =
     mode === 'beginner'
-      ? ['brush', 'pen', 'pencil', 'eraser', 'fill']
-      : ['brush', 'pen', 'pencil', 'eraser', 'blend'];
+      ? ['pencil', 'pen', 'marker', 'eraser', 'fill']
+      : ['pencil', 'pen', 'marker', 'eraser', 'blend'];
 
   const next = slots.map((slot, idx) => {
     if (isToolAllowedInMode(slot, mode)) return slot;

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
@@ -23,6 +23,7 @@ import {
   BLEND_TOOL_PRESETS,
   BlendSmoothingCurve,
   DEFAULT_BLEND_SMOOTHING_CURVE,
+  DEFAULT_BRUSH_SHADER_PARAMS,
   ERASER_STYLE_PRESETS,
   MultiColorMode,
   MultiColorOrientation,
@@ -38,6 +39,7 @@ import {
   createBlendSession,
   createStrokeSession,
   finishStrokeTaper,
+  preloadCustomBrushTip,
   renderStrokeSegment,
   stampInitialPoint,
 } from '../utils/brushEngine';
@@ -52,6 +54,22 @@ const KM_BLUE_YELLOW_SWATCHES = [0, 0.25, 0.5, 0.75, 1].map((t) =>
   mixKubelkaMunkHex('#1D4ED8', '#FACC15', t)
 );
 const RGB_BLUE_YELLOW_SWATCHES = ['#1D4ED8', '#556FA8', '#8B8D76', '#C3AC45', '#FACC15'];
+
+let dynamicsBlendScratch: HTMLCanvasElement | null = null;
+let dynamicsStrokeScratch: HTMLCanvasElement | null = null;
+let dynamicsEraserScratch: HTMLCanvasElement | null = null;
+function ensureDynamicsCanvas(
+  current: HTMLCanvasElement | null,
+  w: number,
+  h: number
+): HTMLCanvasElement {
+  const canvas = current ?? document.createElement('canvas');
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return canvas;
+}
 
 const CURVE_SVG_W = 264;
 const CURVE_SVG_H = 112;
@@ -380,6 +398,13 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   onResetAllTools,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const [previewDims, setPreviewDims] = useState<{ w: number; h: number; dpr: number }>(() => ({
+    w: 296,
+    h: 64,
+    dpr: typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1,
+  }));
+  const [tipAssetTick, setTipAssetTick] = useState(0);
   const [brushTab, setBrushTab] = useState<'stroke' | 'paint' | 'color'>('stroke');
   const [blendTab, setBlendTab] = useState<'mode' | 'curve'>('mode');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
@@ -427,23 +452,70 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     }
   }, [open, brushTab, canMixTab, canColorTab, modeProfile.showBlendCurveTab, blendTab]);
 
+  // Keep preview canvas backing dimensions matched 1:1 to its CSS box (no vertical squashing, crisp Retina DPR)
+  useLayoutEffect(() => {
+    if (!open || !showPinnedStrokeViewer) return;
+    const box = previewBoxRef.current;
+    if (!box) return;
+    const syncDims = () => {
+      const rect = box.getBoundingClientRect();
+      const w = Math.max(160, Math.round(rect.width));
+      const h = Math.max(48, Math.round(rect.height));
+      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+      setPreviewDims((prev) =>
+        prev.w === w && prev.h === h && prev.dpr === dpr ? prev : { w, h, dpr }
+      );
+    };
+    syncDims();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncDims);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [open, showPinnedStrokeViewer]);
+
+  // Preload custom .ABR / photo tip & dual-tip bitmaps so custom brushes never preview blank
+  const tipImageUrl = settings.shaderParams?.tipImageDataUrl;
+  const dualTipImageUrl = settings.shaderParams?.dualTipImageDataUrl;
   useEffect(() => {
+    if (!open || !showPinnedStrokeViewer) return;
+    let alive = true;
+    const bump = () => {
+      if (alive) setTipAssetTick((n) => n + 1);
+    };
+    if (tipImageUrl) preloadCustomBrushTip(tipImageUrl, bump);
+    if (dualTipImageUrl) preloadCustomBrushTip(dualTipImageUrl, bump);
+    return () => {
+      alive = false;
+    };
+  }, [open, showPinnedStrokeViewer, tipImageUrl, dualTipImageUrl]);
+
+  useLayoutEffect(() => {
     if (!open || !showPinnedStrokeViewer) return;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
+    const { w, h, dpr } = previewDims;
+    const bw = Math.max(1, Math.round(w * dpr));
+    const bh = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle light checkerboard so Opacity & Eraser are visibly readable across the full range
-    const tile = 8;
+    // Subtle light checkerboard so Opacity, Clear Water & Eraser are visibly readable across the full range
+    const tile = 7;
     for (let gy = 0; gy < h; gy += tile) {
       for (let gx = 0; gx < w; gx += tile) {
-        const even = (gx / tile + gy / tile) % 2 === 0;
-        ctx.fillStyle = even ? '#F5F6F8' : '#E8EAEE';
+        const even = (Math.floor(gx / tile) + Math.floor(gy / tile)) % 2 === 0;
+        ctx.fillStyle = even ? '#F6F7F9' : '#EAECEF';
         ctx.fillRect(gx, gy, tile, tile);
       }
     }
@@ -452,23 +524,25 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     ctx.strokeStyle = 'rgba(20,20,24,0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(16, h / 2);
-    ctx.lineTo(w - 16, h / 2);
+    ctx.moveTo(14, Math.round(h * 0.5) + 0.5);
+    ctx.lineTo(w - 14, Math.round(h * 0.5) + 0.5);
     ctx.stroke();
 
-    const normalizedSize = Math.max(0, Math.min(1, settings.size / 500));
-    const previewSize = Math.max(
-      1,
-      Math.min(48, 0.9 + Math.pow(normalizedSize, 0.55) * 45.5)
-    );
+    const previewSize =
+      settings.size <= 4
+        ? Math.max(1.2, settings.size * 0.95)
+        : Math.max(3.6, Math.min(36, 3.8 + Math.pow((settings.size - 4) / 496, 0.56) * 33.5));
 
-    // Live Blend / Smudge Tool Preview
+    // Live Blend / Smudge Tool Preview (runs at 1× logical CSS coordinates for authentic brush physics)
     if (isBlend) {
-      const blendCanvas = document.createElement('canvas');
-      blendCanvas.width = w;
-      blendCanvas.height = h;
+      const blendCanvas = (dynamicsBlendScratch = ensureDynamicsCanvas(dynamicsBlendScratch, w, h));
       const bctx = blendCanvas.getContext('2d', { willReadFrequently: true });
-      if (!bctx) return;
+      if (!bctx) {
+        ctx.restore();
+        return;
+      }
+      bctx.setTransform(1, 0, 0, 1, 0, 0);
+      bctx.clearRect(0, 0, w, h);
 
       const leftUpper = color.toUpperCase();
       const leftColor =
@@ -476,53 +550,164 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
           ? '#E85D3F'
           : color;
       const rightColor = leftColor.toUpperCase() === '#38BDF8' ? '#F59E0B' : '#38BDF8';
-      bctx.fillStyle = leftColor;
-      bctx.fillRect(22, 12, w * 0.5 - 22, h - 24);
-      bctx.fillStyle = rightColor;
-      bctx.fillRect(w * 0.5, 12, w * 0.5 - 22, h - 24);
+      const padX = 12;
+      const padY = 7;
+      const boxW = w - padX * 2;
+      const boxH = h - padY * 2;
 
+      bctx.save();
+      bctx.beginPath();
+      bctx.roundRect(padX, padY, boxW, boxH, 9);
+      bctx.clip();
+      bctx.fillStyle = leftColor;
+      bctx.fillRect(padX, padY, boxW * 0.5, boxH);
+      bctx.fillStyle = rightColor;
+      bctx.fillRect(padX + boxW * 0.5, padY, boxW * 0.5, boxH);
+
+      const mode = settings.blendModeType ?? 'smudge';
       const blendPreviewSettings: ToolSettings = {
         ...settings,
-        size: Math.max(6, Math.min(48, previewSize * 1.15)),
-        opacity: Math.max(0.05, settings.opacity),
+        size: Math.max(12, Math.min(36, previewSize * 1.15)),
+        opacity: Math.max(0.18, settings.opacity),
       };
 
-      const startX = w * 0.24;
-      const endX = w * 0.8;
-      const blendSession = createBlendSession(
-        bctx,
-        startX,
-        h * 0.5,
-        blendPreviewSettings,
-        w,
-        h,
-        'off',
-        'pen',
-        0.16
-      );
-      const blendSteps = 28;
-      for (let i = 1; i <= blendSteps; i++) {
-        const t = i / blendSteps;
-        const bx = startX + (endX - startX) * t;
-        const by = h * 0.5 + Math.sin(t * Math.PI * 2) * (h * 0.14);
-        const previewP = 0.14 + Math.pow(t, 0.9) * 0.84;
-        applyBlendSegment(bctx, blendSession, bx, by, false, previewP, i * 16, 0.45);
-      }
+      if (mode === 'soften') {
+        const seamX = w * 0.5;
+        const blurSession = createBlendSession(
+          bctx,
+          seamX,
+          padY + 4,
+          blendPreviewSettings,
+          w,
+          h,
+          'off',
+          'pen',
+          0.9
+        );
+        for (let pass = 0; pass < 3; pass++) {
+          const offset = (pass - 1) * Math.min(9, blendPreviewSettings.size * 0.28);
+          blurSession.lastX = seamX + offset;
+          blurSession.lastY = padY + 4;
+          for (let i = 1; i <= 20; i++) {
+            const t = i / 20;
+            const bx = seamX + offset + Math.sin(t * Math.PI * 2) * 4.5;
+            const by = padY + 4 + t * (boxH - 8);
+            const p =
+              settings.blendPressureEnabled === false ? 0.9 : 0.45 + Math.sin(t * Math.PI) * 0.5;
+            applyBlendSegment(bctx, blurSession, bx, by, false, p, pass * 400 + i * 16, 0);
+          }
+        }
+      } else {
+        const startX = w * 0.24;
+        const endX = w * 0.8;
+        const baseY1 = h * 0.4;
+        const blendSession = createBlendSession(
+          bctx,
+          startX,
+          baseY1,
+          blendPreviewSettings,
+          w,
+          h,
+          'off',
+          'pen',
+          0.8
+        );
+        const blendSteps = 28;
+        for (let i = 1; i <= blendSteps; i++) {
+          const t = i / blendSteps;
+          const bx = startX + (endX - startX) * t;
+          const by = baseY1 + Math.sin(t * Math.PI * 1.5) * (boxH * 0.14);
+          const previewP =
+            settings.blendPressureEnabled === false ? 0.88 : 0.36 + Math.pow(t, 0.75) * 0.62;
+          applyBlendSegment(
+            bctx,
+            blendSession,
+            bx,
+            by,
+            false,
+            previewP,
+            i * 16,
+            mode === 'watercolor' ? 0.82 : 0.18
+          );
+        }
 
-      ctx.drawImage(blendCanvas, 0, 0);
+        const startX2 = w * 0.76;
+        const endX2 = w * 0.22;
+        const baseY2 = h * 0.62;
+        const blendSession2 = createBlendSession(
+          bctx,
+          startX2,
+          baseY2,
+          blendPreviewSettings,
+          w,
+          h,
+          'off',
+          'pen',
+          0.8
+        );
+        for (let i = 1; i <= 24; i++) {
+          const t = i / 24;
+          const bx = startX2 + (endX2 - startX2) * t;
+          const by = baseY2 - Math.sin(t * Math.PI * 1.4) * (boxH * 0.11);
+          const previewP =
+            settings.blendPressureEnabled === false ? 0.86 : 0.34 + Math.sin(t * Math.PI) * 0.62;
+          applyBlendSegment(
+            bctx,
+            blendSession2,
+            bx,
+            by,
+            false,
+            previewP,
+            600 + i * 16,
+            mode === 'watercolor' ? 0.82 : 0.18
+          );
+        }
+      }
+      bctx.restore();
+
+      bctx.strokeStyle = 'rgba(20,20,24,0.14)';
+      bctx.lineWidth = 1;
+      bctx.beginPath();
+      bctx.roundRect(padX + 0.5, padY + 0.5, boxW - 1, boxH - 1, 9);
+      bctx.stroke();
+
+      ctx.drawImage(blendCanvas, 0, 0, w, h, 0, 0, w, h);
+      ctx.restore();
       return;
     }
 
-    const scratch = document.createElement('canvas');
-    scratch.width = w;
-    scratch.height = h;
+    const scratch = (dynamicsStrokeScratch = ensureDynamicsCanvas(dynamicsStrokeScratch, bw, bh));
     const sctx = scratch.getContext('2d');
-    if (!sctx) return;
+    if (!sctx) {
+      ctx.restore();
+      return;
+    }
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.clearRect(0, 0, w, h);
+
+    const sp = settings.shaderParams;
+    const isClearWater = Boolean(sp?.clearWaterMode);
+    const isWetWatercolor =
+      activeTool === 'water' && !isClearWater && (settings.wetness ?? 0) > 0.35;
+    const isFineLead =
+      activeTool === 'pencil' &&
+      (sp?.proceduralTipId === 'sharpGraphitePoint' || settings.size <= 3.6);
+    const isFlatBlade =
+      sp?.proceduralTipId === 'flatGraphiteBlade' || sp?.nibAngleMode === 'fixedAngle';
+    const isShadingPencil =
+      (activeTool === 'pencil' && !isFineLead && !isFlatBlade && settings.size >= 10) ||
+      activeTool === 'charcoal';
+    const isMediumPencil =
+      activeTool === 'pencil' && !isFineLead && !isFlatBlade && !isShadingPencil;
 
     const previewUpper = color.toUpperCase();
     const previewColor =
       activeTool === 'eraser'
         ? '#141418'
+        : isClearWater
+        ? '#38BDF8'
         : previewUpper === '#FFFFFF' ||
           previewUpper === '#F4F4F6' ||
           previewUpper === '#ECEEF2'
@@ -536,13 +721,17 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
 
     const previewSettings: ToolSettings = {
       ...settings,
-      size: previewSize,
+      size: isFineLead
+        ? Math.max(1.4, Math.min(5.2, settings.size * 1.12))
+        : isShadingPencil
+        ? Math.max(5.5, Math.min(28, previewSize * 1.05))
+        : previewSize,
       opacity: Math.max(0.02, settings.opacity),
       streamline,
       ropeStabilization,
       smoothing,
       taper,
-      multiColorEnabled: Boolean(settings.multiColorEnabled && isDrawingBrush),
+      multiColorEnabled: Boolean(settings.multiColorEnabled && isDrawingBrush && !isClearWater),
       multiColorMode: multiMode,
       multiColorOrientation: multiOrientation,
       multiColors,
@@ -552,7 +741,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       const singleSession = createStrokeSession(
         activeTool,
         previewColor,
-        { ...previewSettings, size: Math.max(18, Math.min(34, previewSize)) },
+        { ...previewSettings, size: Math.max(16, Math.min(28, previewSize)) },
         w * 0.5,
         h * 0.5,
         0.92,
@@ -565,28 +754,41 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       );
       stampInitialPoint(sctx, singleSession);
     } else {
-      const startX = 28;
-      const endX = w - 28;
-      const steps = 64;
+      const startX = 22;
+      const endX = w - 22;
+      const steps = 60;
 
       const tremorAmp = Math.pow(1 - smoothing, 1.35) * (1 - streamline * 0.35);
       const computePreviewY = (t: number) => {
         if (activeTool === 'grass') return h * 0.78;
-        const baseCurve = h * 0.5 + Math.sin(t * Math.PI * 2) * (h * 0.23);
+        const baseCurve = h * 0.5 + Math.sin(t * Math.PI * 2) * (h * 0.22);
         const handTremor =
-          (Math.sin(t * Math.PI * 15) * 4.2 + Math.sin(t * Math.PI * 27 + 0.85) * 2.1) *
+          (Math.sin(t * Math.PI * 15) * 3.0 + Math.sin(t * Math.PI * 27 + 0.85) * 1.5) *
           Math.sin(t * Math.PI) *
           tremorAmp;
         return baseCurve + handTremor;
       };
 
       const computePreviewPressure = (t: number) => {
-        const flatP = 0.86;
+        const flatP = isFineLead ? 0.94 : isShadingPencil || isMediumPencil ? 0.9 : 0.86;
         const arch = Math.pow(Math.max(0, Math.sin(t * Math.PI)), 0.5 + taper * 1.25);
-        const taperedP = 0.06 + arch * 0.94;
+        const minP = isFineLead ? 0.55 : isShadingPencil || isMediumPencil ? 0.24 : 0.08;
+        const taperedP = minP + arch * (1 - minP);
         return flatP * (1 - taper) + taperedP * taper;
       };
 
+      const computePreviewTilt = (t: number) => {
+        if (isShadingPencil) {
+          const ramp = Math.min(1, t * 1.4);
+          return { tiltX: 24 + ramp * 30, tiltY: 12 + ramp * 16, twist: 0 };
+        }
+        if (isMediumPencil) {
+          return { tiltX: 16, tiltY: 8, twist: 0 };
+        }
+        return undefined;
+      };
+
+      const initialTilt = computePreviewTilt(0);
       const session = createStrokeSession(
         activeTool,
         previewColor,
@@ -600,7 +802,12 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         h,
         'off',
         404,
-        { viewportScale: 2.2 }
+        {
+          viewportScale: 1.5,
+          ...(initialTilt
+            ? { sPen: { tiltEnabled: true, tiltStrength: 0.72, initialSample: initialTilt } }
+            : {}),
+        }
       );
       stampInitialPoint(sctx, session);
 
@@ -609,50 +816,80 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         const x = startX + (endX - startX) * t;
         const y = computePreviewY(t);
         const pressure = computePreviewPressure(t);
-        renderStrokeSegment(sctx, session, x, y, pressure, i * 32);
+        renderStrokeSegment(
+          sctx,
+          session,
+          x,
+          y,
+          pressure,
+          i * 28,
+          undefined,
+          computePreviewTilt(t)
+        );
       }
       finishStrokeTaper(sctx, session);
     }
 
     if (activeTool === 'eraser') {
-      const cell = 6;
-      for (let cy = 0; cy < h; cy += cell) {
-        for (let cx = 0; cx < w; cx += cell) {
-          const even = (Math.floor(cx / cell) + Math.floor(cy / cell)) % 2 === 0;
-          ctx.fillStyle = even ? '#F3F4F6' : '#E2E4E9';
-          ctx.fillRect(cx, cy, cell, cell);
-        }
-      }
-
-      const paintBand = document.createElement('canvas');
-      paintBand.width = w;
-      paintBand.height = h;
+      const paintBand = (dynamicsEraserScratch = ensureDynamicsCanvas(
+        dynamicsEraserScratch,
+        bw,
+        bh
+      ));
       const pctx = paintBand.getContext('2d');
       if (pctx) {
-        const bandGrad = pctx.createLinearGradient(0, 0, w, 0);
+        pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        pctx.clearRect(0, 0, w, h);
+        const bandGrad = pctx.createLinearGradient(12, 0, w - 12, 0);
         bandGrad.addColorStop(0, '#C85A40');
         bandGrad.addColorStop(0.5, '#D9A78B');
         bandGrad.addColorStop(1, '#6882A8');
         pctx.fillStyle = bandGrad;
-        pctx.fillRect(14, 12, w - 28, h - 24);
+        pctx.beginPath();
+        pctx.roundRect(12, 8, w - 24, h - 16, 8);
+        pctx.fill();
 
         pctx.save();
         pctx.globalCompositeOperation = 'destination-out';
         pctx.globalAlpha = previewSettings.opacity;
-        pctx.drawImage(scratch, 0, 0);
+        pctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
         pctx.restore();
 
-        ctx.drawImage(paintBand, 0, 0);
+        ctx.drawImage(paintBand, 0, 0, bw, bh, 0, 0, w, h);
       }
+    } else if (isClearWater) {
+      // Translucent glistening clear-water wash sheen
+      ctx.save();
+      if (typeof ctx.filter === 'string') {
+        ctx.filter = 'blur(2.2px)';
+      }
+      ctx.globalAlpha = Math.min(0.22, Math.max(0.1, previewSettings.opacity * 0.24));
+      ctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
+      ctx.filter = 'none';
+      ctx.globalAlpha = Math.min(0.36, Math.max(0.16, previewSettings.opacity * 0.4));
+      ctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
+      ctx.restore();
     } else {
+      // Wet-on-Wet watercolor gets a soft capillary bloom halo beneath the core wash
+      if (isWetWatercolor && typeof ctx.filter === 'string') {
+        ctx.save();
+        ctx.filter = 'blur(3.2px)';
+        ctx.globalAlpha = Math.min(0.34, previewSettings.opacity * 0.38);
+        ctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
+        ctx.restore();
+      }
       ctx.save();
       ctx.globalAlpha = previewSettings.opacity;
-      ctx.drawImage(scratch, 0, 0);
+      ctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
       ctx.restore();
     }
+
+    ctx.restore();
   }, [
     open,
     showPinnedStrokeViewer,
+    previewDims,
+    tipAssetTick,
     activeTool,
     isBlend,
     isDrawingBrush,
@@ -716,7 +953,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
-        className={`w-full max-w-[356px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-3xl bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[356px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
@@ -733,6 +970,10 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
               {isBlend
                 ? settings.blendModeType === 'watercolor'
                   ? 'Water Blend'
+                  : settings.blendModeType === 'grain'
+                  ? 'Grain Rub'
+                  : settings.blendModeType === 'stipple'
+                  ? 'Stipple'
                   : settings.blendModeType === 'soften'
                   ? 'Blur Tool'
                   : 'Smudge'
@@ -744,6 +985,8 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       ) ?? ERASER_STYLE_PRESETS[0]
                     ).label
                   }`
+                : settings.shaderParams?.sketchesPatternId
+                ? 'Pattern Brush'
                 : customBrushName
                 ? customBrushName
                 : activeInfo.label}
@@ -778,14 +1021,21 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         {/* Compact Live Stroke Preview */}
         {showPinnedStrokeViewer && (
           <div className="px-3.5 pt-2.5 pb-1 shrink-0">
-            <div className="relative rounded-xl bg-[#F3F4F6] border border-black/10 overflow-hidden">
+            <div
+              ref={previewBoxRef}
+              data-keep-light=""
+              className="relative h-[64px] rounded-xl bg-[#F5F6F8] border border-black/10 overflow-hidden"
+            >
               <canvas
                 ref={previewCanvasRef}
-                width={340}
-                height={88}
-                className="w-full h-[54px] block"
+                width={Math.max(1, Math.round(previewDims.w * previewDims.dpr))}
+                height={Math.max(1, Math.round(previewDims.h * previewDims.dpr))}
+                className="w-full h-full block"
               />
-              <div className="pointer-events-none absolute top-1 right-2 px-1.5 py-0.5 rounded bg-white/90 border border-black/10 text-[10px] font-mono tabular-nums text-[#141418]">
+              <div
+                data-keep-light=""
+                className="pointer-events-none absolute top-1.5 right-2 px-1.5 py-0.5 rounded bg-white/92 border border-black/10 text-[10px] font-mono tabular-nums text-[#141418]"
+              >
                 {formatSize(settings.size)} · {Math.round(settings.opacity * 100)}%
               </div>
             </div>
@@ -1159,6 +1409,34 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       onUpdateSettings({ ropeStabilization: Number(e.target.value) / 100 })
                     }
                     aria-label="Rope pull-string stabilization"
+                    className="w-full studio-slider h-6"
+                  />
+                </div>
+              )}
+
+              {Boolean(settings.shaderParams?.sketchesPatternId) && (
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E]">Pattern Scale</span>
+                    <span className="font-mono tabular-nums text-[#E85D3F]">
+                      {Math.round((settings.shaderParams?.grainScale ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={50}
+                    max={200}
+                    step={5}
+                    value={Math.round((settings.shaderParams?.grainScale ?? 1) * 100)}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        shaderParams: {
+                          ...(settings.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS),
+                          grainScale: Number(e.target.value) / 100,
+                        },
+                      })
+                    }
+                    aria-label="Pattern scale"
                     className="w-full studio-slider h-6"
                   />
                 </div>

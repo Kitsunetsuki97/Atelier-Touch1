@@ -45,10 +45,17 @@ for (let i = 0; i < 256; i++) {
   SRGB_TO_LIN[i] = s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
 }
 
+const LIN_TO_SRGB_SIZE = 4096;
+const LIN_TO_SRGB = new Uint8Array(LIN_TO_SRGB_SIZE + 1);
+for (let i = 0; i <= LIN_TO_SRGB_SIZE; i++) {
+  const cl = i / LIN_TO_SRGB_SIZE;
+  const s = cl <= 0.0031308 ? cl * 12.92 : 1.055 * Math.pow(cl, 1 / 2.4) - 0.055;
+  LIN_TO_SRGB[i] = clamp(Math.round(s * 255), 0, 255);
+}
+
 function linearToSrgbByte(c: number): number {
   const cl = c <= 0 ? 0 : c >= 1 ? 1 : c;
-  const s = cl <= 0.0031308 ? cl * 12.92 : 1.055 * Math.pow(cl, 1 / 2.4) - 0.055;
-  return clamp(Math.round(s * 255), 0, 255);
+  return LIN_TO_SRGB[(cl * LIN_TO_SRGB_SIZE + 0.5) | 0];
 }
 
 function linearRgbToSpectrum(lr: number, lg: number, lb: number, out: Float32Array): void {

@@ -463,7 +463,7 @@ export class WebGLTiledRenderer {
   private initGL(): void {
     const gl = this.canvas.getContext('webgl2', {
       alpha: true,
-      antialias: true,
+      antialias: false,
       depth: false,
       stencil: false,
       premultipliedAlpha: true,
@@ -779,8 +779,8 @@ export class WebGLTiledRenderer {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, pxW, pxH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -891,7 +891,7 @@ export class WebGLTiledRenderer {
           w,
           h,
           texture: tex,
-          magFilter: acq.fromPool ? 0 : gl.LINEAR,
+          magFilter: gl.LINEAR,
         });
       } else {
         const created = gl.createTexture();
@@ -953,7 +953,7 @@ export class WebGLTiledRenderer {
         w,
         h,
         texture: tex,
-        magFilter: acq.fromPool ? 0 : gl.LINEAR,
+        magFilter: gl.LINEAR,
       });
     } else {
       const created = gl.createTexture();
@@ -1144,17 +1144,18 @@ export class WebGLTiledRenderer {
     gl.uniform1f(this.backdropLocs.uRotation, rot);
     gl.uniform1f(this.backdropLocs.uMirror, mirrorVal);
 
-    // Elevation shadow pass
-    const padDoc = 4 / Math.max(0.1, viewport.scale);
+    // Elevation shadow pass (constant CSS-pixel offset at any zoom level)
+    const shadowPadX = 3 / safeScale;
+    const shadowOffsetY = 4 / safeScale;
     gl.uniform1f(this.backdropLocs.uIsTransparent, 0.0);
     gl.uniform1f(this.backdropLocs.uHasPaperBase, 0.0);
-    gl.uniform4f(this.backdropLocs.uBgColor, 0.0, 0.0, 0.0, 0.12);
+    gl.uniform4f(this.backdropLocs.uBgColor, 0.0, 0.0, 0.0, 0.1);
     gl.uniform4f(
       this.backdropLocs.uRect,
-      -padDoc,
-      padDoc * 1.4,
-      canvasWidth + padDoc * 2,
-      canvasHeight + padDoc * 2
+      -shadowPadX,
+      shadowOffsetY,
+      canvasWidth + shadowPadX * 2,
+      canvasHeight + shadowOffsetY
     );
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
@@ -1198,8 +1199,7 @@ export class WebGLTiledRenderer {
     gl.uniform1f(this.tileLocs.uMirror, mirrorVal);
     gl.uniform1i(this.tileLocs.uTileTex, 0);
 
-    // Crisp nearest-neighbor when zoomed past 400% for pixel precision, bilinear otherwise
-    const magFilter = viewport.scale >= 4 ? gl.NEAREST : gl.LINEAR;
+    const magFilter = gl.LINEAR;
 
     gl.activeTexture(gl.TEXTURE0);
 

@@ -137,3 +137,67 @@ export function transformViewportAroundFocal(
     y: nextStageFocalY - (sx * sin + sy * cos),
   };
 }
+
+/**
+ * Clamps a ViewportTransform's translation so the rotated/scaled canvas document
+ * can never be panned completely off-screen while still allowing comfortable edge drawing.
+ */
+export function clampViewportToStage(
+  vp: ViewportTransform,
+  canvasWidth: number,
+  canvasHeight: number,
+  stageWidth: number,
+  stageHeight: number
+): ViewportTransform {
+  if (
+    stageWidth <= 0 ||
+    stageHeight <= 0 ||
+    canvasWidth <= 0 ||
+    canvasHeight <= 0 ||
+    !Number.isFinite(vp.x) ||
+    !Number.isFinite(vp.y) ||
+    !Number.isFinite(vp.scale) ||
+    vp.scale <= 0
+  ) {
+    return vp;
+  }
+
+  const p0 = canvasToStage(0, 0, vp);
+  const p1 = canvasToStage(canvasWidth, 0, vp);
+  const p2 = canvasToStage(canvasWidth, canvasHeight, vp);
+  const p3 = canvasToStage(0, canvasHeight, vp);
+
+  const minX = Math.min(p0.x, p1.x, p2.x, p3.x);
+  const maxX = Math.max(p0.x, p1.x, p2.x, p3.x);
+  const minY = Math.min(p0.y, p1.y, p2.y, p3.y);
+  const maxY = Math.max(p0.y, p1.y, p2.y, p3.y);
+
+  const bboxW = maxX - minX;
+  const bboxH = maxY - minY;
+
+  // Keep a comfortable visible strip on screen (at least ~72–110px or 16% of viewport, capped so tiny zooms stay reachable)
+  const marginX = Math.min(stageWidth * 0.42, Math.max(72, stageWidth * 0.16), Math.max(36, bboxW * 0.65));
+  const marginY = Math.min(stageHeight * 0.42, Math.max(88, stageHeight * 0.16), Math.max(36, bboxH * 0.65));
+
+  let dx = 0;
+  let dy = 0;
+
+  if (maxX < marginX) {
+    dx = marginX - maxX;
+  } else if (minX > stageWidth - marginX) {
+    dx = stageWidth - marginX - minX;
+  }
+
+  if (maxY < marginY) {
+    dy = marginY - maxY;
+  } else if (minY > stageHeight - marginY) {
+    dy = stageHeight - marginY - minY;
+  }
+
+  if (dx === 0 && dy === 0) return vp;
+  return {
+    ...vp,
+    x: vp.x + dx,
+    y: vp.y + dy,
+  };
+}

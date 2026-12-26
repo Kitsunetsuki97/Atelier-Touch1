@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, ChevronUp, Eye, Layers as LayersIcon, Pipette, Plus } from 'lucide-react';
+import { Check, ChevronUp, Droplet, Eye, Layers as LayersIcon, Pipette, Plus } from 'lucide-react';
 import {
   BlendToolMode,
   BrushToolType,
@@ -62,8 +62,6 @@ const QUICK_POP_COLORS: QuickPopColor[] = [
   { hex: '#000000', label: 'Black' },
 ];
 
-const QUICK_POP_COUNT = QUICK_POP_COLORS.length;
-
 function isLightHexColor(hex: string): boolean {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return false;
@@ -97,6 +95,8 @@ interface FloatingToolbarProps {
   displayScale?: number;
   onTapDockSlot: (slotIndex: number) => void;
   onDoubleTapDockSlot?: (slotIndex: number) => void;
+  showDryButton?: boolean;
+  onDryPaint?: () => void;
   onToggleEyedropper: () => void;
   onStartEyedropperDrag: (pointerId: number, clientX: number, clientY: number) => void;
   onToggleLayers: () => void;
@@ -135,6 +135,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   displayScale = 1,
   onTapDockSlot,
   onDoubleTapDockSlot,
+  showDryButton = false,
+  onDryPaint,
   onToggleEyedropper,
   onStartEyedropperDrag,
   onToggleLayers,
@@ -149,6 +151,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const [quickColorsOpen, setQuickColorsOpen] = useState(false);
   const colorsWidgetRef = useRef<HTMLDivElement | null>(null);
   const quickColorsScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastSlotTapRef = useRef<{ idx: number; time: number } | null>(null);
+  const pendingSlotTapTimerRef = useRef<number | null>(null);
 
   const dropperDownRef = useRef<{
     pointerId: number;
@@ -156,16 +160,6 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     y: number;
     dragged: boolean;
   } | null>(null);
-  const lastSlotTapRef = useRef<{ slotIdx: number; time: number } | null>(null);
-  const pendingSingleTapTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (pendingSingleTapTimerRef.current !== null) {
-        window.clearTimeout(pendingSingleTapTimerRef.current);
-      }
-    };
-  }, []);
 
   const editDragRef = useRef<{
     id: FloatingWidgetId;
@@ -189,7 +183,23 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     if (colorOpen || layoutEditMode || panelsHidden) {
       setQuickColorsOpen(false);
     }
+    if (layoutEditMode || panelsHidden) {
+      if (pendingSlotTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSlotTapTimerRef.current);
+        pendingSlotTapTimerRef.current = null;
+      }
+      lastSlotTapRef.current = null;
+    }
   }, [colorOpen, layoutEditMode, panelsHidden]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingSlotTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSlotTapTimerRef.current);
+        pendingSlotTapTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!quickColorsOpen) return;
@@ -472,7 +482,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         style={layersStyle}
         className={`z-30 flex flex-col items-center gap-1.5 sm:gap-2 touch-none ${
           liftLayersOnNarrow
-            ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+14px+env(safe-area-inset-bottom,0px))]'
+            ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
             : ''
         } ${editHighlightClass('layers')}`}
         onPointerDown={(e) => e.stopPropagation()}
@@ -486,7 +496,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-label={`Layers panel (${layersCount} layers)`}
           aria-expanded={layersOpen}
           title={`Layers (${layersCount})`}
-          className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/95 backdrop-blur-xl border border-black/12 shadow-[0_4px_14px_rgba(20,20,24,0.18)] flex items-center justify-center transition-transform active:scale-90 ${
+          className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/98 border border-black/12 shadow-[0_4px_14px_rgba(20,20,24,0.16)] flex items-center justify-center transition-transform active:scale-90 touch-manipulation ${
             layersOpen
               ? 'scale-105 ring-2 ring-[#E85D3F]/60 text-[#141418]'
               : 'text-[#141418] hover:scale-105'
@@ -533,7 +543,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             style={colorsStyle}
             className={`${quickColorsOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none ${
               liftColorsOnNarrow
-                ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+14px+env(safe-area-inset-bottom,0px))]'
+                ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
                 : ''
             } ${editHighlightClass('colors')}`}
             onPointerDown={(e) => e.stopPropagation()}
@@ -577,10 +587,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                       : 'max-h-[calc(100dvh-140px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
                   } flex flex-col items-center gap-1.5 p-1.5 overflow-y-auto overscroll-contain touch-pan-y pointer-events-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden`}
                 >
-                  {QUICK_POP_COLORS.map((item, idx) => {
-                    const cascadeOrder = quickColorsOpenDownward
-                      ? Math.min(idx, 12)
-                      : Math.min(QUICK_POP_COUNT - 1 - idx, 12);
+                  {QUICK_POP_COLORS.map((item) => {
                     const upperColor = color.toUpperCase();
                     const isSelected =
                       upperColor === item.hex.toUpperCase() ||
@@ -588,41 +595,22 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                     const lightSwatch = isLightHexColor(item.hex);
 
                     return (
-                      <motion.button
+                      <button
                         key={item.hex}
                         type="button"
                         role="option"
                         aria-selected={isSelected}
                         aria-label={item.label}
                         title={item.label}
-                        initial={
-                          prefersReducedMotion
-                            ? { opacity: 0 }
-                            : {
-                                opacity: 0,
-                                scale: 0.72,
-                              }
-                        }
-                        animate={{
-                          opacity: 1,
-                          scale: isSelected ? 1.06 : 1,
-                          transition: prefersReducedMotion
-                            ? { duration: 0.06 }
-                            : {
-                                duration: 0.14,
-                                delay: cascadeOrder * 0.008,
-                                ease: [0.22, 1, 0.36, 1],
-                              },
-                        }}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectColor?.(item.hex);
                         }}
                         style={{ backgroundColor: item.hex }}
-                        className={`relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full border-2 border-white flex items-center justify-center transition-transform active:scale-90 focus:outline-none ${
+                        className={`relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full border-2 border-white flex items-center justify-center transition-transform active:scale-90 touch-manipulation focus:outline-none ${
                           isSelected
-                            ? 'ring-2 ring-[#141418]/75 shadow-[0_3px_10px_rgba(20,20,24,0.28)]'
+                            ? 'scale-[1.06] ring-2 ring-[#141418]/75 shadow-[0_3px_10px_rgba(20,20,24,0.28)]'
                             : 'ring-1 ring-black/15 shadow-[0_2px_7px_rgba(20,20,24,0.18)] hover:scale-105'
                         }`}
                       >
@@ -633,7 +621,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                             }`}
                           />
                         )}
-                      </motion.button>
+                      </button>
                     );
                   })}
 
@@ -726,10 +714,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           data-studio-toolbar=""
           aria-label="5-slot tool memory dock and dropper"
           style={dockStyle}
-          className={`z-30 flex justify-center touch-none overflow-visible ${
+          className={`z-30 flex items-center justify-center gap-2 touch-none overflow-visible ${
             isDockVertical
-              ? 'max-h-[82dvh]'
-              : 'max-w-[calc(100vw-136px)] sm:max-w-[calc(100vw-164px)]'
+              ? 'flex-col max-h-[82dvh]'
+              : 'flex-row max-[349px]:max-w-[calc(100vw-16px)] max-w-[calc(100vw-124px)] sm:max-w-[calc(100vw-164px)]'
           } ${editHighlightClass('dock')}`}
           onPointerDown={(e) => e.stopPropagation()}
           {...makeEditDragHandlers('dock')}
@@ -737,15 +725,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           {renderEditBadge('dock', 'Tool Bar')}
 
           <div
-            className={`flex overflow-visible bg-white/95 backdrop-blur-xl border border-black/10 shadow-[0_10px_32px_rgba(20,20,24,0.16)] ${
+            className={`relative flex overflow-visible bg-white/98 border border-black/12 shadow-[0_6px_22px_rgba(20,20,24,0.16)] ${
               isDockVertical
-                ? 'flex-col items-center gap-1 px-1.5 py-2.5 rounded-full'
-                : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 sm:px-3 pt-1 pb-0.5 rounded-full'
+                ? 'flex-col items-center gap-0.5 px-1.5 py-2 rounded-full'
+                : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 min-[400px]:px-2 sm:px-3 pt-1.5 pb-1 rounded-full'
             }`}
           >
             {/* 5 Remembered Pens & Tools Filling the Compact Tool Box */}
             {dockSlots.map((toolId, idx) => {
-              const isSlotActive = !eyedropperActive && idx === activeSlotIndex;
+              const safeActiveIdx =
+                dockSlots.length > 0
+                  ? Math.max(0, Math.min(dockSlots.length - 1, activeSlotIndex))
+                  : -1;
+              const isSlotActive = !eyedropperActive && idx === safeActiveIdx;
               const info = TOOL_DESCRIPTIONS[toolId];
               const eraserPreset =
                 ERASER_STYLE_PRESETS.find((p) => p.id === eraserStyle) ?? ERASER_STYLE_PRESETS[0];
@@ -753,6 +745,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 toolId === 'blend'
                   ? blendModeType === 'watercolor'
                     ? 'Water Blend'
+                    : blendModeType === 'grain'
+                    ? 'Grain Rub'
+                    : blendModeType === 'stipple'
+                    ? 'Stipple'
                     : blendModeType === 'soften'
                     ? 'Blur'
                     : 'Smudge'
@@ -762,11 +758,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
               const verticalShiftClass = isDockVertical
                 ? isSlotActive
-                  ? 'scale-[1.08] origin-center'
-                  : 'opacity-75 hover:opacity-100 origin-center'
+                  ? 'scale-[1.06] origin-center'
+                  : 'opacity-90 hover:opacity-100 origin-center'
                 : isSlotActive
-                ? '-translate-y-2 scale-[1.12] origin-bottom'
-                : 'translate-y-0 opacity-75 hover:opacity-100 hover:-translate-y-1 origin-bottom';
+                ? '-translate-y-1.5 scale-[1.08] origin-bottom'
+                : 'translate-y-0 opacity-90 hover:opacity-100 hover:-translate-y-0.5 origin-bottom';
               const toolFamily = resolveFamilyForTool(toolId, displayLabel, false);
 
               return (
@@ -774,26 +770,28 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   key={`slot-${idx}`}
                   type="button"
                   onClick={() => {
-                    const now = Date.now();
-                    const prev = lastSlotTapRef.current;
-                    if (pendingSingleTapTimerRef.current !== null) {
-                      window.clearTimeout(pendingSingleTapTimerRef.current);
-                      pendingSingleTapTimerRef.current = null;
+                    if (pendingSlotTapTimerRef.current !== null) {
+                      window.clearTimeout(pendingSlotTapTimerRef.current);
+                      pendingSlotTapTimerRef.current = null;
                     }
+                    const now = performance.now();
+                    const prev = lastSlotTapRef.current;
                     if (
                       onDoubleTapDockSlot &&
                       prev &&
-                      prev.slotIdx === idx &&
+                      prev.idx === idx &&
                       now - prev.time < 320
                     ) {
                       lastSlotTapRef.current = null;
                       onDoubleTapDockSlot(idx);
                       return;
                     }
-                    lastSlotTapRef.current = { slotIdx: idx, time: now };
+                    lastSlotTapRef.current = { idx, time: now };
+                    // Wait briefly before toggling the popover on an already-active slot
+                    // so a double-tap (e.g. eraser clear-layer prompt) never flashes the library open.
                     if (onDoubleTapDockSlot && isSlotActive && !brushLibraryOpen) {
-                      pendingSingleTapTimerRef.current = window.setTimeout(() => {
-                        pendingSingleTapTimerRef.current = null;
+                      pendingSlotTapTimerRef.current = window.setTimeout(() => {
+                        pendingSlotTapTimerRef.current = null;
                         onTapDockSlot(idx);
                       }, 240);
                       return;
@@ -804,37 +802,65 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   aria-pressed={isSlotActive}
                   aria-expanded={isSlotActive && brushLibraryOpen}
                   title={displayLabel}
-                  className={`relative w-[33px] sm:w-[44px] h-[50px] sm:h-[58px] flex items-end justify-center overflow-hidden rounded-t-2xl transition-transform duration-150 ease-out active:scale-95 shrink-0 focus:outline-none ${verticalShiftClass}`}
+                  className={`relative flex ${
+                    isDockVertical
+                      ? 'w-[40px] sm:w-[46px] h-[44px] sm:h-[52px] items-center'
+                      : 'w-[32px] min-[400px]:w-[36px] sm:w-[44px] h-[50px] sm:h-[60px] items-end'
+                  } justify-center rounded-2xl transition-transform duration-150 ease-out active:scale-95 shrink-0 focus:outline-none touch-manipulation will-change-transform ${verticalShiftClass}`}
                 >
+                  {isSlotActive && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute rounded-2xl bg-black/[0.06] border border-black/10 ${
+                        isDockVertical ? 'inset-0.5' : 'inset-x-0.5 bottom-0 top-1.5'
+                      }`}
+                    />
+                  )}
                   <div
-                    className={`flex items-end justify-center pointer-events-none transition-[color,filter] duration-150 ${
-                      isSlotActive
-                        ? 'text-[#141418] drop-shadow-[0_4px_10px_rgba(20,20,24,0.2)]'
-                        : 'text-[#52525E]'
-                    }`}
+                    className={`relative flex ${
+                      isDockVertical ? 'items-center' : 'items-end'
+                    } justify-center pointer-events-none`}
                   >
                     <FamilyToolGlyph
                       family={toolFamily}
                       active={isSlotActive}
                       accentColor={isSlotActive ? color : undefined}
-                      className="w-[26px] h-[44px] sm:w-[34px] sm:h-[54px] shrink-0"
+                      className={
+                        isDockVertical
+                          ? 'w-[26px] h-[38px] sm:w-[30px] sm:h-[44px] shrink-0'
+                          : 'w-[25px] h-[42px] min-[400px]:w-[27px] min-[400px]:h-[45px] sm:w-[34px] sm:h-[54px] shrink-0'
+                      }
                     />
                   </div>
                 </button>
               );
             })}
 
-            {/* Slim Eyedropper Integrated Along the Right Edge of the Tool Box */}
+            {/* Slim Eyedropper Integrated Along the Right/Bottom Edge of the Tool Box */}
             <button
               type="button"
               aria-label={eyedropperActive ? 'Turn dropper off' : 'Pick color from canvas'}
               aria-pressed={eyedropperActive}
               title="Dropper — tap or drag to sample color"
-              className={`w-[28px] sm:w-[36px] h-[50px] sm:h-[58px] flex items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-90 shrink-0 touch-none focus:outline-none ${
+              className={`${
+                isDockVertical
+                  ? 'w-[40px] sm:w-[46px] h-[38px] sm:h-[42px]'
+                  : 'w-[28px] min-[400px]:w-[32px] sm:w-[36px] h-[50px] sm:h-[60px]'
+              } flex items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-90 shrink-0 touch-none focus:outline-none will-change-transform ${
                 eyedropperActive
-                  ? '-translate-y-1.5 scale-110 text-[#E85D3F]'
+                  ? isDockVertical
+                    ? 'scale-108 text-[#E85D3F]'
+                    : '-translate-y-1 scale-108 text-[#E85D3F]'
+                  : isDockVertical
+                  ? 'text-[#52525E] hover:text-[#141418]'
                   : 'text-[#52525E] hover:text-[#141418] hover:-translate-y-0.5'
               }`}
+              onClick={(e) => {
+                // Support keyboard activation (Enter/Space); pointer taps are handled in onPointerUp
+                if (layoutEditMode || e.detail !== 0) return;
+                e.stopPropagation();
+                onToggleEyedropper();
+              }}
               onPointerDown={(e) => {
                 if (layoutEditMode) return;
                 e.stopPropagation();
@@ -892,6 +918,23 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               <Pipette className="w-[18px] h-[18px] sm:w-[22px] sm:h-[22px] shrink-0 pointer-events-none" />
             </button>
           </div>
+
+          {showDryButton && onDryPaint && !layoutEditMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDryPaint();
+              }}
+              aria-label="Dry watercolor paint"
+              title="Dry wet watercolor ink"
+              className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full bg-white/98 border border-black/12 shadow-[0_6px_22px_rgba(20,20,24,0.16)] text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EFF6FF] active:scale-90 transition-all duration-150 touch-manipulation focus:outline-none ${
+                isDockVertical ? '' : 'max-[430px]:absolute max-[430px]:-top-12 max-[430px]:right-0'
+              }`}
+            >
+              <Droplet className="w-[18px] h-[18px] fill-[#2563EB]/15 pointer-events-none" />
+            </button>
+          )}
         </nav>
       )}
     </>

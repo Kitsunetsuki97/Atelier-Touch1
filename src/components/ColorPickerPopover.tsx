@@ -671,7 +671,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Color Picker"
-        className={`w-full sm:w-[324px] max-h-[min(var(--studio-panel-max-h,76dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/95 backdrop-blur-xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full sm:w-[324px] max-h-[min(var(--studio-panel-max-h,76dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Compact handle on mobile */}

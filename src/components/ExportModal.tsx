@@ -188,7 +188,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4 bg-black/35 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4 bg-black/40"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

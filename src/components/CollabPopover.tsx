@@ -103,7 +103,7 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[360px] sm:w-[344px] max-h-[min(78dvh,580px)] rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[360px] sm:w-[344px] max-h-[min(78dvh,580px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden"
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center shrink-0">
           <div className="w-9 h-1 rounded-full bg-black/20" />

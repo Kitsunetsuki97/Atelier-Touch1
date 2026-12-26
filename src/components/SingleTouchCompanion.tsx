@@ -131,7 +131,7 @@ export const SingleTouchCompanion: React.FC<SingleTouchCompanionProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
         >
       <div
-        className={`rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl overflow-hidden transition-[width] duration-150 ${
+        className={`rounded-2xl bg-white/98 border border-black/12 shadow-2xl overflow-hidden transition-[width] duration-150 ${
           collapsed ? 'w-[132px]' : 'w-[218px]'
         }`}
       >

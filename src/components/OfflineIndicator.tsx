@@ -8,7 +8,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-xl bg-white/95 border border-amber-500/45 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-lg backdrop-blur-md">
+    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-xl bg-white/98 border border-amber-500/45 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
       <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
       <span>Offline mode · Drawing saves locally</span>
     </div>

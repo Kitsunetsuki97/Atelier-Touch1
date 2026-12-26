@@ -146,7 +146,7 @@ export const AdjustmentLayerEditor: React.FC<AdjustmentLayerEditorProps> = ({
         role="dialog"
         aria-label="Live GPU Adjustment Layer"
         onPointerDown={(e) => e.stopPropagation()}
-        className={`w-full max-w-[320px] sm:w-[300px] max-h-[min(76dvh,540px)] rounded-[22px] bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[320px] sm:w-[300px] max-h-[min(76dvh,540px)] rounded-[22px] bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-black/10 shrink-0">

@@ -27,12 +27,10 @@ import {
 } from '../types/studio';
 import { DEFAULT_SWATCHES } from './color';
 import {
-  DEFAULT_CLASSIC_LIBRARY_ID,
   DEFAULT_STUDIO_LIBRARY_ID,
-  buildClassicBrushLibrary,
   buildDefaultBrushLibraries,
   buildStudioBrushLibrary,
-} from './brushLibraryPresets';
+} from './brushes';
 import { saveUserTexture } from './userBrushStore';
 
 const VALID_SOURCE_KINDS = new Set<NonNullable<CustomBrushPreset['sourceKind']>>([
@@ -113,17 +111,35 @@ const SWATCHES_KEY = 'atelier_custom_swatches_v1';
 const RECENT_COLORS_KEY = 'atelier_recent_colors_v1';
 const FAVORITE_BRUSHES_KEY = 'atelier_favorite_brushes_v1';
 const RECENT_BRUSHES_KEY = 'atelier_recent_brushes_v1';
-const TOOL_SETTINGS_KEY = 'atelier_tool_settings_v5';
+const TOOL_SETTINGS_KEY = 'atelier_tool_settings_v14';
 const FINGER_POINTER_KEY = 'atelier_finger_pointer_v1';
 const INTERFACE_PREFS_KEY = 'atelier_interface_prefs_v1';
 const SAVED_SIZE_NOTCHES_KEY = 'atelier_size_notches_v1';
 const DOCK_TOOL_SLOTS_KEY = 'atelier_dock_tool_slots_v1';
 const FLOATING_LAYOUT_KEY = 'atelier_floating_layout_v1';
-const BRUSH_LIBRARIES_KEY_LEGACY = 'atelier_brush_libraries_v1';
-const BRUSH_LIBRARIES_KEY = 'atelier_brush_libraries_v2';
+const BRUSH_LIBRARIES_KEY = 'atelier_brush_libraries_v10';
+const RETIRED_DEFAULT_LIBRARY_IDS = new Set([
+  'lib-atelier-default',
+  'lib-studio-default',
+  'lib-classic-default',
+  'lib-native-cc0',
+  'lib-starter-v1',
+  'lib-core-10-v1',
+  'lib-true-art-10-v1',
+  'lib-krita-default-v1',
+  'lib-mypaint-official-v1',
+  'lib-studio-four-v1',
+  'lib-classic-essentials-v1',
+  'lib-classic-essentials-v2',
+  'lib-classic-essentials-v3',
+  'lib-classic-essentials-v4',
+  'lib-classic-essentials-v5',
+  'lib-classic-essentials-v6',
+  'lib-classic-essentials-v7',
+]);
 const ACTIVE_BRUSH_LIBRARY_KEY = 'atelier_active_brush_library_v1';
 
-export const DEFAULT_DOCK_SLOTS: ToolType[] = ['pencil', 'brush', 'pastel', 'eraser', 'blend'];
+export const DEFAULT_DOCK_SLOTS: ToolType[] = ['pencil', 'pen', 'marker', 'eraser', 'blend'];
 
 export const DEFAULT_FLOATING_LAYOUT: FloatingLayoutConfig = {
   layers: { dock: 'bottom-right', x: 0.92, y: 0.91, scale: 1 },
@@ -192,39 +208,90 @@ const BASE_DEFAULTS = {
 export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
   pen: {
     ...BASE_DEFAULTS,
-    size: 9,
+    stampStyle: 'fine',
+    size: 4,
     opacity: 1,
-    taper: 0.68,
-    thinness: 0.65,
-    streamline: 0.35,
-    smoothing: 0.55,
+    taper: 0,
+    thinness: 0,
+    streamline: 0.5,
+    smoothing: 0.48,
     scatterRandomness: 0,
     colorRandomness: 0,
+    bristleSpread: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'crispInkNib',
+      spacing: 0.03,
+      roundness: 1,
+      hardness: 0.96,
+      minSize: 0.92,
+      pressureSize: 0.08,
+      pressureOpacity: 0,
+      grainDepth: 0,
+    },
   },
   brush: {
     ...BASE_DEFAULTS,
+    stampStyle: 'classic',
     size: 26,
-    opacity: 1,
-    taper: 0.45,
-    thinness: 0.35,
-    streamline: 0.25,
-    smoothing: 0.4,
+    opacity: 0.96,
+    taper: 0.42,
+    thinness: 0.36,
+    streamline: 0.3,
+    smoothing: 0.34,
     scatterRandomness: 0,
     colorRandomness: 0,
     bristleSpread: 0,
-    wetness: 0.25,
+    wetness: 0.2,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'roundPainterly',
+      spacing: 0.042,
+      roundness: 0.96,
+      nibAngleMode: 'followStroke',
+      followStrokeAngle: true,
+      hardness: 0.8,
+      minSize: 0.22,
+      pressureSize: 0.78,
+      pressureOpacity: 0.26,
+      angleJitter: 0.12,
+      grainDepth: 0,
+    },
   },
   pencil: {
     ...BASE_DEFAULTS,
-    size: 10,
+    stampStyle: 'classic',
+    size: 7,
     opacity: 0.9,
-    taper: 0.6,
-    thinness: 0.55,
-    streamline: 0.15,
-    smoothing: 0.25,
-    scatterRandomness: 0.35,
-    colorRandomness: 0.05,
+    taper: 0.3,
+    thinness: 0.3,
+    streamline: 0.02,
+    smoothing: 0.03,
+    scatterRandomness: 0,
+    colorRandomness: 0,
     bristleSpread: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'graphitePencilCore',
+      grainTextureId: 'fineToothSketchbook',
+      spacing: 0.04,
+      roundness: 0.88,
+      nibAngleMode: 'followStroke',
+      followStrokeAngle: true,
+      hardness: 0.68,
+      minSize: 0.26,
+      pressureSize: 0.72,
+      pressureOpacity: 0.56,
+      tiltSize: 0.88,
+      tiltAngle: 0.72,
+      grainDepth: 0.46,
+      grainContrast: 1.38,
+    },
   },
   crayon: {
     ...BASE_DEFAULTS,
@@ -232,62 +299,131 @@ export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
     opacity: 0.92,
     taper: 0.22,
     thinness: 0.25,
-    streamline: 0.15,
-    smoothing: 0.2,
+    streamline: 0.04,
+    smoothing: 0.05,
     scatterRandomness: 0.45,
     colorRandomness: 0.08,
     bristleSpread: 0,
   },
   charcoal: {
     ...BASE_DEFAULTS,
-    size: 36,
-    opacity: 0.88,
-    taper: 0.35,
-    thinness: 0.3,
-    streamline: 0.15,
-    smoothing: 0.22,
-    scatterRandomness: 0.5,
-    colorRandomness: 0.06,
+    stampStyle: 'classic',
+    size: 28,
+    opacity: 0.84,
+    taper: 0.22,
+    thinness: 0.22,
+    streamline: 0,
+    smoothing: 0.02,
+    scatterRandomness: 0.04,
+    colorRandomness: 0,
     bristleSpread: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'charcoalChunk',
+      grainTextureId: 'laidCharcoalPaper',
+      spacing: 0.065,
+      roundness: 0.88,
+      hardness: 0.64,
+      minSize: 0.42,
+      pressureSize: 0.58,
+      pressureOpacity: 0.62,
+      tiltSize: 0.88,
+      angleJitter: 0.28,
+      grainDepth: 0.52,
+      grainContrast: 1.32,
+    },
   },
   oil: {
     ...BASE_DEFAULTS,
-    size: 48,
-    opacity: 0.94,
-    taper: 0.26,
-    thinness: 0.22,
-    streamline: 0.25,
-    smoothing: 0.35,
-    scatterRandomness: 0.18,
-    colorRandomness: 0.08,
-    bristleSpread: 0.24,
+    stampStyle: 'classic',
+    size: 40,
+    opacity: 0.96,
+    taper: 0.18,
+    thinness: 0.16,
+    streamline: 0.32,
+    smoothing: 0.36,
+    scatterRandomness: 0,
+    colorRandomness: 0,
+    bristleSpread: 0.45,
     wetness: 0.72,
+    mixSpeed: 0.56,
+    pigmentMixing: true,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'filbertBristle',
+      grainTextureId: 'stretchedCanvasWeave',
+      spacing: 0.048,
+      roundness: 0.96,
+      nibAngleMode: 'followStroke',
+      followStrokeAngle: true,
+      hardness: 0.82,
+      minSize: 0.46,
+      pressureSize: 0.54,
+      pressureOpacity: 0.22,
+      grainDepth: 0.28,
+      grainContrast: 1.34,
+    },
   },
   acrylic: {
     ...BASE_DEFAULTS,
+    stampStyle: 'classic',
     size: 44,
     opacity: 0.98,
-    taper: 0.22,
-    thinness: 0.2,
-    streamline: 0.22,
-    smoothing: 0.3,
-    scatterRandomness: 0.15,
-    colorRandomness: 0.06,
-    bristleSpread: 0.28,
-    wetness: 0.48,
+    taper: 0.12,
+    thinness: 0.12,
+    streamline: 0.24,
+    smoothing: 0.28,
+    scatterRandomness: 0,
+    colorRandomness: 0,
+    bristleSpread: 0.5,
+    wetness: 0.24,
+    mixSpeed: 0.3,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'flatBristle',
+      grainTextureId: 'stretchedCanvasWeave',
+      spacing: 0.044,
+      roundness: 1,
+      nibAngleMode: 'followStroke',
+      followStrokeAngle: true,
+      hardness: 0.88,
+      minSize: 0.58,
+      pressureSize: 0.42,
+      pressureOpacity: 0.16,
+      grainDepth: 0.3,
+      grainContrast: 1.4,
+    },
   },
   airbrush: {
     ...BASE_DEFAULTS,
-    size: 140,
-    opacity: 0.65,
-    taper: 0.2,
-    thinness: 0.2,
-    streamline: 0.2,
-    smoothing: 0.3,
+    stampStyle: 'classic',
+    size: 80,
+    opacity: 0.54,
+    taper: 0.16,
+    thinness: 0.16,
+    streamline: 0.3,
+    smoothing: 0.34,
+    nozzleMode: 'cone',
     nozzleSpread: 0.55,
-    scatterRandomness: 0.45,
-    colorRandomness: 0.05,
-    wetness: 0.14,
+    scatterRandomness: 0,
+    colorRandomness: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'softAirbrush',
+      spacing: 0.05,
+      roundness: 1,
+      hardness: 0.08,
+      minSize: 0.42,
+      pressureSize: 0.54,
+      pressureOpacity: 0.66,
+      grainDepth: 0,
+    },
   },
   hair: {
     ...BASE_DEFAULTS,
@@ -326,16 +462,35 @@ export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
   },
   water: {
     ...BASE_DEFAULTS,
-    size: 112,
-    opacity: 0.72,
-    taper: 0.14,
-    thinness: 0.12,
-    streamline: 0.24,
-    smoothing: 0.35,
-    scatterRandomness: 0.16,
-    colorRandomness: 0.04,
-    bristleSpread: 0.12,
-    wetness: 0.86,
+    stampStyle: 'classic',
+    size: 48,
+    opacity: 0.52,
+    taper: 0.2,
+    thinness: 0.18,
+    streamline: 0.32,
+    smoothing: 0.36,
+    scatterRandomness: 0,
+    colorRandomness: 0,
+    bristleSpread: 0,
+    wetness: 0.85,
+    mixSpeed: 0.65,
+    pigmentMixing: true,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'watercolorBloom',
+      grainTextureId: 'coldPressWatercolor',
+      spacing: 0.055,
+      roundness: 0.96,
+      hardness: 0.42,
+      minSize: 0.38,
+      pressureSize: 0.6,
+      pressureOpacity: 0.46,
+      angleJitter: 0.36,
+      grainDepth: 0.36,
+      grainContrast: 1.28,
+      strokeGlazeMode: true,
+    },
   },
   light: {
     ...BASE_DEFAULTS,
@@ -730,39 +885,94 @@ export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
   },
   ink: {
     ...BASE_DEFAULTS,
-    size: 18,
+    stampStyle: 'classic',
+    size: 12,
     opacity: 1,
-    taper: 0.72,
-    thinness: 0.72,
-    streamline: 0.44,
-    smoothing: 0.56,
-    scatterRandomness: 0.04,
+    taper: 0.82,
+    thinness: 0.78,
+    streamline: 0.4,
+    smoothing: 0.46,
+    scatterRandomness: 0,
     colorRandomness: 0,
-    wetness: 0.38,
+    bristleSpread: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'crispInkNib',
+      spacing: 0.025,
+      roundness: 0.98,
+      hardness: 0.95,
+      minSize: 0.08,
+      pressureSize: 0.92,
+      pressureOpacity: 0.02,
+      pressureCurveGamma: 1.28,
+      grainDepth: 0,
+    },
   },
   marker: {
     ...BASE_DEFAULTS,
-    size: 42,
-    opacity: 0.62,
-    taper: 0.14,
-    thinness: 0.12,
-    streamline: 0.32,
-    smoothing: 0.38,
-    scatterRandomness: 0.05,
-    colorRandomness: 0.04,
-    wetness: 0.24,
+    stampStyle: 'classic',
+    size: 30,
+    opacity: 0.68,
+    taper: 0.04,
+    thinness: 0.05,
+    streamline: 0.28,
+    smoothing: 0.34,
+    scatterRandomness: 0,
+    colorRandomness: 0,
+    bristleSpread: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'chiselMarker',
+      grainTextureId: 'fineToothSketchbook',
+      spacing: 0.032,
+      roundness: 0.94,
+      angle: -34,
+      nibAngleMode: 'fixedAngle',
+      followStrokeAngle: false,
+      hardness: 0.9,
+      minSize: 0.88,
+      pressureSize: 0.1,
+      pressureOpacity: 0.06,
+      grainDepth: 0.08,
+      strokeGlazeMode: true,
+    },
   },
   pastel: {
     ...BASE_DEFAULTS,
-    size: 46,
+    stampStyle: 'classic',
+    size: 32,
     opacity: 0.88,
-    taper: 0.26,
-    thinness: 0.24,
-    streamline: 0.18,
-    smoothing: 0.24,
-    scatterRandomness: 0.48,
-    colorRandomness: 0.08,
-    bristleSpread: 0.32,
+    taper: 0.18,
+    thinness: 0.18,
+    streamline: 0.12,
+    smoothing: 0.18,
+    scatterRandomness: 0.04,
+    colorRandomness: 0,
+    bristleSpread: 0,
+    wetness: 0,
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: true,
+      proceduralTipId: 'softPastelBlock',
+      grainTextureId: 'laidCharcoalPaper',
+      spacing: 0.058,
+      roundness: 0.96,
+      angle: -24,
+      nibAngleMode: 'fixedAngle',
+      followStrokeAngle: false,
+      hardness: 0.66,
+      minSize: 0.46,
+      pressureSize: 0.54,
+      pressureOpacity: 0.56,
+      tiltSize: 0.84,
+      angleJitter: 0.08,
+      grainDepth: 0.56,
+      grainContrast: 1.32,
+    },
   },
   gouache: {
     ...BASE_DEFAULTS,
@@ -895,7 +1105,7 @@ export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
   blend: {
     ...BASE_DEFAULTS,
     size: 64,
-    opacity: 0.74,
+    opacity: 0.82,
     taper: 0.2,
     thinness: 0.15,
     streamline: 0.2,
@@ -904,8 +1114,14 @@ export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
     colorRandomness: 0,
     blendModeType: 'smudge',
     blendPressureEnabled: true,
-    blendPressure: 0.85,
+    blendPressure: 0.82,
     blendSmoothingCurve: { ...DEFAULT_BLEND_SMOOTHING_CURVE },
+    shaderParams: {
+      ...DEFAULT_BRUSH_SHADER_PARAMS,
+      enabled: false,
+      hardness: 0.38,
+      spacing: 0.04,
+    },
   },
   eraser: {
     ...BASE_DEFAULTS,
@@ -971,7 +1187,7 @@ export const DEFAULT_INTERFACE_PREFS: InterfacePrefs = {
   sPenOnlyMode: 'off',
   sPenPressureEnabled: true,
   sPenPressureOpacity: 0.14,
-  sPenPressureCurve: { x1: 0.14, y1: 0.44, x2: 0.44, y2: 0.9 },
+  sPenPressureCurve: { x1: 0.36, y1: 0.18, x2: 0.64, y2: 0.82 },
   sPenTiltEnabled: true,
   sPenTiltStrength: 0.72,
   sPenAzimuthEnabled: true,
@@ -1695,6 +1911,9 @@ export function createDefaultToolSettings(): Record<ToolType, ToolSettings> {
         ...DEFAULT_BLEND_SMOOTHING_CURVE,
         ...(def.blendSmoothingCurve ?? {}),
       },
+      ...(def.shaderParams
+        ? { shaderParams: { ...DEFAULT_BRUSH_SHADER_PARAMS, ...def.shaderParams } }
+        : {}),
     };
   }
   return out;
@@ -1714,6 +1933,7 @@ export function loadToolSettings(): Record<ToolType, ToolSettings> {
     for (const key of allKeys) {
       const def = DEFAULT_TOOL_SETTINGS[key];
       const rawEntry = parsed?.[key] && typeof parsed[key] === 'object' ? parsed[key] : {};
+      const hasSavedShader = Boolean(rawEntry.shaderParams && typeof rawEntry.shaderParams === 'object');
       const merged: ToolSettings = {
         ...def,
         ...rawEntry,
@@ -1724,14 +1944,18 @@ export function loadToolSettings(): Record<ToolType, ToolSettings> {
             ? rawEntry.blendSmoothingCurve
             : {}),
         },
-        ...(def.shaderParams || rawEntry.shaderParams
+        ...(hasSavedShader
           ? {
               shaderParams: {
                 ...DEFAULT_BRUSH_SHADER_PARAMS,
-                ...(def.shaderParams ?? {}),
-                ...(rawEntry.shaderParams && typeof rawEntry.shaderParams === 'object'
-                  ? rawEntry.shaderParams
-                  : {}),
+                ...rawEntry.shaderParams,
+              },
+            }
+          : def.shaderParams
+          ? {
+              shaderParams: {
+                ...DEFAULT_BRUSH_SHADER_PARAMS,
+                ...def.shaderParams,
               },
             }
           : {}),
@@ -1805,17 +2029,22 @@ export function loadInterfacePrefs(): InterfacePrefs {
       sliders: Number.isFinite(rawScales?.sliders) ? Math.min(1.65, Math.max(0.75, Number(rawScales.sliders))) : 1,
       steady: Number.isFinite(rawScales?.steady) ? Math.min(1.65, Math.max(0.75, Number(rawScales.steady))) : 1,
     };
-    // Upgrade untouched legacy stiff 1:1 linear default to Natural Paper calibration
     const c = merged.sPenPressureCurve;
-    if (
+    const isLegacyLinear =
       c &&
       Math.abs(c.x1 - 0.28) < 0.005 &&
       Math.abs(c.y1 - 0.28) < 0.005 &&
       Math.abs(c.x2 - 0.72) < 0.005 &&
-      Math.abs(c.y2 - 0.72) < 0.005
-    ) {
+      Math.abs(c.y2 - 0.72) < 0.005;
+    const isLegacyAggressive =
+      c &&
+      Math.abs(c.x1 - 0.14) < 0.005 &&
+      Math.abs(c.y1 - 0.44) < 0.005 &&
+      Math.abs(c.x2 - 0.44) < 0.005 &&
+      Math.abs(c.y2 - 0.9) < 0.005;
+    if (isLegacyLinear || isLegacyAggressive) {
       merged.sPenPressureCurve = { ...DEFAULT_INTERFACE_PREFS.sPenPressureCurve };
-      if (Math.abs((merged.sPenPressureOpacity ?? 0) - 0.28) < 0.01) {
+      if (isLegacyLinear && Math.abs((merged.sPenPressureOpacity ?? 0) - 0.28) < 0.01) {
         merged.sPenPressureOpacity = DEFAULT_INTERFACE_PREFS.sPenPressureOpacity;
       }
     }
@@ -1833,6 +2062,9 @@ export function saveInterfacePrefs(prefs: InterfacePrefs): void {
   }
 }
 
+const SAVED_VARIANT_SIZES_KEY = 'atelier_variant_sizes_v1';
+const SAVED_VARIANT_NOTCHES_KEY = 'atelier_variant_size_notches_v1';
+
 export function loadSavedSizeNotches(): number[] {
   try {
     const raw = localStorage.getItem(SAVED_SIZE_NOTCHES_KEY);
@@ -1840,12 +2072,12 @@ export function loadSavedSizeNotches(): number[] {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return parsed
-        .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0.5 && n <= 500)
+        .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0.5 && n <= 1024)
         .sort((a, b) => a - b)
         .slice(0, 4);
     }
   } catch {
-    // Ignore storage errors
+    return [6, 24, 80];
   }
   return [6, 24, 80];
 }
@@ -1853,12 +2085,66 @@ export function loadSavedSizeNotches(): number[] {
 export function saveSavedSizeNotches(notches: number[]): void {
   try {
     const clean = Array.from(new Set(notches))
-      .filter((n) => Number.isFinite(n) && n >= 0.5 && n <= 500)
+      .filter((n) => Number.isFinite(n) && n >= 0.5 && n <= 1024)
       .sort((a, b) => a - b)
       .slice(0, 4);
     localStorage.setItem(SAVED_SIZE_NOTCHES_KEY, JSON.stringify(clean));
   } catch {
-    // Ignore storage errors
+    return;
+  }
+}
+
+export function loadVariantSizes(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SAVED_VARIANT_SIZES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0.5 && v <= 1024) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveVariantSizes(sizes: Record<string, number>): void {
+  try {
+    localStorage.setItem(SAVED_VARIANT_SIZES_KEY, JSON.stringify(sizes));
+  } catch {
+    return;
+  }
+}
+
+export function loadVariantSizeNotches(): Record<string, number[]> {
+  try {
+    const raw = localStorage.getItem(SAVED_VARIANT_NOTCHES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!Array.isArray(v)) continue;
+      out[k] = v
+        .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0.5 && n <= 1024)
+        .sort((a, b) => a - b)
+        .slice(0, 4);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveVariantSizeNotches(notches: Record<string, number[]>): void {
+  try {
+    localStorage.setItem(SAVED_VARIANT_NOTCHES_KEY, JSON.stringify(notches));
+  } catch {
+    return;
   }
 }
 
@@ -1885,6 +2171,15 @@ export function loadDockToolSlots(): ToolType[] {
         }
         seen.add(candidate);
         clean.push(candidate);
+      }
+      // Heal persisted docks that lost eraser or blend due to earlier slot overwrite bug
+      if (!clean.includes('eraser')) {
+        const targetIdx = clean[3] !== 'blend' ? 3 : 2;
+        clean[targetIdx] = 'eraser';
+      }
+      if (!clean.includes('blend')) {
+        const targetIdx = clean[4] !== 'eraser' ? 4 : 3;
+        clean[targetIdx] = 'blend';
       }
       return clean;
     }
@@ -1973,7 +2268,6 @@ export function saveFloatingLayout(layout: FloatingLayoutConfig): void {
 }
 
 export const DEFAULT_BRUSH_LIBRARY_ID = DEFAULT_STUDIO_LIBRARY_ID;
-export { DEFAULT_CLASSIC_LIBRARY_ID };
 
 export function createDefaultBrushSets(): BrushSetCollection[] {
   return buildStudioBrushLibrary(DEFAULT_TOOL_SETTINGS).sets;
@@ -1981,10 +2275,6 @@ export function createDefaultBrushSets(): BrushSetCollection[] {
 
 export function createDefaultBrushLibrary(): BrushLibraryCollection {
   return buildStudioBrushLibrary(DEFAULT_TOOL_SETTINGS);
-}
-
-export function createDefaultClassicLibrary(): BrushLibraryCollection {
-  return buildClassicBrushLibrary(DEFAULT_TOOL_SETTINGS);
 }
 
 export function createDefaultBrushLibraries(): BrushLibraryCollection[] {
@@ -2007,14 +2297,18 @@ export function sanitizeToolSettingsForBrush(
         ? rawObj.blendSmoothingCurve
         : {}),
     },
-    ...(base.shaderParams || rawObj.shaderParams
+    ...(rawObj.shaderParams && typeof rawObj.shaderParams === 'object'
       ? {
           shaderParams: {
             ...DEFAULT_BRUSH_SHADER_PARAMS,
-            ...(base.shaderParams ?? {}),
-            ...(rawObj.shaderParams && typeof rawObj.shaderParams === 'object'
-              ? rawObj.shaderParams
-              : {}),
+            ...rawObj.shaderParams,
+          },
+        }
+      : base.shaderParams && !rawObj.brushFlavor
+      ? {
+          shaderParams: {
+            ...DEFAULT_BRUSH_SHADER_PARAMS,
+            ...base.shaderParams,
           },
         }
       : {}),
@@ -2026,6 +2320,10 @@ export function sanitizeToolSettingsForBrush(
   if (validStamps.length > 0 && !validStamps.some((s) => s.id === merged.stampStyle)) {
     merged.stampStyle = validStamps[0].id;
   }
+  merged.size =
+    typeof merged.size === 'number' && Number.isFinite(merged.size)
+      ? Math.max(0.5, Math.min(1024, merged.size))
+      : base.size;
   return merged;
 }
 
@@ -2090,13 +2388,44 @@ export function isBuiltInBrushModified(brushId: BrushToolType, current: ToolSett
   ) {
     return true;
   }
-  if (
-    current.shaderParams &&
-    (current.shaderParams.enabled ||
-      Boolean(current.shaderParams.tipImageDataUrl) ||
-      current.shaderParams.tipShape !== 'default')
-  ) {
+  const curShader = current.shaderParams;
+  const defShader = def.shaderParams;
+  if (Boolean(curShader?.enabled) !== Boolean(defShader?.enabled)) {
     return true;
+  }
+  if (curShader && (curShader.tipImageDataUrl || curShader.tipShape !== (defShader?.tipShape ?? 'default'))) {
+    return true;
+  }
+  if (curShader && defShader) {
+    const shaderNumKeys = [
+      'spacing',
+      'roundness',
+      'angle',
+      'hardness',
+      'minSize',
+      'pressureSize',
+      'pressureOpacity',
+      'pressureCurveGamma',
+      'grainDepth',
+      'velocityToSize',
+      'velocityToDryBreak',
+      'dwellBleed',
+    ] as const;
+    for (const sk of shaderNumKeys) {
+      const a = curShader[sk] ?? DEFAULT_BRUSH_SHADER_PARAMS[sk];
+      const b = defShader[sk] ?? DEFAULT_BRUSH_SHADER_PARAMS[sk];
+      if (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) > 0.005) {
+        return true;
+      }
+    }
+    if (
+      (curShader.nibAngleMode ?? DEFAULT_BRUSH_SHADER_PARAMS.nibAngleMode) !==
+        (defShader.nibAngleMode ?? DEFAULT_BRUSH_SHADER_PARAMS.nibAngleMode) ||
+      Boolean(curShader.followStrokeAngle) !== Boolean(defShader.followStrokeAngle) ||
+      Boolean(curShader.strokeGlazeMode) !== Boolean(defShader.strokeGlazeMode)
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -2168,35 +2497,42 @@ export function loadBrushLibraries(): BrushLibraryCollection[] {
     const raw = localStorage.getItem(BRUSH_LIBRARIES_KEY);
     if (!raw) {
       const defaults = createDefaultBrushLibraries();
-      // Migrate any user-created custom libraries from v1 so nothing is lost
-      let migratedUserLibs: BrushLibraryCollection[] = [];
-      try {
-        const legacyRaw = localStorage.getItem(BRUSH_LIBRARIES_KEY_LEGACY);
-        if (legacyRaw) {
-          migratedUserLibs = sanitizeLibraryList(JSON.parse(legacyRaw)).filter(
-            (l) => !l.isDefault && l.id !== 'lib-atelier-default'
-          );
-        }
-      } catch {
-        // Ignore legacy parse errors
-      }
-      const combined = [...defaults, ...migratedUserLibs];
-      saveBrushLibraries(combined);
-      return combined;
+      saveBrushLibraries(defaults);
+      return defaults;
     }
-    const cleaned = sanitizeLibraryList(JSON.parse(raw));
-    if (cleaned.length === 0) return createDefaultBrushLibraries();
-    // Non-destructively merge any newly added default brush sets/presets into existing saved default libraries
     const defaults = createDefaultBrushLibraries();
-    let mutated = false;
+    const defaultIds = new Set(defaults.map((d) => d.id));
+    const parsedList = sanitizeLibraryList(JSON.parse(raw));
+    const cleaned = parsedList.filter(
+      (l) => defaultIds.has(l.id) || (!l.isDefault && !RETIRED_DEFAULT_LIBRARY_IDS.has(l.id))
+    );
+    let mutated = cleaned.length !== parsedList.length;
+    if (cleaned.length === 0) return defaults;
     for (const defLib of defaults) {
       const savedLib = cleaned.find((l) => l.id === defLib.id);
-      if (!savedLib) continue;
+      if (!savedLib) {
+        cleaned.unshift(defLib);
+        mutated = true;
+        continue;
+      }
+      const allowedIds = new Set(Object.keys(defLib.customBrushes));
+      for (const existingId of Object.keys(savedLib.customBrushes)) {
+        if (!allowedIds.has(existingId)) {
+          delete savedLib.customBrushes[existingId];
+          mutated = true;
+        }
+      }
       for (const [cid, cb] of Object.entries(defLib.customBrushes)) {
         if (!savedLib.customBrushes[cid]) {
           savedLib.customBrushes[cid] = cb;
           mutated = true;
         }
+      }
+      const allowedSetIds = new Set(defLib.sets.map((s) => s.id));
+      const filteredSets = savedLib.sets.filter((s) => allowedSetIds.has(s.id));
+      if (filteredSets.length !== savedLib.sets.length) {
+        savedLib.sets = filteredSets;
+        mutated = true;
       }
       for (let i = 0; i < defLib.sets.length; i++) {
         const defSet = defLib.sets[i];
@@ -2205,6 +2541,11 @@ export function loadBrushLibraries(): BrushLibraryCollection[] {
           savedLib.sets.splice(Math.min(i, savedLib.sets.length), 0, defSet);
           mutated = true;
         } else {
+          const validIds = existingSet.brushIds.filter((bid) => allowedIds.has(bid));
+          if (validIds.length !== existingSet.brushIds.length) {
+            existingSet.brushIds = validIds;
+            mutated = true;
+          }
           for (const bid of defSet.brushIds) {
             if (!existingSet.brushIds.includes(bid)) {
               existingSet.brushIds.push(bid);

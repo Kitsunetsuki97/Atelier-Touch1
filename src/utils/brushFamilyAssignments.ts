@@ -3,17 +3,26 @@ import { ToolFamilyId } from '../components/AccordionToolGlyphs';
 const STORAGE_KEY = 'atelier_brush_family_overrides_v1';
 const AUTO_ASSIGN_KEY = 'atelier_auto_assign_brushes_v1';
 
-export const ASSIGNABLE_TOOL_FAMILIES: ToolFamilyId[] = [
+export const TAYASUI_TOOL_FAMILIES: ToolFamilyId[] = [
   'pencil',
+  'rotring',
+  'pastel',
   'ink',
   'marker',
-  'paint',
-  'pastel',
+  'acrylic',
   'water',
+  'airbrush',
   'smudge',
-  'eraser',
-  'fx',
 ];
+
+export const ASSIGNABLE_TOOL_FAMILIES: ToolFamilyId[] = [
+  ...TAYASUI_TOOL_FAMILIES,
+  'charcoal',
+  'paint',
+  'eraser',
+];
+
+const ALL_VALID_FAMILIES: ToolFamilyId[] = [...ASSIGNABLE_TOOL_FAMILIES, 'fx'];
 
 export function loadBrushFamilyOverrides(): Record<string, ToolFamilyId> {
   try {
@@ -23,7 +32,7 @@ export function loadBrushFamilyOverrides(): Record<string, ToolFamilyId> {
     if (!parsed || typeof parsed !== 'object') return {};
     const clean: Record<string, ToolFamilyId> = {};
     for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === 'string' && ASSIGNABLE_TOOL_FAMILIES.includes(v as ToolFamilyId)) {
+      if (typeof v === 'string' && ALL_VALID_FAMILIES.includes(v as ToolFamilyId)) {
         clean[k] = v as ToolFamilyId;
       }
     }

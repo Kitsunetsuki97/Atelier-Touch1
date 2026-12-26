@@ -474,7 +474,7 @@ export const TransformOverlay: React.FC<TransformOverlayProps> = ({
       {/* Floating Bottom Transform Control Dock */}
       <div
         {...fadeProps}
-        className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,430px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 space-y-2 pb-[calc(10px+env(safe-area-inset-bottom))] ${fadeClassName}`}
+        className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,430px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl p-2.5 space-y-2 pb-[calc(10px+env(safe-area-inset-bottom))] ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Non-Destructive Matrix Readout */}

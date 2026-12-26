@@ -25,8 +25,17 @@ Eleven original seamless/alpha PNG assets are bundled directly in `public/textur
 - `ink-splatter-spray.png` — Ink Splatter Spray alpha stamp (project-generated, CC0-safe).
 - `watercolor-bloom.png` — Watercolor Bloom alpha stamp (project-generated, CC0-safe).
 
+## Native CC0 Natural Media Library (`src/utils/nativeCc0BrushPack.ts`)
+- **26 Built-In Presets (CC0-1.0 / Public Domain)**: Registered automatically as the **CC0 Natural Media** library across 5 groups (*Ink & Pens*, *Pencils & Sketch*, *Charcoal & Pastel*, *Paint & Impasto*, and *Wash, Marker & FX*).
+- **Dynamics Inspiration**: Parameter relationships are modeled on classic public-domain MyPaint raw `.myb` brush settings (`CC0-1.0` / Public Domain) and common artist natural-media roles, rendered entirely through Atelier Touch's own procedural brush tips and seamless paper heightmaps.
+- **No Third-Party Media Bundled**: Third-party preview images (`_prev.png` demo strokes), raster brush packs, and GPL-licensed `.bundle` archives (such as external Krita brush bundles) are **not** bundled inside the app or APK.
+
+## Optional Live MyPaint CC0 Browser (`src/components/OnlineBrushBrowserModal.tsx`)
+- **Raw `.myb` JSON Only**: When connected to the internet, the **MyPaint CC0** tab queries the public `mypaint/mypaint-brushes` repository tree (`api.github.com`) and fetches only raw `.myb` JSON setting files (`raw.githubusercontent.com`) directly from the client. It strictly excludes `_prev.png` and other demo image assets, rendering live stroke previews locally via Atelier Touch's own brush engine.
+- **Local Caching**: The filtered `.myb` file listing is cached locally in `localStorage` for 24 hours; imported presets store procedural tip/grain references in local device storage with zero server requirement.
+
 ## User-Supplied Brushes & Photos
-- **Local `.abr` Import (`src/utils/abrCodec.ts`)**: Users may optionally load their own `.abr` brush files from local storage. Parsing runs entirely client-side inside the browser; files are never uploaded to a server or bundled into the app.
+- **Local Import (`src/utils/brushFileCodec.ts`, `src/utils/abrCodec.ts`)**: Users may optionally load their own `.myb`, `.kpp`, `.bundle`, `.abr`, or other supported brush files from local storage. Parsing runs entirely client-side inside the browser/WebView; files are never uploaded to a server or bundled into the app.
 - **Photo-Captured Tips & Grains (`src/components/TipGrainCreatorModal.tsx`)**: Images photographed or uploaded by the user to create custom tips or paper grains are processed locally and converted into grayscale alpha masks.
 - **Device-Only Storage (`src/utils/userBrushStore.ts`)**: All user-imported brushes and custom photo textures are stored separately from built-in presets in the browser's local IndexedDB database (`atelierTouchUserBrushes`).
 

@@ -10,11 +10,20 @@ import {
 } from 'lucide-react';
 import { ModifyButtonAction, ToolType } from '../types/studio';
 import { clamp } from '../utils/color';
-import { loadSavedSizeNotches, saveSavedSizeNotches } from '../utils/storage';
+import {
+  loadSavedSizeNotches,
+  loadVariantSizeNotches,
+  saveSavedSizeNotches,
+  saveVariantSizeNotches,
+} from '../utils/storage';
+import { brushSizeToSlider, sliderToBrushSize } from '../utils/brushes';
 
 interface StudioRailSlidersProps {
   tool: ToolType;
   size: number;
+  minSizePx?: number;
+  maxSizePx?: number;
+  variantKey?: string;
   opacity: number;
   color: string;
   viewportScale: number;
@@ -33,8 +42,8 @@ interface StudioRailSlidersProps {
   onDragModifyEyedropper: (pointerId: number, clientX: number, clientY: number) => void;
 }
 
-const MIN_SIZE = 0.5;
-const MAX_SIZE = 500;
+const DEFAULT_MIN_SIZE = 0.5;
+const DEFAULT_MAX_SIZE = 1024;
 const OPACITY_NOTCHES_KEY = 'atelier_opacity_notches_v1';
 const RAIL_COLLAPSED_KEY = 'atelier_rail_collapsed_v1';
 
@@ -50,22 +59,8 @@ function saveRailCollapsed(collapsed: boolean): void {
   try {
     window.localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? '1' : '0');
   } catch {
-    // Ignore storage errors
+    return;
   }
-}
-
-function sizeToNormalized(size: number): number {
-  const ratio = clamp((size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE), 0, 1);
-  return Math.cbrt(ratio);
-}
-
-function normalizedToSize(t: number): number {
-  const c = clamp(t, 0, 1);
-  const raw = MIN_SIZE + c * c * c * (MAX_SIZE - MIN_SIZE);
-  if (raw < 10) {
-    return Math.max(MIN_SIZE, Math.round(raw * 2) / 2);
-  }
-  return Math.round(raw);
 }
 
 function formatRailSize(size: number): string {
@@ -105,6 +100,9 @@ const MODIFY_TITLES: Record<ModifyButtonAction, string> = {
 export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   tool,
   size,
+  minSizePx,
+  maxSizePx,
+  variantKey,
   opacity,
   color,
   viewportScale,
@@ -122,6 +120,9 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   onTapModify,
   onDragModifyEyedropper,
 }) => {
+  const activeMinSize = Math.max(0.5, minSizePx ?? DEFAULT_MIN_SIZE);
+  const activeMaxSize = Math.max(activeMinSize, maxSizePx ?? DEFAULT_MAX_SIZE);
+  const notchScopeKey = variantKey ?? tool;
   const [collapsed, setCollapsed] = useState<boolean>(() => loadRailCollapsed());
   const [dragging, setDragging] = useState<'size' | 'opacity' | null>(null);
   const [isContinuousDrag, setIsContinuousDrag] = useState(false);
@@ -130,7 +131,16 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   const [hudVisible, setHudVisible] = useState(false);
   const [precisionMode, setPrecisionMode] = useState(false);
   const [snappedNotch, setSnappedNotch] = useState<number | null>(null);
-  const [savedSizeNotches, setSavedSizeNotches] = useState<number[]>(() => loadSavedSizeNotches());
+  const [savedGlobalNotches, setSavedGlobalNotches] = useState<number[]>(() =>
+    loadSavedSizeNotches()
+  );
+  const [variantNotchMap, setVariantNotchMap] = useState<Record<string, number[]>>(() =>
+    loadVariantSizeNotches()
+  );
+  const savedSizeNotches = (
+    variantNotchMap[notchScopeKey] ??
+    savedGlobalNotches.filter((n) => n >= activeMinSize && n <= activeMaxSize)
+  ).filter((n) => n >= activeMinSize && n <= activeMaxSize);
   const [savedOpacityNotches, setSavedOpacityNotches] = useState<number[]>(() =>
     loadSavedOpacityNotches()
   );
@@ -213,6 +223,10 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
 
   const opacityPctInt = Math.round(clamp(opacity, 0.01, 1) * 100);
 
+  const sizeToNormalized = (val: number) => brushSizeToSlider(val, activeMinSize, activeMaxSize);
+  const normalizedToSize = (norm: number) => sliderToBrushSize(norm, activeMinSize, activeMaxSize);
+  const sizeMatchEps = size < 10 ? 0.15 : 0.6;
+
   const findNearbySizeNotch = (norm: number): number | null => {
     for (const notch of savedSizeNotches) {
       if (Math.abs(sizeToNormalized(notch) - norm) <= 0.032) {
@@ -231,22 +245,29 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     return null;
   };
 
-  const isOnSavedSizeNotch = savedSizeNotches.some((n) => Math.abs(n - size) < 0.6);
+  const isOnSavedSizeNotch = savedSizeNotches.some((n) => Math.abs(n - size) <= sizeMatchEps);
   const isOnSavedOpacityNotch = savedOpacityNotches.some((n) => Math.abs(n - opacityPctInt) <= 1);
 
   const togglePinCurrentSize = () => {
     if (tool === 'fill') return;
-    const rounded = size < 10 ? Math.round(size * 2) / 2 : Math.round(size);
-    const existingIdx = savedSizeNotches.findIndex((n) => Math.abs(n - rounded) < 0.6);
+    const clamped = clamp(size, activeMinSize, activeMaxSize);
+    const rounded = clamped < 10 ? Math.round(clamped * 10) / 10 : Math.round(clamped);
+    const currentList = variantNotchMap[notchScopeKey] ?? [];
+    const existingIdx = currentList.findIndex((n) => Math.abs(n - rounded) <= sizeMatchEps);
     let next: number[];
     if (existingIdx >= 0) {
-      next = savedSizeNotches.filter((_, idx) => idx !== existingIdx);
+      next = currentList.filter((_, idx) => idx !== existingIdx);
     } else {
-      const base = savedSizeNotches.length >= 4 ? savedSizeNotches.slice(1) : savedSizeNotches;
+      const base = currentList.length >= 4 ? currentList.slice(1) : currentList;
       next = [...base, rounded].sort((a, b) => a - b);
     }
-    setSavedSizeNotches(next);
-    saveSavedSizeNotches(next);
+    const nextMap = { ...variantNotchMap, [notchScopeKey]: next };
+    setVariantNotchMap(nextMap);
+    saveVariantSizeNotches(nextMap);
+    if (!variantKey) {
+      setSavedGlobalNotches(next);
+      saveSavedSizeNotches(next);
+    }
     scheduleCalloutHide(2600);
   };
 
@@ -412,7 +433,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
           [side]: `calc(env(safe-area-inset-${side}, 0px) + ${dockOffsetPx}px)`,
           transform: `translateY(calc(-50% + ${yOffset}px))`,
         }}
-        className={`fixed top-1/2 z-30 w-[20px] h-12 flex items-center justify-center bg-white/90 backdrop-blur-sm border border-black/15 text-[#141418]/70 hover:text-[#141418] hover:w-[24px] shadow-[0_2px_10px_rgba(20,20,24,0.12)] active:scale-95 transition-all select-none ${
+        className={`fixed top-1/2 z-30 w-[20px] h-12 flex items-center justify-center bg-white/95 border border-black/15 text-[#141418]/70 hover:text-[#141418] hover:w-[24px] shadow-[0_2px_10px_rgba(20,20,24,0.12)] active:scale-95 transition-transform touch-manipulation select-none ${
           side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'
         }`}
       >
@@ -449,7 +470,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               e.stopPropagation();
               toggleCollapsed(true);
             }}
-            className="mb-1.5 w-6 h-6 rounded-full bg-white/88 backdrop-blur-sm border border-black/12 shadow-[0_1px_4px_rgba(20,20,24,0.1)] flex items-center justify-center text-[#141418]/60 hover:text-[#141418] hover:scale-105 active:scale-90 transition"
+            className="mb-1.5 w-6 h-6 rounded-full bg-white/95 border border-black/12 shadow-[0_1px_4px_rgba(20,20,24,0.1)] flex items-center justify-center text-[#141418]/60 hover:text-[#141418] hover:scale-105 active:scale-90 transition-transform touch-manipulation"
           >
             {side === 'left' ? (
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -465,9 +486,9 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               role="slider"
               aria-label="Brush size"
               aria-orientation="vertical"
-              aria-valuemin={MIN_SIZE}
-              aria-valuemax={MAX_SIZE}
-              aria-valuenow={size}
+              aria-valuemin={activeMinSize}
+              aria-valuemax={activeMaxSize}
+              aria-valuenow={clamp(size, activeMinSize, activeMaxSize)}
               aria-valuetext={`${formatRailSize(size)} pixels`}
               tabIndex={tool === 'fill' ? -1 : 0}
               style={{ height: 'var(--studio-rail-size-h, 128px)' }}
@@ -483,9 +504,11 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerCancel={endSliderDrag}
             >
               {/* Clean Slim Capsule Track */}
-              <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden bg-white/82 backdrop-blur-sm border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] pointer-events-none">
+              <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden bg-white/92 border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] pointer-events-none">
                 <div
-                  className="absolute bottom-0 left-0 right-0 bg-[#141418] rounded-full transition-[height] duration-75"
+                  className={`absolute bottom-0 left-0 right-0 bg-[#141418] rounded-full ${
+                    dragging === 'size' ? '' : 'transition-[height] duration-75'
+                  }`}
                   style={{ height: `${sizePct}%` }}
                 />
               </div>
@@ -493,7 +516,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               {/* Saved Size Memory Tick Marks */}
               {savedSizeNotches.map((notch) => {
                 const pct = sizeToNormalized(notch) * 100;
-                const matched = Math.abs(notch - size) < 0.6;
+                const matched = Math.abs(notch - size) <= sizeMatchEps;
                 return (
                   <span
                     key={notch}
@@ -508,12 +531,12 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
 
               {/* Minimal Round Thumb */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] transition-[bottom,width,height,background-color] will-change-[bottom,width,height] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] motion-reduce:transition-none ${
                   dragging === 'size' && isContinuousDrag
                     ? snappedNotch !== null
-                      ? 'duration-100 ease-out'
-                      : 'duration-[45ms] ease-out'
-                    : 'duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      ? 'transition-[bottom,width,height,background-color] duration-75 ease-out'
+                      : 'transition-none'
+                    : 'transition-[bottom,width,height,background-color] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'size'
                     ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
@@ -528,7 +551,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             {/* Borderless Monochrome Side Size Callout + Memory Pin (+ / -) */}
             {calloutKind === 'size' && tool !== 'fill' && (
               <div
-                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap transition-[bottom] duration-75 pl-2 pr-1 py-0.5 rounded-full bg-white/92 backdrop-blur-md border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
+                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap pl-2 pr-1 py-0.5 rounded-full bg-white/98 border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
                 style={{
                   bottom: `${clamp(sizePct, 8, 92)}%`,
                   transform: 'translateY(50%)',
@@ -702,7 +725,9 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                   }}
                 />
                 <div
-                  className="absolute top-0 left-0 right-0 bg-white/85 transition-[height] duration-75"
+                  className={`absolute top-0 left-0 right-0 bg-white/85 ${
+                    dragging === 'opacity' ? '' : 'transition-[height] duration-75'
+                  }`}
                   style={{ height: `${100 - opacityPct}%` }}
                 />
               </div>
@@ -724,12 +749,12 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
 
               {/* Minimal Round Thumb */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] transition-[bottom,width,height,background-color] will-change-[bottom,width,height] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] motion-reduce:transition-none ${
                   dragging === 'opacity' && isContinuousDrag
                     ? snappedNotch !== null
-                      ? 'duration-100 ease-out'
-                      : 'duration-[45ms] ease-out'
-                    : 'duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      ? 'transition-[bottom,width,height,background-color] duration-75 ease-out'
+                      : 'transition-none'
+                    : 'transition-[bottom,width,height,background-color] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'opacity'
                     ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
@@ -744,7 +769,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             {/* Borderless Monochrome Side Opacity Callout + Memory Pin (+ / -) */}
             {calloutKind === 'opacity' && (
               <div
-                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap transition-[bottom] duration-75 pl-2 pr-1 py-0.5 rounded-full bg-white/92 backdrop-blur-md border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
+                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap pl-2 pr-1 py-0.5 rounded-full bg-white/98 border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
                 style={{
                   bottom: `${clamp(opacityPct, 8, 92)}%`,
                   transform: 'translateY(50%)',
@@ -822,7 +847,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="px-3 py-1 rounded-full bg-white/95 backdrop-blur-md border border-black/12 shadow-[0_6px_18px_rgba(20,20,24,0.16)] flex items-center gap-1.5 text-xs font-mono tabular-nums font-bold text-[#141418]"
+            className="px-3 py-1 rounded-full bg-white/98 border border-black/12 shadow-[0_6px_18px_rgba(20,20,24,0.16)] flex items-center gap-1.5 text-xs font-mono tabular-nums font-bold text-[#141418]"
           >
             <span className="font-sans text-[11px] font-semibold text-[#646472]">
               {hudKind === 'size' ? 'Size ·' : 'Opacity ·'}

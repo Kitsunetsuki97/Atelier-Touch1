@@ -334,7 +334,7 @@ const LayerThumb: React.FC<{
       <div
         className={`relative ${
           clipped ? 'w-[66px] h-[66px]' : 'w-[76px] h-[76px]'
-        } rounded-[12px] shrink-0 overflow-hidden shadow-[0_3px_10px_rgba(20,20,24,0.14)] border transition-all ${
+        } rounded-[12px] shrink-0 overflow-hidden shadow-[0_3px_10px_rgba(20,20,24,0.14)] border transition-[border-color,transform] ${
           clipped ? 'border-[#E85D3F]/65' : 'border-black/15'
         } ${isTransparent ? 'studio-checkerboard-sm' : ''} ${
           visible ? 'opacity-100' : 'opacity-40'
@@ -1165,7 +1165,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: BACKDROP_ENTER_TRANSITION }}
             exit={{ opacity: 0, pointerEvents: 'none', transition: BACKDROP_EXIT_TRANSITION }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 backdrop-blur-[1px]"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25"
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) setSettingsLayerId(null);
             }}
@@ -1175,7 +1175,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               role="dialog"
               aria-label={`${settingsLayer.name} settings`}
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-full max-w-[280px] max-h-[68dvh] rounded-[22px] bg-white/98 backdrop-blur-xl border border-black/12 shadow-[0_24px_60px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden"
+              className="w-full max-w-[280px] max-h-[68dvh] rounded-[22px] bg-white/98 border border-black/12 shadow-[0_24px_60px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden"
             >
             {/* Card Header: Layer Name (tap to rename) + Close X */}
             <div className="flex items-center justify-between gap-2 px-5 py-3.5 bg-[#F6F7F9] border-b border-black/[0.08] shrink-0">
@@ -1767,7 +1767,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Layers"
-        className={`max-h-[min(72dvh,560px)] sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/95 backdrop-blur-xl border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`max-h-[min(72dvh,560px)] sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Mobile sheet handle */}
@@ -2568,7 +2568,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               width: dragGhostRect.width,
               height: dragGhostRect.height,
             }}
-            className={`pointer-events-none z-[85] px-5 py-3 flex items-center gap-3.5 rounded-[18px] bg-white/80 backdrop-blur-md border-2 ${
+            className={`pointer-events-none z-[85] px-5 py-3 flex items-center gap-3.5 rounded-[18px] bg-white/95 border-2 ${
               dropMode === 'merge' ? 'border-[#E85D3F]' : 'border-[#E85D3F]/65'
             } shadow-[0_18px_40px_rgba(20,20,24,0.28)] scale-[1.03] opacity-85`}
           >
@@ -2615,7 +2615,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: BACKDROP_ENTER_TRANSITION }}
             exit={{ opacity: 0, pointerEvents: 'none', transition: BACKDROP_EXIT_TRANSITION }}
-            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/25 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/30"
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) setPendingMergeConfirm(null);
             }}
@@ -2627,7 +2627,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               aria-labelledby="merge-confirm-title"
               aria-describedby="merge-confirm-desc"
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-full max-w-[300px] rounded-[22px] bg-white/98 backdrop-blur-xl border border-black/12 shadow-2xl p-5 space-y-4"
+              className="w-full max-w-[300px] rounded-[22px] bg-white/98 border border-black/12 shadow-2xl p-5 space-y-4"
             >
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#E85D3F]/14 text-[#E85D3F] flex items-center justify-center shrink-0">

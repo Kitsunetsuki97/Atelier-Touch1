@@ -46,7 +46,7 @@ export const BrushWatchPrompt: React.FC<BrushWatchPromptProps> = ({
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           role="dialog"
           aria-label="New downloaded brushes found"
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 sm:top-20 sm:bottom-auto z-40 w-[min(360px,calc(100vw-24px))] rounded-2xl bg-white/96 backdrop-blur-xl border border-[#E85D3F]/45 shadow-2xl overflow-hidden"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 sm:top-20 sm:bottom-auto z-40 w-[min(360px,calc(100vw-24px))] rounded-2xl bg-white/98 border border-[#E85D3F]/45 shadow-2xl overflow-hidden"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="p-3.5 space-y-2.5">

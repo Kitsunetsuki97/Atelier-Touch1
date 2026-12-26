@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ViewportTransform } from '../types/studio';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
+import { AbcFontBadge } from './AccordionToolGlyphs';
 
 export interface TextStampConfig {
   text: string;
@@ -44,11 +45,14 @@ interface TextToolOverlayProps {
 }
 
 const FONT_OPTIONS = [
-  { label: 'Clean', value: '"Plus Jakarta Sans", system-ui, sans-serif' },
-  { label: 'Serif', value: 'Georgia, "Times New Roman", serif' },
-  { label: 'Mono', value: '"JetBrains Mono", ui-monospace, monospace' },
-  { label: 'Comic', value: '"Comic Sans MS", "Chalkboard SE", cursive' },
-  { label: 'Poster', value: 'Impact, "Arial Black", sans-serif' },
+  { label: 'Clean Sans', value: '"Noto Sans", "Plus Jakarta Sans", system-ui, sans-serif', weight: 400, uppercase: false },
+  { label: 'Bold Geometric', value: '"Montserrat", "Avenir Next", "Trebuchet MS", system-ui, sans-serif', weight: 700, uppercase: false },
+  { label: 'Pixel Retro', value: '"Silkscreen", "Press Start 2P", ui-monospace, "SFMono-Regular", monospace', weight: 400, uppercase: false },
+  { label: 'ALL-CAPS DISPLAY', value: '"Oswald", "Arial Narrow", "Impact", system-ui, sans-serif', weight: 600, uppercase: true },
+  { label: 'Hand Marker', value: '"Permanent Marker", "Marker Felt", "Comic Sans MS", cursive', weight: 400, uppercase: false },
+  { label: 'Ultra Display', value: '"Ultra", "Rockwell", Georgia, serif', weight: 900, uppercase: false },
+  { label: 'Typewriter', value: '"Courier Prime", "Courier New", ui-monospace, monospace', weight: 400, uppercase: false },
+  { label: 'Handwritten Script', value: '"Homemade Apple", "Bradley Hand", "Segoe Script", cursive', weight: 400, uppercase: false },
 ] as const;
 
 export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
@@ -74,6 +78,7 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
   const [letterSpacing] = useState<number>(0);
   const [createNewLayer, setCreateNewLayer] = useState<boolean>(true);
   const [styleOpen, setStyleOpen] = useState<boolean>(false);
+  const [fontMenuOpen, setFontMenuOpen] = useState<boolean>(false);
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-30' });
   const [canvasPos, setCanvasPos] = useState<{ x: number; y: number }>({
     x: Math.round(canvasSize.width * 0.5),
@@ -233,9 +238,60 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
         }
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {/* Expandable Style Popover */}
+        {fontMenuOpen && (
+          <div className="rounded-3xl bg-white/98 border border-black/12 shadow-2xl overflow-hidden max-h-[42dvh] flex flex-col">
+            <div className="px-3.5 py-2.5 border-b border-black/[0.08] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 text-[#141418]">
+                <AbcFontBadge className="w-9 h-9 bg-[#F6F7F9] text-[#141418]" />
+                <span className="text-[13px] font-semibold tracking-tight">Fonts</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFontMenuOpen(false)}
+                aria-label="Close font picker"
+                className="w-8 h-8 rounded-full bg-black/[0.06] hover:bg-black/[0.12] text-[#52525E] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-black/[0.06] p-1.5">
+              {FONT_OPTIONS.map((f) => {
+                const isSelected = fontFamily === f.value;
+                return (
+                  <button
+                    key={f.label}
+                    type="button"
+                    onClick={() => {
+                      setFontFamily(f.value);
+                      setFontMenuOpen(false);
+                    }}
+                    aria-pressed={isSelected}
+                    className={`w-full px-3.5 py-3 rounded-xl text-left flex items-center justify-between gap-2 transition ${
+                      isSelected
+                        ? 'bg-[#E85D3F]/12 text-[#141418]'
+                        : 'hover:bg-black/[0.04] text-[#282832]'
+                    }`}
+                  >
+                    <span
+                      style={{
+                        fontFamily: f.value,
+                        fontWeight: isSelected ? Math.max(f.weight, 700) : f.weight,
+                        textTransform: f.uppercase ? 'uppercase' : 'none',
+                      }}
+                      className="text-[16px] leading-tight truncate"
+                    >
+                      {f.label}
+                    </span>
+                    {isSelected && <Check className="w-4 h-4 text-[#E85D3F] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {styleOpen && (
-          <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3 space-y-2.5 text-xs max-h-[34dvh] overflow-y-auto">
+          <div className="rounded-3xl bg-white/98 border border-black/12 shadow-2xl p-3 space-y-2.5 text-xs max-h-[34dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#141418]">Lettering Style</span>
               <button
@@ -358,7 +414,7 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
         )}
 
         {/* Main Compact Lettering Capsule */}
-        <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2.5 space-y-2">
+        <div className="rounded-3xl bg-white/98 border border-black/12 shadow-2xl p-2.5 space-y-2">
           <div className="flex items-center gap-1.5">
             <label
               title="Text color"
@@ -400,28 +456,42 @@ export const TextToolOverlay: React.FC<TextToolOverlayProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-              {FONT_OPTIONS.map((f) => (
-                <button
-                  key={f.label}
-                  type="button"
-                  onClick={() => setFontFamily(f.value)}
-                  className={`h-9 px-3 rounded-full text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                    fontFamily === f.value
-                      ? 'bg-[#E85D3F] text-white'
-                      : 'bg-[#F3F4F6] text-[#3C3C46] hover:bg-black/[0.08]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setStyleOpen(false);
+                setFontMenuOpen((v) => !v);
+              }}
+              aria-expanded={fontMenuOpen}
+              className={`flex-1 min-w-0 h-10 px-2.5 rounded-2xl flex items-center gap-2.5 border transition text-left ${
+                fontMenuOpen
+                  ? 'bg-[#E85D3F]/12 border-[#E85D3F]/50 text-[#141418]'
+                  : 'bg-[#F3F4F6] hover:bg-black/[0.07] border-black/10 text-[#141418]'
+              }`}
+            >
+              <AbcFontBadge className="w-8 h-7 text-[11px] bg-white/80 text-[#141418]" />
+              <span
+                style={{
+                  fontFamily,
+                  textTransform:
+                    FONT_OPTIONS.find((opt) => opt.value === fontFamily)?.uppercase
+                      ? 'uppercase'
+                      : 'none',
+                }}
+                className="text-[13px] font-semibold truncate flex-1"
+              >
+                {FONT_OPTIONS.find((opt) => opt.value === fontFamily)?.label ?? 'Clean Sans'}
+              </span>
+            </button>
 
             <button
               type="button"
-              onClick={() => setStyleOpen((v) => !v)}
+              onClick={() => {
+                setFontMenuOpen(false);
+                setStyleOpen((v) => !v);
+              }}
               aria-expanded={styleOpen}
-              className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 transition shrink-0 ${
+              className={`h-10 px-3 rounded-2xl text-xs font-semibold flex items-center gap-1.5 transition shrink-0 ${
                 styleOpen
                   ? 'bg-[#E85D3F] text-white'
                   : 'bg-[#F3F4F6] hover:bg-black/[0.08] text-[#141418]'

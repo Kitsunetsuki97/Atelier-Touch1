@@ -151,14 +151,32 @@ function compositeLayerSlice(
       if (!child.visible || child.opacity <= 0.002) continue;
 
       if (child.kind === 'adjustment' && child.adjustment) {
-        // Clipped Adjustment Layer: GPU-shade ONLY the base layer's pixels (preserving base alpha)!
-        const adjusted = runGpuAdjustmentShader(clipBaseScratchCanvas, child.adjustment, child.opacity);
-        bctx.save();
-        bctx.setTransform(1, 0, 0, 1, 0, 0);
-        bctx.globalCompositeOperation = 'source-atop';
-        bctx.globalAlpha = 1;
-        bctx.drawImage(adjusted, 0, 0, width, height);
-        bctx.restore();
+        // Clipped Adjustment Layer: GPU-shade ONLY the base layer's pixels (preserving base alpha & blend mode)!
+        const adjOpacity = child.blendMode === 'source-over' ? child.opacity : 1;
+        const adjusted = runGpuAdjustmentShader(clipBaseScratchCanvas, child.adjustment, adjOpacity);
+        if (child.blendMode === 'source-over') {
+          bctx.save();
+          bctx.setTransform(1, 0, 0, 1, 0, 0);
+          bctx.globalCompositeOperation = 'source-atop';
+          bctx.globalAlpha = 1;
+          bctx.drawImage(adjusted, 0, 0, width, height);
+          bctx.restore();
+        } else {
+          cctx.setTransform(1, 0, 0, 1, 0, 0);
+          cctx.clearRect(0, 0, width, height);
+          cctx.globalCompositeOperation = 'source-over';
+          cctx.globalAlpha = 1;
+          cctx.drawImage(adjusted, 0, 0, width, height);
+          cctx.globalCompositeOperation = 'destination-in';
+          cctx.drawImage(baseSource, 0, 0, width, height);
+
+          bctx.save();
+          bctx.setTransform(1, 0, 0, 1, 0, 0);
+          bctx.globalCompositeOperation = child.blendMode;
+          bctx.globalAlpha = child.opacity;
+          bctx.drawImage(clipScratchCanvas, 0, 0, width, height);
+          bctx.restore();
+        }
       } else {
         const childSrc = resolveLayerSource
           ? resolveLayerSource(child, ci)

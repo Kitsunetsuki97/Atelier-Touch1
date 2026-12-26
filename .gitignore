@@ -7,3 +7,4 @@ coverage/
 .env*
 !.env.example
 android/app/src/main/assets/public/
+public/assets/aistudio/

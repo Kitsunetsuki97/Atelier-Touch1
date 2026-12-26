@@ -1794,3 +1794,463 @@ export function drawPathGeometricNode(
 
   ctx.restore();
 }
+
+export type SketchesPatternId =
+  | 'solid100'
+  | 'charcoal80'
+  | 'gray60'
+  | 'gray40'
+  | 'pale20'
+  | 'whiteSpeckle'
+  | 'sparseDust'
+  | 'scratchedDistress'
+  | 'grungeSplatter'
+  | 'marbledWash'
+  | 'hatchVert'
+  | 'hatchHoriz'
+  | 'hatchDiagSlash'
+  | 'hatchDiagBack'
+  | 'fineDotMatrix'
+  | 'sketchHoriz'
+  | 'sketchVert'
+  | 'sketchDiagSlash'
+  | 'sketchDiagBack'
+  | 'mediumDots'
+  | 'seigaihaWaves'
+  | 'stippleClusters'
+  | 'dottedSeigaiha'
+  | 'concentricHex'
+  | 'dottedStarLattice'
+  | 'hollowRings'
+  | 'largePolka'
+  | 'staggeredMedDots'
+  | 'tightDots'
+  | 'fineHalftone';
+
+export interface SketchesPatternSwatch {
+  id: SketchesPatternId;
+  label: string;
+  row: number;
+  baseTool: ToolType;
+  stampStyle: BrushStampStyle;
+}
+
+export const SKETCHES_PATTERN_SWATCHES: SketchesPatternSwatch[] = [
+  { id: 'solid100', label: 'Solid 100%', row: 1, baseTool: 'acrylic', stampStyle: 'classic' },
+  { id: 'charcoal80', label: 'Charcoal 80%', row: 1, baseTool: 'acrylic', stampStyle: 'classic' },
+  { id: 'gray60', label: 'Medium 60%', row: 1, baseTool: 'acrylic', stampStyle: 'classic' },
+  { id: 'gray40', label: 'Light 40%', row: 1, baseTool: 'acrylic', stampStyle: 'classic' },
+  { id: 'pale20', label: 'Pale 20%', row: 1, baseTool: 'acrylic', stampStyle: 'classic' },
+  { id: 'whiteSpeckle', label: 'Fine Speckle', row: 2, baseTool: 'charcoal', stampStyle: 'textured' },
+  { id: 'sparseDust', label: 'Sparse Dust', row: 2, baseTool: 'charcoal', stampStyle: 'textured' },
+  { id: 'scratchedDistress', label: 'Scratched', row: 2, baseTool: 'charcoal', stampStyle: 'textured' },
+  { id: 'grungeSplatter', label: 'Grunge Splatter', row: 2, baseTool: 'splatter', stampStyle: 'textured' },
+  { id: 'marbledWash', label: 'Marbled Wash', row: 2, baseTool: 'water', stampStyle: 'textured' },
+  { id: 'hatchVert', label: 'Vertical Hatch', row: 3, baseTool: 'hatch', stampStyle: 'classic' },
+  { id: 'hatchHoriz', label: 'Horizontal Hatch', row: 3, baseTool: 'hatch', stampStyle: 'classic' },
+  { id: 'hatchDiagSlash', label: 'Diagonal /', row: 3, baseTool: 'hatch', stampStyle: 'classic' },
+  { id: 'hatchDiagBack', label: 'Diagonal \\', row: 3, baseTool: 'hatch', stampStyle: 'classic' },
+  { id: 'fineDotMatrix', label: 'Fine Dot Matrix', row: 3, baseTool: 'halftone', stampStyle: 'classic' },
+  { id: 'sketchHoriz', label: 'Dense Horiz', row: 4, baseTool: 'hatch', stampStyle: 'flat' },
+  { id: 'sketchVert', label: 'Dense Vert', row: 4, baseTool: 'hatch', stampStyle: 'flat' },
+  { id: 'sketchDiagSlash', label: 'Dense Diag /', row: 4, baseTool: 'hatch', stampStyle: 'flat' },
+  { id: 'sketchDiagBack', label: 'Dense Diag \\', row: 4, baseTool: 'hatch', stampStyle: 'flat' },
+  { id: 'mediumDots', label: 'Medium Dots', row: 4, baseTool: 'halftone', stampStyle: 'classic' },
+  { id: 'seigaihaWaves', label: 'Wave Scales', row: 5, baseTool: 'scales', stampStyle: 'classic' },
+  { id: 'stippleClusters', label: 'Stipple Clusters', row: 5, baseTool: 'pastel', stampStyle: 'textured' },
+  { id: 'dottedSeigaiha', label: 'Dotted Arcs', row: 5, baseTool: 'scales', stampStyle: 'flat' },
+  { id: 'concentricHex', label: 'Dotted Hex', row: 5, baseTool: 'gridPattern', stampStyle: 'classic' },
+  { id: 'dottedStarLattice', label: 'Star Lattice', row: 5, baseTool: 'lace', stampStyle: 'classic' },
+  { id: 'hollowRings', label: 'Hollow Rings', row: 6, baseTool: 'outlineShapes', stampStyle: 'classic' },
+  { id: 'largePolka', label: 'Large Polka', row: 6, baseTool: 'halftone', stampStyle: 'flat' },
+  { id: 'staggeredMedDots', label: 'Staggered Dots', row: 6, baseTool: 'halftone', stampStyle: 'flat' },
+  { id: 'tightDots', label: 'Tight Dots', row: 6, baseTool: 'halftone', stampStyle: 'flat' },
+  { id: 'fineHalftone', label: 'Fine Halftone', row: 6, baseTool: 'halftone', stampStyle: 'flat' },
+];
+
+const sketchesPatternTileCache = new Map<string, HTMLCanvasElement>();
+const sketchesPatternGrainUrlCache = new Map<SketchesPatternId, string>();
+
+function makePatternRng(seedVal: number): () => number {
+  let s = seedVal >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function drawSeigaihaTile(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  ink: string,
+  dotted: boolean
+): void {
+  const cols = 4;
+  const rows = 8;
+  const w = size / cols;
+  const h = size / rows;
+  const maxR = w * 0.56;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  for (let row = -1; row <= rows + 1; row++) {
+    const offset = row % 2 === 0 ? 0 : w * 0.5;
+    for (let col = -1; col <= cols + 1; col++) {
+      const cx = col * w + offset;
+      const cy = row * h + h;
+      for (let ring = 3; ring >= 1; ring--) {
+        const r = (maxR * ring) / 3;
+        if (dotted) {
+          const count = Math.max(5, Math.round(ring * 5));
+          for (let i = 0; i <= count; i++) {
+            const a = Math.PI + (Math.PI * i) / count;
+            ctx.beginPath();
+            ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, Math.max(0.85, size * 0.012), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else {
+          ctx.lineWidth = Math.max(1.8, size * 0.036);
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+}
+
+export function renderSketchesPatternTile(
+  id: SketchesPatternId,
+  inkColor = '#141418',
+  size = 128
+): HTMLCanvasElement {
+  const key = `${id}|${inkColor}|${size}`;
+  const cached = sketchesPatternTileCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = inkColor;
+  ctx.strokeStyle = inkColor;
+
+  const rng = makePatternRng(id.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 17));
+
+  if (id === 'solid100') {
+    ctx.fillRect(0, 0, size, size);
+  } else if (id === 'charcoal80' || id === 'gray60' || id === 'gray40' || id === 'pale20') {
+    ctx.globalAlpha = id === 'charcoal80' ? 0.8 : id === 'gray60' ? 0.6 : id === 'gray40' ? 0.4 : 0.2;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalAlpha = 1;
+  } else if (id === 'whiteSpeckle') {
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'destination-out';
+    const count = Math.round((size * size) * 0.065);
+    for (let i = 0; i < count; i++) {
+      const r = 0.55 + rng() * 1.15;
+      ctx.globalAlpha = 0.45 + rng() * 0.55;
+      ctx.beginPath();
+      ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  } else if (id === 'sparseDust') {
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'destination-out';
+    const count = Math.max(8, Math.round((size * size) * 0.0022));
+    for (let i = 0; i < count; i++) {
+      ctx.globalAlpha = 0.72 + rng() * 0.28;
+      ctx.beginPath();
+      ctx.arc(rng() * size, rng() * size, 0.55 + rng() * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  } else if (id === 'scratchedDistress') {
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 42; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const ang = -Math.PI * 0.36 + (rng() - 0.5) * 0.45;
+      const len = size * (0.08 + rng() * 0.38);
+      ctx.globalAlpha = 0.4 + rng() * 0.55;
+      ctx.lineWidth = 0.5 + rng() * 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(ang) * len * 0.5, y - Math.sin(ang) * len * 0.5);
+      ctx.lineTo(x + Math.cos(ang) * len * 0.5, y + Math.sin(ang) * len * 0.5);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 36; i++) {
+      ctx.globalAlpha = 0.5 + rng() * 0.5;
+      ctx.beginPath();
+      ctx.arc(rng() * size, rng() * size, 0.5 + rng() * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  } else if (id === 'grungeSplatter') {
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 110; i++) {
+      const big = rng() > 0.84;
+      const r = big ? size * (0.025 + rng() * 0.055) : 0.7 + rng() * 2.2;
+      ctx.globalAlpha = big ? 0.52 + rng() * 0.42 : 0.35 + rng() * 0.55;
+      ctx.beginPath();
+      ctx.ellipse(
+        rng() * size,
+        rng() * size,
+        r * (0.7 + rng() * 0.7),
+        r * (0.6 + rng() * 0.8),
+        rng() * Math.PI,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  } else if (id === 'marbledWash') {
+    for (let i = 0; i < 24; i++) {
+      const cx = rng() * size;
+      const cy = rng() * size;
+      const rad = size * (0.2 + rng() * 0.38);
+      const grad = ctx.createRadialGradient(cx, cy, rad * 0.05, cx, cy, rad);
+      grad.addColorStop(0, inkColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.18 + rng() * 0.24;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.22;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = Math.max(1.2, size * 0.03);
+    for (let i = 0; i < 10; i++) {
+      const y = rng() * size;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(size * 0.3, y + (rng() - 0.5) * size * 0.35, size * 0.7, y + (rng() - 0.5) * size * 0.35, size, y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = inkColor;
+  } else if (id === 'hatchVert' || id === 'sketchVert') {
+    const step = id === 'sketchVert' ? Math.max(4, size / 24) : Math.max(7, size / 14);
+    ctx.lineWidth = id === 'sketchVert' ? Math.max(1.2, size * 0.014) : Math.max(1.1, size * 0.013);
+    for (let x = step * 0.5; x < size; x += step) {
+      ctx.beginPath();
+      if (id === 'sketchVert') {
+        ctx.moveTo(x + (rng() - 0.5) * 1.4, 0);
+        for (let y = 0; y <= size; y += 16) {
+          ctx.lineTo(x + (rng() - 0.5) * 2.1, y);
+        }
+      } else {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, size);
+      }
+      ctx.stroke();
+    }
+  } else if (id === 'hatchHoriz' || id === 'sketchHoriz') {
+    const step = id === 'sketchHoriz' ? Math.max(4, size / 24) : Math.max(7, size / 14);
+    ctx.lineWidth = id === 'sketchHoriz' ? Math.max(1.2, size * 0.014) : Math.max(1.1, size * 0.013);
+    for (let y = step * 0.5; y < size; y += step) {
+      ctx.beginPath();
+      if (id === 'sketchHoriz') {
+        ctx.moveTo(0, y + (rng() - 0.5) * 1.4);
+        for (let x = 0; x <= size; x += 16) {
+          ctx.lineTo(x, y + (rng() - 0.5) * 2.1);
+        }
+      } else {
+        ctx.moveTo(0, y);
+        ctx.lineTo(size, y);
+      }
+      ctx.stroke();
+    }
+  } else if (
+    id === 'hatchDiagSlash' ||
+    id === 'hatchDiagBack' ||
+    id === 'sketchDiagSlash' ||
+    id === 'sketchDiagBack'
+  ) {
+    const back = id === 'hatchDiagBack' || id === 'sketchDiagBack';
+    const sketchy = id === 'sketchDiagSlash' || id === 'sketchDiagBack';
+    const step = sketchy ? Math.max(5, size / 20) : Math.max(8, size / 12);
+    ctx.lineWidth = sketchy ? Math.max(1.2, size * 0.015) : Math.max(1.15, size * 0.014);
+    for (let i = -size; i <= size * 2; i += step) {
+      ctx.beginPath();
+      const jitter = sketchy ? (rng() - 0.5) * 2.2 : 0;
+      if (back) {
+        ctx.moveTo(i + jitter, 0);
+        ctx.lineTo(i + size - jitter, size);
+      } else {
+        ctx.moveTo(i + jitter, size);
+        ctx.lineTo(i + size - jitter, 0);
+      }
+      ctx.stroke();
+    }
+  } else if (id === 'fineDotMatrix' || id === 'mediumDots') {
+    const step = id === 'fineDotMatrix' ? size / 16 : size / 8;
+    const rad = id === 'fineDotMatrix' ? Math.max(1, step * 0.2) : Math.max(1.8, step * 0.24);
+    for (let y = step * 0.5; y < size; y += step) {
+      for (let x = step * 0.5; x < size; x += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (id === 'seigaihaWaves' || id === 'dottedSeigaiha') {
+    drawSeigaihaTile(ctx, size, inkColor, id === 'dottedSeigaiha');
+  } else if (id === 'stippleClusters') {
+    for (let c = 0; c < 18; c++) {
+      const cx = rng() * size;
+      const cy = rng() * size;
+      const clusterR = size * (0.05 + rng() * 0.09);
+      for (let d = 0; d < 14; d++) {
+        const a = rng() * Math.PI * 2;
+        const dist = rng() * clusterR;
+        ctx.beginPath();
+        ctx.arc(
+          (cx + Math.cos(a) * dist + size) % size,
+          (cy + Math.sin(a) * dist + size) % size,
+          0.9 + rng() * 1.6,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+    }
+  } else if (id === 'concentricHex') {
+    const cell = size / 3;
+    const dx = cell;
+    const dy = cell * 0.866;
+    for (let row = -1; row <= 5; row++) {
+      const off = row % 2 === 0 ? 0 : dx * 0.5;
+      for (let col = -1; col <= 4; col++) {
+        const cx = col * dx + off;
+        const cy = row * dy;
+        for (let ring = 1; ring <= 2; ring++) {
+          const rr = ring * cell * 0.22;
+          for (let k = 0; k < 6; k++) {
+            const a = (Math.PI / 3) * k;
+            const x0 = cx + Math.cos(a) * rr;
+            const y0 = cy + Math.sin(a) * rr;
+            const a2 = (Math.PI / 3) * ((k + 1) % 6);
+            const x1 = cx + Math.cos(a2) * rr;
+            const y1 = cy + Math.sin(a2) * rr;
+            const steps = ring + 1;
+            for (let s = 0; s < steps; s++) {
+              const t = s / steps;
+              ctx.beginPath();
+              ctx.arc(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, Math.max(0.9, size * 0.013), 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+      }
+    }
+  } else if (id === 'dottedStarLattice') {
+    const step = size / 4;
+    for (let y = 0; y <= size; y += step) {
+      for (let x = 0; x <= size; x += step) {
+        const r = step * 0.44;
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI / 4) * k;
+          for (let s = 1; s <= 3; s++) {
+            const d = (r * s) / 3;
+            ctx.beginPath();
+            ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, Math.max(0.85, size * 0.012), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+  } else if (id === 'hollowRings') {
+    const step = size / 5;
+    ctx.lineWidth = Math.max(2, size * 0.032);
+    for (let row = 0; row <= 5; row++) {
+      const off = row % 2 === 0 ? 0 : step * 0.5;
+      for (let col = -1; col <= 5; col++) {
+        ctx.beginPath();
+        ctx.arc(col * step + off, row * step * 0.92, step * 0.34, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  } else if (id === 'largePolka') {
+    const step = size / 4;
+    for (let row = 0; row <= 4; row++) {
+      const off = row % 2 === 0 ? 0 : step * 0.5;
+      for (let col = -1; col <= 4; col++) {
+        ctx.beginPath();
+        ctx.arc(col * step + off, row * step, step * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (id === 'staggeredMedDots' || id === 'tightDots' || id === 'fineHalftone') {
+    const div = id === 'staggeredMedDots' ? 6 : id === 'tightDots' ? 9 : 14;
+    const step = size / div;
+    const radRatio = id === 'staggeredMedDots' ? 0.26 : id === 'tightDots' ? 0.31 : 0.29;
+    for (let row = 0; row <= div; row++) {
+      const off = row % 2 === 0 ? 0 : step * 0.5;
+      for (let col = -1; col <= div; col++) {
+        ctx.beginPath();
+        ctx.arc(col * step + off, row * step, Math.max(0.95, step * radRatio), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  sketchesPatternTileCache.set(key, canvas);
+  return canvas;
+}
+
+export function getSketchesPatternGrainDataUrl(id: SketchesPatternId): string {
+  const cached = sketchesPatternGrainUrlCache.get(id);
+  if (cached) return cached;
+  const src = renderSketchesPatternTile(id, '#FFFFFF', 256);
+  const out = document.createElement('canvas');
+  out.width = 256;
+  out.height = 256;
+  const octx = out.getContext('2d');
+  if (!octx) return '';
+  octx.fillStyle = '#000000';
+  octx.fillRect(0, 0, 256, 256);
+  octx.drawImage(src, 0, 0);
+  const url = out.toDataURL('image/png');
+  sketchesPatternGrainUrlCache.set(id, url);
+  return url;
+}
+
+const sketchesCanvasPatternCache = new WeakMap<
+  CanvasRenderingContext2D,
+  Map<string, CanvasPattern | null>
+>();
+
+export function getSketchesPatternFillPattern(
+  ctx: CanvasRenderingContext2D,
+  id: SketchesPatternId,
+  inkColor: string,
+  size = 96
+): CanvasPattern | null {
+  let byKey = sketchesCanvasPatternCache.get(ctx);
+  if (!byKey) {
+    byKey = new Map();
+    sketchesCanvasPatternCache.set(ctx, byKey);
+  }
+  const key = `${id}|${inkColor}|${size}`;
+  if (byKey.has(key)) return byKey.get(key) ?? null;
+  const tile = renderSketchesPatternTile(id, inkColor, size);
+  const pat = ctx.createPattern(tile, 'repeat');
+  if (byKey.size > 32) {
+    const oldest = byKey.keys().next().value;
+    if (oldest) byKey.delete(oldest);
+  }
+  byKey.set(key, pat);
+  return pat;
+}

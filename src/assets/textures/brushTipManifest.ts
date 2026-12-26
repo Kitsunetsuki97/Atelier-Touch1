@@ -1,4 +1,4 @@
-import type { ProceduralTipId } from '../../utils/proceduralTextures';
+import type { ProceduralTipId } from '../../utils/brushes';
 
 /**
  * CC0 Brush Tip Asset Manifest & Graceful Fallback Loader.
@@ -20,99 +20,128 @@ export interface BrushTipAssetManifestEntry {
 export const BRUSH_TIP_ASSET_MANIFEST: Record<ProceduralTipId, BrushTipAssetManifestEntry> = {
   softAirbrush: {
     id: 'softAirbrush',
-    label: 'Soft Airbrush',
+    label: 'Soft Round',
     licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
   },
   crispInkNib: {
     id: 'crispInkNib',
-    label: 'Crisp Ink Nib',
+    label: 'Hard Round',
     licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
   },
   chiselCalligraphy: {
     id: 'chiselCalligraphy',
-    label: 'Chisel Calligraphy',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+    label: 'Italic Chisel',
+    licenseNote: 'Procedural 512px oblique italic nib synthesizer',
   },
   chiselMarker: {
     id: 'chiselMarker',
-    label: 'Chisel Marker',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+    label: 'Marker Chisel',
+    licenseNote: 'Procedural 512px alcohol marker chisel synthesizer',
+  },
+  bulletFeltTip: {
+    id: 'bulletFeltTip',
+    label: 'Bullet Felt',
+    licenseNote: 'Procedural 512px dome felt nib synthesizer',
+  },
+  sableBrushPen: {
+    id: 'sableBrushPen',
+    label: 'Sable Brush Pen',
+    licenseNote: 'Procedural 512px pointed sable ink brush synthesizer',
+  },
+  roundPainterly: {
+    id: 'roundPainterly',
+    label: 'Painterly Round',
+    licenseNote: 'Procedural 512px loaded round bristle synthesizer',
   },
   flatBristle: {
     id: 'flatBristle',
     label: 'Flat Bristle',
-    localTipUrl: '/textures/tips/flat-bristle.png',
-    licenseNote: 'Bundled CC0-safe bristle stamp',
+    licenseNote: 'Procedural 512px hog-bristle flat rake synthesizer',
   },
   filbertBristle: {
     id: 'filbertBristle',
     label: 'Filbert Bristle',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+    licenseNote: 'Procedural 512px domed cat-tongue filbert synthesizer',
   },
-  fanBrush: {
-    id: 'fanBrush',
-    label: 'Fan Brush',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+  dryBristleRake: {
+    id: 'dryBristleRake',
+    label: 'Dry Bristle Rake',
+    licenseNote: 'Procedural 512px splayed dry-bristle fan synthesizer',
   },
-  dryGouacheDrag: {
-    id: 'dryGouacheDrag',
-    label: 'Dry Gouache Drag',
-    localTipUrl: '/textures/tips/dry-gouache-drag.png',
-    licenseNote: 'Bundled CC0-safe dry gouache stamp',
+  paletteKnifeBlade: {
+    id: 'paletteKnifeBlade',
+    label: 'Palette Knife',
+    licenseNote: 'Procedural 512px beveled steel impasto blade synthesizer',
   },
   charcoalChunk: {
     id: 'charcoalChunk',
-    label: 'Charcoal Chunk',
-    localTipUrl: '/textures/tips/charcoal-chunk.png',
-    licenseNote: 'Bundled CC0-safe charcoal stamp',
+    label: 'Fractured Charcoal',
+    licenseNote: 'Procedural 512px craggy vine charcoal synthesizer',
+  },
+  softPastelBlock: {
+    id: 'softPastelBlock',
+    label: 'Soft Pastel Wedge',
+    licenseNote: 'Procedural 512px pillowed chalk wedge synthesizer',
+  },
+  oilPastelStub: {
+    id: 'oilPastelStub',
+    label: 'Oil Pastel Stub',
+    licenseNote: 'Procedural 512px ridged waxy oil pastel synthesizer',
+  },
+  conteBar: {
+    id: 'conteBar',
+    label: 'Conté Chalk Bar',
+    licenseNote: 'Procedural 512px square-cut mineral chalk synthesizer',
+  },
+  sharpGraphitePoint: {
+    id: 'sharpGraphitePoint',
+    label: 'Sharp Graphite Point',
+    licenseNote: 'Procedural 512px sharpened faceted graphite lead synthesizer',
   },
   graphitePencilCore: {
     id: 'graphitePencilCore',
-    label: 'Graphite Core',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+    label: 'Graphite Pencil',
+    licenseNote: 'Procedural 512px graphite synthesizer',
+  },
+  flatGraphiteBlade: {
+    id: 'flatGraphiteBlade',
+    label: 'Flat Carpenter Lead',
+    licenseNote: 'Procedural 512px beveled flat carpenter graphite synthesizer',
+  },
+  velvetGraphiteSide: {
+    id: 'velvetGraphiteSide',
+    label: 'Velvet Shading Lead',
+    licenseNote: 'Procedural 512px side-of-lead velvet graphite synthesizer',
+  },
+  toothShadingStump: {
+    id: 'toothShadingStump',
+    label: 'Tooth Shading Pad',
+    licenseNote: 'Procedural 512px dry paper-tooth graphite shader synthesizer',
   },
   watercolorBloom: {
     id: 'watercolorBloom',
+    label: 'Watercolor Wash',
+    licenseNote: 'Procedural 512px multi-lobed watercolor puddle synthesizer',
+  },
+  wcSoftCloud: {
+    id: 'wcSoftCloud',
     label: 'Watercolor Bloom',
-    localTipUrl: '/textures/tips/watercolor-bloom.png',
-    licenseNote: 'Bundled CC0-safe watercolor bloom stamp',
+    licenseNote: 'Procedural 512px cauliflower wet-on-wet bloom synthesizer',
   },
-  inkSplatterSpray: {
-    id: 'inkSplatterSpray',
-    label: 'Ink Splatter',
-    localTipUrl: '/textures/tips/ink-splatter-spray.png',
-    licenseNote: 'Bundled CC0-safe ink splatter stamp',
+  wcGranulationPuddle: {
+    id: 'wcGranulationPuddle',
+    label: 'Granulating Wash',
+    licenseNote: 'Procedural 512px sedimentary pigment wash synthesizer',
   },
-  stippleGrainCluster: {
-    id: 'stippleGrainCluster',
-    label: 'Stipple Cluster',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+  grainSprayCluster: {
+    id: 'grainSprayCluster',
+    label: 'Atomized Spray',
+    licenseNote: 'Procedural 512px micro-droplet mist synthesizer',
   },
-  softCloudPuff: {
-    id: 'softCloudPuff',
-    label: 'Cloud Puff',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
-  },
-  foliageLeafCluster: {
-    id: 'foliageLeafCluster',
-    label: 'Leaf Cluster',
-    localTipUrl: '/textures/tips/foliage-leaf-cluster.png',
-    licenseNote: 'Bundled CC0-safe botanical leaf stamp',
-  },
-  grassFurTufts: {
-    id: 'grassFurTufts',
-    label: 'Grass & Fur Tufts',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
-  },
-  halftoneScreenDot: {
-    id: 'halftoneScreenDot',
-    label: 'Halftone Dots',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
-  },
-  hatchingStamp: {
-    id: 'hatchingStamp',
-    label: 'Hatching Stamp',
-    licenseNote: 'Procedural 512px fallback (CC0-ready slot)',
+  splatterFlick: {
+    id: 'splatterFlick',
+    label: 'Paint Splatter',
+    licenseNote: 'Procedural 512px multi-droplet paint flick synthesizer',
   },
 };
 

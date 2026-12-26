@@ -288,7 +288,7 @@ export const OnlinePoseBrowserModal: React.FC<OnlinePoseBrowserModalProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 pt-[env(safe-area-inset-top,0px)] md:p-4 bg-black/25 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 pt-[env(safe-area-inset-top,0px)] md:p-4 bg-black/35"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -297,7 +297,7 @@ export const OnlinePoseBrowserModal: React.FC<OnlinePoseBrowserModalProps> = ({
         {...getPanelMotionProps('center')}
         onPaste={handleWindowPaste}
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[980px] h-[min(88dvh,calc(100dvh-env(safe-area-inset-top,0px)-8px))] md:h-[min(82dvh,720px)] [@media(max-height:500px)]:h-[calc(100dvh-env(safe-area-inset-top,0px)-8px)] rounded-t-3xl md:rounded-3xl bg-white/98 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)] md:pb-0"
+        className="w-full max-w-[980px] h-[min(88dvh,calc(100dvh-env(safe-area-inset-top,0px)-8px))] md:h-[min(82dvh,720px)] [@media(max-height:500px)]:h-[calc(100dvh-env(safe-area-inset-top,0px)-8px)] rounded-t-3xl md:rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)] md:pb-0"
       >
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-black/10 shrink-0">

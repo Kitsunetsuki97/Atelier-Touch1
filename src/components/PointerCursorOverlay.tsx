@@ -90,6 +90,8 @@ function formatSizeLabel(size: number): string {
 function getToolDisplayName(tool: ToolType, settings: ToolSettings): string {
   if (tool === 'blend') {
     if (settings.blendModeType === 'watercolor') return 'Water Blend';
+    if (settings.blendModeType === 'grain') return 'Grain Rub';
+    if (settings.blendModeType === 'stipple') return 'Stipple';
     return settings.blendModeType === 'soften' ? 'Blur' : 'Smudge';
   }
   if (tool === 'eraser') {
@@ -1059,6 +1061,8 @@ export const PointerCursorOverlay = forwardRef<
     ? '5 3.5'
     : isBlend && currentToolSetting.blendModeType === 'watercolor'
     ? '1.8 3.2'
+    : isBlend && (currentToolSetting.blendModeType === 'grain' || currentToolSetting.blendModeType === 'stipple')
+    ? '1.2 2.8'
     : isBlend && currentToolSetting.blendModeType === 'soften'
     ? '2.5 3'
     : undefined;

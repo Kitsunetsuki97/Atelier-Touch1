@@ -34,7 +34,7 @@ export const PoseSessionTimerBar: React.FC<PoseSessionTimerBarProps> = ({
 
   return (
     <div
-      className="fixed top-16 left-1/2 -translate-x-1/2 z-30 rounded-2xl bg-white/95 backdrop-blur-xl border border-black/12 shadow-lg px-3 py-1.5 flex items-center gap-2.5 select-none"
+      className="fixed top-16 left-1/2 -translate-x-1/2 z-30 rounded-2xl bg-white/98 border border-black/12 shadow-lg px-3 py-1.5 flex items-center gap-2.5 select-none"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="flex flex-col min-w-[68px]">

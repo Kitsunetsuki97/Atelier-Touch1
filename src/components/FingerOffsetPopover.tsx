@@ -85,7 +85,7 @@ export const FingerOffsetPopover: React.FC<FingerOffsetPopoverProps> = ({
     >
       <motion.div
         {...getPanelMotionProps('sheet-right')}
-        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-white/96 backdrop-blur-xl border border-black/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
+        className="w-full max-w-[356px] sm:w-[320px] rounded-2xl bg-white/98 border border-black/12 shadow-2xl flex flex-col max-h-[56dvh] sm:max-h-[64dvh] overflow-hidden"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center">

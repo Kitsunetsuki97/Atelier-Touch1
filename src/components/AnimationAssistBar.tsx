@@ -607,7 +607,7 @@ export const AnimationAssistBar: React.FC<AnimationAssistBarProps> = ({
     return (
       <div
         data-studio-toolbar=""
-        className="fixed bottom-[calc(var(--studio-dock-slot-h,58px)+22px+env(safe-area-inset-bottom,0px))] [@media(max-height:500px)]:bottom-[calc(var(--studio-dock-slot-h,44px)+10px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-full bg-white/95 backdrop-blur-xl border border-black/12 shadow-2xl select-none max-w-[calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]"
+        className="fixed bottom-[calc(var(--studio-dock-slot-h,58px)+22px+env(safe-area-inset-bottom,0px))] [@media(max-height:500px)]:bottom-[calc(var(--studio-dock-slot-h,44px)+10px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-full bg-white/98 border border-black/12 shadow-2xl select-none max-w-[calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]"
         style={centeredInsetStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -664,7 +664,7 @@ export const AnimationAssistBar: React.FC<AnimationAssistBarProps> = ({
     <div
       data-studio-toolbar=""
       {...fadeProps}
-      className={`fixed bottom-[calc(var(--studio-dock-slot-h,58px)+20px+env(safe-area-inset-bottom,0px))] [@media(max-height:500px)]:bottom-[calc(var(--studio-dock-slot-h,44px)+8px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),640px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl overflow-hidden select-none ${fadeClassName}`}
+      className={`fixed bottom-[calc(var(--studio-dock-slot-h,58px)+20px+env(safe-area-inset-bottom,0px))] [@media(max-height:500px)]:bottom-[calc(var(--studio-dock-slot-h,44px)+8px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 w-[min(calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),640px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl overflow-hidden select-none ${fadeClassName}`}
       style={centeredInsetStyle}
       onPointerDown={(e) => e.stopPropagation()}
     >

@@ -9,20 +9,19 @@ export interface SPenCurvePreset {
   curve: SPenPressureCurve;
 }
 
-// Natural Paper default: responds immediately to feather-light S Pen contact and reaches full weight comfortably
 export const DEFAULT_SPEN_CURVE: SPenPressureCurve = {
-  x1: 0.14,
-  y1: 0.44,
-  x2: 0.44,
-  y2: 0.9,
+  x1: 0.36,
+  y1: 0.18,
+  x2: 0.64,
+  y2: 0.82,
 };
 
 export const SPEN_CURVE_PRESETS: SPenCurvePreset[] = [
   {
     id: 'natural',
     label: 'Natural',
-    desc: 'Mirrors real pen & pencil on paper — light touch registers right away',
-    curve: { x1: 0.14, y1: 0.44, x2: 0.44, y2: 0.9 },
+    desc: 'Fine hairlines on light touch with rich swell on firm press',
+    curve: { x1: 0.36, y1: 0.18, x2: 0.64, y2: 0.82 },
   },
   {
     id: 'feather',

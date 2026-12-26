@@ -822,7 +822,7 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
           left: `calc(50% + ${(insetLeft - insetRight) / 2}px)`,
           maxWidth: `calc(100vw - ${insetLeft + insetRight + 16}px)`,
         }}
-        className={`fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/95 backdrop-blur-2xl border border-black/12 shadow-2xl ${fadeClassName}`}
+        className={`fixed top-[max(10px,env(safe-area-inset-top))] -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-white/98 border border-black/12 shadow-2xl ${fadeClassName}`}
       >
         <button
           type="button"
@@ -903,7 +903,7 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
       >
         {/* Expandable Style Sheet (keeps main dock light & joyful, all pro options 1 tap away) */}
         {styleSheetOpen && (
-          <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-3 space-y-2.5 text-xs text-[#141418] max-h-[34dvh] overflow-y-auto">
+          <div className="rounded-3xl bg-white/98 border border-black/12 shadow-2xl p-3 space-y-2.5 text-xs text-[#141418] max-h-[34dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[#141418]">
                 {getPrecisionToolLabel(mode)} Style
@@ -1167,7 +1167,7 @@ export const PrecisionToolsOverlay: React.FC<PrecisionToolsOverlayProps> = ({
         )}
 
         {/* Main Compact Rounded-3xl Art Capsule */}
-        <div className="rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl p-2 flex flex-col gap-2">
+        <div className="rounded-3xl bg-white/98 border border-black/12 shadow-2xl p-2 flex flex-col gap-2">
           {/* Row 1: 6 Tactile Tool Pills */}
           <div className="grid grid-cols-6 gap-1">
             {TOOL_TABS.map((tab) => {

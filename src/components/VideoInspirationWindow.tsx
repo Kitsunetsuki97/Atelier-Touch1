@@ -976,7 +976,7 @@ export const VideoInspirationWindow = forwardRef<
       {minimized && (
         <div
           data-studio-toolbar=""
-          className="fixed z-30 rounded-full bg-white/95 backdrop-blur-xl border border-black/15 shadow-2xl flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 select-none touch-none max-w-[290px]"
+          className="fixed z-30 rounded-full bg-white/98 border border-black/15 shadow-2xl flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 select-none touch-none max-w-[290px]"
           style={{ left: box.x, top: box.y }}
           onPointerDown={(e) => startDrag('move', e)}
           onPointerMove={handlePointerMove}
@@ -1024,10 +1024,10 @@ export const VideoInspirationWindow = forwardRef<
         data-studio-toolbar=""
         className={`fixed z-30 flex flex-col select-none transition-opacity duration-150 ${
           isDocked
-            ? `bg-white/98 backdrop-blur-xl ${
+            ? `bg-white/98 ${
                 dockMode === 'dock-left' ? 'border-r' : 'border-l'
               } border-black/12 shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]`
-            : `rounded-2xl bg-white/96 backdrop-blur-xl border ${
+            : `rounded-2xl bg-white/98 border ${
                 positionLocked ? 'border-[#E85D3F]/60' : 'border-black/15'
               } shadow-2xl overflow-hidden`
         } ${minimized ? 'pointer-events-none opacity-0 -translate-y-[9999px]' : ''}`}

@@ -8,6 +8,7 @@ import {
 } from '../types/studio';
 import { decodeAbrFile } from './abrCodec';
 import { renderBrushFootprint } from './brushEngine';
+import type { ProceduralTipId, SeamlessGrainId } from './brushes';
 import { DEFAULT_TOOL_SETTINGS, parseImportedBrushPayload } from './storage';
 
 /**
@@ -71,11 +72,30 @@ function makePresetFromTip(
     roundness?: number;
     angle?: number;
     followStrokeAngle?: boolean;
+    nibAngleMode?: BrushShaderParams['nibAngleMode'];
     streamline?: number;
+    smoothing?: number;
     taper?: number;
+    thinness?: number;
+    minSize?: number;
     pressureSize?: number;
     pressureOpacity?: number;
+    pressureCurveGamma?: number;
+    tiltSize?: number;
+    tiltAngle?: number;
+    velocityToSize?: number;
+    velocityToDryBreak?: number;
+    dwellBleed?: number;
+    strokeGlazeMode?: boolean;
+    fadeRate?: number;
+    wetness?: number;
+    mixSpeed?: number;
     pigmentMixing?: boolean;
+    proceduralTipId?: ProceduralTipId;
+    grainTextureId?: SeamlessGrainId;
+    grainScale?: number;
+    grainMode?: BrushShaderParams['grainMode'];
+    sourceKind?: CustomBrushPreset['sourceKind'];
   }
 ): CustomBrushPreset {
   const baseTool: BrushToolType = overrides?.baseTool ?? 'brush';
@@ -86,17 +106,30 @@ function makePresetFromTip(
     roundness: overrides?.roundness ?? 1,
     angle: overrides?.angle ?? 0,
     followStrokeAngle: overrides?.followStrokeAngle ?? false,
+    nibAngleMode: overrides?.nibAngleMode ?? (overrides?.followStrokeAngle ? 'followStroke' : 'fixedAngle'),
     hardness: overrides?.hardness ?? 0.9,
-    grainDepth: overrides?.grainDepth ?? (overrides?.grainImageDataUrl ? 0.28 : 0.08),
-    grainScale: 1,
+    grainDepth: overrides?.grainDepth ?? (overrides?.grainImageDataUrl || overrides?.grainTextureId ? 0.28 : 0.08),
+    grainScale: overrides?.grainScale ?? 1,
+    ...(overrides?.grainMode ? { grainMode: overrides.grainMode } : {}),
     sizeJitter: overrides?.sizeJitter ?? 0.05,
     opacityJitter: overrides?.opacityJitter ?? 0.04,
     angleJitter: overrides?.angleJitter ?? 0.06,
     scatter: overrides?.scatter ?? 0,
+    minSize: overrides?.minSize,
     pressureSize: overrides?.pressureSize ?? 0.72,
     pressureOpacity: overrides?.pressureOpacity ?? 0.35,
-    tipShape: tipDataUrl ? 'custom' : 'round',
+    pressureCurveGamma: overrides?.pressureCurveGamma ?? 1,
+    tiltSize: overrides?.tiltSize ?? 0,
+    tiltAngle: overrides?.tiltAngle ?? 0,
+    velocityToSize: overrides?.velocityToSize ?? 0,
+    velocityToDryBreak: overrides?.velocityToDryBreak ?? 0,
+    dwellBleed: overrides?.dwellBleed ?? 0,
+    strokeGlazeMode: overrides?.strokeGlazeMode ?? false,
+    fadeRate: overrides?.fadeRate ?? 0,
+    tipShape: tipDataUrl ? 'custom' : overrides?.proceduralTipId ? 'default' : 'round',
     tipImageDataUrl: tipDataUrl || undefined,
+    ...(overrides?.proceduralTipId ? { proceduralTipId: overrides.proceduralTipId } : {}),
+    ...(overrides?.grainTextureId ? { grainTextureId: overrides.grainTextureId } : {}),
     tipSourceName: name,
     ...(overrides?.grainImageDataUrl ? { grainImageDataUrl: overrides.grainImageDataUrl } : {}),
   };
@@ -105,7 +138,11 @@ function makePresetFromTip(
     size: overrides?.size ?? 44,
     opacity: overrides?.opacity ?? 0.92,
     taper: overrides?.taper ?? 0.42,
+    ...(overrides?.thinness !== undefined ? { thinness: overrides.thinness } : {}),
     streamline: overrides?.streamline ?? 0.25,
+    ...(overrides?.smoothing !== undefined ? { smoothing: overrides.smoothing } : {}),
+    ...(overrides?.wetness !== undefined ? { wetness: overrides.wetness } : {}),
+    ...(overrides?.mixSpeed !== undefined ? { mixSpeed: overrides.mixSpeed } : {}),
     pigmentMixing: overrides?.pigmentMixing ?? true,
     shaderParams,
   };
@@ -115,6 +152,7 @@ function makePresetFromTip(
     baseTool,
     settings,
     createdAt: Date.now() + index,
+    ...(overrides?.sourceKind ? { sourceKind: overrides.sourceKind } : {}),
   };
 }
 
@@ -516,77 +554,388 @@ function decodeVbrPack(text: string, filename: string): DecodedBrushPack {
   };
 }
 
-/* ─── MyPaint .MYB JSON Brush Decoder ─── */
+/* ─── MyPaint .MYB JSON Brush Decoder (1.x & 2.x Curve Aware) ─── */
 
-function decodeMybPack(text: string, filename: string): DecodedBrushPack {
+interface MybSettingEntry {
+  base_value?: number;
+  inputs?: Record<string, unknown>;
+}
+
+function clampCodec(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function extractMybCurvePoints(entry: MybSettingEntry | undefined, inputKey: string): [number, number][] {
+  if (!entry?.inputs || typeof entry.inputs !== 'object') return [];
+  const raw = entry.inputs[inputKey];
+  if (!Array.isArray(raw)) return [];
+  const pts: [number, number][] = [];
+  for (const item of raw) {
+    if (Array.isArray(item) && item.length >= 2) {
+      const x = Number(item[0]);
+      const y = Number(item[1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) pts.push([x, y]);
+    }
+  }
+  return pts.sort((a, b) => a[0] - b[0]);
+}
+
+function summarizeMybCurve(pts: [number, number][]): {
+  has: boolean;
+  minY: number;
+  maxY: number;
+  span: number;
+  startY: number;
+  midY: number;
+  endY: number;
+  gamma: number;
+} {
+  if (pts.length === 0) {
+    return { has: false, minY: 0, maxY: 0, span: 0, startY: 0, midY: 0, endY: 0, gamma: 1 };
+  }
+  let minY = pts[0][1];
+  let maxY = pts[0][1];
+  for (const [, y] of pts) {
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const span = maxY - minY;
+  const startY = pts[0][1];
+  const endY = pts[pts.length - 1][1];
+  const midPt = pts[Math.floor(pts.length / 2)];
+  const midY = midPt ? midPt[1] : (startY + endY) * 0.5;
+  let gamma = 1;
+  if (Math.abs(endY - startY) > 0.08) {
+    const normMid = clampCodec((midY - startY) / (endY - startY), 0.12, 0.88);
+    gamma = clampCodec(Math.log(normMid) / Math.log(0.5), 0.55, 2.6);
+  }
+  return { has: true, minY, maxY, span, startY, midY, endY, gamma };
+}
+
+function resolveMybTipAndGrain(
+  label: string,
+  group: string,
+  stats: {
+    size: number;
+    hardness: number;
+    opacity: number;
+    smudge: number;
+    scatter: number;
+    ellipticalRatio: number;
+    hasDirection: boolean;
+  }
+): {
+  baseTool: BrushToolType;
+  tipId: ProceduralTipId;
+  grainId?: SeamlessGrainId;
+  grainDepth: number;
+  grainScale: number;
+} {
+  const hint = `${group} ${label}`.toLowerCase();
+
+  if (/(splat|spatter|spray|flick|drip|speck)/.test(hint)) {
+    return {
+      baseTool: 'ink',
+      tipId: 'crispInkNib',
+      grainId: 'noiseSpeckleGrit',
+      grainDepth: 0.34,
+      grainScale: 1.1,
+    };
+  }
+  if (/(stippl|grain|noise|sand|dust|chalk_dust|sponge)/.test(hint)) {
+    return {
+      baseTool: 'pastel',
+      tipId: 'charcoalChunk',
+      grainId: 'noiseSpeckleGrit',
+      grainDepth: 0.58,
+      grainScale: 1.15,
+    };
+  }
+  if (/(leaf|foliage|tree|bush|plant|nature|moss|grass)/.test(hint)) {
+    return {
+      baseTool: 'brush',
+      tipId: 'filbertBristle',
+      grainId: 'roughCottonRag',
+      grainDepth: 0.24,
+      grainScale: 1,
+    };
+  }
+  if (/(cloud|puff|smoke|steam|airbrush|soft_blur|mist|fog)/.test(hint)) {
+    return {
+      baseTool: 'airbrush',
+      tipId: 'softAirbrush',
+      grainId: 'noiseSpeckleGrit',
+      grainDepth: 0.14,
+      grainScale: 1.2,
+    };
+  }
+  if (/(pencil|graphite|lead|hb|2b|4b|6b|sketch|conte|crayon|draft)/.test(hint)) {
+    return {
+      baseTool: 'pencil',
+      tipId: 'graphitePencilCore',
+      grainId: /(rough|tooth|sketch|conte)/.test(hint) ? 'roughCottonRag' : 'fineToothSketchbook',
+      grainDepth: 0.62,
+      grainScale: 1.2,
+    };
+  }
+  if (/(charcoal|carbon|vine|pastel|chalk|stump|tortillon|smear_dry)/.test(hint)) {
+    return {
+      baseTool: /pastel|chalk/.test(hint) ? 'pastel' : 'charcoal',
+      tipId: 'charcoalChunk',
+      grainId: 'laidCharcoalPaper',
+      grainDepth: 0.72,
+      grainScale: 1.25,
+    };
+  }
+  if (/(callig|fountain|chisel_nib|nib|italic|broad_pen)/.test(hint) || (!stats.hasDirection && stats.ellipticalRatio > 1.8 && stats.hardness > 0.7)) {
+    return {
+      baseTool: 'ink',
+      tipId: 'chiselCalligraphy',
+      grainId: 'fineToothSketchbook',
+      grainDepth: 0.08,
+      grainScale: 1,
+    };
+  }
+  if (/(marker|felt|highlight|copic)/.test(hint)) {
+    return {
+      baseTool: 'marker',
+      tipId: 'chiselMarker',
+      grainId: 'fineToothSketchbook',
+      grainDepth: 0.12,
+      grainScale: 1.05,
+    };
+  }
+  if (/(hatch|crosshatch|etch|engrav|crowquill)/.test(hint)) {
+    return {
+      baseTool: 'pen',
+      tipId: 'crispInkNib',
+      grainId: 'crossHatchFiber',
+      grainDepth: 0.36,
+      grainScale: 1.1,
+    };
+  }
+  if (/(water|wash|wet|aquarell|bloom|glaze|sumi)/.test(hint)) {
+    return {
+      baseTool: 'water',
+      tipId: 'watercolorBloom',
+      grainId: 'coldPressWatercolor',
+      grainDepth: 0.42,
+      grainScale: 1.15,
+    };
+  }
+  if (/(fan|rake|comb|bristle_dry)/.test(hint)) {
+    return {
+      baseTool: 'acrylic',
+      tipId: 'flatBristle',
+      grainId: 'stretchedCanvasWeave',
+      grainDepth: 0.44,
+      grainScale: 1.05,
+    };
+  }
+  if (/(gouache|dry_brush|impasto|knife|acrylic|palette)/.test(hint)) {
+    return {
+      baseTool: 'acrylic',
+      tipId: 'flatBristle',
+      grainId: 'stretchedCanvasWeave',
+      grainDepth: 0.46,
+      grainScale: 1.05,
+    };
+  }
+  if (/(oil|filbert|blender|smudge|blend|paint|fur|hair)/.test(hint) || stats.smudge >= 0.45) {
+    return {
+      baseTool: 'oil',
+      tipId: stats.ellipticalRatio > 1.35 ? 'flatBristle' : 'filbertBristle',
+      grainId: 'stretchedCanvasWeave',
+      grainDepth: 0.32,
+      grainScale: 1.05,
+    };
+  }
+  if (/(ink|pen|liner|fineliner|ballpoint|biro|gpen|g-pen|manga|rapidograph|rotring|tech)/.test(hint) || stats.size <= 14) {
+    return {
+      baseTool: /(ballpoint|liner|tech|rapidograph|rotring)/.test(hint) ? 'pen' : 'ink',
+      tipId: 'crispInkNib',
+      grainId: /ballpoint|biro/.test(hint) ? 'fineToothSketchbook' : undefined,
+      grainDepth: /ballpoint|biro/.test(hint) ? 0.24 : 0.03,
+      grainScale: 1,
+    };
+  }
+  if (stats.hardness < 0.35 && stats.opacity < 0.5) {
+    return {
+      baseTool: 'airbrush',
+      tipId: 'softAirbrush',
+      grainId: 'noiseSpeckleGrit',
+      grainDepth: 0.12,
+      grainScale: 1.15,
+    };
+  }
+  return {
+    baseTool: stats.scatter > 0.35 ? 'pastel' : 'brush',
+    tipId: stats.ellipticalRatio > 1.35 ? 'flatBristle' : 'filbertBristle',
+    grainId: stats.scatter > 0.35 ? 'roughCottonRag' : 'stretchedCanvasWeave',
+    grainDepth: stats.scatter > 0.35 ? 0.48 : 0.24,
+    grainScale: 1,
+  };
+}
+
+export function decodeMybPack(text: string, filename: string): DecodedBrushPack {
   const parsed = JSON.parse(text) as {
     comment?: string;
     group?: string;
-    settings?: Record<string, { base_value?: number }>;
+    version?: number;
+    settings?: Record<string, MybSettingEntry>;
   };
   if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
     throw new Error('Not a valid MyPaint .myb brush');
   }
+
   const packName = cleanBrushPackName(filename);
+  const group = typeof parsed.group === 'string' ? parsed.group : '';
   const s = parsed.settings;
-  const radiusLog = s.radius_logarithmic?.base_value ?? 2.2;
-  const size = Math.max(4, Math.min(220, Math.round(Math.exp(radiusLog) * 2)));
-  const hardness = Math.max(0.08, Math.min(1, s.hardness?.base_value ?? 0.78));
-  const opacity = Math.max(0.08, Math.min(1, s.opaque?.base_value ?? 0.92));
-  const dabsPerRadius = s.dabs_per_basic_radius?.base_value ?? 2.4;
-  const spacing = Math.max(0.05, Math.min(0.85, 1 / Math.max(1.2, dabsPerRadius)));
-  const offsetRandom = s.offset_by_random?.base_value ?? 0;
-  const scatter = Math.max(0, Math.min(1, offsetRandom * 0.45));
-  const elliptical = s.elliptical_dab_ratio?.base_value ?? 1;
-  const roundness = Math.max(0.2, Math.min(1, 1 / Math.max(1, elliptical)));
-  const angle = s.elliptical_dab_angle?.base_value ?? 0;
-  const tracking = s.slow_tracking?.base_value ?? 0;
-  const streamline = Math.max(0, Math.min(0.95, tracking / 8));
 
-  const tipCanvas = document.createElement('canvas');
-  tipCanvas.width = 128;
-  tipCanvas.height = 128;
-  let tipDataUrl = '';
-  try {
-    const ctx = tipCanvas.getContext('2d');
-    if (ctx) {
-      ctx.save();
-      ctx.translate(64, 64);
-      ctx.rotate((angle * Math.PI) / 180);
-      ctx.scale(1, roundness);
-      const r = 54;
-      const g = ctx.createRadialGradient(0, 0, r * hardness * 0.8, 0, 0, r);
-      g.addColorStop(0, 'rgba(255,255,255,1)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    tipDataUrl = tipCanvas.toDataURL('image/png');
-  } finally {
-    tipCanvas.width = 0;
-    tipCanvas.height = 0;
-  }
+  const radEntry = s.radius_logarithmic;
+  const radLogBase = radEntry?.base_value ?? 2.2;
+  const radPressureCurve = summarizeMybCurve(extractMybCurvePoints(radEntry, 'pressure'));
+  const maxRadLog = radLogBase + (radPressureCurve.has ? Math.max(0, radPressureCurve.maxY) : 0);
+  const minRadLog = radLogBase + (radPressureCurve.has ? Math.min(0, radPressureCurve.minY) : 0);
+  const size = Math.round(clampCodec(Math.exp(maxRadLog) * 2.1, 2, 220));
+  const rawMinRatio =
+    radPressureCurve.has && maxRadLog > minRadLog
+      ? Math.exp(minRadLog) / Math.max(0.01, Math.exp(maxRadLog))
+      : radPressureCurve.has && radPressureCurve.span > 0.12
+      ? 0.24
+      : 0.78;
+  const minSize = clampCodec(rawMinRatio, 0.06, 0.94);
+  const pressureSize = radPressureCurve.has
+    ? clampCodec(1 - minSize + 0.12, 0.18, 0.98)
+    : 0.32;
+  const pressureCurveGamma = radPressureCurve.has ? radPressureCurve.gamma : 1;
 
-  const preset = makePresetFromTip(tipDataUrl, packName, 'myb', 0, {
-    baseTool: scatter > 0.35 ? 'pastel' : 'brush',
+  const opEntry = s.opaque;
+  const opMulEntry = s.opaque_multiply;
+  const baseOpaque = opEntry?.base_value ?? 0.9;
+  const opMulBase = opMulEntry?.base_value ?? 1;
+  const opacity = clampCodec(baseOpaque * Math.max(0.18, Math.min(1, opMulBase)), 0.08, 1);
+  const opCurve = summarizeMybCurve(extractMybCurvePoints(opEntry, 'pressure'));
+  const opMulCurve = summarizeMybCurve(extractMybCurvePoints(opMulEntry, 'pressure'));
+  const pressureOpacity = opCurve.has || opMulCurve.has
+    ? clampCodec(Math.max(opCurve.span, opMulCurve.span) * 0.75, 0.15, 0.9)
+    : 0.16;
+
+  const hardnessRaw = s.hardness?.base_value ?? 0.8;
+  const antiAlias = s.anti_aliasing?.base_value ?? 1;
+  const hardness = clampCodec(hardnessRaw * 0.86 + clampCodec(1 - antiAlias * 0.08, 0, 1) * 0.14, 0.06, 0.99);
+
+  const dabsBasic = s.dabs_per_basic_radius?.base_value ?? 2.4;
+  const dabsActual = s.dabs_per_actual_radius?.base_value ?? 0;
+  const effectiveDabs = Math.max(dabsBasic, dabsActual);
+  const spacing = clampCodec(1 / Math.max(1.15, effectiveDabs * 1.45), 0.03, 0.85);
+
+  const ellRatio = Math.max(1, s.elliptical_dab_ratio?.base_value ?? 1);
+  const roundness = clampCodec(1 / ellRatio, 0.16, 1);
+  const rawAngle = s.elliptical_dab_angle?.base_value ?? 0;
+  const angle = Math.abs(rawAngle) <= 180 ? rawAngle : ((rawAngle + 180) % 360) - 180;
+  const dirPts = extractMybCurvePoints(s.elliptical_dab_angle, 'direction');
+  const tiltDeclPts = extractMybCurvePoints(s.elliptical_dab_angle, 'tilt_declination');
+  const radTiltPts = extractMybCurvePoints(radEntry, 'tilt_declination');
+  const hasDirection = dirPts.length > 0;
+  const nibAngleMode: BrushShaderParams['nibAngleMode'] =
+    !hasDirection && ellRatio > 1.25 ? 'fixedAngle' : 'followStroke';
+  const tiltAngle = tiltDeclPts.length > 0 ? clampCodec(summarizeMybCurve(tiltDeclPts).span / 90, 0.2, 0.95) : 0;
+  const tiltSize = radTiltPts.length > 0 ? clampCodec(summarizeMybCurve(radTiltPts).span * 0.45, 0.18, 0.95) : 0;
+
+  const offsetRand = s.offset_by_random?.base_value ?? 0;
+  const offsetSpeed = s.offset_by_speed?.base_value ?? 0;
+  const radRandPts = extractMybCurvePoints(radEntry, 'random');
+  const angRandPts = extractMybCurvePoints(s.elliptical_dab_angle, 'random');
+  const opRandPts = extractMybCurvePoints(opEntry, 'random');
+  const scatter = clampCodec(offsetRand * 0.42 + offsetSpeed * 0.22, 0, 0.95);
+  const sizeJitter = radRandPts.length > 0 ? clampCodec(summarizeMybCurve(radRandPts).span * 0.42, 0.04, 0.85) : clampCodec(offsetRand * 0.18, 0, 0.45);
+  const angleJitter = angRandPts.length > 0 ? clampCodec(summarizeMybCurve(angRandPts).span / 180, 0.05, 1) : 0;
+  const opacityJitter = opRandPts.length > 0 ? clampCodec(summarizeMybCurve(opRandPts).span * 0.55, 0.04, 0.8) : 0;
+
+  const tracking = Math.max(s.slow_tracking?.base_value ?? 0, s.slow_tracking_per_dab?.base_value ?? 0);
+  const streamline = clampCodec(tracking / 6.5, 0, 0.92);
+  const smoothing = clampCodec(0.18 + tracking / 9.5, 0.16, 0.88);
+
+  const smudge = clampCodec(s.smudge?.base_value ?? 0, 0, 1);
+  const smudgeLen = clampCodec(s.smudge_length?.base_value ?? 0.5, 0, 1);
+  const smudgeRadLog = s.smudge_radius_log?.base_value ?? 0;
+  const wetness = smudge > 0.04 ? clampCodec(smudge * 0.8 + smudgeLen * 0.2 + Math.max(0, smudgeRadLog) * 0.08, 0.12, 0.96) : 0;
+  const mixSpeed = smudge > 0.04 ? clampCodec(0.28 + smudge * 0.68, 0.2, 0.95) : 0;
+
+  const radSpeed1 = summarizeMybCurve(extractMybCurvePoints(radEntry, 'speed1'));
+  const radSpeed2 = summarizeMybCurve(extractMybCurvePoints(radEntry, 'speed2'));
+  const opSpeed1 = summarizeMybCurve(extractMybCurvePoints(opEntry, 'speed1'));
+  const opSpeed2 = summarizeMybCurve(extractMybCurvePoints(opEntry, 'speed2'));
+  const velocityToSize =
+    radSpeed1.has || radSpeed2.has
+      ? clampCodec((Math.abs(radSpeed1.span) + Math.abs(radSpeed2.span)) * 0.28, 0, 0.72)
+      : 0;
+  const velocityToDryBreak =
+    opSpeed1.has || opSpeed2.has
+      ? clampCodec((Math.abs(opSpeed1.span) + Math.abs(opSpeed2.span)) * 0.48, 0, 0.8)
+      : 0;
+
+  const hint = `${group} ${packName}`.toLowerCase();
+  const isGlazeBuildUp =
+    opacity < 0.78 && /(ballpoint|biro|water|wash|marker|highlight|glaze|pastel|airbrush)/.test(hint);
+
+  const matched = resolveMybTipAndGrain(packName, group, {
     size,
+    hardness,
     opacity,
+    smudge,
+    scatter,
+    ellipticalRatio: ellRatio,
+    hasDirection,
+  });
+
+  const taper =
+    radPressureCurve.has && minSize < 0.45
+      ? clampCodec(0.92 - minSize * 0.55, 0.35, 0.92)
+      : clampCodec(0.2 + (1 - hardness) * 0.25, 0.12, 0.62);
+
+  const preset = makePresetFromTip('', packName, 'myb', 0, {
+    baseTool: matched.baseTool,
+    proceduralTipId: matched.tipId,
+    grainTextureId: matched.grainId,
+    grainDepth: matched.grainDepth,
+    grainScale: matched.grainScale,
+    size,
+    opacity: 1,
     hardness,
     spacing,
     scatter,
+    sizeJitter,
+    angleJitter,
+    opacityJitter,
     roundness,
     angle,
+    nibAngleMode,
+    followStrokeAngle: nibAngleMode === 'followStroke',
     streamline,
+    smoothing,
+    taper,
+    thinness: clampCodec(1 - minSize, 0.1, 0.88),
+    minSize,
+    pressureSize,
+    pressureOpacity,
+    pressureCurveGamma,
+    tiltSize,
+    tiltAngle,
+    velocityToSize,
+    velocityToDryBreak,
+    strokeGlazeMode: isGlazeBuildUp,
+    wetness,
+    mixSpeed,
     pigmentMixing: true,
+    sourceKind: 'userImported',
   });
 
   return {
     packName,
     formatLabel: 'MYB',
-    sourceSubtitle: `MyPaint .MYB`,
+    sourceSubtitle: group ? `MyPaint .MYB (${group})` : 'MyPaint .MYB',
     brushes: [preset],
   };
 }
@@ -640,30 +989,155 @@ async function decodeKppPack(buffer: ArrayBuffer, filename: string): Promise<Dec
   const packName = cleanBrushPackName(filename);
   const tipDataUrl = await imageBytesToBrushTipDataUrl(bytes, 'image/png', 224);
 
-  // Extract optional Krita XML preset hint for spacing/size
   let size = 44;
   let opacity = 0.92;
+  let spacing = 0.1;
+  let hardness = 0.88;
+  let angle = 0;
+  let fadeRate = 0;
+  let grainDepth = 0.08;
+  let wetness = 0;
+  let mixSpeed = 0;
+  let pressureSize = 0.65;
+  let pressureOpacity = 0.25;
+  let tiltSize = 0;
+  let tiltAngle = 0;
+  let followStrokeAngle = true;
+  let nibAngleMode: BrushShaderParams['nibAngleMode'] = 'followStroke';
+
   try {
     const ascii = new TextDecoder('latin1').decode(bytes);
-    const sizeMatch = ascii.match(/BrushSize[^>]*>([0-9.]+)</i) || ascii.match(/diameter["']?\s*[:=]\s*["']?([0-9.]+)/i);
-    if (sizeMatch) {
-      const v = Number.parseFloat(sizeMatch[1]);
-      if (Number.isFinite(v) && v >= 1 && v <= 500) size = Math.round(v);
+    const readParam = (patterns: RegExp[]): number | null => {
+      for (const re of patterns) {
+        const m = ascii.match(re);
+        if (m?.[1]) {
+          const v = Number.parseFloat(m[1]);
+          if (Number.isFinite(v)) return v;
+        }
+      }
+      return null;
+    };
+
+    const sz = readParam([
+      /BrushSize[^>]*>([0-9.]+)</i,
+      /diameter["']?\s*[:=]\s*["']?([0-9.]+)/i,
+      /name=["']size["'][^>]*>([0-9.]+)</i,
+    ]);
+    if (sz !== null && sz >= 1 && sz <= 500) size = Math.round(sz);
+
+    const op = readParam([
+      /name=["']OpacityValue["'][^>]*>([0-9.]+)</i,
+      /opacity["']?\s*[:=]\s*["']?([0-9.]+)/i,
+    ]);
+    if (op !== null && op > 0.04 && op <= 1) opacity = op;
+
+    const sp = readParam([
+      /spacing["']?\s*[:=]\s*["']?([0-9.]+)/i,
+      /name=["']Spacing["'][^>]*>([0-9.]+)</i,
+    ]);
+    if (sp !== null && sp >= 0.01 && sp <= 2) spacing = clampCodec(sp, 0.03, 0.85);
+
+    const soft = readParam([
+      /softness["']?\s*[:=]\s*["']?([0-9.]+)/i,
+      /hardness["']?\s*[:=]\s*["']?([0-9.]+)/i,
+    ]);
+    if (soft !== null) {
+      hardness = clampCodec(soft > 1 ? soft / 100 : soft, 0.08, 0.99);
     }
-    const opMatch = ascii.match(/opacity["']?\s*[:=]\s*["']?([0-9.]+)/i);
-    if (opMatch) {
-      const v = Number.parseFloat(opMatch[1]);
-      if (Number.isFinite(v) && v > 0.05 && v <= 1) opacity = v;
+
+    const fade = readParam([
+      /fade["']?\s*[:=]\s*["']?([0-9.]+)/i,
+      /name=["']fade["'][^>]*>([0-9.]+)</i,
+    ]);
+    if (fade !== null && fade >= 0 && fade <= 1) {
+      fadeRate = clampCodec(1 - fade, 0, 0.85);
+      if (soft === null) hardness = clampCodec(0.35 + fade * 0.62, 0.15, 0.98);
+    }
+
+    const rot = readParam([
+      /angle["']?\s*[:=]\s*["']?(-?[0-9.]+)/i,
+      /BrushRotation[^>]*>(-?[0-9.]+)</i,
+      /rotation["']?\s*[:=]\s*["']?(-?[0-9.]+)/i,
+    ]);
+    if (rot !== null && Math.abs(rot) <= 360) {
+      angle = rot;
+      nibAngleMode = 'fixedAngle';
+      followStrokeAngle = false;
+    }
+
+    const texStrength = readParam([
+      /Texture\/Strength["'][^>]*>([0-9.]+)</i,
+      /Pattern\/Strength["'][^>]*>([0-9.]+)</i,
+      /texture[^>]*strength["']?\s*[:=]\s*["']?([0-9.]+)/i,
+    ]);
+    if (texStrength !== null && texStrength >= 0 && texStrength <= 1) {
+      grainDepth = clampCodec(texStrength, 0, 0.92);
+    }
+
+    const smudgeRate = readParam([
+      /SmudgeRate["'][^>]*>([0-9.]+)</i,
+      /smudge_rate["']?\s*[:=]\s*["']?([0-9.]+)/i,
+      /smudge["']?\s*[:=]\s*["']?([0-9.]+)/i,
+    ]);
+    if (smudgeRate !== null && smudgeRate > 0.02 && smudgeRate <= 1) {
+      wetness = clampCodec(smudgeRate, 0.1, 0.95);
+      mixSpeed = clampCodec(0.25 + smudgeRate * 0.7, 0.2, 0.95);
+    }
+
+    const hasPressure = /Pressure|sensor=["']pressure["']|UsePressure[^>]*>true/i.test(ascii);
+    const hasTilt = /TiltElevation|TiltDirection|sensor=["']tilt|UseTilt[^>]*>true/i.test(ascii);
+    if (!hasPressure) {
+      pressureSize = 0.22;
+      pressureOpacity = 0.08;
+    } else {
+      pressureSize = 0.82;
+      pressureOpacity = 0.32;
+    }
+    if (hasTilt) {
+      tiltSize = 0.55;
+      tiltAngle = 0.6;
     }
   } catch {
     // Ignore metadata hints
   }
 
+  const matched = resolveMybTipAndGrain(packName, 'krita', {
+    size,
+    hardness,
+    opacity,
+    smudge: wetness,
+    scatter: 0,
+    ellipticalRatio: 1,
+    hasDirection: followStrokeAngle,
+  });
+
   return {
     packName,
     formatLabel: 'KRITA',
     sourceSubtitle: 'Krita .KPP preset',
-    brushes: [makePresetFromTip(tipDataUrl, packName, 'kpp', 0, { size, opacity })],
+    brushes: [
+      makePresetFromTip(tipDataUrl, packName, 'kpp', 0, {
+        baseTool: wetness >= 0.4 ? 'oil' : matched.baseTool,
+        grainTextureId: grainDepth > 0.08 ? matched.grainId : undefined,
+        grainDepth,
+        size,
+        opacity,
+        spacing,
+        hardness,
+        angle,
+        nibAngleMode,
+        followStrokeAngle,
+        fadeRate,
+        wetness,
+        mixSpeed,
+        pressureSize,
+        pressureOpacity,
+        tiltSize,
+        tiltAngle,
+        pigmentMixing: true,
+        sourceKind: 'userImported',
+      }),
+    ],
   };
 }
 

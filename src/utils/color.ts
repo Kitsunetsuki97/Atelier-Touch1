@@ -29,21 +29,37 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+const hexRgbCache = new Map<string, RGB>();
+const MAX_HEX_RGB_CACHE = 512;
+
 export function hexToRgb(hex: string): RGB {
+  const hit = hexRgbCache.get(hex);
+  if (hit) {
+    hexRgbCache.delete(hex);
+    hexRgbCache.set(hex, hit);
+    return hit;
+  }
+
   const clean = hex.replace('#', '').trim();
+  let rgb: RGB;
   if (clean.length === 3) {
     const r = parseInt(clean[0] + clean[0], 16);
     const g = parseInt(clean[1] + clean[1], 16);
     const b = parseInt(clean[2] + clean[2], 16);
-    return { r: r || 0, g: g || 0, b: b || 0 };
+    rgb = { r: r || 0, g: g || 0, b: b || 0 };
+  } else {
+    const num = parseInt(clean.slice(0, 6), 16);
+    rgb = Number.isNaN(num)
+      ? { r: 20, g: 20, b: 24 }
+      : { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
   }
-  const num = parseInt(clean.slice(0, 6), 16);
-  if (Number.isNaN(num)) return { r: 20, g: 20, b: 24 };
-  return {
-    r: (num >> 16) & 255,
-    g: (num >> 8) & 255,
-    b: num & 255,
-  };
+
+  if (hexRgbCache.size >= MAX_HEX_RGB_CACHE) {
+    const oldest = hexRgbCache.keys().next().value;
+    if (oldest !== undefined) hexRgbCache.delete(oldest);
+  }
+  hexRgbCache.set(hex, rgb);
+  return rgb;
 }
 
 export function rgbToHex({ r, g, b }: RGB): string {

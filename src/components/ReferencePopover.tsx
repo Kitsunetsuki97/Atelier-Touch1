@@ -72,7 +72,7 @@ export const ReferencePopover: React.FC<ReferencePopoverProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Reference"
-        className={`w-full max-w-[356px] sm:w-[320px] max-h-[min(76dvh,520px)] rounded-3xl bg-white/96 backdrop-blur-2xl border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[356px] sm:w-[320px] max-h-[min(76dvh,520px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <input

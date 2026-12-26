@@ -153,7 +153,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
 
   return (
     <div
-      className="fixed z-30 rounded-2xl bg-white/95 backdrop-blur-xl border border-black/15 shadow-2xl flex flex-col overflow-hidden select-none touch-none"
+      className="fixed z-30 rounded-2xl bg-white/98 border border-black/15 shadow-2xl flex flex-col overflow-hidden select-none touch-none"
       style={{
         left: box.x,
         top: box.y,
@@ -328,7 +328,7 @@ export const ReferenceCompareWindow: React.FC<ReferenceCompareWindowProps> = ({
 
         {/* Bottom Zoom Mini-Bar */}
         <div
-          className="absolute bottom-1.5 left-1.5 flex items-center gap-0.5 p-0.5 rounded-lg bg-white/90 backdrop-blur border border-black/12 shadow-sm"
+          className="absolute bottom-1.5 left-1.5 flex items-center gap-0.5 p-0.5 rounded-lg bg-white/95 border border-black/12 shadow-sm"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button

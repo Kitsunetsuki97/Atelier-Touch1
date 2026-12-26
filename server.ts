@@ -2057,7 +2057,7 @@ async function createServer() {
             strokeId,
             tool,
             color,
-            size: Number.isFinite(size) ? Math.max(1, Math.min(400, size)) : 12,
+            size: Number.isFinite(size) ? Math.max(0.5, Math.min(1024, size)) : 12,
             opacity: Number.isFinite(opacity) ? Math.max(0.02, Math.min(1, opacity)) : 1,
             points,
           },
