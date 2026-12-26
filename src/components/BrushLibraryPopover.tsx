@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { PhoneSheetHandle, usePhoneSheet } from './PhoneSheetHandle';
 import {
   Aperture,
   ArrowDown,
@@ -1020,7 +1021,7 @@ const EraserStrokeSample: React.FC<{
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const cacheKey = `${eraserStyle}|${compact ? 1 : 0}`;
+    const cacheKey = `v2|${eraserStyle}|${compact ? 1 : 0}`;
     const cached = eraserPreviewCache.get(cacheKey);
     if (cached) {
       ctx.drawImage(cached, 0, 0);
@@ -1507,10 +1508,13 @@ const HorizontalStrokeSample: React.FC<{
   }, [tipImageUrl, dualTipImageUrl]);
 
   const isClearWater = Boolean(sp?.clearWaterMode);
+  const isWaterLift = Boolean(sp?.waterLiftMode);
   const previewHex = isClearWater
     ? isDarkTheme
       ? '#7DD3FC'
       : '#38BDF8'
+    : isWaterLift
+    ? '#141418'
     : monochrome
     ? isDarkTheme
       ? '#F2F3F7'
@@ -1523,8 +1527,8 @@ const HorizontalStrokeSample: React.FC<{
   const tipUrlSig = tipImageUrl ? `${tipImageUrl.length}:${tipImageUrl.slice(-24)}` : '';
   const dualTipUrlSig = dualTipImageUrl ? `${dualTipImageUrl.length}:${dualTipImageUrl.slice(-24)}` : '';
   const shaderSig = sp?.enabled
-    ? `v13:${previewShape ?? ''}:${sp.clearWaterMode ? 1 : 0}:${sp.sketchesPatternId ?? ''}:${sp.tipShape ?? ''}:${sp.proceduralTipId ?? ''}:${tipUrlSig}:${sp.dualBrushEnabled ? 1 : 0}:${sp.dualTipId ?? ''}:${dualTipUrlSig}:${sp.grainTextureId ?? ''}:${sp.spacing}:${sp.stippleDotRatio ?? 0}:${sp.roundness}:${sp.hardness}:${sp.minSize ?? ''}:${sp.pressureSize ?? ''}:${sp.pressureCurveGamma ?? 1}:${sp.nibAngleMode ?? ''}:${sp.angle}:${sp.grainDepth}:${sp.grainContrast ?? 1}:${sp.grainBrightness ?? 0}:${sp.toothSoftness ?? 0.35}:${sp.grainScale ?? 1}:${sp.scatter}:${sp.sizeJitter}:${sp.opacityJitter}:${sp.angleJitter}:${sp.strokeGlazeMode ? 1 : 0}:${sp.velocityToDryBreak ?? 0}:${sp.dwellBleed ?? 0}:${sp.entryDwell ?? 0}:${sp.exitDwell ?? 0}:${sp.dilutionFade ?? 0}:${sp.wedgeTaper ?? 0}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`
-    : `v13:${previewShape ?? ''}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`;
+    ? `v17:${previewShape ?? ''}:${sp.clearWaterMode ? 1 : 0}:${sp.waterLiftMode ? 1 : 0}:${sp.sketchesPatternId ?? ''}:${sp.tipShape ?? ''}:${sp.proceduralTipId ?? ''}:${tipUrlSig}:${sp.dualBrushEnabled ? 1 : 0}:${sp.dualTipId ?? ''}:${dualTipUrlSig}:${sp.grainTextureId ?? ''}:${sp.spacing}:${sp.stippleDotRatio ?? 0}:${sp.roundness}:${sp.hardness}:${sp.minSize ?? ''}:${sp.pressureSize ?? ''}:${sp.pressureCurveGamma ?? 1}:${sp.nibAngleMode ?? ''}:${sp.angle}:${sp.grainDepth}:${sp.grainContrast ?? 1}:${sp.grainBrightness ?? 0}:${sp.toothSoftness ?? 0.35}:${sp.grainScale ?? 1}:${sp.scatter}:${sp.sizeJitter}:${sp.opacityJitter}:${sp.angleJitter}:${sp.strokeGlazeMode ? 1 : 0}:${sp.velocityToDryBreak ?? 0}:${sp.dwellBleed ?? 0}:${sp.entryDwell ?? 0}:${sp.exitDwell ?? 0}:${sp.dilutionFade ?? 0}:${sp.wedgeTaper ?? 0}:${sp.impastoDepth ?? 0}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`
+    : `v17:${previewShape ?? ''}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`;
 
   useLayoutEffect(() => {
     const canvas = ref.current;
@@ -1772,11 +1776,32 @@ const HorizontalStrokeSample: React.FC<{
             true
           );
           const isWetWatercolor =
-            brush === 'water' && !isClearWater && (curSettings.wetness ?? 0) > 0.35;
+            brush === 'water' && !isClearWater && !isWaterLift && (curSettings.wetness ?? 0) > 0.35;
           octx.save();
           octx.imageSmoothingEnabled = true;
           octx.imageSmoothingQuality = 'high';
-          if (isClearWater) {
+          if (isWaterLift) {
+            // Soft blue watercolor wash band with lifted path through the middle
+            const band = document.createElement('canvas');
+            band.width = w;
+            band.height = h;
+            const bandCtx = band.getContext('2d');
+            if (bandCtx) {
+              const grad = bandCtx.createLinearGradient(w * 0.06, 0, w * 0.94, 0);
+              grad.addColorStop(0, isDarkTheme ? 'rgba(96, 165, 250, 0.18)' : 'rgba(56, 130, 210, 0.16)');
+              grad.addColorStop(0.5, isDarkTheme ? 'rgba(96, 165, 250, 0.52)' : 'rgba(37, 99, 235, 0.44)');
+              grad.addColorStop(1, isDarkTheme ? 'rgba(96, 165, 250, 0.18)' : 'rgba(56, 130, 210, 0.16)');
+              bandCtx.fillStyle = grad;
+              bandCtx.beginPath();
+              bandCtx.roundRect(w * 0.06, h * 0.22, w * 0.88, h * 0.56, h * 0.28);
+              bandCtx.fill();
+
+              bandCtx.globalCompositeOperation = 'destination-out';
+              bandCtx.globalAlpha = 0.78;
+              bandCtx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+              octx.drawImage(band, 0, 0, w, h, 0, 0, w, h);
+            }
+          } else if (isClearWater) {
             if (typeof octx.filter === 'string') {
               octx.filter = 'blur(2px)';
             }
@@ -2641,6 +2666,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   swappingSlotLabel,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const phoneSheet = usePhoneSheet(open, onClose);
   const profile = modeProfile ?? ARTIST_MODE_PROFILES[artistMode];
   const activeLibrary: BrushLibraryCollection =
     libraries.find((l) => l.id === activeLibraryId) ?? libraries[0] ?? createDefaultBrushLibrary();
@@ -5235,10 +5261,19 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     );
   };
 
+  const activeCustomBrushPreset = useMemo(() => {
+    if (!activeCustomBrushId) return null;
+    for (const lib of libraries) {
+      const found = lib.customBrushes[activeCustomBrushId];
+      if (found) return found;
+    }
+    return null;
+  }, [activeCustomBrushId, libraries]);
+
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center px-3 pb-[calc(94px+env(safe-area-inset-bottom,0px))] pt-[max(12px,env(safe-area-inset-top,0px))] bg-black/15"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(12px,env(safe-area-inset-top,0px))] sm:px-3 sm:pb-[calc(94px+env(safe-area-inset-bottom,0px))] bg-transparent sm:bg-black/10"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -5257,10 +5292,20 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Brush Library"
+        style={phoneSheet.sheetDragStyle}
         onPointerDown={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[404px] max-h-[min(72dvh,580px)] rounded-[28px] bg-white/98 border border-black/12 shadow-[0_14px_38px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden"
+        className={`relative w-full sm:max-w-[404px] ${
+          phoneSheet.isExpanded
+            ? 'max-h-[min(80dvh,640px)]'
+            : 'max-h-[min(50dvh,420px)]'
+        } sm:max-h-[min(72dvh,580px)] rounded-t-[26px] rounded-b-none sm:rounded-[28px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-8px_32px_rgba(20,20,24,0.14)] sm:shadow-[0_14px_38px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden transition-[max-height] duration-200 ${
+          phoneSheet.peekOpacityClass
+        }`}
       >
-        <div className="h-[44px] px-2 flex items-center justify-between border-b border-black/[0.08] shrink-0">
+        {/* Tactile mobile drag/resize/peek handle */}
+        <PhoneSheetHandle sheet={phoneSheet} bgClassName="bg-white/98" />
+
+        <div className="h-[40px] sm:h-[44px] px-2 flex items-center justify-between border-b border-black/[0.08] shrink-0">
           {searchOpen ? (
             <div className="flex-1 flex items-center gap-1.5 px-1">
               <Search className="w-4 h-4 text-[#646472] shrink-0" />
@@ -5366,6 +5411,23 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 </button>
               </div>
               <div className="flex items-center gap-0.5">
+                {onOpenBrushStudio && profile.showBrushStudio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenBrushStudio(
+                        activeCustomBrushPreset?.baseTool ?? activeBrush,
+                        activeCustomBrushPreset
+                      );
+                    }}
+                    aria-label="Edit active brush in Brush Studio"
+                    title="Edit in Brush Studio"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#E85D3F] hover:bg-[#E85D3F]/10 active:scale-90 transition"
+                  >
+                    <SlidersHorizontal className="w-[16px] h-[16px]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

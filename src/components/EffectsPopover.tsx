@@ -7,6 +7,7 @@ import {
   Droplets,
   Eye,
   EyeOff,
+  Feather,
   Moon,
   Paintbrush,
   Palette,
@@ -79,12 +80,20 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
   const [hue, setHue] = useState(0);
   const [blurRadius, setBlurRadius] = useState(6);
   const [blurPreviewing, setBlurPreviewing] = useState(false);
-  const [artFilter, setArtFilter] = useState<'none' | 'relief-hq' | 'oil-paint'>('none');
+  const [artFilter, setArtFilter] = useState<
+    'none' | 'relief-hq' | 'oil-paint' | 'oil-varnish' | 'sketchbook-paper'
+  >('none');
   const [reliefDepth, setReliefDepth] = useState(12);
   const [reliefAngle, setReliefAngle] = useState(315);
   const [reliefGloss, setReliefGloss] = useState(0.75);
   const [oilRadius, setOilRadius] = useState(5);
   const [oilIntensity, setOilIntensity] = useState(0.8);
+  const [varnishWarmth, setVarnishWarmth] = useState(0.45);
+  const [varnishGrain, setVarnishGrain] = useState(0.42);
+  const [varnishImpasto, setVarnishImpasto] = useState(0.48);
+  const [paperTooth, setPaperTooth] = useState(0.58);
+  const [paperFluff, setPaperFluff] = useState(0.42);
+  const [paperWarmth, setPaperWarmth] = useState(0.35);
   const [gradientMapId, setGradientMapId] = useState<string | null>(null);
   const [gradientIntensity, setGradientIntensity] = useState(0.85);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isWarn?: boolean } | null>(null);
@@ -134,6 +143,30 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
       onPreviewEffect({ kind: 'oil-paint', radius: oilRadius, intensity: oilIntensity }, scope);
       return;
     }
+    if (artFilter === 'oil-varnish') {
+      onPreviewEffect(
+        {
+          kind: 'oil-varnish',
+          warmth: varnishWarmth,
+          canvasGrain: varnishGrain,
+          impasto: varnishImpasto,
+        },
+        scope
+      );
+      return;
+    }
+    if (artFilter === 'sketchbook-paper') {
+      onPreviewEffect(
+        {
+          kind: 'sketchbook-paper',
+          paperTooth,
+          fluffyEdge: paperFluff,
+          warmth: paperWarmth,
+        },
+        scope
+      );
+      return;
+    }
     if (blurPreviewing) {
       onPreviewEffect({ kind: 'blur', radius: blurRadius }, scope);
       return;
@@ -153,6 +186,12 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
     reliefGloss,
     oilRadius,
     oilIntensity,
+    varnishWarmth,
+    varnishGrain,
+    varnishImpasto,
+    paperTooth,
+    paperFluff,
+    paperWarmth,
     blurPreviewing,
     blurRadius,
     hasPendingAdjust,
@@ -949,6 +988,220 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
                     </button>
                   </div>
                 </div>
+              ) : artFilter === 'oil-varnish' ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#141418]">
+                      Oil Varnish · Gallery Finish
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArtFilter('none');
+                        onPreviewEffect(null, scope);
+                      }}
+                      className="text-[11px] font-medium text-[#52525E] hover:text-[#141418]"
+                    >
+                      ← Back
+                    </button>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#52525E]">Warm Varnish</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round(varnishWarmth * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(varnishWarmth * 100)}
+                      onChange={(e) => setVarnishWarmth(Number(e.target.value) / 100)}
+                      aria-label="Warm dammar oil varnish glaze"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#52525E]">Linen Weave</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round(varnishGrain * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(varnishGrain * 100)}
+                      onChange={(e) => setVarnishGrain(Number(e.target.value) / 100)}
+                      aria-label="Woven linen canvas grain"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#52525E]">Impasto Light</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round(varnishImpasto * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(varnishImpasto * 100)}
+                      onChange={(e) => setVarnishImpasto(Number(e.target.value) / 100)}
+                      aria-label="Raking studio impasto light relief"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArtFilter('none');
+                        onPreviewEffect(null, scope);
+                      }}
+                      className="flex-1 min-h-[42px] rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] text-xs font-medium transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPreviewEffect(null, scope);
+                        const applied = onApplyEffect(
+                          {
+                            kind: 'oil-varnish',
+                            warmth: varnishWarmth,
+                            canvasGrain: varnishGrain,
+                            impasto: varnishImpasto,
+                          },
+                          scope
+                        );
+                        setArtFilter('none');
+                        setStatusMsg(
+                          applied
+                            ? { text: 'Applied Oil Varnish' }
+                            : { text: 'Layer is empty — paint first', isWarn: true }
+                        );
+                      }}
+                      className="flex-1 min-h-[42px] rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold transition active:scale-[0.98]"
+                    >
+                      Apply Varnish
+                    </button>
+                  </div>
+                </div>
+              ) : artFilter === 'sketchbook-paper' ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#141418]">
+                      Pencil Paper · Fluffy Finish
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArtFilter('none');
+                        onPreviewEffect(null, scope);
+                      }}
+                      className="text-[11px] font-medium text-[#52525E] hover:text-[#141418]"
+                    >
+                      ← Back
+                    </button>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#52525E]">Paper Tooth</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round(paperTooth * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(paperTooth * 100)}
+                      onChange={(e) => setPaperTooth(Number(e.target.value) / 100)}
+                      aria-label="Sketchbook cotton paper tooth"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#52525E]">Fluffy Softness</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round(paperFluff * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(paperFluff * 100)}
+                      onChange={(e) => setPaperFluff(Number(e.target.value) / 100)}
+                      aria-label="Fluffy graphite dust edge softness"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#52525E]">Paper Warmth</span>
+                      <span className="font-mono tabular-nums text-[#141418]">
+                        {Math.round(paperWarmth * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(paperWarmth * 100)}
+                      onChange={(e) => setPaperWarmth(Number(e.target.value) / 100)}
+                      aria-label="Warm sketchbook paper tone"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArtFilter('none');
+                        onPreviewEffect(null, scope);
+                      }}
+                      className="flex-1 min-h-[42px] rounded-xl bg-black/[0.06] hover:bg-black/[0.12] text-[#141418] text-xs font-medium transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPreviewEffect(null, scope);
+                        const applied = onApplyEffect(
+                          {
+                            kind: 'sketchbook-paper',
+                            paperTooth,
+                            fluffyEdge: paperFluff,
+                            warmth: paperWarmth,
+                          },
+                          scope
+                        );
+                        setArtFilter('none');
+                        setStatusMsg(
+                          applied
+                            ? { text: 'Applied Pencil Paper' }
+                            : { text: 'Layer is empty — paint first', isWarn: true }
+                        );
+                      }}
+                      className="flex-1 min-h-[42px] rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-xs font-semibold transition active:scale-[0.98]"
+                    >
+                      Apply Finish
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1010,6 +1263,42 @@ export const EffectsPopover: React.FC<EffectsPopoverProps> = ({
                           Oil Paint
                         </div>
                         <div className="text-[10px] text-[#646472] leading-tight">Impasto</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlurPreviewing(false);
+                        setGradientMapId(null);
+                        setArtFilter('oil-varnish');
+                      }}
+                      className="min-h-[48px] px-3 rounded-2xl border border-black/10 bg-[#F6F7F9] hover:bg-black/[0.05] flex items-center gap-2 text-left transition active:scale-[0.98]"
+                    >
+                      <Sun className="w-4 h-4 text-amber-700 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#141418] leading-tight">
+                          Oil Varnish
+                        </div>
+                        <div className="text-[10px] text-[#646472] leading-tight">Linen glaze</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlurPreviewing(false);
+                        setGradientMapId(null);
+                        setArtFilter('sketchbook-paper');
+                      }}
+                      className="min-h-[48px] px-3 rounded-2xl border border-black/10 bg-[#F6F7F9] hover:bg-black/[0.05] flex items-center gap-2 text-left transition active:scale-[0.98]"
+                    >
+                      <Feather className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#141418] leading-tight">
+                          Pencil Paper
+                        </div>
+                        <div className="text-[10px] text-[#646472] leading-tight">Fluffy tooth</div>
                       </div>
                     </button>
                   </div>

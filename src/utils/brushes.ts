@@ -52,6 +52,8 @@ export type ProceduralTipId =
   | 'flatGraphiteBlade'
   | 'velvetGraphiteSide'
   | 'toothShadingStump'
+  | 'fluffyGraphiteTip'
+  | 'fluffyWaxTip'
   | 'watercolorBloom'
   | 'wcSoftCloud'
   | 'wcGranulationPuddle'
@@ -63,6 +65,7 @@ export type SeamlessGrainId =
   | 'roughCottonRag'
   | 'stretchedCanvasWeave'
   | 'fineToothSketchbook'
+  | 'fluffySketchTooth'
   | 'laidCharcoalPaper'
   | 'noiseSpeckleGrit'
   | 'comicHalftoneScreen'
@@ -86,6 +89,8 @@ export const PROCEDURAL_TIP_CATALOG: ProceduralTipMeta[] = [
   { id: 'flatGraphiteBlade', label: 'Flat Carpenter Lead' },
   { id: 'velvetGraphiteSide', label: 'Velvet Shading Lead' },
   { id: 'toothShadingStump', label: 'Tooth Shading Pad' },
+  { id: 'fluffyGraphiteTip', label: 'Fluffy Graphite Cluster' },
+  { id: 'fluffyWaxTip', label: 'Fluffy Colored Wax' },
   { id: 'sableBrushPen', label: 'Sable Brush Pen' },
   { id: 'chiselCalligraphy', label: 'Italic Chisel' },
   { id: 'chiselMarker', label: 'Marker Chisel' },
@@ -111,6 +116,7 @@ export const SEAMLESS_GRAIN_CATALOG: SeamlessGrainMeta[] = [
   { id: 'roughCottonRag', label: 'Rough Cotton Rag' },
   { id: 'stretchedCanvasWeave', label: 'Canvas Weave' },
   { id: 'fineToothSketchbook', label: 'Fine-Tooth Sketch' },
+  { id: 'fluffySketchTooth', label: 'Fluffy Sketchbook Tooth' },
   { id: 'laidCharcoalPaper', label: 'Laid Charcoal' },
   { id: 'noiseSpeckleGrit', label: 'Speckle Grit' },
   { id: 'comicHalftoneScreen', label: 'Comic Halftone' },
@@ -293,11 +299,10 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'crispInkNib': {
-      // Clean precision fine-tip circle for technical pens, dip pens, and fine liners
-      finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
-        const rough = (periodicFbm(u, v, 16, 2, seed) - 0.5) * 0.024;
-        const d = Math.hypot(nx, ny) + rough;
-        const edge = (0.86 - d) / 0.032;
+      // Clean precision fine-tip circle with smooth anti-aliased edge for technical pens & fine liners
+      finalizeAlphaFromMask(ctx, size, (nx, ny) => {
+        const d = Math.hypot(nx, ny);
+        const edge = (0.88 - d) / 0.068;
         return smoothstep(clamp01(edge));
       });
       break;
@@ -749,6 +754,88 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
       break;
     }
 
+    case 'fluffyGraphiteTip': {
+      // Signature porous "fluffy" digital pencil tip: organic micro-crumb graphite core
+      // surrounded by an airy speckled graphite-dust halo that stays soft & tactile at all sizes.
+      ctx.clearRect(0, 0, size, size);
+      finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
+        const ang = Math.atan2(ny, nx);
+        const lobe =
+          0.07 * Math.sin(ang * 3 + 0.7) +
+          0.05 * Math.cos(ang * 5 - 1.1) +
+          (periodicFbm(u, v, 7, 3, seed + 17) - 0.5) * 0.16;
+        const d = Math.hypot(nx / 0.84, ny / 0.78) + lobe;
+        if (d >= 1.08) return 0;
+        // Soft dense core + wide feathery graphite-dust halo
+        const core = Math.pow(clamp01((0.72 - d) / 0.56), 1.25);
+        const halo = Math.pow(clamp01((1.08 - d) / 0.68), 1.85) * 0.52;
+        const crumbs = 1 - periodicWorley(u, v, 20, seed + 131);
+        const powder = periodicFbm(u, v, 16, 4, seed + 241);
+        const fineDust = periodicValueNoise(u * 44, v * 44, 44, seed + 373);
+        const porousCore = clamp01((crumbs * 0.44 + powder * 0.34 + fineDust * 0.22 - 0.19) * 1.85);
+        const airyDust = clamp01((crumbs * 0.36 + powder * 0.32 + fineDust * 0.32 - 0.34) * 2.25);
+        return clamp01(core * (0.34 + porousCore * 0.66) + halo * airyDust);
+      });
+      // Scatter delicate outer graphite dust crumbs for authentic fluffy perimeter
+      ctx.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 68; i++) {
+        const a = rng() * Math.PI * 2;
+        const rad = size * (0.14 + Math.pow(rng(), 0.78) * 0.34);
+        const px = cx + Math.cos(a) * rad;
+        const py = cy + Math.sin(a) * rad;
+        const falloff = clamp01(1 - rad / (size * 0.5));
+        const rx = size * (0.008 + Math.pow(rng(), 1.8) * 0.028);
+        const ry = rx * (0.65 + rng() * 0.5);
+        const alpha = clamp01((0.18 + rng() * 0.55) * (0.3 + falloff * 0.7));
+        ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      normalizeToWhiteAlpha(ctx, size);
+      break;
+    }
+
+    case 'fluffyWaxTip': {
+      // Creamy porous colored-pencil wax cluster: plush velvety center with feathery pigment grain
+      // designed for layered storybook / colored-pencil glazing without hard digital borders.
+      ctx.clearRect(0, 0, size, size);
+      finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
+        const ang = Math.atan2(ny, nx);
+        const organic =
+          0.06 * Math.cos(ang * 3 - 0.5) +
+          0.04 * Math.sin(ang * 4 + 1.3) +
+          (periodicFbm(u, v, 6, 3, seed + 43) - 0.5) * 0.14;
+        const d = Math.hypot(nx / 0.88, ny / 0.82) + organic;
+        if (d >= 1.06) return 0;
+        const pillow = Math.pow(clamp01((0.92 - d) / 0.64), 1.3);
+        const bloom = Math.pow(clamp01((1.06 - d) / 0.58), 2.1) * 0.42;
+        const waxCells = 1 - periodicWorley(u, v, 16, seed + 173);
+        const grain = periodicFbm(u, v, 14, 3, seed + 281);
+        const micro = periodicValueNoise(u * 38, v * 38, 38, seed + 401);
+        const creamyTooth = clamp01((waxCells * 0.42 + grain * 0.36 + micro * 0.22 - 0.14) * 1.58);
+        const edgeFluff = clamp01((grain * 0.52 + micro * 0.48 - 0.32) * 2.1);
+        return clamp01(pillow * (0.42 + creamyTooth * 0.58) + bloom * edgeFluff);
+      });
+      ctx.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 48; i++) {
+        const a = rng() * Math.PI * 2;
+        const rad = size * (0.16 + Math.pow(rng(), 0.82) * 0.31);
+        const px = cx + Math.cos(a) * rad;
+        const py = cy + Math.sin(a) * rad;
+        const falloff = clamp01(1 - rad / (size * 0.49));
+        const rx = size * (0.011 + Math.pow(rng(), 1.7) * 0.032);
+        const ry = rx * (0.7 + rng() * 0.42);
+        const alpha = clamp01((0.16 + rng() * 0.46) * (0.35 + falloff * 0.65));
+        ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      normalizeToWhiteAlpha(ctx, size);
+      break;
+    }
+
     case 'watercolorBloom': {
       // Bold organic multi-lobed wet watercolor wash puddle with natural capillary outer pooling
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
@@ -947,6 +1034,17 @@ function synthesizeGrainCanvas(grainId: SeamlessGrainId, size: number): HTMLCanv
           const sparkGrit = periodicValueNoise(u * 96, v * 96, 96, seed + 353);
           const raw = fibers * 0.32 + pits * 0.36 + microTooth * 0.2 + sparkGrit * 0.12;
           val = clamp01((raw - 0.19) * 1.62);
+          break;
+        }
+        case 'fluffySketchTooth': {
+          // Warm cotton-rag sketchbook tooth with distinct airy valleys and soft peak clusters
+          // so graphite & colored pencil skip naturally and build velvety fluffy shading.
+          const macro = periodicFbm(u, v, 10, 3, seed + 173);
+          const dimples = 1 - periodicWorley(u, v, 22, seed + 229);
+          const cottonFiber = periodicFbm(u * 1.6, v * 1.1, 24, 3, seed + 293);
+          const microPeaks = periodicValueNoise(u * 64, v * 64, 64, seed + 367);
+          const raw = macro * 0.24 + dimples * 0.38 + cottonFiber * 0.22 + microPeaks * 0.16;
+          val = clamp01((raw - 0.21) * 1.72);
           break;
         }
         case 'laidCharcoalPaper': {
@@ -1363,6 +1461,14 @@ export function synthesizeGrainVariationCanvas(
           val = clamp01((raw - 0.18) * (1.58 + rough * 0.24));
           break;
         }
+        case 'fluffySketchTooth': {
+          const macro = periodicFbm(u, v, Math.max(5, Math.round(10 * freqMul)), 3, seed + 173);
+          const dimples = 1 - periodicWorley(u, v, Math.max(10, Math.round(22 * freqMul)), seed + 229);
+          const grit = hashGrid2D(x, y, size, seed + 367);
+          const raw = macro * (0.3 - rough * 0.08) + dimples * (0.44 + rough * 0.06) + grit * (0.26 + rough * 0.06);
+          val = clamp01((raw - 0.2) * (1.68 + rough * 0.25));
+          break;
+        }
         case 'laidCharcoalPaper': {
           const ribFreq = Math.max(10, Math.round(20 * freqMul));
           const chainFreq = Math.max(2, Math.round(5 + spread * 6));
@@ -1464,10 +1570,151 @@ const CLASSIC_SET_META: Array<{
 ];
 
 export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrokePreset[] }[] = [
-  /* ─── 1. Pencils (Soft Graphite & Shading) ─── */
+  /* ─── 1. Pencils (Fluffy Graphite, Colored Pencil & Soft Shading) ─── */
   {
     id: 'pencil',
     presets: [
+      {
+        id: 'classic-pencil-fluffy',
+        tool: 'pencil',
+        family: 'pencil',
+        label: 'Fluffy Pencil',
+        desc: 'Porous graphite cluster with airy dust halo, warm paper tooth & tilt side-shading',
+        stampStyle: 'textured',
+        glyph: 'scallopedCircle',
+        previewShape: 'fade',
+        overrides: {
+          size: 12,
+          opacity: 0.9,
+          taper: 0.28,
+          thinness: 0.26,
+          streamline: 0.02,
+          smoothing: 0.04,
+          scatterRandomness: 0.06,
+          colorRandomness: 0,
+          bristleSpread: 0,
+          wetness: 0,
+          shader: {
+            enabled: true,
+            proceduralTipId: 'fluffyGraphiteTip',
+            grainTextureId: 'fluffySketchTooth',
+            spacing: 0.086,
+            roundness: 0.84,
+            nibAngleMode: 'followStroke',
+            followStrokeAngle: true,
+            hardness: 0.42,
+            minSize: 0.34,
+            pressureSize: 0.68,
+            pressureOpacity: 0.78,
+            pressureCurveGamma: 1.12,
+            tiltSize: 0.96,
+            tiltAngle: 0.8,
+            scatter: 0.075,
+            sizeJitter: 0.14,
+            opacityJitter: 0.18,
+            angleJitter: 0.86,
+            grainDepth: 0.76,
+            grainContrast: 1.52,
+            toothSoftness: 0.36,
+            grainScale: 0.92,
+            strokeGlazeMode: true,
+          },
+        },
+      },
+      {
+        id: 'classic-pencil-fluffy-color',
+        tool: 'pencil',
+        family: 'pencil',
+        label: 'Fluffy Colored Pencil',
+        desc: 'Creamy storybook wax colored pencil with feathery edges & buildable paper-grain glaze',
+        stampStyle: 'textured',
+        glyph: 'mediumCircle',
+        previewShape: 'fade',
+        overrides: {
+          size: 16,
+          opacity: 0.84,
+          taper: 0.24,
+          thinness: 0.22,
+          streamline: 0.03,
+          smoothing: 0.05,
+          scatterRandomness: 0.06,
+          colorRandomness: 0.03,
+          bristleSpread: 0,
+          wetness: 0,
+          shader: {
+            enabled: true,
+            proceduralTipId: 'fluffyWaxTip',
+            grainTextureId: 'fluffySketchTooth',
+            spacing: 0.094,
+            roundness: 0.86,
+            nibAngleMode: 'followStroke',
+            followStrokeAngle: true,
+            hardness: 0.38,
+            minSize: 0.4,
+            pressureSize: 0.58,
+            pressureOpacity: 0.82,
+            pressureCurveGamma: 1.15,
+            tiltSize: 0.92,
+            tiltAngle: 0.76,
+            scatter: 0.085,
+            sizeJitter: 0.12,
+            opacityJitter: 0.14,
+            angleJitter: 0.9,
+            grainDepth: 0.72,
+            grainContrast: 1.46,
+            toothSoftness: 0.42,
+            grainScale: 0.98,
+            strokeGlazeMode: true,
+          },
+        },
+      },
+      {
+        id: 'classic-pencil-fluffy-shader',
+        tool: 'pencil',
+        family: 'pencil',
+        label: 'Fluffy Shade Stump',
+        desc: 'Airy wide graphite-dust shader for velvety shadows and soft atmospheric tones',
+        stampStyle: 'flat',
+        glyph: 'wideDrop',
+        previewShape: 'fade',
+        overrides: {
+          size: 34,
+          opacity: 0.72,
+          taper: 0.18,
+          thinness: 0.18,
+          streamline: 0.04,
+          smoothing: 0.06,
+          scatterRandomness: 0.1,
+          colorRandomness: 0,
+          bristleSpread: 0,
+          wetness: 0,
+          shader: {
+            enabled: true,
+            proceduralTipId: 'fluffyGraphiteTip',
+            grainTextureId: 'fluffySketchTooth',
+            spacing: 0.11,
+            roundness: 0.76,
+            nibAngleMode: 'followStroke',
+            followStrokeAngle: true,
+            hardness: 0.26,
+            minSize: 0.44,
+            pressureSize: 0.54,
+            pressureOpacity: 0.86,
+            pressureCurveGamma: 1.2,
+            tiltSize: 1.0,
+            tiltAngle: 0.84,
+            scatter: 0.13,
+            sizeJitter: 0.18,
+            opacityJitter: 0.2,
+            angleJitter: 1.0,
+            grainDepth: 0.82,
+            grainContrast: 1.56,
+            toothSoftness: 0.48,
+            grainScale: 1.12,
+            strokeGlazeMode: true,
+          },
+        },
+      },
       {
         id: 'classic-pencil-2b-lead',
         tool: 'pencil',
@@ -2456,6 +2703,7 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             pressureOpacity: 0.16,
             grainDepth: 0.3,
             grainContrast: 1.4,
+            impastoDepth: 0.36,
           },
         },
       },
@@ -2464,7 +2712,7 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
         tool: 'oil',
         family: 'acrylic',
         label: 'Oil Filbert',
-        desc: 'Domed cat’s-tongue natural-hair filbert with creamy wet Kubelka-Munk blending',
+        desc: 'Domed cat’s-tongue natural-hair filbert with creamy Kubelka-Munk pickup and impasto ridges',
         stampStyle: 'classic',
         glyph: 'leafEye',
         overrides: {
@@ -2494,6 +2742,87 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             pressureOpacity: 0.22,
             grainDepth: 0.28,
             grainContrast: 1.34,
+            impastoDepth: 0.56,
+          },
+        },
+      },
+      {
+        id: 'classic-oil-impasto',
+        tool: 'oil',
+        family: 'acrylic',
+        label: 'Impasto Bristle',
+        desc: 'Heavy hog-bristle flat loaded with thick sculptural oil paint, bristle streaks, and 3D ridges',
+        stampStyle: 'classic',
+        glyph: 'squareBox',
+        previewShape: 'flatChisel',
+        overrides: {
+          size: 52,
+          opacity: 0.98,
+          taper: 0.14,
+          thinness: 0.12,
+          streamline: 0.24,
+          smoothing: 0.28,
+          scatterRandomness: 0,
+          colorRandomness: 0,
+          bristleSpread: 0.64,
+          wetness: 0.78,
+          mixSpeed: 0.64,
+          pigmentMixing: true,
+          shader: {
+            enabled: true,
+            proceduralTipId: 'flatBristle',
+            grainTextureId: 'stretchedCanvasWeave',
+            spacing: 0.044,
+            roundness: 0.98,
+            nibAngleMode: 'followStroke',
+            followStrokeAngle: true,
+            hardness: 0.88,
+            minSize: 0.52,
+            pressureSize: 0.48,
+            pressureOpacity: 0.16,
+            grainDepth: 0.34,
+            grainContrast: 1.42,
+            impastoDepth: 0.84,
+          },
+        },
+      },
+      {
+        id: 'classic-oil-glaze',
+        tool: 'oil',
+        family: 'acrylic',
+        label: 'Oil Glaze',
+        desc: 'Translucent linseed-oil glazing and scumbling filbert for luminous color shifts over underpainting',
+        stampStyle: 'classic',
+        glyph: 'leafEye',
+        overrides: {
+          size: 56,
+          opacity: 0.44,
+          taper: 0.22,
+          thinness: 0.18,
+          streamline: 0.34,
+          smoothing: 0.38,
+          scatterRandomness: 0,
+          colorRandomness: 0,
+          bristleSpread: 0.32,
+          wetness: 0.58,
+          mixSpeed: 0.34,
+          pigmentMixing: true,
+          shader: {
+            enabled: true,
+            proceduralTipId: 'filbertBristle',
+            grainTextureId: 'stretchedCanvasWeave',
+            spacing: 0.048,
+            roundness: 0.94,
+            nibAngleMode: 'followStroke',
+            followStrokeAngle: true,
+            hardness: 0.62,
+            minSize: 0.42,
+            pressureSize: 0.56,
+            pressureOpacity: 0.38,
+            grainDepth: 0.22,
+            grainContrast: 1.24,
+            impastoDepth: 0.12,
+            strokeGlazeMode: true,
           },
         },
       },
@@ -2573,6 +2902,7 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             grainDepth: 0.26,
             grainContrast: 1.32,
             velocityToDryBreak: 0.42,
+            impastoDepth: 0.72,
           },
         },
       },
@@ -2619,6 +2949,46 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             angleJitter: 1.0,
             grainDepth: 0.24,
             grainContrast: 1.18,
+            strokeGlazeMode: true,
+          },
+        },
+      },
+      {
+        id: 'classic-wc-water-lift',
+        tool: 'water',
+        family: 'water',
+        label: 'Water Lift',
+        desc: 'Thirsty damp sable brush that gently lifts pigment back toward white paper with soft organic edges',
+        stampStyle: 'classic',
+        glyph: 'tallDroplet',
+        previewShape: 'fade',
+        overrides: {
+          size: 46,
+          opacity: 0.68,
+          taper: 0.22,
+          thinness: 0.2,
+          streamline: 0.34,
+          smoothing: 0.36,
+          scatterRandomness: 0,
+          colorRandomness: 0,
+          bristleSpread: 0,
+          wetness: 0.72,
+          mixSpeed: 0,
+          pigmentMixing: false,
+          shader: {
+            enabled: true,
+            waterLiftMode: true,
+            proceduralTipId: 'wcSoftCloud',
+            grainTextureId: 'coldPressWatercolor',
+            spacing: 0.08,
+            roundness: 0.94,
+            hardness: 0.34,
+            minSize: 0.38,
+            pressureSize: 0.62,
+            pressureOpacity: 0.56,
+            angleJitter: 0.95,
+            grainDepth: 0.34,
+            grainContrast: 1.24,
             strokeGlazeMode: true,
           },
         },
@@ -2919,7 +3289,10 @@ export interface VariantSizeRange {
 }
 
 export const VARIANT_SIZE_RANGES: Record<string, VariantSizeRange> = {
-  // Sketching
+  // Sketching & Fluffy Pencils
+  'classic-pencil-fluffy': { minSizePx: 2, maxSizePx: 150 },
+  'classic-pencil-fluffy-color': { minSizePx: 2.5, maxSizePx: 180 },
+  'classic-pencil-fluffy-shader': { minSizePx: 6, maxSizePx: 240 },
   'classic-pencil-2h': { minSizePx: 0.8, maxSizePx: 64 },
   'classic-pencil': { minSizePx: 1, maxSizePx: 84 },
   'classic-pencil-b': { minSizePx: 1.2, maxSizePx: 92 },
@@ -2950,6 +3323,8 @@ export const VARIANT_SIZE_RANGES: Record<string, VariantSizeRange> = {
   'classic-round': { minSizePx: 2, maxSizePx: 180 },
   'classic-acrylic': { minSizePx: 6, maxSizePx: 240 },
   'classic-oil': { minSizePx: 6, maxSizePx: 240 },
+  'classic-oil-impasto': { minSizePx: 8, maxSizePx: 260 },
+  'classic-oil-glaze': { minSizePx: 10, maxSizePx: 280 },
   'classic-dry-brush': { minSizePx: 8, maxSizePx: 260 },
   'classic-palette-knife': { minSizePx: 8, maxSizePx: 240 },
   // Watercolor
@@ -3028,7 +3403,7 @@ export function materializeTayasuiStrokeSettings(
 
 /* ═══ SECTION 3: CLASSIC DEFAULT BRUSH LIBRARY ═══ */
 
-export const DEFAULT_STUDIO_LIBRARY_ID = 'lib-classic-essentials-v8';
+export const DEFAULT_STUDIO_LIBRARY_ID = 'lib-classic-essentials-v9';
 
 export function buildStudioBrushLibrary(
   defaultToolSettings: Record<ToolType, ToolSettings>

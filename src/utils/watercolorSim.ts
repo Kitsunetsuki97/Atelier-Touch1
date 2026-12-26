@@ -98,6 +98,7 @@ export class WatercolorFluidSim {
   private hasWaterFlag = false;
   private hasPigmentFlag = false;
   private isFlowingFlag = false;
+  private paused = false;
   private stepCount = 0;
   private lastActivityMs = 0;
 
@@ -202,23 +203,24 @@ export class WatercolorFluidSim {
       freq = 0.22;
       roughness = 1.0;
     } else if (mode === 'cold-press') {
-      freq = 0.3;
-      roughness = 0.84;
+      freq = 0.29;
+      roughness = 0.88;
     } else if (mode === 'hot-press') {
-      freq = 0.42;
-      roughness = 0.36;
+      freq = 0.4;
+      roughness = 0.48;
     } else if (mode === 'sketch') {
-      freq = 0.38;
-      roughness = 0.52;
+      freq = 0.36;
+      roughness = 0.58;
     } else if (mode === 'canvas-weave') {
       freq = 0.34;
-      roughness = 0.72;
+      roughness = 0.74;
     } else if (mode === 'laid-charcoal') {
       freq = 0.32;
-      roughness = 0.68;
+      roughness = 0.7;
     } else {
-      freq = 0.36;
-      roughness = 0.24;
+      // Even on default smooth paper, retain gentle cold-press cotton tooth so watercolor blooms & granulation stay tactile
+      freq = 0.34;
+      roughness = 0.44;
     }
     this.paperRoughness = roughness;
 
@@ -260,8 +262,20 @@ export class WatercolorFluidSim {
     return this.hasPigmentFlag;
   }
 
-  public isActive(): boolean {
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  public hasPendingFlow(): boolean {
     return this.isFlowingFlag && this.actMaxX >= this.actMinX && this.actMaxY >= this.actMinY;
+  }
+
+  public isActive(): boolean {
+    return !this.paused && this.isFlowingFlag && this.actMaxX >= this.actMinX && this.actMaxY >= this.actMinY;
   }
 
   public getLastActivityMs(): number {
@@ -885,6 +899,96 @@ export class WatercolorFluidSim {
     if (this.hasPigmentFlag) this.renderPigmentPatch(x0, y0, x1, y1);
   }
 
+  /**
+   * Organic watercolor pigment lifting (thirsty damp brush / white-as-water lifting):
+   * Lifts pigment back toward paper white (peaks lift slightly easier than deep paper valleys)
+   * while adding gentle moisture along the edge so remaining pigment can soften & feather.
+   */
+  public liftPigmentFromCanvas(
+    srcCanvas: HTMLCanvasElement,
+    dirty: DirtyRect,
+    liftStrength: number,
+    selectionClip?: ((ctx: CanvasRenderingContext2D) => void) | null
+  ): boolean {
+    const tctx = this.transferCtx;
+    if (!tctx || this.width <= 0 || this.height <= 0) return false;
+    const s = this.scale;
+    const x0 = clamp(Math.floor(dirty.x * s) - 1, 1, this.width - 2);
+    const y0 = clamp(Math.floor(dirty.y * s) - 1, 1, this.height - 2);
+    const x1 = clamp(Math.ceil((dirty.x + dirty.w) * s) + 1, 1, this.width - 2);
+    const y1 = clamp(Math.ceil((dirty.y + dirty.h) * s) + 1, 1, this.height - 2);
+    const rw = x1 - x0 + 1;
+    const rh = y1 - y0 + 1;
+    if (rw <= 0 || rh <= 0) return false;
+
+    tctx.clearRect(x0, y0, rw, rh);
+    tctx.save();
+    if (selectionClip) {
+      tctx.scale(s, s);
+      selectionClip(tctx);
+      tctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.globalAlpha = clamp(liftStrength, 0.08, 0.92);
+    tctx.drawImage(
+      srcCanvas,
+      dirty.x,
+      dirty.y,
+      dirty.w,
+      dirty.h,
+      dirty.x * s,
+      dirty.y * s,
+      dirty.w * s,
+      dirty.h * s
+    );
+    tctx.restore();
+
+    const patch = tctx.getImageData(x0, y0, rw, rh).data;
+    const w = this.width;
+    const hf = this.heightField;
+    let touched = false;
+
+    for (let py = 0; py < rh; py++) {
+      const row = (y0 + py) * w + x0;
+      const pRow = py * rw * 4;
+      for (let px = 0; px < rw; px++) {
+        const a = patch[pRow + px * 4 + 3] / 255;
+        if (a <= 0.01) continue;
+        const idx = row + px;
+        // Paper peaks release pigment slightly faster than deep valleys for organic paper-tooth lift
+        const peakRelease = 0.84 + 0.32 * hf[idx];
+        const lift = clamp(a * peakRelease, 0, 0.9);
+        const keep = 1 - lift;
+        if (this.mA[idx] > 0 || this.sA[idx] > 0) {
+          this.mR[idx] *= keep;
+          this.mG[idx] *= keep;
+          this.mB[idx] *= keep;
+          this.mA[idx] *= keep;
+          this.sR[idx] *= keep;
+          this.sG[idx] *= keep;
+          this.sB[idx] *= keep;
+          this.sA[idx] *= keep;
+          touched = true;
+        }
+        // Leave slight dampness so neighboring wet pigment softens gently into the lifted edge
+        const curW = this.water[idx];
+        const nextW = clamp(curW + a * 0.28 * (1 - curW * 0.5), 0, 0.85);
+        if (nextW > curW) {
+          this.water[idx] = nextW;
+          this.hasWaterFlag = true;
+        }
+      }
+    }
+
+    if (this.hasWaterFlag) this.renderWaterPatch(x0, y0, x1, y1);
+    if (touched && this.hasPigmentFlag) {
+      this.renderPigmentPatch(x0, y0, x1, y1);
+    }
+    return touched;
+  }
+
   private expandActiveBounds(x0: number, y0: number, x1: number, y1: number): void {
     const cx0 = clamp(x0, 1, this.width - 2);
     const cy0 = clamp(y0, 1, this.height - 2);
@@ -906,7 +1010,7 @@ export class WatercolorFluidSim {
    * Returns true if visual pigment pixels changed this frame.
    */
   public step(substeps = 2): boolean {
-    if (!this.isFlowingFlag || this.actMaxX < this.actMinX || this.actMaxY < this.actMinY) {
+    if (this.paused || !this.isFlowingFlag || this.actMaxX < this.actMinX || this.actMaxY < this.actMinY) {
       return false;
     }
 
@@ -1007,11 +1111,11 @@ export class WatercolorFluidSim {
             const valleyPull = 0.36 + (1 - hj) * (0.48 + roughness * 0.56) + (dh > 0 ? dh * (0.65 + roughness * 0.65) : dh * 0.22);
             // Subtle organic fiber jitter so blooms form feathery tendrils rather than geometric octagons
             const jitter = 0.78 + 0.44 * ((mj[j] + stepPhase) % 1);
-            // Capillary edge pull (gentle outward suction toward thinner damp rim = authentic watercolor edge bloom)
-            const edgeSuction = wi > wj + 0.08 ? 1.32 : 1.0;
+            // Capillary edge pull: stronger outward suction toward thinner damp rims builds authentic watercolor edge fringe
+            const edgeSuction = wi > wj + 0.06 ? 1.56 : wj < 0.24 ? 1.24 : 1.0;
             // Fickian outward concentration gradient + residual wet-on-wet color swirl
             const diffA = ma - mA[j];
-            const gradFactor = diffA > 0 ? 0.24 + 0.96 * diffA : 0.16;
+            const gradFactor = diffA > 0 ? 0.24 + 0.98 * diffA : 0.16;
 
             const c = NBR_W[k] * wetConduct * Math.max(0.08, valleyPull) * jitter * edgeSuction * gradFactor;
             cArr[k] = c;
@@ -1077,13 +1181,19 @@ export class WatercolorFluidSim {
           const nb = nB[i];
           const wi = water[i];
 
-          // Pigment settles faster into deep paper valleys (granulation!) and along shallow damp borders
+          // Pigment settles faster into deep paper valleys (granulation!) and along shallow drying boundaries (capillary edge fringe)
           const valleyDepth = 1 - hf[i];
-          const edgeDryBoost = wi < 0.25 ? 0.032 : 0;
+          const nearDryEdge =
+            wi < 0.28 ||
+            water[i - 1] <= WATER_THRESHOLD ||
+            water[i + 1] <= WATER_THRESHOLD ||
+            water[i - w] <= WATER_THRESHOLD ||
+            water[i + w] <= WATER_THRESHOLD;
+          const edgeDryBoost = nearDryEdge ? 0.046 : 0;
           const settleRate =
             na < SETTLE_SNAP_EPS
               ? 1.0
-              : clamp(0.011 + valleyDepth * 0.024 * roughness + edgeDryBoost, 0.01, 0.14);
+              : clamp(0.011 + valleyDepth * 0.028 * roughness + edgeDryBoost, 0.01, 0.16);
 
           const srAdd = nr * settleRate;
           const sgAdd = ng * settleRate;
@@ -1167,10 +1277,13 @@ export class WatercolorFluidSim {
     const sB = this.sB;
     const sA = this.sA;
     const hf = this.heightField;
-    const granStrength = this.paperRoughness * 0.16;
+    const water = this.water;
+    const h = this.height;
+    const granStrength = this.paperRoughness * 0.22;
 
     for (let y = ry0; y <= ry1; y++) {
       const row = y * w;
+      const canCheckRim = y > 0 && y < h - 1;
       for (let x = rx0; x <= rx1; x++) {
         const idx = row + x;
         const rawA = sA[idx] + mA[idx];
@@ -1185,15 +1298,36 @@ export class WatercolorFluidSim {
 
         // Unpremultiply safely (exact color preservation even as density stacks above 1.0)
         const invA = 1 / rawA;
-        const r = clamp(totalR * invA, 0, 1);
-        const g = clamp(totalG * invA, 0, 1);
-        const b = clamp(totalB * invA, 0, 1);
+        let r = clamp(totalR * invA, 0, 1);
+        let g = clamp(totalG * invA, 0, 1);
+        let b = clamp(totalB * invA, 0, 1);
 
-        // Soft paper-tooth granulation: settled pigment pools subtly richer inside paper valleys
+        // Capillary edge-fringe darkening along wet/dry rims (coffee-ring pigment accumulation)
+        let fringeBoost = 0;
+        if (canCheckRim && x > 0 && x < w - 1) {
+          const wi = water[idx];
+          const minNbrW = Math.min(water[idx - 1], water[idx + 1], water[idx - w], water[idx + w]);
+          if (wi > WATER_THRESHOLD && minNbrW <= WATER_THRESHOLD + 0.09) {
+            fringeBoost = clamp((wi - minNbrW) * 0.42, 0, 0.24);
+          }
+        }
+
+        // Paper-tooth granulation: settled pigment pools richer inside paper valleys while peaks stay luminously translucent
         const settledFrac = sA[idx] * invA;
-        const granMod = 1 - settledFrac * granStrength * (hf[idx] - 0.35);
+        const thinWashHighlight = clamp(1 - rawA * 0.85, 0.25, 1);
+        const granMod = 1 - (0.35 + settledFrac * 0.65) * granStrength * thinWashHighlight * (hf[idx] - 0.38);
+
+        // Slightly deepen color chroma along the capillary edge fringe like real drying watercolor
+        if (fringeBoost > 0.01) {
+          const fringeDarken = 1 - fringeBoost * 0.28;
+          r = clamp(r * fringeDarken, 0, 1);
+          g = clamp(g * fringeDarken, 0, 1);
+          b = clamp(b * fringeDarken, 0, 1);
+        }
+
         // Smooth optical Beer-Lambert alpha saturation so layered wet washes glow translucently
-        const opticalA = clamp((1 - Math.exp(-rawA * 1.48)) * granMod, 0, 1);
+        const density = rawA * (1 + fringeBoost * 0.65);
+        const opticalA = clamp((1 - Math.exp(-density * 1.5)) * granMod, 0, 1);
 
         data[off] = (r * 255 + 0.5) | 0;
         data[off + 1] = (g * 255 + 0.5) | 0;

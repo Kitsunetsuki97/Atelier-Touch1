@@ -71,19 +71,19 @@ export function computeDisplayMetrics(width: number, height: number): DisplayMet
   const isLandscape = safeW > safeH;
 
   if (safeH <= 500 && isLandscape && safeW < 1080) {
-    const hFactor = clampNum(safeH / 380, 0.88, 1.0);
+    const hFactor = clampNum(safeH / 380, 0.86, 0.96);
     return {
       tier: 'phone-landscape',
       width: safeW,
       height: safeH,
       uiScale: Number(hFactor.toFixed(3)),
-      displayScale: Number(clampNum(hFactor, 0.88, 0.98).toFixed(3)),
-      btnSizePx: Math.round(clampNum(safeH * 0.098, 36, 42)),
-      iconSizePx: Math.round(clampNum(safeH * 0.052, 19, 22)),
-      dockSlotW: Math.round(clampNum(safeH * 0.095, 34, 40)),
-      dockSlotH: Math.round(clampNum(safeH * 0.17, 58, 70)),
-      railSizeH: Math.round(clampNum(safeH * 0.28, 86, 124)),
-      railOpacityH: Math.round(clampNum(safeH * 0.245, 76, 108)),
+      displayScale: Number(clampNum(hFactor, 0.85, 0.94).toFixed(3)),
+      btnSizePx: Math.round(clampNum(safeH * 0.094, 34, 40)),
+      iconSizePx: Math.round(clampNum(safeH * 0.05, 18, 21)),
+      dockSlotW: Math.round(clampNum(safeH * 0.09, 32, 38)),
+      dockSlotH: Math.round(clampNum(safeH * 0.145, 50, 60)),
+      railSizeH: Math.round(clampNum(safeH * 0.24, 76, 106)),
+      railOpacityH: Math.round(clampNum(safeH * 0.21, 68, 94)),
       edgeGapPx: 6,
       panelMaxW: Math.min(368, safeW - 20),
       panelMaxHDvh: 88,
@@ -94,19 +94,19 @@ export function computeDisplayMetrics(width: number, height: number): DisplayMet
 
   if (minSide < 600 && maxSide < 1040 && !isLandscape) {
     if (safeW < 385 || safeH <= 700) {
-      const s = clampNum(Math.min(safeW / 365, safeH / 700), 0.96, 1.04);
+      const s = clampNum(Math.min(safeW / 385, safeH / 740), 0.88, 0.94);
       return {
         tier: 'phone-compact',
         width: safeW,
         height: safeH,
         uiScale: Number(s.toFixed(3)),
-        displayScale: Number(clampNum(s, 0.96, 1.04).toFixed(3)),
-        btnSizePx: safeW < 368 ? 40 : 42,
-        iconSizePx: 21,
-        dockSlotW: safeW < 368 ? 35 : 37,
-        dockSlotH: safeH <= 680 ? 72 : 78,
-        railSizeH: safeH <= 680 ? 124 : 142,
-        railOpacityH: safeH <= 680 ? 110 : 126,
+        displayScale: Number(clampNum(s, 0.88, 0.92).toFixed(3)),
+        btnSizePx: safeW < 368 ? 38 : 40,
+        iconSizePx: 20,
+        dockSlotW: safeW < 368 ? 33 : 35,
+        dockSlotH: safeH <= 680 ? 58 : 62,
+        railSizeH: safeH <= 680 ? 100 : 108,
+        railOpacityH: safeH <= 680 ? 88 : 96,
         edgeGapPx: 6,
         panelMaxW: Math.min(344, safeW - 12),
         panelMaxHDvh: safeH <= 680 ? 82 : 78,
@@ -116,19 +116,19 @@ export function computeDisplayMetrics(width: number, height: number): DisplayMet
     }
 
     if (safeW < 420) {
-      const s = clampNum(safeW / 380, 1.04, 1.1);
+      const s = clampNum(safeW / 412, 0.92, 0.96);
       return {
         tier: 'phone-standard',
         width: safeW,
         height: safeH,
         uiScale: Number(s.toFixed(3)),
-        displayScale: Number(clampNum(s, 1.04, 1.1).toFixed(3)),
-        btnSizePx: 44,
-        iconSizePx: 22,
-        dockSlotW: safeW < 400 ? 38 : 40,
-        dockSlotH: safeW < 400 ? 82 : 86,
-        railSizeH: 158,
-        railOpacityH: 140,
+        displayScale: Number(clampNum(s, 0.91, 0.95).toFixed(3)),
+        btnSizePx: 40,
+        iconSizePx: 20,
+        dockSlotW: safeW < 400 ? 35 : 37,
+        dockSlotH: safeW < 400 ? 64 : 68,
+        railSizeH: 118,
+        railOpacityH: 104,
         edgeGapPx: 6,
         panelMaxW: Math.min(372, safeW - 14),
         panelMaxHDvh: 78,
@@ -138,20 +138,20 @@ export function computeDisplayMetrics(width: number, height: number): DisplayMet
     }
 
     // Large portrait phones: 420–599px (iPhone Pro Max / Plus, Galaxy Ultra, Pixel Pro XL)
-    const s = clampNum(safeW / 400, 1.08, 1.16);
+    const s = clampNum(safeW / 440, 0.94, 0.99);
     return {
       tier: 'phone-large',
       width: safeW,
       height: safeH,
       uiScale: Number(s.toFixed(3)),
-      displayScale: Number(clampNum(s, 1.08, 1.15).toFixed(3)),
-      btnSizePx: 46,
-      iconSizePx: 24,
-      dockSlotW: 41,
-      dockSlotH: 90,
-      railSizeH: 172,
-      railOpacityH: 152,
-      edgeGapPx: 8,
+      displayScale: Number(clampNum(s, 0.94, 0.98).toFixed(3)),
+      btnSizePx: 42,
+      iconSizePx: 21,
+      dockSlotW: 38,
+      dockSlotH: 70,
+      railSizeH: 128,
+      railOpacityH: 114,
+      edgeGapPx: 7,
       panelMaxW: Math.min(404, safeW - 16),
       panelMaxHDvh: 78,
       isLandscapePhone: false,
@@ -272,8 +272,8 @@ export function resolveAdaptiveWorkspaceProfile(
         ? 'Large Phone'
         : 'Phone Thumb-Zone',
       showDesktopSideRail: false,
-      canvasPadX: isLandscape ? 56 : isCompact ? 28 : 32,
-      canvasPadY: isLandscape ? 42 : isCompact ? 68 : 74,
+      canvasPadX: isLandscape ? 46 : isCompact ? 18 : 22,
+      canvasPadY: isLandscape ? 36 : isCompact ? 54 : 58,
       compactChrome: true,
       displayScale: metrics.displayScale,
       metrics,
@@ -320,15 +320,15 @@ export function buildAdaptiveFloatingLayout(
   if (effectiveMode === 'phone') {
     return {
       layers: {
-        dock: rightHandInterface ? 'bottom-left' : 'bottom-right',
+        dock: rightHandInterface ? 'top-left' : 'top-right',
         x: rightHandInterface ? 0.1 : 0.9,
-        y: 0.86,
+        y: 0.08,
         scale: 1,
       },
       colors: {
-        dock: rightHandInterface ? 'top-left' : 'top-right',
-        x: rightHandInterface ? 0.12 : 0.88,
-        y: 0.08,
+        dock: 'bottom-left',
+        x: 0.1,
+        y: 0.92,
         scale: 1,
       },
       assist: {

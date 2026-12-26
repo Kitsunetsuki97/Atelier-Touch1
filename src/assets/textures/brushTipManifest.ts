@@ -118,6 +118,16 @@ export const BRUSH_TIP_ASSET_MANIFEST: Record<ProceduralTipId, BrushTipAssetMani
     label: 'Tooth Shading Pad',
     licenseNote: 'Procedural 512px dry paper-tooth graphite shader synthesizer',
   },
+  fluffyGraphiteTip: {
+    id: 'fluffyGraphiteTip',
+    label: 'Fluffy Graphite Cluster',
+    licenseNote: 'Procedural 512px porous fluffy graphite crumb & dust-halo synthesizer',
+  },
+  fluffyWaxTip: {
+    id: 'fluffyWaxTip',
+    label: 'Fluffy Colored Wax',
+    licenseNote: 'Procedural 512px creamy porous colored-pencil cluster synthesizer',
+  },
   watercolorBloom: {
     id: 'watercolorBloom',
     label: 'Watercolor Wash',

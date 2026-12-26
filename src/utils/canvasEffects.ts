@@ -11,7 +11,9 @@ export type CanvasPixelEffect =
   | { kind: 'gradient-map'; stops: string[]; intensity: number } // 0..1 luminance gradient remapping
   | { kind: 'blur'; radius: number } // 1..28 studio units
   | { kind: 'relief-hq'; depth: number; lightAngle: number; gloss: number } // 3D puffy embossed relief
-  | { kind: 'oil-paint'; radius: number; intensity: number }; // Kuwahara painterly oil impasto
+  | { kind: 'oil-paint'; radius: number; intensity: number } // Kuwahara painterly oil impasto
+  | { kind: 'oil-varnish'; warmth: number; canvasGrain: number; impasto: number } // Gallery linen, impasto light & warm dammar varnish
+  | { kind: 'sketchbook-paper'; paperTooth: number; fluffyEdge: number; warmth: number }; // Fluffy pencil paper tooth, dust edge softness & warm sketchbook tone
 
 // Reusable pooled scratch canvas & typed buffers for zero-churn filter previews
 let effectWorkCanvas: HTMLCanvasElement | null = null;
@@ -638,11 +640,314 @@ function applyOilPaintFilter(
 }
 
 /**
+ * Traditional Oil Painting Post-Processing ("Oil Varnish"):
+ * Unifies digital brushwork with raking studio impasto edge relief, organic Belgian linen
+ * canvas warp/weft grain (stronger in thin shadows, subtler in thick impasto highlights),
+ * warm golden dammar varnish harmonization, and gentle satin micro-contrast.
+ */
+function applyOilVarnishFilter(
+  canvas: HTMLCanvasElement,
+  warmth: number,
+  canvasGrain: number,
+  impasto: number,
+  previewMode = false
+): void {
+  const width = canvas.width;
+  const height = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || width < 2 || height < 2) return;
+
+  const wAmt = clamp(warmth, 0, 1);
+  const gAmt = clamp(canvasGrain, 0, 1);
+  const iAmt = clamp(impasto, 0, 1);
+  if (wAmt <= 0.005 && gAmt <= 0.005 && iAmt <= 0.005) return;
+
+  const maxDim = previewMode ? 960 : Math.max(width, height);
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const sw = Math.max(2, Math.round(width * scale));
+  const sh = Math.max(2, Math.round(height * scale));
+
+  const work = getPooledEffectWorkCanvas(sw, sh);
+  const wctx = work.getContext('2d', { willReadFrequently: true });
+  if (!wctx) return;
+
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
+  wctx.clearRect(0, 0, sw, sh);
+  wctx.imageSmoothingEnabled = true;
+  wctx.imageSmoothingQuality = 'high';
+  wctx.drawImage(canvas, 0, 0, sw, sh);
+
+  const img = wctx.getImageData(0, 0, sw, sh);
+  const src = img.data;
+  const pxCount = sw * sh;
+  ensureReliefBuffers(pxCount);
+  const lumBuf = reliefHeightA;
+
+  // Build normalized luminance + paint thickness buffer for raking impasto relief
+  for (let i = 0; i < pxCount; i++) {
+    const o = i * 4;
+    const a = src[o + 3] / 255;
+    if (a <= 0.004) {
+      lumBuf[i] = 0;
+    } else {
+      const l = (src[o] * 0.299 + src[o + 1] * 0.587 + src[o + 2] * 0.114) / 255;
+      // Brighter thick opaque paint sits slightly higher than thin dark glazes
+      lumBuf[i] = (0.35 + l * 0.65) * a;
+    }
+  }
+
+  // Scale linen thread frequency relative to canvas dimensions for consistent museum weave
+  const weaveFreq = (Math.PI * 2) / Math.max(3.2, Math.min(6.4, Math.max(sw, sh) / 240));
+  const invW = 1 / Math.max(1, sw - 1);
+  const invH = 1 / Math.max(1, sh - 1);
+
+  for (let y = 0; y < sh; y++) {
+    const rowOff = y * sw;
+    const yPrev = y > 0 ? y - 1 : 0;
+    const yNext = y < sh - 1 ? y + 1 : sh - 1;
+    const ny = y * invH * 2 - 1;
+
+    // Slight organic thread slub variation along weft rows
+    const weftWave = Math.sin(y * weaveFreq + Math.sin(y * 0.09) * 0.65);
+
+    for (let x = 0; x < sw; x++) {
+      const idx = rowOff + x;
+      const o = idx * 4;
+      const alpha = src[o + 3];
+      if (alpha === 0) continue;
+
+      let r = src[o];
+      let g = src[o + 1];
+      let b = src[o + 2];
+      const lNorm = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+
+      // 1. Raking top-left gallery studio impasto ridge lighting
+      if (iAmt > 0.005) {
+        const xPrev = x > 0 ? x - 1 : 0;
+        const xNext = x < sw - 1 ? x + 1 : sw - 1;
+        const gx = lumBuf[rowOff + xNext] - lumBuf[rowOff + xPrev];
+        const gy = lumBuf[yNext * sw + x] - lumBuf[yPrev * sw + x];
+        // Lit from top-left (-0.707, -0.707)
+        const dot = (-gx * 0.707 - gy * 0.707) * 3.1;
+        const ridge = clamp(dot, -1, 1) * iAmt * 26;
+        if (ridge > 0) {
+          r += ridge * 1.06;
+          g += ridge * 0.99;
+          b += ridge * 0.88;
+        } else {
+          r += ridge * 0.92;
+          g += ridge * 0.96;
+          b += ridge * 1.05;
+        }
+      }
+
+      // 2. Woven Belgian linen canvas grain (stronger in thin darks/midtones, softer in thick highlights)
+      if (gAmt > 0.005) {
+        const warpWave = Math.sin(x * weaveFreq + Math.cos(x * 0.08) * 0.65);
+        // Interlocking plain-weave over/under cross + subtle fine fiber tooth
+        const checker = ((Math.floor(x * 0.35) + Math.floor(y * 0.35)) & 1) === 0 ? 1 : -1;
+        const weave = warpWave * 0.52 + weftWave * 0.48 + warpWave * weftWave * 0.28 * checker;
+        const microHash =
+          Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+        const grainJitter = (microHash - Math.floor(microHash) - 0.5) * 0.38;
+        // Thick bright impasto fills canvas valleys; dark thin glazes reveal more linen weave
+        const thicknessAtten = 1 - lNorm * 0.52;
+        const delta = (weave * 0.75 + grainJitter) * gAmt * 19 * thicknessAtten;
+        r += delta * 1.02;
+        g += delta;
+        b += delta * 0.95;
+      }
+
+      // 3. Warm golden dammar varnish + gentle satin S-curve contrast + subtle gallery edge vignette
+      if (wAmt > 0.005) {
+        const sc = 1 + wAmt * 0.14;
+        // Satin varnish deepens darks cleanly & enriches midtone saturation
+        r = (r - 124) * sc + 124;
+        g = (g - 124) * sc + 124;
+        b = (b - 124) * sc + 124;
+
+        // Warm amber glaze strongest through midtones/highlights, deep umber in shadows
+        const midWeight = 0.45 + 0.55 * (1 - Math.abs(lNorm * 2 - 1));
+        r += wAmt * (12.5 * midWeight + 3.5);
+        g += wAmt * (4.8 * midWeight + 1.2);
+        b -= wAmt * (11.0 * midWeight + 2.5);
+
+        // Very subtle classical gallery corner softening
+        const nx = x * invW * 2 - 1;
+        const dist2 = nx * nx + ny * ny;
+        const vig = 1 - clamp((dist2 - 0.55) * 0.11 * wAmt, 0, 0.14);
+        r *= vig;
+        g *= vig;
+        b *= vig;
+      }
+
+      src[o] = clamp(Math.round(r), 0, 255);
+      src[o + 1] = clamp(Math.round(g), 0, 255);
+      src[o + 2] = clamp(Math.round(b), 0, 255);
+    }
+  }
+
+  wctx.putImageData(img, 0, 0);
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(work, 0, 0, width, height);
+  ctx.restore();
+}
+
+/**
+ * Traditional Pencil & Sketchbook Paper Finish ("Pencil Paper"):
+ * Unifies digital pencil & colored-pencil strokes by embedding them into multi-scale
+ * cotton sketchbook paper tooth (micro-valleys gently lift graphite like real tooth),
+ * softening harsh digital stroke edges with a subtle fluffy graphite-dust bloom, and
+ * harmonizing colors with a warm archival cream sketchbook cast.
+ */
+function applySketchbookPaperFilter(
+  canvas: HTMLCanvasElement,
+  paperTooth: number,
+  fluffyEdge: number,
+  warmth: number,
+  previewMode = false
+): void {
+  const width = canvas.width;
+  const height = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || width < 2 || height < 2) return;
+
+  const tAmt = clamp(paperTooth, 0, 1);
+  const fAmt = clamp(fluffyEdge, 0, 1);
+  const wAmt = clamp(warmth, 0, 1);
+  if (tAmt <= 0.005 && fAmt <= 0.005 && wAmt <= 0.005) return;
+
+  const maxDim = previewMode ? 960 : Math.max(width, height);
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const sw = Math.max(2, Math.round(width * scale));
+  const sh = Math.max(2, Math.round(height * scale));
+
+  const work = getPooledEffectWorkCanvas(sw, sh);
+  const wctx = work.getContext('2d', { willReadFrequently: true });
+  if (!wctx) return;
+
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
+  wctx.clearRect(0, 0, sw, sh);
+  wctx.imageSmoothingEnabled = true;
+  wctx.imageSmoothingQuality = 'high';
+  wctx.drawImage(canvas, 0, 0, sw, sh);
+
+  // Subtle fluffy dust micro-bloom along stroke edges before paper tooth embossing
+  if (fAmt > 0.04) {
+    const softCopy = document.createElement('canvas');
+    softCopy.width = sw;
+    softCopy.height = sh;
+    const sctx = softCopy.getContext('2d');
+    if (sctx) {
+      sctx.drawImage(work, 0, 0);
+      applyPureJsGaussianBlur(softCopy, Math.max(1, Math.round(1 + fAmt * 2.2)));
+      wctx.save();
+      wctx.globalAlpha = clamp(fAmt * 0.34, 0.02, 0.36);
+      wctx.drawImage(softCopy, 0, 0);
+      wctx.restore();
+    }
+    softCopy.width = 0;
+    softCopy.height = 0;
+  }
+
+  const img = wctx.getImageData(0, 0, sw, sh);
+  const src = img.data;
+  const freqScale = Math.max(0.5, Math.min(1.6, Math.max(sw, sh) / 960));
+
+  for (let y = 0; y < sh; y++) {
+    const rowOff = y * sw;
+    const fy = y / freqScale;
+    const fiberRow = Math.sin(fy * 0.42 + Math.sin(fy * 0.11) * 1.4) * 0.5 + 0.5;
+    for (let x = 0; x < sw; x++) {
+      const o = (rowOff + x) * 4;
+      const alpha = src[o + 3];
+      if (alpha === 0) continue;
+
+      let r = src[o];
+      let g = src[o + 1];
+      let b = src[o + 2];
+
+      // 1. Multi-scale cotton sketchbook tooth (dimpled valleys catch paper lightness through graphite)
+      if (tAmt > 0.005) {
+        const fx = x / freqScale;
+        const h1 = Math.sin(Math.floor(fx * 0.5) * 12.9898 + Math.floor(fy * 0.5) * 78.233) * 43758.5453;
+        const coarseCell = h1 - Math.floor(h1);
+        const h2 = Math.sin(x * 29.137 + y * 91.741) * 28411.3917;
+        const microTooth = h2 - Math.floor(h2);
+        const fiberCol = Math.sin(fx * 0.37 + Math.cos(fy * 0.19) * 1.3) * 0.5 + 0.5;
+        const paperHeight = coarseCell * 0.42 + microTooth * 0.38 + (fiberRow * 0.5 + fiberCol * 0.5) * 0.2;
+
+        // Deep paper valleys break up solid digital strokes with subtle warm-cream grain specks
+        const valley = clamp((0.46 - paperHeight) * 2.1, 0, 1);
+        const peak = clamp((paperHeight - 0.56) * 2.0, 0, 1);
+        const lNorm = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+        // Darker/midtone graphite strokes show the strongest paper valley breakup
+        const strokeWeight = 0.38 + (1 - lNorm) * 0.62;
+        const lift = valley * tAmt * 34 * strokeWeight;
+        const bite = peak * tAmt * 11 * strokeWeight;
+        r += lift * 1.02 - bite;
+        g += lift * 0.99 - bite;
+        b += lift * 0.92 - bite;
+      }
+
+      // 2. Fluffy natural pastel softening (gently reduces harsh digital black & oversaturation)
+      if (fAmt > 0.005) {
+        const luma = r * 0.299 + g * 0.587 + b * 0.114;
+        const desat = fAmt * 0.12;
+        r = r + (luma - r) * desat;
+        g = g + (luma - g) * desat;
+        b = b + (luma - b) * desat;
+        // Soft graphite matte black lift (real pencil darks are velvety charcoal, never #000000)
+        const shadowLift = fAmt * 14 * (1 - luma / 255);
+        r += shadowLift;
+        g += shadowLift * 0.98;
+        b += shadowLift * 0.94;
+      }
+
+      // 3. Warm archival cream sketchbook paper harmonization
+      if (wAmt > 0.005) {
+        const lNorm = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+        const warmWeight = 0.4 + 0.6 * lNorm;
+        r += wAmt * 9.5 * warmWeight;
+        g += wAmt * 5.2 * warmWeight;
+        b -= wAmt * 7.8 * warmWeight;
+      }
+
+      src[o] = clamp(Math.round(r), 0, 255);
+      src[o + 1] = clamp(Math.round(g), 0, 255);
+      src[o + 2] = clamp(Math.round(b), 0, 255);
+    }
+  }
+
+  wctx.putImageData(img, 0, 0);
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(work, 0, 0, width, height);
+  ctx.restore();
+}
+
+/**
  * Applies a color/tone pixel effect directly onto an ImageData copy (pure, non-destructive).
  */
 export function computeColorEffectImageData(
   before: ImageData,
-  effect: Exclude<CanvasPixelEffect, { kind: 'blur' } | { kind: 'relief-hq' } | { kind: 'oil-paint' }>
+  effect: Exclude<
+    CanvasPixelEffect,
+    | { kind: 'blur' }
+    | { kind: 'relief-hq' }
+    | { kind: 'oil-paint' }
+    | { kind: 'oil-varnish' }
+    | { kind: 'sketchbook-paper' }
+  >
 ): ImageData {
   const after = new ImageData(new Uint8ClampedArray(before.data), before.width, before.height);
   const d = after.data;
@@ -804,6 +1109,24 @@ export function applyPixelEffectToCanvas(
     return { rect, before, after };
   }
 
+  if (effect.kind === 'oil-varnish') {
+    applyOilVarnishFilter(canvas, effect.warmth, effect.canvasGrain, effect.impasto, false);
+    const after = ctx.getImageData(0, 0, width, height);
+    return { rect, before, after };
+  }
+
+  if (effect.kind === 'sketchbook-paper') {
+    applySketchbookPaperFilter(
+      canvas,
+      effect.paperTooth,
+      effect.fluffyEdge,
+      effect.warmth,
+      false
+    );
+    const after = ctx.getImageData(0, 0, width, height);
+    return { rect, before, after };
+  }
+
   const after = computeColorEffectImageData(before, effect);
   ctx.putImageData(after, 0, 0);
   return { rect, before, after };
@@ -822,7 +1145,11 @@ export function renderPixelEffectPreview(
   if (width === 0 || height === 0) return false;
 
   const isColorEffect =
-    effect.kind !== 'blur' && effect.kind !== 'relief-hq' && effect.kind !== 'oil-paint';
+    effect.kind !== 'blur' &&
+    effect.kind !== 'relief-hq' &&
+    effect.kind !== 'oil-paint' &&
+    effect.kind !== 'oil-varnish' &&
+    effect.kind !== 'sketchbook-paper';
   const maxPreviewDim = isColorEffect ? 1080 : Math.max(width, height);
   const previewScale = Math.min(1, maxPreviewDim / Math.max(width, height));
   const pw = Math.max(2, Math.round(width * previewScale));
@@ -853,6 +1180,22 @@ export function renderPixelEffectPreview(
 
   if (effect.kind === 'oil-paint') {
     applyOilPaintFilter(targetCanvas, effect.radius, effect.intensity, true);
+    return true;
+  }
+
+  if (effect.kind === 'oil-varnish') {
+    applyOilVarnishFilter(targetCanvas, effect.warmth, effect.canvasGrain, effect.impasto, true);
+    return true;
+  }
+
+  if (effect.kind === 'sketchbook-paper') {
+    applySketchbookPaperFilter(
+      targetCanvas,
+      effect.paperTooth,
+      effect.fluffyEdge,
+      effect.warmth,
+      true
+    );
     return true;
   }
 

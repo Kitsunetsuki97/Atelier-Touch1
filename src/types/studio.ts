@@ -206,12 +206,12 @@ export const ERASER_STYLE_PRESETS: EraserStylePreset[] = [
   {
     id: 'kneaded',
     label: 'Kneaded Rubber',
-    desc: 'Gentle pressure lift to lighten shading softly',
+    desc: 'Fluffy paper-tooth lift that softens pencil shading without harsh edges',
   },
   {
     id: 'textured',
     label: 'Textured Grain',
-    desc: 'Dry rough-tooth lift for charcoal & painterly texture',
+    desc: 'Coarse paper-grain lift for natural graphite, pastel & charcoal erasing',
   },
 ];
 
@@ -1214,6 +1214,8 @@ export interface BrushShaderParams {
   wedgeTaper?: number;
   strokeGlazeMode?: boolean;
   clearWaterMode?: boolean;
+  waterLiftMode?: boolean;
+  impastoDepth?: number;
   fadeRate?: number;
   stippleDotRatio?: number;
   sketchesPatternId?: string;
@@ -1260,6 +1262,8 @@ export const DEFAULT_BRUSH_SHADER_PARAMS: BrushShaderParams = {
   wedgeTaper: 0,
   strokeGlazeMode: false,
   clearWaterMode: false,
+  waterLiftMode: false,
+  impastoDepth: 0,
   tipShape: 'default',
 };
 
@@ -1510,7 +1514,10 @@ export const PAPER_TEXTURE_PRESETS: {
 export const CANVAS_BG_PRESETS: { value: CanvasBgMode; label: string }[] = [
   { value: '#FFFFFF', label: 'White' },
   { value: '#F7F3EA', label: 'Warm Paper' },
+  { value: '#E6DEC8', label: 'Linen Ground' },
   { value: '#E4D7C5', label: 'Kraft Tan' },
+  { value: '#9C8268', label: 'Raw Umber' },
+  { value: '#A36246', label: 'Burnt Sienna' },
   { value: '#E4ECF5', label: 'Cool Mist' },
   { value: '#DCE7DC', label: 'Sage' },
   { value: '#383C47', label: 'Slate' },

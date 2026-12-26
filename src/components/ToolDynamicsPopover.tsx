@@ -689,8 +689,9 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
 
     const sp = settings.shaderParams;
     const isClearWater = Boolean(sp?.clearWaterMode);
+    const isWaterLift = Boolean(sp?.waterLiftMode);
     const isWetWatercolor =
-      activeTool === 'water' && !isClearWater && (settings.wetness ?? 0) > 0.35;
+      activeTool === 'water' && !isClearWater && !isWaterLift && (settings.wetness ?? 0) > 0.35;
     const isFineLead =
       activeTool === 'pencil' &&
       (sp?.proceduralTipId === 'sharpGraphitePoint' || settings.size <= 3.6);
@@ -704,7 +705,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
 
     const previewUpper = color.toUpperCase();
     const previewColor =
-      activeTool === 'eraser'
+      activeTool === 'eraser' || isWaterLift
         ? '#141418'
         : isClearWater
         ? '#38BDF8'
@@ -852,6 +853,31 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         pctx.save();
         pctx.globalCompositeOperation = 'destination-out';
         pctx.globalAlpha = previewSettings.opacity;
+        pctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
+        pctx.restore();
+
+        ctx.drawImage(paintBand, 0, 0, bw, bh, 0, 0, w, h);
+      }
+    } else if (isWaterLift) {
+      // Soft translucent watercolor wash band with the Water Lift stroke gently lifting pigment back toward paper white
+      const paintBand = document.createElement('canvas');
+      paintBand.width = bw;
+      paintBand.height = bh;
+      const pctx = paintBand.getContext('2d');
+      if (pctx) {
+        pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const bgGrad = pctx.createLinearGradient(14, 0, w - 14, 0);
+        bgGrad.addColorStop(0, 'rgba(56, 130, 210, 0.14)');
+        bgGrad.addColorStop(0.5, 'rgba(37, 99, 235, 0.44)');
+        bgGrad.addColorStop(1, 'rgba(56, 130, 210, 0.14)');
+        pctx.fillStyle = bgGrad;
+        pctx.beginPath();
+        pctx.roundRect(14, h * 0.24, w - 28, h * 0.52, h * 0.26);
+        pctx.fill();
+
+        pctx.save();
+        pctx.globalCompositeOperation = 'destination-out';
+        pctx.globalAlpha = Math.min(0.84, Math.max(0.24, previewSettings.opacity * 0.78));
         pctx.drawImage(scratch, 0, 0, bw, bh, 0, 0, w, h);
         pctx.restore();
 

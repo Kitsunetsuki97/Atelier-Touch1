@@ -3,9 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCopy,
-  Minus,
   Pipette,
-  Plus,
   Sparkles,
 } from 'lucide-react';
 import { ModifyButtonAction, ToolType } from '../types/studio';
@@ -166,10 +164,12 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     lastY: number;
     currentNorm: number;
     moved: boolean;
+    tappedNub: boolean;
   } | null>(null);
 
   const modifyDownRef = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const repoDragRef = useRef<{ startY: number; startOffset: number } | null>(null);
+  const edgeSwipeRef = useRef<{ startX: number; startY: number; swiped: boolean } | null>(null);
 
   const scheduleCalloutHide = (delayMs = 2400) => {
     if (calloutTimerRef.current !== null) {
@@ -252,7 +252,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     if (tool === 'fill') return;
     const clamped = clamp(size, activeMinSize, activeMaxSize);
     const rounded = clamped < 10 ? Math.round(clamped * 10) / 10 : Math.round(clamped);
-    const currentList = variantNotchMap[notchScopeKey] ?? [];
+    const currentList = savedSizeNotches;
     const existingIdx = currentList.findIndex((n) => Math.abs(n - rounded) <= sizeMatchEps);
     let next: number[];
     if (existingIdx >= 0) {
@@ -268,7 +268,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       setSavedGlobalNotches(next);
       saveSavedSizeNotches(next);
     }
-    scheduleCalloutHide(2600);
+    scheduleCalloutHide(3200);
   };
 
   const togglePinCurrentOpacity = () => {
@@ -283,7 +283,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     }
     setSavedOpacityNotches(next);
     saveSavedOpacityNotches(next);
-    scheduleCalloutHide(2600);
+    scheduleCalloutHide(3200);
   };
 
   const startSliderDrag = (
@@ -299,7 +299,14 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     }
     if (!trackEl) return;
     const rect = trackEl.getBoundingClientRect();
-    const initialNorm = 1 - clamp((e.clientY - rect.top) / rect.height, 0, 1);
+    const currentNormBefore = kind === 'size' ? sizeToNormalized(size) : clamp(opacity, 0.01, 1);
+    const thumbPct = clamp(currentNormBefore * 100, 4, 96);
+    const thumbClientY = rect.bottom - (thumbPct / 100) * rect.height;
+    const tappedNub = Math.abs(e.clientY - thumbClientY) <= 18;
+    const initialNorm = tappedNub
+      ? currentNormBefore
+      : 1 - clamp((e.clientY - rect.top) / rect.height, 0, 1);
+
     sliderDragRef.current = {
       kind,
       startX: e.clientX,
@@ -307,27 +314,36 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       lastY: e.clientY,
       currentNorm: initialNorm,
       moved: false,
+      tappedNub,
     };
     setDragging(kind);
     setIsContinuousDrag(false);
     setPrecisionMode(false);
-    if (kind === 'size') {
-      const snap = findNearbySizeNotch(initialNorm);
-      setSnappedNotch(snap);
-      onChangeSize(snap ?? normalizedToSize(initialNorm));
-    } else {
-      const snap = findNearbyOpacityNotch(initialNorm);
-      setSnappedNotch(snap);
-      onChangeOpacity(snap ? snap / 100 : clamp(Math.round(initialNorm * 100) / 100, 0.01, 1));
+    if (!tappedNub) {
+      if (kind === 'size') {
+        const snap = findNearbySizeNotch(initialNorm);
+        setSnappedNotch(snap);
+        onChangeSize(snap ?? normalizedToSize(initialNorm));
+      } else {
+        const snap = findNearbyOpacityNotch(initialNorm);
+        setSnappedNotch(snap);
+        onChangeOpacity(snap ? snap / 100 : clamp(Math.round(initialNorm * 100) / 100, 0.01, 1));
+      }
     }
   };
 
   const moveSliderDrag = (e: React.PointerEvent<HTMLDivElement>, trackEl: HTMLDivElement | null) => {
     const drag = sliderDragRef.current;
     if (!drag || !trackEl) return;
-    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 3) {
-      drag.moved = true;
-      setIsContinuousDrag(true);
+    const moveDist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    const moveThreshold = drag.tappedNub ? 6 : 3;
+    if (!drag.moved) {
+      if (moveDist <= moveThreshold) {
+        if (drag.tappedNub) return;
+      } else {
+        drag.moved = true;
+        setIsContinuousDrag(true);
+      }
     }
     const rect = trackEl.getBoundingClientRect();
     const horizDist = Math.abs(e.clientX - drag.startX);
@@ -360,16 +376,25 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
     }
   };
 
-  const endSliderDrag = () => {
-    const wasKind = sliderDragRef.current?.kind ?? null;
+  const endSliderDrag = (canceled = false) => {
+    const drag = sliderDragRef.current;
+    const wasKind = drag?.kind ?? null;
+    const shouldToggleSave = Boolean(!canceled && drag && drag.tappedNub && !drag.moved);
     sliderDragRef.current = null;
     setDragging(null);
     setIsContinuousDrag(false);
     setPrecisionMode(false);
     setSnappedNotch(null);
+    if (shouldToggleSave && wasKind) {
+      if (wasKind === 'size') togglePinCurrentSize();
+      else togglePinCurrentOpacity();
+      setCalloutKind(wasKind);
+      scheduleCalloutHide(2600);
+      return;
+    }
     if (wasKind) {
       setCalloutKind(wasKind);
-      scheduleCalloutHide(2400);
+      scheduleCalloutHide(3200);
     }
   };
 
@@ -422,9 +447,28 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       <button
         type="button"
         data-studio-toolbar=""
-        aria-label="Show size and opacity bars"
-        title="Show size & opacity bars"
-        onPointerDown={(e) => e.stopPropagation()}
+        aria-label="Show size and opacity bars (tap or swipe inward)"
+        title="Tap or swipe out to show size & opacity bars"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          edgeSwipeRef.current = { startX: e.clientX, startY: e.clientY, swiped: false };
+        }}
+        onPointerMove={(e) => {
+          const sw = edgeSwipeRef.current;
+          if (!sw || sw.swiped) return;
+          const dx = e.clientX - sw.startX;
+          const pulledInward = side === 'left' ? dx > 16 : dx < -16;
+          if (pulledInward && Math.abs(dx) > Math.abs(e.clientY - sw.startY)) {
+            sw.swiped = true;
+            toggleCollapsed(false);
+          }
+        }}
+        onPointerUp={() => {
+          edgeSwipeRef.current = null;
+        }}
+        onPointerCancel={() => {
+          edgeSwipeRef.current = null;
+        }}
         onClick={(e) => {
           e.stopPropagation();
           toggleCollapsed(false);
@@ -433,14 +477,14 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
           [side]: `calc(env(safe-area-inset-${side}, 0px) + ${dockOffsetPx}px)`,
           transform: `translateY(calc(-50% + ${yOffset}px))`,
         }}
-        className={`fixed top-1/2 z-30 w-[20px] h-12 flex items-center justify-center bg-white/95 border border-black/15 text-[#141418]/70 hover:text-[#141418] hover:w-[24px] shadow-[0_2px_10px_rgba(20,20,24,0.12)] active:scale-95 transition-transform touch-manipulation select-none ${
+        className={`fixed top-1/2 z-30 w-[22px] h-14 flex items-center justify-center bg-white/90 backdrop-blur-sm border border-black/14 text-[#141418]/70 hover:text-[#141418] hover:w-[26px] shadow-[0_2px_10px_rgba(20,20,24,0.12)] active:scale-95 transition-all touch-none select-none ${
           side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'
         }`}
       >
         {side === 'left' ? (
-          <ChevronRight className="w-3.5 h-3.5" />
+          <ChevronRight className="w-4 h-4" />
         ) : (
-          <ChevronLeft className="w-3.5 h-3.5" />
+          <ChevronLeft className="w-4 h-4" />
         )}
       </button>
     );
@@ -461,21 +505,41 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="relative flex flex-col items-center py-0.5">
-          {/* Small Button to Hide Rail Into Screen Edge */}
+          {/* Small Button to Hide Rail Into Screen Edge (also supports flicking toward edge) */}
           <button
             type="button"
             aria-label="Hide size and opacity bars into edge"
-            title="Hide bars into edge"
+            title="Tap or flick toward edge to tuck sliders"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              edgeSwipeRef.current = { startX: e.clientX, startY: e.clientY, swiped: false };
+            }}
+            onPointerMove={(e) => {
+              const sw = edgeSwipeRef.current;
+              if (!sw || sw.swiped) return;
+              const dx = e.clientX - sw.startX;
+              const pushedOutward = side === 'left' ? dx < -14 : dx > 14;
+              if (pushedOutward) {
+                sw.swiped = true;
+                toggleCollapsed(true);
+              }
+            }}
+            onPointerUp={() => {
+              edgeSwipeRef.current = null;
+            }}
+            onPointerCancel={() => {
+              edgeSwipeRef.current = null;
+            }}
             onClick={(e) => {
               e.stopPropagation();
               toggleCollapsed(true);
             }}
-            className="mb-1.5 w-6 h-6 rounded-full bg-white/95 border border-black/12 shadow-[0_1px_4px_rgba(20,20,24,0.1)] flex items-center justify-center text-[#141418]/60 hover:text-[#141418] hover:scale-105 active:scale-90 transition-transform touch-manipulation"
+            className="mb-1.5 w-8 h-8 rounded-full bg-white/95 border border-black/14 shadow-[0_2px_6px_rgba(20,20,24,0.12)] flex items-center justify-center text-[#141418]/70 hover:text-[#141418] hover:scale-105 active:scale-90 transition-transform touch-manipulation"
           >
             {side === 'left' ? (
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4" />
             ) : (
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-4 h-4" />
             )}
           </button>
 
@@ -500,8 +564,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerMove={(e) => {
                 if (dragging === 'size') moveSliderDrag(e, sizeTrackRef.current);
               }}
-              onPointerUp={endSliderDrag}
-              onPointerCancel={endSliderDrag}
+              onPointerUp={() => endSliderDrag(false)}
+              onPointerCancel={() => endSliderDrag(true)}
             >
               {/* Clean Slim Capsule Track */}
               <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden bg-white/92 border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] pointer-events-none">
@@ -529,7 +593,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 );
               })}
 
-              {/* Minimal Round Thumb */}
+              {/* Minimal Round Thumb (tap directly to save or remove this size) */}
               <div
                 className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] motion-reduce:transition-none ${
                   dragging === 'size' && isContinuousDrag
@@ -542,47 +606,25 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                     ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
                     : dragging === 'size'
                     ? 'w-[18px] h-[18px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
+                    : isOnSavedSizeNotch
+                    ? 'w-[16px] h-[16px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
                     : 'w-[15px] h-[15px] bg-white border-[#141418]'
                 }`}
                 style={{ bottom: `${clamp(sizePct, 4, 96)}%` }}
               />
             </div>
 
-            {/* Borderless Monochrome Side Size Callout + Memory Pin (+ / -) */}
+            {/* Borderless Floating Size Value Readout */}
             {calloutKind === 'size' && tool !== 'fill' && (
-              <div
-                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap pl-2 pr-1 py-0.5 rounded-full bg-white/98 border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
+              <span
+                className={`pointer-events-none absolute ${calloutSideClass} z-40 whitespace-nowrap text-[12px] font-mono tabular-nums font-bold text-[#141418] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.95)] select-none`}
                 style={{
                   bottom: `${clamp(sizePct, 8, 92)}%`,
                   transform: 'translateY(50%)',
                 }}
               >
-                <div className="flex flex-col leading-tight">
-                  <span className="text-[12px] font-mono tabular-nums font-bold text-[#141418]">
-                    {formatRailSize(size)} px
-                  </span>
-                  {(precisionMode || snappedNotch !== null) && (
-                    <span className="text-[9.5px] font-semibold text-[#141418]/85">
-                      {snappedNotch !== null ? 'Saved' : 'Fine'}
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={togglePinCurrentSize}
-                  aria-label={isOnSavedSizeNotch ? 'Remove saved size mark' : 'Save size mark'}
-                  title={isOnSavedSizeNotch ? 'Remove saved size' : 'Bookmark this brush size'}
-                  className="w-6 h-6 flex items-center justify-center text-[#141418] hover:scale-115 transition active:scale-90"
-                >
-                  {isOnSavedSizeNotch ? (
-                    <Minus className="w-4 h-4" />
-                  ) : (
-                    <Plus className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
+                {formatRailSize(size)} px
+              </span>
             )}
           </div>
 
@@ -712,8 +754,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerMove={(e) => {
                 if (dragging === 'opacity') moveSliderDrag(e, opacityTrackRef.current);
               }}
-              onPointerUp={endSliderDrag}
-              onPointerCancel={endSliderDrag}
+              onPointerUp={() => endSliderDrag(false)}
+              onPointerCancel={() => endSliderDrag(true)}
             >
               {/* Clean Slim Checkered Opacity Track */}
               <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] studio-checkerboard-sm pointer-events-none">
@@ -747,7 +789,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 );
               })}
 
-              {/* Minimal Round Thumb */}
+              {/* Minimal Round Thumb (tap directly to save or remove this opacity) */}
               <div
                 className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] motion-reduce:transition-none ${
                   dragging === 'opacity' && isContinuousDrag
@@ -760,49 +802,25 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                     ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
                     : dragging === 'opacity'
                     ? 'w-[18px] h-[18px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
+                    : isOnSavedOpacityNotch
+                    ? 'w-[16px] h-[16px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
                     : 'w-[15px] h-[15px] bg-white border-[#141418]'
                 }`}
                 style={{ bottom: `${clamp(opacityPct, 4, 96)}%` }}
               />
             </div>
 
-            {/* Borderless Monochrome Side Opacity Callout + Memory Pin (+ / -) */}
+            {/* Borderless Floating Opacity Value Readout */}
             {calloutKind === 'opacity' && (
-              <div
-                className={`absolute ${calloutSideClass} z-40 flex items-center gap-1 whitespace-nowrap pl-2 pr-1 py-0.5 rounded-full bg-white/98 border border-black/10 shadow-[0_3px_10px_rgba(20,20,24,0.14)]`}
+              <span
+                className={`pointer-events-none absolute ${calloutSideClass} z-40 whitespace-nowrap text-[12px] font-mono tabular-nums font-bold text-[#141418] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.95)] select-none`}
                 style={{
                   bottom: `${clamp(opacityPct, 8, 92)}%`,
                   transform: 'translateY(50%)',
                 }}
               >
-                <div className="flex flex-col leading-tight">
-                  <span className="text-[12px] font-mono tabular-nums font-bold text-[#141418]">
-                    {opacityPctInt}%
-                  </span>
-                  {(precisionMode || snappedNotch !== null) && (
-                    <span className="text-[9.5px] font-semibold text-[#141418]/85">
-                      {snappedNotch !== null ? 'Saved' : 'Fine'}
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={togglePinCurrentOpacity}
-                  aria-label={
-                    isOnSavedOpacityNotch ? 'Remove saved opacity mark' : 'Save opacity mark'
-                  }
-                  title={isOnSavedOpacityNotch ? 'Remove saved opacity' : 'Bookmark this opacity'}
-                  className="w-6 h-6 flex items-center justify-center text-[#141418] hover:scale-115 transition active:scale-90"
-                >
-                  {isOnSavedOpacityNotch ? (
-                    <Minus className="w-4 h-4" />
-                  ) : (
-                    <Plus className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
+                {opacityPctInt}%
+              </span>
             )}
           </div>
         </div>
@@ -844,23 +862,13 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             />
           </div>
 
-          <div
+          <span
             role="status"
             aria-live="polite"
-            className="px-3 py-1 rounded-full bg-white/98 border border-black/12 shadow-[0_6px_18px_rgba(20,20,24,0.16)] flex items-center gap-1.5 text-xs font-mono tabular-nums font-bold text-[#141418]"
+            className="text-sm font-mono tabular-nums font-bold text-[#141418] drop-shadow-[0_0_3px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_4px_rgba(255,255,255,0.95)]"
           >
-            <span className="font-sans text-[11px] font-semibold text-[#646472]">
-              {hudKind === 'size' ? 'Size ·' : 'Opacity ·'}
-            </span>
-            <span>
-              {hudKind === 'size' ? `${formatRailSize(size)} px` : `${opacityPctInt}%`}
-            </span>
-            {(snappedNotch !== null || precisionMode) && (
-              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#141418] text-white font-sans text-[9.5px] font-semibold leading-none">
-                {snappedNotch !== null ? 'Saved' : 'Fine'}
-              </span>
-            )}
-          </div>
+            {hudKind === 'size' ? `${formatRailSize(size)} px` : `${opacityPctInt}%`}
+          </span>
         </div>
       )}
     </>

@@ -6,6 +6,7 @@ import {
   BACKDROP_EXIT_TRANSITION,
   getPanelMotionProps,
 } from './PanelMotion';
+import { PhoneSheetHandle, usePhoneSheet } from './PhoneSheetHandle';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   ArrowDown,
@@ -415,6 +416,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
   const [nameDraft, setNameDraft] = useState('');
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
+  const phoneSheet = usePhoneSheet(open, onClose);
   const [dropDisplayIndex, setDropDisplayIndex] = useState<number | null>(null);
   const [dropMode, setDropMode] = useState<'before' | 'after' | 'merge'>('before');
   const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
@@ -1144,10 +1146,15 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
     setEditingName(false);
   };
 
+  const activeLayerObj = layers.find((l) => l.id === activeLayerId) ?? null;
+  const activeLayerActualIndex = activeLayerObj
+    ? layers.findIndex((l) => l.id === activeLayerObj.id)
+    : -1;
+
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-center sm:justify-end sm:p-4 bg-black/15"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-center sm:justify-end sm:p-4 bg-transparent sm:bg-black/10"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           if (settingsLayer) {
@@ -1165,17 +1172,18 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: BACKDROP_ENTER_TRANSITION }}
             exit={{ opacity: 0, pointerEvents: 'none', transition: BACKDROP_EXIT_TRANSITION }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25"
+            className="fixed inset-0 z-50 flex items-end justify-center p-3 pb-[max(12px,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4 bg-transparent sm:bg-black/20"
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) setSettingsLayerId(null);
             }}
           >
             <motion.div
               {...getPanelMotionProps('center')}
+              {...fadeProps}
               role="dialog"
               aria-label={`${settingsLayer.name} settings`}
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-full max-w-[280px] max-h-[68dvh] rounded-[22px] bg-white/98 border border-black/12 shadow-[0_24px_60px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden"
+              className={`w-full max-w-[300px] sm:max-w-[280px] max-h-[52dvh] sm:max-h-[68dvh] rounded-[22px] bg-white/98 border border-black/12 shadow-[0_16px_48px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden ${fadeClassName}`}
             >
             {/* Card Header: Layer Name (tap to rename) + Close X */}
             <div className="flex items-center justify-between gap-2 px-5 py-3.5 bg-[#F6F7F9] border-b border-black/[0.08] shrink-0">
@@ -1767,31 +1775,41 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         {...fadeProps}
         role="dialog"
         aria-label="Layers"
-        className={`max-h-[min(72dvh,560px)] sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        style={phoneSheet.sheetDragStyle}
+        className={`${
+          phoneSheet.isExpanded
+            ? 'max-h-[min(80dvh,640px)]'
+            : 'max-h-[min(48dvh,400px)]'
+        } sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-8px_32px_rgba(20,20,24,0.14)] sm:shadow-2xl flex flex-col overflow-hidden transition-[max-height] duration-200 ${
+          phoneSheet.peekOpacityClass || fadeClassName
+        }`}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {/* Mobile sheet handle */}
-        <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-white shrink-0">
-          <div className="w-9 h-1 rounded-full bg-black/20" />
-        </div>
+        {/* Tactile mobile drag/resize/peek handle */}
+        <PhoneSheetHandle sheet={phoneSheet} bgClassName="bg-white" />
 
-        {/* Minimal Header: ? + Layers on left, Clear + X on right */}
-        <div className="flex items-center justify-between px-5 pt-3 sm:pt-4 pb-3 bg-white shrink-0">
-          <div className="flex items-center gap-2">
+        {/* Compact Header: ? + Layers count on left, Effects + Close on right */}
+        <div className="flex items-center justify-between px-3.5 sm:px-5 pt-0.5 sm:pt-4 pb-2 sm:pb-3 bg-white shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {!cleanMode && (
               <button
                 type="button"
                 onClick={() => setHelpOpen((prev) => !prev)}
                 aria-label="Layer help and gestures"
                 aria-expanded={helpOpen}
-                className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
+                className={`min-w-[34px] min-h-[34px] sm:min-w-[44px] sm:min-h-[44px] -ml-1 sm:-ml-2 rounded-xl flex items-center justify-center transition hover:bg-black/[0.06] active:scale-95 ${
                   helpOpen ? 'bg-black/[0.06]' : ''
                 }`}
               >
                 <HelpQuestionIcon active={helpOpen} />
               </button>
             )}
-            <h2 className="text-[21px] font-bold tracking-tight text-[#141418]">Layers</h2>
+            <h2 className="text-[16px] sm:text-[21px] font-bold tracking-tight text-[#141418]">
+              Layers
+            </h2>
+            <span className="text-[11px] font-mono tabular-nums text-[#7C7C8C]">
+              {countRasterLayers(layers)}/{maxRasterLayers}
+            </span>
           </div>
 
           <div className="flex items-center gap-1">
@@ -1801,41 +1819,98 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 onClick={() => onOpenEffects(activeLayerId)}
                 aria-label="Open Layer Effects"
                 title="Layer Effects (Invert, Darken, Lighten, Blur, Color Grading)"
-                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#E85D3F] hover:bg-black/[0.06] active:scale-95 transition"
+                className="min-w-[34px] min-h-[34px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center text-[#E85D3F] hover:bg-black/[0.06] active:scale-95 transition"
               >
-                <Wand2 className="w-[19px] h-[19px]" />
+                <Wand2 className="w-[18px] h-[18px]" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close layers"
+              className="min-w-[34px] min-h-[34px] sm:min-w-[44px] sm:min-h-[44px] -mr-1 sm:-mr-2 rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-95 transition"
+            >
+              <X className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 1-Tap Quick-Action Chips for Active Layer (no need to open settings modal) */}
+        {!selectMode && activeLayerObj && activeLayerObj.kind !== 'adjustment' && (
+          <div className="px-3 py-1.5 bg-[#F8F8FA] border-t border-black/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+            <button
+              type="button"
+              onClick={() => onToggleAlphaLock(activeLayerObj.id)}
+              aria-pressed={activeLayerObj.alphaLock}
+              className={`h-[28px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95 ${
+                activeLayerObj.alphaLock
+                  ? 'bg-[#E85D3F] text-white'
+                  : 'bg-white border border-black/10 text-[#141418] hover:bg-black/[0.04]'
+              }`}
+            >
+              <span>Alpha Lock</span>
+            </button>
+            {activeLayerObj.kind !== 'vector' && activeLayerActualIndex > 0 && (
+              <button
+                type="button"
+                onClick={() => onToggleClippingMask(activeLayerObj.id)}
+                aria-pressed={Boolean(activeLayerObj.clipped)}
+                className={`h-[28px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95 ${
+                  activeLayerObj.clipped
+                    ? 'bg-[#E85D3F] text-white'
+                    : 'bg-white border border-black/10 text-[#141418] hover:bg-black/[0.04]'
+                }`}
+              >
+                <CornerDownRight className="w-3 h-3 shrink-0" />
+                <span>Clip</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDuplicateLayer(activeLayerObj.id)}
+              disabled={
+                countRasterLayers(layers) >= maxRasterLayers ||
+                layers.length >= MAX_TOTAL_LAYERS
+              }
+              className="h-[28px] px-2.5 rounded-lg bg-white border border-black/10 hover:bg-black/[0.04] disabled:opacity-35 text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95"
+            >
+              <Copy className="w-3 h-3 shrink-0 text-[#52525E]" />
+              <span>Duplicate</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onFlipLayer(activeLayerObj.id, 'horizontal')}
+              className="h-[28px] px-2.5 rounded-lg bg-white border border-black/10 hover:bg-black/[0.04] text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95"
+            >
+              <span>Flip H</span>
+            </button>
+            {activeLayerActualIndex > 0 && (
+              <button
+                type="button"
+                onClick={() => onMergeDownLayer(activeLayerObj.id)}
+                className="h-[28px] px-2.5 rounded-lg bg-white border border-black/10 hover:bg-black/[0.04] text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95"
+              >
+                <Merge className="w-3 h-3 shrink-0 text-[#52525E]" />
+                <span>Merge</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => {
-                const target = layers.find((l) => l.id === activeLayerId);
-                if (!target || target.kind === 'adjustment') return;
-                onClearLayer(target.id);
+                onClearLayer(activeLayerObj.id);
                 flashHint('Layer cleared', Boolean(onUndo));
               }}
-              disabled={layers.find((l) => l.id === activeLayerId)?.kind === 'adjustment'}
-              aria-label="Clear active layer"
-              title="Clear active layer (undoable)"
-              className="min-h-[34px] px-2.5 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[11.5px] font-semibold text-[#141418] flex items-center gap-1 transition active:scale-95 disabled:opacity-35 whitespace-nowrap"
+              className="h-[28px] px-2.5 rounded-lg bg-white border border-black/10 hover:bg-black/[0.04] text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95"
             >
-              <Eraser className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+              <Eraser className="w-3 h-3 shrink-0 text-[#E85D3F]" />
               <span>Clear</span>
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close layers"
-              className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] active:scale-95 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
-        </div>
+        )}
 
         {/* Optional Collapsible Help Guide */}
         {!cleanMode && helpOpen && (
-          <div className="px-5 py-3.5 bg-[#F6F7F9] border-t border-black/[0.08] text-xs text-[#52525E] space-y-2 shrink-0">
+          <div className="px-4 sm:px-5 py-3 bg-[#F6F7F9] border-t border-black/[0.08] text-xs text-[#52525E] space-y-2 shrink-0">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[#141418]">Quick Guide</span>
               <span className="font-mono tabular-nums text-[11px] text-[#646472]">
@@ -1857,7 +1932,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
         {/* Multi-Select Merge Bar */}
         {selectMode && (
-          <div className="px-5 py-3 bg-[#E85D3F]/10 border-t border-b border-[#E85D3F]/30 space-y-2.5 shrink-0">
+          <div className="px-4 sm:px-5 py-2.5 bg-[#E85D3F]/10 border-t border-b border-[#E85D3F]/30 space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#141418]">
                 Select layers to merge ({selectedIds.length})
@@ -1879,7 +1954,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 type="button"
                 onClick={handleMergeSelected}
                 disabled={selectedIds.length < 2}
-                className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] disabled:opacity-35 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition active:scale-[0.98] whitespace-nowrap"
+                className="flex-1 min-h-[36px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] disabled:opacity-35 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition active:scale-[0.98] whitespace-nowrap"
               >
                 <Merge className="w-4 h-4" />
                 <span>Merge Selected ({selectedIds.length})</span>
@@ -1887,7 +1962,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
               <button
                 type="button"
                 onClick={exitSelectMode}
-                className="min-h-[40px] px-3.5 rounded-xl bg-black/[0.06] hover:bg-black/10 text-xs font-medium text-[#141418] whitespace-nowrap transition"
+                className="min-h-[36px] px-3.5 rounded-xl bg-black/[0.06] hover:bg-black/10 text-xs font-medium text-[#141418] whitespace-nowrap transition"
               >
                 Cancel
               </button>
@@ -1924,7 +1999,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             }
           }}
         >
-          {/* Creation Strip: + Paint (+ Vector · + Adjust · + Group in higher modes) */}
+          {/* Compact Creation Strip: + Paint (+ Vector · + Adjust · + Group in higher modes) */}
           {!selectMode && (() => {
             const creationCols =
               1 +
@@ -1950,12 +2025,12 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     countRasterLayers(layers) >= maxRasterLayers ||
                     layers.length >= MAX_TOTAL_LAYERS
                   }
-                  className={`min-h-[52px] px-2 hover:bg-black/[0.05] active:bg-black/[0.08] flex ${
-                    creationCols === 1 ? 'flex-row gap-2' : 'flex-col gap-0.5'
+                  className={`min-h-[38px] sm:min-h-[48px] px-1.5 hover:bg-black/[0.05] active:bg-black/[0.08] flex ${
+                    creationCols === 1 ? 'flex-row gap-2' : 'flex-row sm:flex-col gap-1 sm:gap-0.5'
                   } items-center justify-center text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap`}
                   title="Add new raster paint layer"
                 >
-                  <Plus className="w-4 h-4 text-[#E85D3F]" strokeWidth={2.1} />
+                  <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E85D3F]" strokeWidth={2.2} />
                   <span>{creationCols === 1 ? 'New Layer' : 'Paint'}</span>
                 </button>
                 {modeProfile.showVectorLayers && (
@@ -1966,10 +2041,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                       countRasterLayers(layers) >= maxRasterLayers ||
                       layers.length >= MAX_TOTAL_LAYERS
                     }
-                    className="min-h-[52px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap"
+                    className="min-h-[38px] sm:min-h-[48px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap"
                     title="Add pressure-sensitive Vector Ink layer"
                   >
-                    <PenTool className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
+                    <PenTool className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E85D3F]" strokeWidth={2} />
                     <span>Vector</span>
                   </button>
                 )}
@@ -1978,10 +2053,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                     type="button"
                     onClick={() => onAddAdjustmentLayer('curves')}
                     disabled={layers.length >= MAX_TOTAL_LAYERS}
-                    className="min-h-[52px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap"
+                    className="min-h-[38px] sm:min-h-[48px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 text-[11px] font-medium text-[#141418] transition disabled:opacity-40 whitespace-nowrap"
                     title="Add non-destructive GPU Adjustment Layer (does not count toward paint layer limit)"
                   >
-                    <SlidersHorizontal className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
+                    <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E85D3F]" strokeWidth={2} />
                     <span>Adjust</span>
                   </button>
                 )}
@@ -1989,10 +2064,10 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onCreateGroupFromLayer(activeLayerId)}
-                    className="min-h-[52px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#141418] transition whitespace-nowrap"
+                    className="min-h-[38px] sm:min-h-[48px] px-1 hover:bg-black/[0.05] active:bg-black/[0.08] flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 text-[11px] font-medium text-[#141418] transition whitespace-nowrap"
                     title="Group active layer with True Group Masking"
                   >
-                    <FolderPlus className="w-4 h-4 text-[#E85D3F]" strokeWidth={2} />
+                    <FolderPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E85D3F]" strokeWidth={2} />
                     <span>Group</span>
                   </button>
                 )}

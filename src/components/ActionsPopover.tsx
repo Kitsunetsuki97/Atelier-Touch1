@@ -853,6 +853,47 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
 
               {spenSub === 'buttons' && (
                 <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePrefs({
+                          sPenButtonAction: 'hold-eraser',
+                          sPenDoublePressAction: 'eyedropper',
+                        });
+                        triggerSPenHaptic(prefs.sPenHaptics, 12);
+                      }}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-left transition ${
+                        prefs.sPenButtonAction === 'hold-eraser' &&
+                        prefs.sPenDoublePressAction === 'eyedropper'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                          : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold leading-tight">Hold Erase</div>
+                      <div className="text-[9.5px] opacity-75 leading-tight">2× Press Dropper</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePrefs({
+                          sPenButtonAction: 'eyedropper',
+                          sPenDoublePressAction: 'toggle-eraser',
+                        });
+                        triggerSPenHaptic(prefs.sPenHaptics, 12);
+                      }}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-left transition ${
+                        prefs.sPenButtonAction === 'eyedropper' &&
+                        prefs.sPenDoublePressAction === 'toggle-eraser'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                          : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold leading-tight">Hold Dropper</div>
+                      <div className="text-[9.5px] opacity-75 leading-tight">2× Press Eraser</div>
+                    </button>
+                  </div>
+
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-semibold text-[#52525E]">Side Button</div>
                     <div className="grid grid-cols-4 gap-1">

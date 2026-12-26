@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, ChevronUp, Droplet, Eye, Layers as LayersIcon, Pipette, Plus } from 'lucide-react';
+import { Check, ChevronUp, Droplet, Eye, Layers as LayersIcon, Pause, Pipette, Play, Plus } from 'lucide-react';
 import {
   BlendToolMode,
   BrushToolType,
@@ -93,10 +93,16 @@ interface FloatingToolbarProps {
   insetLeft?: number;
   insetRight?: number;
   displayScale?: number;
+  hideLayersOrb?: boolean;
+  compactPhone?: boolean;
+  phoneColorBottomCorner?: 'bottom-left' | 'bottom-right';
   onTapDockSlot: (slotIndex: number) => void;
   onDoubleTapDockSlot?: (slotIndex: number) => void;
   showDryButton?: boolean;
+  hasWetPaint?: boolean;
+  wcFlowPaused?: boolean;
   onDryPaint?: () => void;
+  onToggleWcFlowPaused?: () => void;
   onToggleEyedropper: () => void;
   onStartEyedropperDrag: (pointerId: number, clientX: number, clientY: number) => void;
   onToggleLayers: () => void;
@@ -133,10 +139,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   insetLeft = 0,
   insetRight = 0,
   displayScale = 1,
+  hideLayersOrb = false,
+  compactPhone = false,
+  phoneColorBottomCorner,
   onTapDockSlot,
   onDoubleTapDockSlot,
   showDryButton = false,
+  hasWetPaint = false,
+  wcFlowPaused = false,
   onDryPaint,
+  onToggleWcFlowPaused,
   onToggleEyedropper,
   onStartEyedropperDrag,
   onToggleLayers,
@@ -419,6 +431,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     );
   }
 
+  const effectiveColorsLayout: FloatingWidgetLayout =
+    phoneColorBottomCorner && !layoutEditMode
+      ? {
+          ...floatingLayout.colors,
+          dock: phoneColorBottomCorner,
+          x: phoneColorBottomCorner === 'bottom-left' ? 0.1 : 0.9,
+          y: 0.92,
+        }
+      : floatingLayout.colors;
+
   const layersStyle = getFloatingWidgetStyle(
     floatingLayout.layers,
     insetLeft,
@@ -426,7 +448,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     displayScale
   );
   const colorsStyle = getFloatingWidgetStyle(
-    floatingLayout.colors,
+    effectiveColorsLayout,
     insetLeft,
     insetRight,
     displayScale
@@ -442,7 +464,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const dockAtBottom = floatingLayout.dock.dock === 'bottom-center';
   const liftColorsOnNarrow =
     dockAtBottom &&
-    (floatingLayout.colors.dock === 'bottom-left' || floatingLayout.colors.dock === 'bottom-right');
+    (effectiveColorsLayout.dock === 'bottom-left' || effectiveColorsLayout.dock === 'bottom-right');
   const liftLayersOnNarrow =
     dockAtBottom &&
     (floatingLayout.layers.dock === 'bottom-left' || floatingLayout.layers.dock === 'bottom-right');
@@ -477,64 +499,68 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   return (
     <>
       {/* Borderless Floating Layers + Hide/Show Eye (Pure Black & White) */}
-      <div
-        data-studio-toolbar=""
-        style={layersStyle}
-        className={`z-30 flex flex-col items-center gap-1.5 sm:gap-2 touch-none ${
-          liftLayersOnNarrow
-            ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
-            : ''
-        } ${editHighlightClass('layers')}`}
-        onPointerDown={(e) => e.stopPropagation()}
-        {...makeEditDragHandlers('layers')}
-      >
-        {renderEditBadge('layers', 'Layers')}
-
-        <button
-          type="button"
-          onClick={onToggleLayers}
-          aria-label={`Layers panel (${layersCount} layers)`}
-          aria-expanded={layersOpen}
-          title={`Layers (${layersCount})`}
-          className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/98 border border-black/12 shadow-[0_4px_14px_rgba(20,20,24,0.16)] flex items-center justify-center transition-transform active:scale-90 touch-manipulation ${
-            layersOpen
-              ? 'scale-105 ring-2 ring-[#E85D3F]/60 text-[#141418]'
-              : 'text-[#141418] hover:scale-105'
-          }`}
+      {(!hideLayersOrb || layoutEditMode || floatingControlsHidden) && (
+        <div
+          data-studio-toolbar=""
+          style={layersStyle}
+          className={`z-30 flex flex-col items-center gap-1.5 sm:gap-2 touch-none ${
+            liftLayersOnNarrow
+              ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
+              : ''
+          } ${editHighlightClass('layers')}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          {...makeEditDragHandlers('layers')}
         >
-          <LayersIcon className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px]" />
-          <span
-            className={`absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
-              layersOpen
-                ? 'bg-[#E85D3F] text-white ring-1 ring-white'
-                : 'bg-[#141418] text-white ring-1 ring-white/90'
-            }`}
-          >
-            {layersCount}
-          </span>
-        </button>
+          {renderEditBadge('layers', 'Layers')}
 
-        {/* Restore button shown only while floating controls are hidden so users can never get locked out */}
-        {floatingControlsHidden && (
-          <button
-            type="button"
-            onClick={onToggleFloatingControlsHidden}
-            aria-label="Show floating toolbars and controls"
-            aria-pressed={true}
-            title="Show floating controls"
-            className="w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 scale-110 text-[#141418]"
-          >
-            <Eye className="w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
-          </button>
-        )}
-      </div>
+          {(!hideLayersOrb || layoutEditMode) && (
+            <button
+              type="button"
+              onClick={onToggleLayers}
+              aria-label={`Layers panel (${layersCount} layers)`}
+              aria-expanded={layersOpen}
+              title={`Layers (${layersCount})`}
+              className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/98 border border-black/12 shadow-[0_4px_14px_rgba(20,20,24,0.16)] flex items-center justify-center transition-transform active:scale-90 touch-manipulation ${
+                layersOpen
+                  ? 'scale-105 ring-2 ring-[#E85D3F]/60 text-[#141418]'
+                  : 'text-[#141418] hover:scale-105'
+              }`}
+            >
+              <LayersIcon className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px]" />
+              <span
+                className={`absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
+                  layersOpen
+                    ? 'bg-[#E85D3F] text-white ring-1 ring-white'
+                    : 'bg-[#141418] text-white ring-1 ring-white/90'
+                }`}
+              >
+                {layersCount}
+              </span>
+            </button>
+          )}
+
+          {/* Restore button shown only while floating controls are hidden so users can never get locked out */}
+          {floatingControlsHidden && (
+            <button
+              type="button"
+              onClick={onToggleFloatingControlsHidden}
+              aria-label="Show floating toolbars and controls"
+              aria-pressed={true}
+              title="Show floating controls"
+              className="w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 scale-110 text-[#141418]"
+            >
+              <Eye className="w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_2px_4px_rgba(20,20,24,0.18)]" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Borderless Floating Color Swatches Button (No Outer Box) */}
       {(() => {
-        const colorsDock = floatingLayout.colors.dock;
+        const colorsDock = effectiveColorsLayout.dock;
         const quickColorsOpenDownward =
           colorsDock.startsWith('top-') ||
-          (colorsDock === 'free' && floatingLayout.colors.y < 0.36);
+          (colorsDock === 'free' && effectiveColorsLayout.y < 0.36);
 
         return (
           <div
@@ -717,6 +743,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           className={`z-30 flex items-center justify-center gap-2 touch-none overflow-visible ${
             isDockVertical
               ? 'flex-col max-h-[82dvh]'
+              : compactPhone
+              ? 'flex-row max-w-[calc(100vw-24px)]'
               : 'flex-row max-[349px]:max-w-[calc(100vw-16px)] max-w-[calc(100vw-124px)] sm:max-w-[calc(100vw-164px)]'
           } ${editHighlightClass('dock')}`}
           onPointerDown={(e) => e.stopPropagation()}
@@ -725,9 +753,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           {renderEditBadge('dock', 'Tool Bar')}
 
           <div
-            className={`relative flex overflow-visible bg-white/98 border border-black/12 shadow-[0_6px_22px_rgba(20,20,24,0.16)] ${
+            className={`relative flex overflow-visible bg-white/95 backdrop-blur-md border border-black/10 shadow-[0_4px_18px_rgba(20,20,24,0.14)] ${
               isDockVertical
                 ? 'flex-col items-center gap-0.5 px-1.5 py-2 rounded-full'
+                : compactPhone
+                ? 'flex-row items-end gap-0.5 px-2 pt-1 pb-0.5 rounded-full'
                 : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 min-[400px]:px-2 sm:px-3 pt-1.5 pb-1 rounded-full'
             }`}
           >
@@ -805,6 +835,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   className={`relative flex ${
                     isDockVertical
                       ? 'w-[40px] sm:w-[46px] h-[44px] sm:h-[52px] items-center'
+                      : compactPhone
+                      ? 'w-[34px] min-[400px]:w-[38px] h-[42px] items-end'
                       : 'w-[32px] min-[400px]:w-[36px] sm:w-[44px] h-[50px] sm:h-[60px] items-end'
                   } justify-center rounded-2xl transition-transform duration-150 ease-out active:scale-95 shrink-0 focus:outline-none touch-manipulation will-change-transform ${verticalShiftClass}`}
                 >
@@ -828,6 +860,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                       className={
                         isDockVertical
                           ? 'w-[26px] h-[38px] sm:w-[30px] sm:h-[44px] shrink-0'
+                          : compactPhone
+                          ? 'w-[22px] h-[36px] min-[400px]:w-[24px] min-[400px]:h-[38px] shrink-0'
                           : 'w-[25px] h-[42px] min-[400px]:w-[27px] min-[400px]:h-[45px] sm:w-[34px] sm:h-[54px] shrink-0'
                       }
                     />
@@ -845,6 +879,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               className={`${
                 isDockVertical
                   ? 'w-[40px] sm:w-[46px] h-[38px] sm:h-[42px]'
+                  : compactPhone
+                  ? 'w-[30px] h-[42px]'
                   : 'w-[28px] min-[400px]:w-[32px] sm:w-[36px] h-[50px] sm:h-[60px]'
               } flex items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-90 shrink-0 touch-none focus:outline-none will-change-transform ${
                 eyedropperActive
@@ -920,20 +956,65 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           </div>
 
           {showDryButton && onDryPaint && !layoutEditMode && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDryPaint();
-              }}
-              aria-label="Dry watercolor paint"
-              title="Dry wet watercolor ink"
-              className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full bg-white/98 border border-black/12 shadow-[0_6px_22px_rgba(20,20,24,0.16)] text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EFF6FF] active:scale-90 transition-all duration-150 touch-manipulation focus:outline-none ${
+            <div
+              className={`shrink-0 flex ${
+                isDockVertical ? 'flex-col' : 'flex-row'
+              } items-center gap-1.5 ${
                 isDockVertical ? '' : 'max-[430px]:absolute max-[430px]:-top-12 max-[430px]:right-0'
               }`}
             >
-              <Droplet className="w-[18px] h-[18px] fill-[#2563EB]/15 pointer-events-none" />
-            </button>
+              {onToggleWcFlowPaused && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleWcFlowPaused();
+                  }}
+                  aria-label={wcFlowPaused ? 'Resume watercolor flow' : 'Pause watercolor flow'}
+                  aria-pressed={wcFlowPaused}
+                  title={
+                    wcFlowPaused
+                      ? 'Flow Paused — tap to resume pigment diffusion'
+                      : 'Pause live watercolor diffusion while painting'
+                  }
+                  className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_22px_rgba(20,20,24,0.16)] active:scale-90 transition-all duration-150 touch-manipulation focus:outline-none ${
+                    wcFlowPaused
+                      ? 'bg-[#FEF3C7] border-[#D97706]/40 text-[#B45309] hover:bg-[#FDE68A]'
+                      : 'bg-white/98 border-black/12 text-[#52525E] hover:text-[#141418] hover:bg-[#F4F5F7]'
+                  }`}
+                >
+                  {wcFlowPaused ? (
+                    <Play className="w-[16px] h-[16px] fill-current ml-0.5 pointer-events-none" />
+                  ) : (
+                    <Pause className="w-[16px] h-[16px] pointer-events-none" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDryPaint();
+                }}
+                aria-label="Dry watercolor paint"
+                title={
+                  hasWetPaint
+                    ? 'Dry wet watercolor wash to lock layer before glazing'
+                    : 'Dry watercolor paper'
+                }
+                className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_22px_rgba(20,20,24,0.16)] active:scale-90 transition-all duration-150 touch-manipulation focus:outline-none ${
+                  hasWetPaint
+                    ? 'bg-[#EFF6FF] border-[#2563EB]/40 text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                    : 'bg-white/98 border-black/12 text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EFF6FF]'
+                }`}
+              >
+                <Droplet
+                  className={`w-[18px] h-[18px] pointer-events-none ${
+                    hasWetPaint ? 'fill-[#2563EB]/30' : 'fill-[#2563EB]/15'
+                  }`}
+                />
+              </button>
+            </div>
           )}
         </nav>
       )}

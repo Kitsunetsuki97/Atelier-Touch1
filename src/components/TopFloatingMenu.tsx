@@ -7,6 +7,7 @@ import {
   Cloud,
   Compass,
   Download,
+  Layers as LayersIcon,
   LayoutGrid,
   MoreHorizontal,
   Pause,
@@ -66,6 +67,11 @@ interface TopFloatingMenuProps {
   onVideoTogglePlayPause?: () => void;
   onVideoRewind?: () => void;
   onVideoPlaceTimestamp?: () => void;
+  phoneUnifiedControls?: {
+    layersCount: number;
+    layersOpen: boolean;
+    onToggleLayers: () => void;
+  };
 }
 
 const MONO_DROP =
@@ -113,6 +119,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   onVideoTogglePlayPause,
   onVideoRewind,
   onVideoPlaceTimestamp,
+  phoneUnifiedControls,
 }) => {
   const [localCollapsed, setLocalCollapsed] = useState(false);
   const [socialExpanded, setSocialExpanded] = useState(false);
@@ -360,7 +367,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
           </button>
         </div>
 
-        {/* Right: Gallery */}
+        {/* Right: Gallery (+ unified compact Layers & Color on phone to eliminate 4-edge clutter) */}
         <div
           className="pointer-events-auto flex items-center gap-1 shrink-0"
           onPointerDown={(e) => e.stopPropagation()}
@@ -373,13 +380,48 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             }}
             aria-label="Open Gallery — create, switch, and organize artworks"
             title="Gallery"
-            className={`w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 sm:w-auto sm:px-2 ${
+            className={`${
+              phoneUnifiedControls
+                ? 'w-9 h-9 min-[400px]:w-10 min-[400px]:h-10'
+                : 'w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 sm:w-auto sm:px-2'
+            } ${
               isLandscapePhone ? '!h-9' : ''
             } flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
           >
-            <LayoutGrid className="w-[21px] h-[21px] min-[400px]:w-[22px] min-[400px]:h-[22px] shrink-0" />
-            <span className="hidden sm:inline">Gallery</span>
+            <LayoutGrid className="w-[20px] h-[20px] min-[400px]:w-[21px] min-[400px]:h-[21px] shrink-0" />
+            {!phoneUnifiedControls && <span className="hidden sm:inline">Gallery</span>}
           </button>
+
+          {phoneUnifiedControls && (
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                phoneUnifiedControls.onToggleLayers();
+              }}
+              aria-label={`Layers panel (${phoneUnifiedControls.layersCount} layers)`}
+              aria-expanded={phoneUnifiedControls.layersOpen}
+              title={`Layers (${phoneUnifiedControls.layersCount})`}
+              className={`relative w-9 h-9 min-[400px]:w-10 min-[400px]:h-10 ${
+                isLandscapePhone ? '!h-9' : ''
+              } rounded-full flex items-center justify-center transition active:scale-90 shrink-0 ${
+                phoneUnifiedControls.layersOpen
+                  ? 'bg-white/95 ring-2 ring-[#E85D3F]/70 text-[#141418] shadow-sm'
+                  : `text-[#141418] hover:scale-108 ${MONO_DROP}`
+              }`}
+            >
+              <LayersIcon className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px]" />
+              <span
+                className={`absolute top-0.5 right-0 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
+                  phoneUnifiedControls.layersOpen
+                    ? 'bg-[#E85D3F] text-white ring-1 ring-white'
+                    : 'bg-[#141418] text-white ring-1 ring-white/90'
+                }`}
+              >
+                {phoneUnifiedControls.layersCount}
+              </span>
+            </button>
+          )}
         </div>
       </header>
 

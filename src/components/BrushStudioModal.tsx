@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import {
   Check,
   ChevronDown,
+  ChevronUp,
   Download,
   Droplets,
   Eraser,
@@ -45,6 +46,7 @@ import {
 } from '../utils/brushes';
 import { TipGrainCreatorModal } from './TipGrainCreatorModal';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
+import { PhoneSheetHandle, usePhoneSheet } from './PhoneSheetHandle';
 
 interface BrushStudioModalProps {
   open: boolean;
@@ -144,10 +146,17 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     visible: false,
   });
   const [padUndoCount, setPadUndoCount] = useState<number>(0);
+  const [mobilePadCollapsed, setMobilePadCollapsed] = useState<boolean>(false);
+  const [mobileSaveOpen, setMobileSaveOpen] = useState<boolean>(false);
+  const phoneSheet = usePhoneSheet(open, onClose);
 
   const padBoxRef = useRef<HTMLDivElement | null>(null);
   const padCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [padDims, setPadDims] = useState<{ w: number; h: number }>({ w: 720, h: 420 });
+  const [padDims, setPadDims] = useState<{ cssW: number; cssH: number; dpr: number }>({
+    cssW: 360,
+    cssH: 132,
+    dpr: 2,
+  });
   const padSessionRef = useRef<ActiveStrokeSession | null>(null);
   const padGlazeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const padBaseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -169,6 +178,8 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         : activeColor
     );
     setHasUserDrawn(false);
+    setMobilePadCollapsed(false);
+    setMobileSaveOpen(false);
   }, [open, customBrush?.id, customBrush?.name, brushTool, activeColor]);
 
   const updateShader = useCallback(
@@ -184,7 +195,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     [onUpdateSettings, settings.shaderParams]
   );
 
-  // Keep the Brush Studio test pad matched 1:1 to its CSS box aspect ratio (no vertical squashing on mobile)
+  // Keep the Brush Studio test pad matched 1:1 to its CSS box with native retina DPR (no squashing or blur)
   useLayoutEffect(() => {
     if (!open) return;
     const box = padBoxRef.current;
@@ -193,17 +204,21 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       if (hasUserDrawn) return;
       const rect = box.getBoundingClientRect();
       if (rect.width < 40 || rect.height < 40) return;
-      const scale = typeof window !== 'undefined' ? Math.min(2, Math.max(1.25, window.devicePixelRatio || 1)) : 1.5;
-      const w = Math.max(240, Math.min(960, Math.round(rect.width * scale)));
-      const h = Math.max(140, Math.min(720, Math.round(rect.height * scale)));
-      setPadDims((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const dpr = typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1.5;
+      const cssW = Math.max(160, Math.round(rect.width));
+      const cssH = Math.max(84, Math.round(rect.height));
+      setPadDims((prev) =>
+        prev.cssW === cssW && prev.cssH === cssH && prev.dpr === dpr
+          ? prev
+          : { cssW, cssH, dpr }
+      );
     };
     syncDims();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(syncDims);
     ro.observe(box);
     return () => ro.disconnect();
-  }, [open, hasUserDrawn]);
+  }, [open, hasUserDrawn, mobilePadCollapsed, phoneSheet.isExpanded]);
 
   const renderSamplePreview = useCallback(() => {
     const canvas = padCanvasRef.current;
@@ -211,14 +226,26 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+    const { cssW: w, cssH: h, dpr } = padDims;
+    const bw = Math.max(1, Math.round(w * dpr));
+    const bh = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     const sp = settings.shaderParams;
     const isClearWater = Boolean(sp?.clearWaterMode);
+    const isWaterLift = Boolean(sp?.waterLiftMode);
     const isWetWatercolor =
-      brushTool === 'water' && !isClearWater && (settings.wetness ?? 0) > 0.35;
+      brushTool === 'water' && !isClearWater && !isWaterLift && (settings.wetness ?? 0) > 0.35;
     const isFineLead =
       brushTool === 'pencil' &&
       (sp?.proceduralTipId === 'sharpGraphitePoint' || settings.size <= 3.6);
@@ -228,156 +255,146 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       (brushTool === 'pencil' && !isFineLead && !isFlatBlade && settings.size >= 10) ||
       brushTool === 'charcoal';
 
+    const maxPreviewSize = Math.min(54, Math.max(22, h * 0.44));
     const previewSettings: ToolSettings = {
       ...settings,
       size: isFineLead
-        ? Math.max(2, Math.min(8, settings.size * 1.4))
-        : Math.min(68, Math.max(4, settings.size)),
+        ? Math.max(1.5, Math.min(5.5, settings.size * 1.1))
+        : Math.min(maxPreviewSize, Math.max(2.5, settings.size)),
       opacity: Math.max(0.02, settings.opacity),
     };
     const strokeHex = isClearWater
       ? padLightBg
         ? '#38BDF8'
         : '#7DD3FC'
+      : isWaterLift
+      ? '#141418'
       : padLightBg && (padColor.toUpperCase() === '#F4F4F6' || padColor.toUpperCase() === '#FFFFFF')
       ? '#141418'
       : !padLightBg && padColor.toUpperCase() === '#141418'
       ? '#F4F4F6'
       : padColor;
 
-    const drawPass = (
-      pts: { x: number; y: number; pressure: number; dt: number; tiltX?: number; tiltY?: number }[],
-      seed: number
-    ) => {
-      const passCanvas = getStudioPreviewPassCanvas(w, h);
-      if (!passCanvas) return;
-      const passCtx = passCanvas.getContext('2d');
-      if (!passCtx) return;
-      passCtx.clearRect(0, 0, w, h);
-      let tMs = 100;
-      const firstTilt =
-        pts[0].tiltX !== undefined || pts[0].tiltY !== undefined
-          ? { tiltX: pts[0].tiltX ?? 0, tiltY: pts[0].tiltY ?? 0, twist: 0 }
+    const passCanvas = getStudioPreviewPassCanvas(bw, bh);
+    if (!passCanvas) {
+      ctx.restore();
+      return;
+    }
+    const passCtx = passCanvas.getContext('2d');
+    if (!passCtx) {
+      ctx.restore();
+      return;
+    }
+    passCtx.save();
+    passCtx.setTransform(1, 0, 0, 1, 0, 0);
+    passCtx.clearRect(0, 0, bw, bh);
+    passCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    passCtx.imageSmoothingEnabled = true;
+    passCtx.imageSmoothingQuality = 'high';
+
+    // Single fluid, graceful calligraphic S-curve (clean Procreate-style pressure swell & taper)
+    const steps = 64;
+    const padX = Math.max(22, w * 0.085);
+    const spanW = Math.max(40, w - padX * 2);
+    const centerY = h * 0.48;
+    const ampY = Math.min(h * 0.27, 46);
+    const pts: { x: number; y: number; pressure: number; dt: number; tiltX?: number; tiltY?: number }[] = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = padX + t * spanW;
+      const y = centerY - Math.sin(t * Math.PI * 2) * ampY;
+      // Smooth entry taper -> rich mid-pressure belly -> graceful exit taper
+      const env = Math.sin(t * Math.PI);
+      const pressure = Math.max(0.08, Math.min(1, 0.1 + Math.pow(env, 0.72) * 0.88));
+      const tiltX = isShadingPencil ? 26 + env * 22 : undefined;
+      const tiltY = isShadingPencil ? 14 + env * 12 : undefined;
+      pts.push({ x, y, pressure, dt: 14, tiltX, tiltY });
+    }
+
+    let tMs = 100;
+    const firstTilt =
+      pts[0].tiltX !== undefined || pts[0].tiltY !== undefined
+        ? { tiltX: pts[0].tiltX ?? 0, tiltY: pts[0].tiltY ?? 0, twist: 0 }
+        : undefined;
+    const session = createStrokeSession(
+      brushTool,
+      strokeHex,
+      previewSettings,
+      pts[0].x,
+      pts[0].y,
+      pts[0].pressure,
+      'pen',
+      tMs,
+      w,
+      h,
+      'off',
+      777,
+      firstTilt
+        ? { sPen: { tiltEnabled: true, tiltStrength: 0.72, initialSample: firstTilt } }
+        : undefined
+    );
+    stampInitialPoint(passCtx, session);
+    for (let i = 1; i < pts.length; i++) {
+      tMs += pts[i].dt;
+      const pt = pts[i];
+      const ptTilt =
+        pt.tiltX !== undefined || pt.tiltY !== undefined
+          ? { tiltX: pt.tiltX ?? 0, tiltY: pt.tiltY ?? 0, twist: 0 }
           : undefined;
-      const session = createStrokeSession(
-        brushTool,
-        strokeHex,
-        previewSettings,
-        pts[0].x,
-        pts[0].y,
-        pts[0].pressure,
-        'pen',
-        tMs,
-        w,
-        h,
-        'off',
-        seed,
-        firstTilt
-          ? { sPen: { tiltEnabled: true, tiltStrength: 0.72, initialSample: firstTilt } }
-          : undefined
-      );
-      stampInitialPoint(passCtx, session);
-      for (let i = 1; i < pts.length; i++) {
-        tMs += pts[i].dt;
-        const pt = pts[i];
-        const ptTilt =
-          pt.tiltX !== undefined || pt.tiltY !== undefined
-            ? { tiltX: pt.tiltX ?? 0, tiltY: pt.tiltY ?? 0, twist: 0 }
-            : undefined;
-        renderStrokeSegment(passCtx, session, pt.x, pt.y, pt.pressure, tMs, undefined, ptTilt);
-      }
-      finishStrokeTaper(passCtx, session);
+      renderStrokeSegment(passCtx, session, pt.x, pt.y, pt.pressure, tMs, undefined, ptTilt);
+    }
+    finishStrokeTaper(passCtx, session);
+    passCtx.restore();
 
-      if (isClearWater) {
+    if (isWaterLift) {
+      const band = document.createElement('canvas');
+      band.width = bw;
+      band.height = bh;
+      const bctx = band.getContext('2d');
+      if (bctx) {
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const bgGrad = bctx.createLinearGradient(padX, 0, w - padX, 0);
+        bgGrad.addColorStop(0, 'rgba(56, 130, 210, 0.14)');
+        bgGrad.addColorStop(0.5, 'rgba(37, 99, 235, 0.44)');
+        bgGrad.addColorStop(1, 'rgba(56, 130, 210, 0.14)');
+        bctx.fillStyle = bgGrad;
+        bctx.beginPath();
+        bctx.roundRect(padX, h * 0.18, spanW, h * 0.62, h * 0.31);
+        bctx.fill();
+
+        bctx.globalCompositeOperation = 'destination-out';
+        bctx.globalAlpha = Math.min(0.84, Math.max(0.24, previewSettings.opacity * 0.78));
+        bctx.drawImage(passCanvas, 0, 0, bw, bh, 0, 0, w, h);
+        ctx.drawImage(band, 0, 0, bw, bh, 0, 0, w, h);
+      }
+    } else if (isClearWater) {
+      ctx.save();
+      if (typeof ctx.filter === 'string') {
+        ctx.filter = 'blur(2.4px)';
+      }
+      ctx.globalAlpha = Math.min(0.24, Math.max(0.1, previewSettings.opacity * 0.25));
+      ctx.drawImage(passCanvas, 0, 0, bw, bh, 0, 0, w, h);
+      ctx.filter = 'none';
+      ctx.globalAlpha = Math.min(0.38, Math.max(0.16, previewSettings.opacity * 0.42));
+      ctx.drawImage(passCanvas, 0, 0, bw, bh, 0, 0, w, h);
+      ctx.restore();
+    } else {
+      if (isWetWatercolor && typeof ctx.filter === 'string') {
         ctx.save();
-        if (typeof ctx.filter === 'string') {
-          ctx.filter = 'blur(3px)';
-        }
-        ctx.globalAlpha = Math.min(0.24, Math.max(0.1, previewSettings.opacity * 0.25));
-        ctx.drawImage(passCanvas, 0, 0, w, h, 0, 0, w, h);
-        ctx.filter = 'none';
-        ctx.globalAlpha = Math.min(0.38, Math.max(0.16, previewSettings.opacity * 0.42));
-        ctx.drawImage(passCanvas, 0, 0, w, h, 0, 0, w, h);
-        ctx.restore();
-      } else {
-        if (isWetWatercolor && typeof ctx.filter === 'string') {
-          ctx.save();
-          ctx.filter = 'blur(4.5px)';
-          ctx.globalAlpha = Math.min(0.32, previewSettings.opacity * 0.36);
-          ctx.drawImage(passCanvas, 0, 0, w, h, 0, 0, w, h);
-          ctx.restore();
-        }
-        ctx.save();
-        ctx.globalAlpha = previewSettings.opacity;
-        ctx.drawImage(passCanvas, 0, 0, w, h, 0, 0, w, h);
+        ctx.filter = 'blur(3.6px)';
+        ctx.globalAlpha = Math.min(0.32, previewSettings.opacity * 0.36);
+        ctx.drawImage(passCanvas, 0, 0, bw, bh, 0, 0, w, h);
         ctx.restore();
       }
-    };
-
-    const mainPts: { x: number; y: number; pressure: number; dt: number; tiltX?: number; tiltY?: number }[] = [];
-    for (let i = 0; i <= 54; i++) {
-      const t = i / 54;
-      const tiltX = isShadingPencil ? 24 + Math.min(1, t * 1.4) * 30 : undefined;
-      const tiltY = isShadingPencil ? 12 + Math.min(1, t * 1.4) * 16 : undefined;
-      if (t < 0.28) {
-        const u = t / 0.28;
-        mainPts.push({
-          x: w * (0.08 + u * 0.2),
-          y: h * (0.72 - Math.sin(u * Math.PI * 0.6) * 0.38),
-          pressure: 0.14 + u * 0.74,
-          dt: 20,
-          tiltX,
-          tiltY,
-        });
-      } else if (t < 0.58) {
-        const u = (t - 0.28) / 0.3;
-        mainPts.push({
-          x: w * (0.28 + u * 0.34),
-          y: h * (0.34 + Math.sin(u * Math.PI) * 0.3),
-          pressure: 0.88 + Math.sin(u * Math.PI) * 0.12,
-          dt: 22,
-          tiltX,
-          tiltY,
-        });
-      } else if (t < 0.74) {
-        const u = (t - 0.58) / 0.16;
-        mainPts.push({
-          x: w * (0.62 + u * 0.01),
-          y: h * (0.3 + u * 0.44),
-          pressure: 0.86 - u * 0.24,
-          dt: 12,
-          tiltX,
-          tiltY,
-        });
-      } else {
-        const u = (t - 0.74) / 0.26;
-        mainPts.push({
-          x: w * (0.63 + u * 0.29),
-          y: h * (0.74 - Math.pow(u, 0.85) * 0.46),
-          pressure: Math.max(0.05, 0.62 * (1 - Math.pow(u, 0.72))),
-          dt: 5,
-          tiltX,
-          tiltY,
-        });
-      }
+      ctx.save();
+      ctx.globalAlpha = previewSettings.opacity;
+      ctx.drawImage(passCanvas, 0, 0, bw, bh, 0, 0, w, h);
+      ctx.restore();
     }
 
-    const crossPts: { x: number; y: number; pressure: number; dt: number; tiltX?: number; tiltY?: number }[] = [];
-    for (let i = 0; i <= 18; i++) {
-      const t = i / 18;
-      crossPts.push({
-        x: w * (0.34 + t * 0.22),
-        y: h * (0.14 + t * 0.72),
-        pressure: 0.48 + Math.sin(t * Math.PI) * 0.34,
-        dt: 18,
-        tiltX: isShadingPencil ? 34 : undefined,
-        tiltY: isShadingPencil ? 18 : undefined,
-      });
-    }
-
-    drawPass(mainPts, 777);
-    drawPass(crossPts, 799);
-  }, [brushTool, padColor, padLightBg, settings]);
+    ctx.restore();
+  }, [brushTool, padColor, padDims, padLightBg, settings]);
 
   useEffect(() => {
     if (!open || hasUserDrawn) return;
@@ -416,8 +433,8 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
-      y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height,
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
     };
   };
 
@@ -426,6 +443,9 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     const canvas = padCanvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
+
+    const { cssW, cssH, dpr } = padDims;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     if (!hasUserDrawn) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -465,8 +485,8 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.72,
       e.pointerType,
       performance.now(),
-      canvas.width,
-      canvas.height,
+      cssW,
+      cssH,
       'off',
       undefined,
       {
@@ -504,15 +524,22 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     const bctx = baseCanvas.getContext('2d');
     const gctx = glazeCanvas.getContext('2d');
     if (bctx) {
+      bctx.setTransform(1, 0, 0, 1, 0, 0);
       bctx.clearRect(0, 0, baseCanvas.width, baseCanvas.height);
       bctx.drawImage(canvas, 0, 0);
     }
     if (gctx) {
+      gctx.setTransform(1, 0, 0, 1, 0, 0);
       gctx.clearRect(0, 0, glazeCanvas.width, glazeCanvas.height);
+      gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       stampInitialPoint(gctx, session);
       ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = session.waterLiftMode ? 'destination-out' : 'source-over';
       ctx.globalAlpha = session.clearWaterMode
         ? Math.min(0.38, Math.max(0.16, session.opacity * 0.42))
+        : session.waterLiftMode
+        ? Math.min(0.75, Math.max(0.15, session.opacity * 0.6))
         : session.opacity;
       ctx.drawImage(glazeCanvas, 0, 0);
       ctx.restore();
@@ -538,17 +565,16 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
     const list = coalesced.length > 0 ? coalesced : [nativeEv];
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / Math.max(1, rect.width);
-    const scaleY = canvas.height / Math.max(1, rect.height);
     const glazeCanvas = padGlazeCanvasRef.current;
     const baseCanvas = padBaseCanvasRef.current;
     const targetCtx = glazeCanvas ? glazeCanvas.getContext('2d') : ctx;
     if (!targetCtx) return;
 
+    targetCtx.setTransform(padDims.dpr, 0, 0, padDims.dpr, 0, 0);
     for (let i = 0; i < list.length; i++) {
       const ev = list[i];
-      const px = (ev.clientX - rect.left) * scaleX;
-      const py = (ev.clientY - rect.top) * scaleY;
+      const px = ev.clientX - rect.left;
+      const py = ev.clientY - rect.top;
       const pressure = ev.pointerType === 'pen' && ev.pressure > 0 ? ev.pressure : 0.72;
       renderStrokeSegment(targetCtx, session, px, py, pressure, ev.timeStamp || performance.now(), null, {
         tiltX: ev.tiltX,
@@ -558,11 +584,15 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     }
 
     if (baseCanvas && glazeCanvas) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(baseCanvas, 0, 0);
       ctx.save();
+      ctx.globalCompositeOperation = session.waterLiftMode ? 'destination-out' : 'source-over';
       ctx.globalAlpha = session.clearWaterMode
         ? Math.min(0.38, Math.max(0.16, session.opacity * 0.42))
+        : session.waterLiftMode
+        ? Math.min(0.75, Math.max(0.15, session.opacity * 0.6))
         : session.opacity;
       ctx.drawImage(glazeCanvas, 0, 0);
       ctx.restore();
@@ -579,17 +609,23 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       if (baseCanvas && glazeCanvas) {
         const gctx = glazeCanvas.getContext('2d');
         if (gctx) {
+          gctx.setTransform(padDims.dpr, 0, 0, padDims.dpr, 0, 0);
           finishStrokeTaper(gctx, session);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(baseCanvas, 0, 0);
           ctx.save();
+          ctx.globalCompositeOperation = session.waterLiftMode ? 'destination-out' : 'source-over';
           ctx.globalAlpha = session.clearWaterMode
             ? Math.min(0.38, Math.max(0.16, session.opacity * 0.42))
+            : session.waterLiftMode
+            ? Math.min(0.75, Math.max(0.15, session.opacity * 0.6))
             : session.opacity;
           ctx.drawImage(glazeCanvas, 0, 0);
           ctx.restore();
         }
       } else {
+        ctx.setTransform(padDims.dpr, 0, 0, padDims.dpr, 0, 0);
         finishStrokeTaper(ctx, session);
       }
     }
@@ -610,6 +646,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     const canvas = padCanvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
     padUndoStackRef.current = [];
@@ -733,7 +770,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:p-5"
+      className="fixed inset-0 z-50 bg-transparent sm:bg-black/35 flex items-end justify-center p-0 pt-[max(8px,env(safe-area-inset-top,0px))] sm:items-center sm:p-5"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -742,24 +779,55 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         {...getPanelMotionProps('center')}
         role="dialog"
         aria-label="Brush Shader Studio"
+        style={phoneSheet.sheetDragStyle}
         onPointerDown={(e) => e.stopPropagation()}
-        className="w-full max-w-[min(820px,calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] h-[min(90dvh,calc(100dvh-16px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] md:h-auto md:max-h-[min(84dvh,calc(100dvh-24px))] [@media(max-height:500px)]:max-h-[calc(100dvh-12px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
+        className={`w-full sm:max-w-[min(820px,calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] ${
+          phoneSheet.isExpanded
+            ? 'h-[min(84dvh,calc(100dvh-16px-env(safe-area-inset-top,0px)))]'
+            : 'h-[min(56dvh,480px)]'
+        } sm:h-[min(86dvh,720px)] md:h-auto md:max-h-[min(84dvh,calc(100dvh-24px))] [@media(max-height:500px)]:h-[calc(100dvh-12px-env(safe-area-inset-top,0px))] rounded-t-[26px] rounded-b-none sm:rounded-2xl bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.18)] sm:shadow-2xl text-[#141418] flex flex-col overflow-hidden transition-[height] duration-200 ${
+          phoneSheet.peekOpacityClass
+        }`}
       >
-        {/* Top Bar */}
-        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-black/10 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Tactile mobile drag/resize/peek handle */}
+        <PhoneSheetHandle sheet={phoneSheet} bgClassName="bg-white/98" />
+
+        {/* Compact Top Bar */}
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 sm:py-3 border-b border-black/10 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <Sliders className="w-4 h-4 text-[#E85D3F] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[14px] font-semibold leading-tight truncate">
+            <div className="min-w-0 flex items-baseline gap-1.5 sm:block">
+              <div className="text-[13.5px] sm:text-[14px] font-semibold leading-tight truncate">
                 Brush Studio
               </div>
               <div className="text-[11px] text-[#52525E] truncate">
-                {customBrush?.name ?? TOOL_DESCRIPTIONS[brushTool]?.label ?? 'Brush'} ·{' '}
-                {shader.enabled ? 'Custom Shader' : 'Native Engine'}
+                <span className="sm:hidden">· </span>
+                {customBrush?.name ?? TOOL_DESCRIPTIONS[brushTool]?.label ?? 'Brush'}
+                <span className="hidden sm:inline">
+                  {' '}· {shader.enabled ? 'Custom Shader' : 'Native Engine'}
+                </span>
               </div>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobilePadCollapsed((v) => !v)}
+              aria-pressed={!mobilePadCollapsed}
+              title={mobilePadCollapsed ? 'Show stroke test pad' : 'Hide stroke test pad for more sliders'}
+              className={`md:hidden h-[30px] px-2 rounded-lg text-[11px] font-medium flex items-center gap-1 transition whitespace-nowrap ${
+                mobilePadCollapsed
+                  ? 'bg-[#E85D3F]/12 text-[#C84023]'
+                  : 'bg-black/[0.05] text-[#52525E] hover:text-[#141418]'
+              }`}
+            >
+              <span>Pad</span>
+              {mobilePadCollapsed ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronUp className="w-3 h-3" />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => abrImportRef.current?.click()}
@@ -783,7 +851,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Brush Studio"
-              className="min-w-[36px] min-h-[36px] rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition shrink-0"
+              className="min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -808,17 +876,21 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
         {/* Body: Live Drawing Pad + Parameter Inspector */}
         <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[1fr_340px] overflow-hidden">
-          {/* Top (mobile) / Left (desktop): Interactive Live Stroke Test Pad */}
-          <div className="flex flex-col p-3 sm:p-4 border-b md:border-b-0 md:border-r border-black/10 shrink-0 md:min-h-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <div className="flex items-center gap-1.5 min-w-0">
+          {/* Top (mobile, collapsible) / Left (desktop): Interactive Live Stroke Test Pad */}
+          <div
+            className={`${
+              mobilePadCollapsed ? 'hidden md:flex' : 'flex'
+            } flex-col px-3 py-1.5 sm:p-4 border-b md:border-b-0 md:border-r border-black/10 shrink-0 md:min-h-0`}
+          >
+            <div className="flex items-center justify-between gap-1.5 mb-1 sm:mb-2 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 {PAD_SWATCHES.map((hex) => (
                   <button
                     key={hex}
                     type="button"
                     onClick={() => setPadColor(hex)}
                     aria-label={`Test ink ${hex}`}
-                    className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border shrink-0 transition ${
+                    className={`w-[16px] h-[16px] sm:w-6 sm:h-6 rounded-full border shrink-0 transition ${
                       padColor.toUpperCase() === hex.toUpperCase()
                         ? 'border-[#E85D3F] ring-2 ring-[#E85D3F]/30 scale-110'
                         : 'border-black/20'
@@ -828,7 +900,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                 ))}
                 <label
                   title="Custom test ink color"
-                  className="relative w-5 h-5 sm:w-6 sm:h-6 rounded-full border border-black/20 overflow-hidden cursor-pointer shrink-0 flex items-center justify-center bg-[conic-gradient(#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7,#ef4444)]"
+                  className="relative w-[16px] h-[16px] sm:w-6 sm:h-6 rounded-full border border-black/20 overflow-hidden cursor-pointer shrink-0 flex items-center justify-center bg-[conic-gradient(#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7,#ef4444)]"
                 >
                   <input
                     type="color"
@@ -839,12 +911,12 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   />
                 </label>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={handleReplayTestStroke}
                   title="Sweep dynamic sample stroke"
-                  className="min-h-[30px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap transition"
+                  className="h-[24px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[10px] sm:text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap transition"
                 >
                   <Waves className="w-3 h-3" />
                   <span className="hidden sm:inline">Sample</span>
@@ -853,7 +925,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   type="button"
                   onClick={() => setPadPaperGrain((v) => !v)}
                   title="Toggle paper tooth backdrop"
-                  className={`min-h-[30px] px-2 rounded-lg text-[11px] font-medium whitespace-nowrap transition ${
+                  className={`h-[24px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition ${
                     padPaperGrain
                       ? 'bg-[#E85D3F]/15 text-[#B9381C] border border-[#E85D3F]/30'
                       : 'bg-black/[0.05] hover:bg-black/[0.09] text-[#141418]'
@@ -864,7 +936,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPadLightBg((v) => !v)}
-                  className="min-h-[30px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] whitespace-nowrap transition"
+                  className="h-[24px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[10px] sm:text-[11px] font-medium text-[#141418] whitespace-nowrap transition"
                 >
                   {padLightBg ? 'Dark' : 'Light'}
                 </button>
@@ -873,14 +945,15 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   onClick={handleUndoPad}
                   disabled={padUndoCount === 0}
                   title="Undo last test stroke"
-                  className="min-h-[30px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] disabled:opacity-40 text-[11px] font-medium text-[#141418] flex items-center gap-1 transition"
+                  className="h-[24px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] disabled:opacity-40 text-[11px] font-medium text-[#141418] flex items-center gap-1 transition"
                 >
                   <Undo2 className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
                   onClick={handleClearPad}
-                  className="min-h-[30px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap transition"
+                  title="Clear test pad"
+                  className="h-[24px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[10px] sm:text-[11px] font-medium text-[#141418] flex items-center gap-1 whitespace-nowrap transition"
                 >
                   <Eraser className="w-3 h-3" />
                   <span className="hidden sm:inline">Clear</span>
@@ -891,7 +964,9 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
             <div
               ref={padBoxRef}
               data-keep-light={padLightBg ? '' : undefined}
-              className={`relative h-[168px] md:h-auto md:flex-1 md:min-h-[320px] rounded-xl border border-black/12 overflow-hidden touch-none select-none ${
+              className={`relative ${
+                phoneSheet.isExpanded ? 'h-[108px]' : 'h-[76px]'
+              } sm:h-[140px] md:h-auto md:flex-1 md:min-h-[320px] rounded-xl border border-black/12 overflow-hidden touch-none select-none transition-[height] duration-150 ${
                 padLightBg ? 'bg-[#F5F4F0]' : 'bg-[#121216]'
               }`}
               style={
@@ -908,8 +983,8 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
             >
               <canvas
                 ref={padCanvasRef}
-                width={padDims.w}
-                height={padDims.h}
+                width={Math.round(padDims.cssW * padDims.dpr)}
+                height={Math.round(padDims.cssH * padDims.dpr)}
                 onPointerDown={handlePadPointerDown}
                 onPointerMove={handlePadPointerMove}
                 onPointerUp={handlePadPointerUp}
@@ -936,11 +1011,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
               )}
               {!hasUserDrawn && (
                 <div
-                  className={`pointer-events-none absolute bottom-1.5 left-2.5 right-2.5 text-[10.5px] truncate ${
-                    padLightBg ? 'text-neutral-600' : 'text-neutral-400'
+                  className={`pointer-events-none absolute bottom-1 left-2.5 right-2.5 text-[10px] truncate ${
+                    padLightBg ? 'text-neutral-500' : 'text-neutral-400'
                   }`}
                 >
-                  Draw with stylus or mouse to test pressure, tilt & grain live
+                  Draw here to test pressure, tilt & grain live
                 </div>
               )}
             </div>
@@ -980,7 +1055,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           {/* Bottom (mobile) / Right (desktop): Categorized Shader Parameter Controls */}
           <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
             {/* 5-Tab Selector */}
-            <div className="flex items-center gap-1 p-2 border-b border-black/10 overflow-x-auto no-scrollbar shrink-0">
+            <div className="flex items-center gap-1 px-2 py-1.5 border-b border-black/10 overflow-x-auto no-scrollbar shrink-0">
               {(
                 [
                   { id: 'stroke', label: 'Stroke' },
@@ -994,7 +1069,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex-1 min-w-fit min-h-[36px] px-2.5 rounded-lg text-[11.5px] font-semibold transition whitespace-nowrap ${
+                  className={`flex-1 min-w-fit min-h-[32px] sm:min-h-[36px] px-2.5 rounded-lg text-[11.5px] font-semibold transition whitespace-nowrap ${
                     activeTab === tab.id
                       ? 'bg-[#E85D3F] text-white'
                       : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.05]'
@@ -1006,7 +1081,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
             </div>
 
             {/* Scrollable Parameter Body */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 sm:p-4 space-y-3.5 sm:space-y-4">
               {activeTab === 'stroke' && (
                 <>
                   <ShaderSliderRow
@@ -1987,40 +2062,51 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
               )}
             </div>
 
-            {/* Footer Actions */}
-            <div className="px-3.5 sm:px-4 py-2.5 border-t border-black/10 bg-[#F6F7F9] space-y-2 shrink-0">
-              {/* Mobile Save Preset Strip */}
-              <div className="flex md:hidden items-center gap-1.5">
-                <input
-                  type="text"
-                  value={presetName}
-                  onChange={(e) => setPresetName(e.target.value)}
-                  placeholder="Preset name"
-                  aria-label="Brush preset name"
-                  className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white border border-black/12 text-[12px] text-[#141418] placeholder:text-[#646472] focus:outline-none focus:border-[#E85D3F]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const clean = presetName.trim() || 'Custom Shader Brush';
-                    onSaveAsPreset(clean, {
-                      ...settings,
-                      shaderParams: { ...shader, enabled: true },
-                    });
-                  }}
-                  className="min-h-[36px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11.5px] font-semibold flex items-center gap-1 transition shrink-0 whitespace-nowrap"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save</span>
-                </button>
-              </div>
+            {/* Compact Single-Row Footer (Save Preset input opens inline on tap on mobile) */}
+            <div className="px-3 sm:px-4 py-1.5 sm:py-2 pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:pb-2 border-t border-black/10 bg-[#F6F7F9] space-y-1.5 shrink-0">
+              {mobileSaveOpen && (
+                <div className="flex md:hidden items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    placeholder="Preset name"
+                    aria-label="Brush preset name"
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white border border-black/12 text-[12px] text-[#141418] placeholder:text-[#646472] focus:outline-none focus:border-[#E85D3F]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = presetName.trim() || 'Custom Shader Brush';
+                      onSaveAsPreset(clean, {
+                        ...settings,
+                        shaderParams: { ...shader, enabled: true },
+                      });
+                      setMobileSaveOpen(false);
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11.5px] font-semibold flex items-center gap-1 transition shrink-0 whitespace-nowrap"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSaveOpen(false)}
+                    aria-label="Cancel save"
+                    className="h-8 w-8 rounded-lg bg-black/[0.06] text-[#52525E] flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={handleResetShader}
-                    className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] text-[11.5px] font-medium flex items-center gap-1 transition"
+                    className="min-h-[30px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg sm:rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] text-[11px] sm:text-[11.5px] font-medium flex items-center gap-1 transition"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset</span>
@@ -2028,10 +2114,10 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   <button
                     type="button"
                     onClick={() => abrImportRef.current?.click()}
-                    title="Import local .ABR file"
-                    className="sm:hidden min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11.5px] font-medium flex items-center gap-1 transition"
+                    title="Import local .ABR file (stays on your device)"
+                    className="sm:hidden min-h-[30px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11px] font-medium flex items-center gap-1 transition"
                   >
-                    <Upload className="w-3.5 h-3.5" />
+                    <Upload className="w-3 h-3" />
                     <span>.ABR</span>
                   </button>
                   <button
@@ -2039,23 +2125,32 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     onClick={handleExportAbr}
                     disabled={exportingAbr}
                     title="Export .ABR file"
-                    className="sm:hidden min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11.5px] font-medium flex items-center gap-1 transition disabled:opacity-50"
+                    className="sm:hidden min-h-[30px] px-2 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[#141418] text-[11px] font-medium flex items-center gap-1 transition disabled:opacity-50"
                   >
-                    <Download className="w-3.5 h-3.5" />
+                    <Download className="w-3 h-3" />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="min-h-[36px] px-4 rounded-xl bg-[#141418] hover:bg-[#282832] text-white text-[12px] font-semibold flex items-center gap-1.5 transition"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Done</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {!mobileSaveOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileSaveOpen(true)}
+                      className="md:hidden min-h-[30px] px-2.5 rounded-lg bg-[#E85D3F]/12 hover:bg-[#E85D3F]/20 text-[#C84023] text-[11px] font-semibold flex items-center gap-1 transition whitespace-nowrap"
+                    >
+                      <Save className="w-3 h-3" />
+                      <span>Save</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="min-h-[30px] sm:min-h-[36px] px-3 sm:px-4 rounded-lg sm:rounded-xl bg-[#141418] hover:bg-[#282832] text-white text-[11.5px] sm:text-[12px] font-semibold flex items-center gap-1 transition"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Done</span>
+                  </button>
+                </div>
               </div>
-              <p className="md:hidden text-[10px] text-[#646472] leading-snug">
-                Imported brushes stay on your device; please ensure you have rights to any third-party brush packs you use.
-              </p>
             </div>
           </div>
         </div>

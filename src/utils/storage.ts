@@ -136,6 +136,7 @@ const RETIRED_DEFAULT_LIBRARY_IDS = new Set([
   'lib-classic-essentials-v5',
   'lib-classic-essentials-v6',
   'lib-classic-essentials-v7',
+  'lib-classic-essentials-v8',
 ]);
 const ACTIVE_BRUSH_LIBRARY_KEY = 'atelier_active_brush_library_v1';
 
@@ -1194,7 +1195,7 @@ export const DEFAULT_INTERFACE_PREFS: InterfacePrefs = {
   sPenHoverPreview: true,
   sPenHoverColorPreview: true,
   sPenButtonAction: 'hold-eraser',
-  sPenDoublePressAction: 'quickmenu',
+  sPenDoublePressAction: 'eyedropper',
   sPenHaptics: true,
   workspaceLayoutMode: 'auto',
   desktopStudioRail: true,
