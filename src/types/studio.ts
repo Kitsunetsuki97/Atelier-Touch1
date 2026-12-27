@@ -1220,6 +1220,8 @@ export interface BrushShaderParams {
   fadeRate?: number;
   stippleDotRatio?: number;
   sketchesPatternId?: string;
+  /** Optional semantic hint for imported Krita presets (e.g. erasers or pure smudge blenders) */
+  kritaPresetRole?: 'paint' | 'eraser' | 'blender' | 'smudge';
 }
 
 export const DEFAULT_BRUSH_SHADER_PARAMS: BrushShaderParams = {
@@ -1284,6 +1286,7 @@ export interface VectorPoint {
 export type VectorOpGeometry =
   | { kind: 'freehand'; points: VectorPoint[] }
   | { kind: 'line'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'arc'; x0: number; y0: number; cx: number; cy: number; x1: number; y1: number }
   | { kind: 'circle'; cx: number; cy: number; radius: number }
   | { kind: 'oval'; cx: number; cy: number; rx: number; ry: number; angle: number }
   | { kind: 'polygon'; vertices: { x: number; y: number }[]; closed: boolean };
@@ -1850,6 +1853,8 @@ export interface CustomBrushPreset {
   settings: ToolSettings;
   createdAt: number;
   sourceKind?: 'builtin' | 'procedural' | 'userImported' | 'userPhoto';
+  /** Compact embedded icon thumbnail (e.g. Krita .kpp preset icon) */
+  iconDataUrl?: string;
 }
 
 export interface BrushSetCollection {

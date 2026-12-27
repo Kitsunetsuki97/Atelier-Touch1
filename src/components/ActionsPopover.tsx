@@ -418,7 +418,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                         [
                           { label: 'Compact', val: 0.88 },
                           { label: 'Balanced', val: 1.0 },
-                          { label: 'Large', val: 1.14 },
+                          { label: 'Large', val: 1.18 },
                         ] as const
                       ).map((preset) => {
                         const active = Math.abs(overlayScaleOverride - preset.val) < 0.03;
@@ -449,9 +449,9 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                       <input
                         type="range"
                         min={80}
-                        max={125}
+                        max={135}
                         step={2}
-                        value={Math.round(overlayScaleOverride * 100)}
+                        value={Math.min(135, Math.max(80, Math.round(overlayScaleOverride * 100)))}
                         onChange={(e) =>
                           onUpdatePrefs({ overlayScaleOverride: Number(e.target.value) / 100 })
                         }

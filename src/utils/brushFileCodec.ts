@@ -94,7 +94,12 @@ function makePresetFromTip(
     proceduralTipId?: ProceduralTipId;
     grainTextureId?: SeamlessGrainId;
     grainScale?: number;
+    grainContrast?: number;
+    grainBrightness?: number;
+    toothSoftness?: number;
     grainMode?: BrushShaderParams['grainMode'];
+    kritaPresetRole?: BrushShaderParams['kritaPresetRole'];
+    iconDataUrl?: string;
     sourceKind?: CustomBrushPreset['sourceKind'];
   }
 ): CustomBrushPreset {
@@ -110,7 +115,11 @@ function makePresetFromTip(
     hardness: overrides?.hardness ?? 0.9,
     grainDepth: overrides?.grainDepth ?? (overrides?.grainImageDataUrl || overrides?.grainTextureId ? 0.28 : 0.08),
     grainScale: overrides?.grainScale ?? 1,
+    ...(overrides?.grainContrast !== undefined ? { grainContrast: overrides.grainContrast } : {}),
+    ...(overrides?.grainBrightness !== undefined ? { grainBrightness: overrides.grainBrightness } : {}),
+    ...(overrides?.toothSoftness !== undefined ? { toothSoftness: overrides.toothSoftness } : {}),
     ...(overrides?.grainMode ? { grainMode: overrides.grainMode } : {}),
+    ...(overrides?.kritaPresetRole ? { kritaPresetRole: overrides.kritaPresetRole } : {}),
     sizeJitter: overrides?.sizeJitter ?? 0.05,
     opacityJitter: overrides?.opacityJitter ?? 0.04,
     angleJitter: overrides?.angleJitter ?? 0.06,
@@ -148,11 +157,12 @@ function makePresetFromTip(
   };
   return {
     id: `cb-${idPrefix}-${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-    name: name.trim().slice(0, 42) || `Brush ${index + 1}`,
+    name: name.trim().slice(0, 48) || `Brush ${index + 1}`,
     baseTool,
     settings,
     createdAt: Date.now() + index,
     sourceKind: overrides?.sourceKind ?? 'userImported',
+    ...(overrides?.iconDataUrl ? { iconDataUrl: overrides.iconDataUrl } : {}),
   };
 }
 
@@ -172,7 +182,7 @@ function rgbaToAlphaTipDataUrl(
   width: number,
   height: number,
   isGrayscale: boolean
-): string | null {
+): { dataUrl: string; coverage: number } | null {
   if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
   const src = document.createElement('canvas');
   src.width = width;
@@ -181,59 +191,108 @@ function rgbaToAlphaTipDataUrl(
   if (!sctx) return null;
 
   try {
+    const totalPixels = width * height;
     const img = sctx.createImageData(width, height);
     const d = img.data;
+    const rawAlpha = new Uint8Array(totalPixels);
     let maxAlpha = 0;
+    let minAlpha = 255;
 
-    // For opaque RGB tips, infer background polarity from the 4 corners
-    let invertOpaqueLum = true;
-    if (!isGrayscale && width > 0 && height > 0) {
-      const cornerIdx = [
-        0,
-        (width - 1) * 4,
-        (height - 1) * width * 4,
-        ((height - 1) * width + (width - 1)) * 4,
-      ];
-      let lumSum = 0;
-      for (let c = 0; c < cornerIdx.length; c++) {
-        const off = cornerIdx[c];
-        const r = rgba[off] ?? 0;
-        const g = rgba[off + 1] ?? 0;
-        const b = rgba[off + 2] ?? 0;
-        lumSum += 0.299 * r + 0.587 * g + 0.114 * b;
+    if (isGrayscale) {
+      // Standard GIMP .gbr 1-bpp mask: 0 = transparent, 255 = full ink.
+      // Guard against inverted white-background masks by checking all 4 corners vs interior average.
+      const c0 = rgba[0] ?? 0;
+      const c1 = rgba[width - 1] ?? 0;
+      const c2 = rgba[(height - 1) * width] ?? 0;
+      const c3 = rgba[(height - 1) * width + (width - 1)] ?? 0;
+      let interiorSum = 0;
+      let interiorCount = 0;
+      const step = Math.max(1, Math.floor(totalPixels / 256));
+      for (let i = 0; i < totalPixels; i += step) {
+        interiorSum += rgba[i] ?? 0;
+        interiorCount++;
       }
-      invertOpaqueLum = lumSum / cornerIdx.length >= 128;
-    }
+      const avgInterior = interiorCount > 0 ? interiorSum / interiorCount : 0;
+      const invertGray = c0 >= 240 && c1 >= 240 && c2 >= 240 && c3 >= 240 && avgInterior < 230;
 
-    for (let i = 0; i < width * height; i++) {
-      const off = i * 4;
-      if (isGrayscale) {
-        const a = rgba[i] ?? 0;
+      for (let i = 0; i < totalPixels; i++) {
+        const raw = rgba[i] ?? 0;
+        const a = invertGray ? 255 - raw : raw;
+        rawAlpha[i] = a;
         if (a > maxAlpha) maxAlpha = a;
-        d[off] = 255;
-        d[off + 1] = 255;
-        d[off + 2] = 255;
-        d[off + 3] = a;
-      } else {
+        if (a < minAlpha) minAlpha = a;
+      }
+    } else {
+      // 4-bpp RGBA .gbr tip: first detect whether the alpha channel actually defines the brush silhouette
+      let transparentPixels = 0;
+      let borderLumSum = 0;
+      let borderCount = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const off = (y * width + x) * 4;
+          if ((rgba[off + 3] ?? 255) < 235) transparentPixels++;
+          if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+            borderLumSum +=
+              0.299 * (rgba[off] ?? 0) +
+              0.587 * (rgba[off + 1] ?? 0) +
+              0.114 * (rgba[off + 2] ?? 0);
+            borderCount++;
+          }
+        }
+      }
+      const hasMeaningfulAlpha = transparentPixels > totalPixels * 0.04;
+      const invertOpaqueLum = borderCount > 0 ? borderLumSum / borderCount >= 128 : true;
+
+      for (let i = 0; i < totalPixels; i++) {
+        const off = i * 4;
         const r = rgba[off] ?? 0;
         const g = rgba[off + 1] ?? 0;
         const b = rgba[off + 2] ?? 0;
         const a = rgba[off + 3] ?? 255;
-        // Convert RGB luminance * alpha into a crisp white-alpha stamp tip
-        const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-        const effectiveA = a < 250 ? a : invertOpaqueLum ? 255 - lum : lum;
-        const finalA = Math.max(0, Math.min(255, effectiveA));
-        if (finalA > maxAlpha) maxAlpha = finalA;
-        d[off] = 255;
-        d[off + 1] = 255;
-        d[off + 2] = 255;
-        d[off + 3] = finalA;
+        let effectiveA: number;
+        if (hasMeaningfulAlpha) {
+          effectiveA = a;
+        } else {
+          const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+          effectiveA = invertOpaqueLum ? 255 - lum : lum;
+        }
+        const clampedA = Math.max(0, Math.min(255, effectiveA));
+        rawAlpha[i] = clampedA;
+        if (clampedA > maxAlpha) maxAlpha = clampedA;
+        if (clampedA < minAlpha) minAlpha = clampedA;
+      }
+
+      // Gently stretch opaque luminance tips so faint off-white backgrounds never stamp as gray squares
+      if (!hasMeaningfulAlpha && maxAlpha - minAlpha > 24 && minAlpha > 0) {
+        const span = maxAlpha - minAlpha;
+        maxAlpha = 0;
+        for (let i = 0; i < totalPixels; i++) {
+          let stretched = Math.round(((rawAlpha[i] - minAlpha) / span) * 255);
+          if (stretched < 10) stretched = 0;
+          rawAlpha[i] = stretched;
+          if (stretched > maxAlpha) maxAlpha = stretched;
+        }
       }
     }
 
     if (maxAlpha < 4) return null;
+
+    let alphaSum = 0;
+    for (let i = 0; i < totalPixels; i++) {
+      const off = i * 4;
+      const a = rawAlpha[i];
+      alphaSum += a;
+      d[off] = 255;
+      d[off + 1] = 255;
+      d[off + 2] = 255;
+      d[off + 3] = a;
+    }
+
     sctx.putImageData(img, 0, 0);
-    return downscaleCanvasToDataUrl(src, 224);
+    return {
+      dataUrl: downscaleCanvasToDataUrl(src, 224),
+      coverage: alphaSum / (totalPixels * 255),
+    };
   } finally {
     src.width = 0;
     src.height = 0;
@@ -374,6 +433,215 @@ export async function imageBytesToBrushTipDataUrl(
   }
 }
 
+/**
+ * Converts a seamless paper/pattern image into an opaque grayscale heightfield PNG data URL
+ * (preserving luminance tooth values for brushEngine's getCustomGrainField).
+ */
+async function imageBytesToGrainDataUrl(
+  bytes: Uint8Array,
+  mime = 'image/png',
+  maxDim = 256,
+  invert = false
+): Promise<string> {
+  if (/svg/i.test(mime)) {
+    throw new Error('SVG patterns are disabled for security.');
+  }
+  const blob = bytesToBlob(bytes, mime);
+  const url = URL.createObjectURL(blob);
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode pattern image'));
+      el.src = url;
+    });
+    const w = Math.max(8, img.naturalWidth || maxDim);
+    const h = Math.max(8, img.naturalHeight || maxDim);
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const cw = Math.max(8, Math.round(w * scale));
+    const ch = Math.max(8, Math.round(h * scale));
+
+    canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('Canvas unavailable');
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.drawImage(img, 0, 0, cw, ch);
+    const imgData = ctx.getImageData(0, 0, cw, ch);
+    const d = imgData.data;
+
+    let minL = 255;
+    let maxL = 0;
+    const lums = new Uint8Array(cw * ch);
+    for (let i = 0; i < lums.length; i++) {
+      const off = i * 4;
+      let lum = Math.round(0.299 * d[off] + 0.587 * d[off + 1] + 0.114 * d[off + 2]);
+      if (invert) lum = 255 - lum;
+      lums[i] = lum;
+      if (lum < minL) minL = lum;
+      if (lum > maxL) maxL = lum;
+    }
+
+    // Gently normalize contrast if the pattern has a narrow tonal range
+    const span = maxL - minL;
+    const stretch = span > 16 && span < 210;
+    for (let i = 0; i < lums.length; i++) {
+      const off = i * 4;
+      const v = stretch ? Math.round(((lums[i] - minL) / span) * 255) : lums[i];
+      d[off] = v;
+      d[off + 1] = v;
+      d[off + 2] = v;
+      d[off + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return canvas.toDataURL('image/png');
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Decodes a GIMP / Krita binary `.pat` (GPAT v1) pattern file into a grayscale heightfield PNG data URL.
+ */
+function decodePatToGrainDataUrl(
+  buffer: ArrayBuffer,
+  maxDim = 256,
+  invert = false
+): string | null {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 24) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const headerSize = view.getUint32(0, false);
+  const version = view.getUint32(4, false);
+  const width = view.getUint32(8, false);
+  const height = view.getUint32(12, false);
+  const bpp = view.getUint32(16, false);
+  const magic = readCString(bytes, 20, 4);
+
+  if (version !== 1 || magic !== 'GPAT') return null;
+  if (headerSize < 24 || headerSize > 4096) return null;
+  if (width <= 0 || height <= 0 || width > 2048 || height > 2048) return null;
+  if (bpp < 1 || bpp > 4) return null;
+
+  const pixelBytes = width * height * bpp;
+  if (headerSize + pixelBytes > bytes.length) return null;
+
+  const src = document.createElement('canvas');
+  src.width = width;
+  src.height = height;
+  const sctx = src.getContext('2d');
+  if (!sctx) return null;
+
+  try {
+    const img = sctx.createImageData(width, height);
+    const out = img.data;
+    const total = width * height;
+    const lums = new Uint8Array(total);
+    let minL = 255;
+    let maxL = 0;
+
+    for (let i = 0; i < total; i++) {
+      const pOff = headerSize + i * bpp;
+      let lum: number;
+      if (bpp === 1) {
+        lum = bytes[pOff] ?? 128;
+      } else if (bpp === 2) {
+        const g = bytes[pOff] ?? 128;
+        const a = (bytes[pOff + 1] ?? 255) / 255;
+        lum = Math.round(g * a + 255 * (1 - a));
+      } else if (bpp === 3) {
+        lum = Math.round(
+          0.299 * (bytes[pOff] ?? 0) +
+            0.587 * (bytes[pOff + 1] ?? 0) +
+            0.114 * (bytes[pOff + 2] ?? 0)
+        );
+      } else {
+        const a = (bytes[pOff + 3] ?? 255) / 255;
+        const baseLum =
+          0.299 * (bytes[pOff] ?? 0) +
+          0.587 * (bytes[pOff + 1] ?? 0) +
+          0.114 * (bytes[pOff + 2] ?? 0);
+        lum = Math.round(baseLum * a + 255 * (1 - a));
+      }
+      if (invert) lum = 255 - lum;
+      lums[i] = lum;
+      if (lum < minL) minL = lum;
+      if (lum > maxL) maxL = lum;
+    }
+
+    const span = maxL - minL;
+    const stretch = span > 16 && span < 210;
+    for (let i = 0; i < total; i++) {
+      const off = i * 4;
+      const v = stretch ? Math.round(((lums[i] - minL) / span) * 255) : lums[i];
+      out[off] = v;
+      out[off + 1] = v;
+      out[off + 2] = v;
+      out[off + 3] = 255;
+    }
+
+    sctx.putImageData(img, 0, 0);
+    return downscaleCanvasToDataUrl(src, maxDim);
+  } finally {
+    src.width = 0;
+    src.height = 0;
+  }
+}
+
+/**
+ * Downscales an embedded preset icon (e.g., Krita .kpp 200x200 PNG) into a compact thumbnail data URL.
+ */
+async function imageBytesToIconDataUrl(
+  bytes: Uint8Array,
+  mime = 'image/png',
+  dim = 80
+): Promise<string | undefined> {
+  if (/svg/i.test(mime)) return undefined;
+  const blob = bytesToBlob(bytes, mime);
+  const url = URL.createObjectURL(blob);
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode icon'));
+      el.src = url;
+    });
+    if (img.naturalWidth < 16 || img.naturalHeight < 16) return undefined;
+    canvas = document.createElement('canvas');
+    canvas.width = dim;
+    canvas.height = dim;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // Center-crop square thumbnail preserving aspect ratio
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = (img.naturalWidth - side) * 0.5;
+    const sy = (img.naturalHeight - side) * 0.5;
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+    const webp = canvas.toDataURL('image/webp', 0.84);
+    if (webp.startsWith('data:image/webp')) return webp;
+    return canvas.toDataURL('image/png');
+  } catch {
+    return undefined;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    URL.revokeObjectURL(url);
+  }
+}
+
 /* ─── GIMP .GBR Binary Brush Decoder (v1 & v2) ─── */
 
 function decodeGbrAtOffset(
@@ -381,7 +649,7 @@ function decodeGbrAtOffset(
   startOffset: number,
   fallbackName: string,
   index: number
-): { preset: CustomBrushPreset; bytesRead: number } | null {
+): { preset: CustomBrushPreset; bytesRead: number; coverage: number } | null {
   if (startOffset + 28 > bytes.length) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset + startOffset, bytes.length - startOffset);
   const headerSize = view.getUint32(0, false);
@@ -421,12 +689,13 @@ function decodeGbrAtOffset(
   if (dataStart + pixelBytes > bytes.length) return null;
 
   const pixels = bytes.subarray(dataStart, dataStart + pixelBytes);
-  const tipDataUrl = rgbaToAlphaTipDataUrl(pixels, width, height, bpp === 1);
-  if (!tipDataUrl) return null;
+  const tipResult = rgbaToAlphaTipDataUrl(pixels, width, height, bpp === 1);
+  if (!tipResult) return null;
 
   return {
-    preset: makePresetFromTip(tipDataUrl, name, 'gbr', index, { spacing }),
+    preset: makePresetFromTip(tipResult.dataUrl, name, 'gbr', index, { spacing }),
     bytesRead: headerSize + pixelBytes,
+    coverage: tipResult.coverage,
   };
 }
 
@@ -447,9 +716,11 @@ function decodeGbrPack(buffer: ArrayBuffer, filename: string): DecodedBrushPack 
 
 /* ─── GIMP .GIH Animated Image Hose Decoder ─── */
 
-function decodeGihPack(buffer: ArrayBuffer, filename: string): DecodedBrushPack {
+function decodeGihFrames(
+  buffer: ArrayBuffer,
+  packName: string
+): Array<{ preset: CustomBrushPreset; coverage: number }> {
   const bytes = new Uint8Array(buffer);
-  const packName = cleanBrushPackName(filename);
 
   // Locate two newlines ending the text header
   let nlCount = 0;
@@ -465,28 +736,46 @@ function decodeGihPack(buffer: ArrayBuffer, filename: string): DecodedBrushPack 
     pos++;
   }
 
-  const brushes: CustomBrushPreset[] = [];
+  const frames: Array<{ preset: CustomBrushPreset; coverage: number }> = [];
   let cursor = pos;
-  while (cursor + 28 < bytes.length && brushes.length < 32) {
+  while (cursor + 28 < bytes.length && frames.length < 48) {
     const res = decodeGbrAtOffset(
       bytes,
       cursor,
-      `${packName} ${brushes.length + 1}`,
-      brushes.length
+      `${packName} ${frames.length + 1}`,
+      frames.length
     );
     if (!res) break;
-    brushes.push(res.preset);
+    frames.push({ preset: res.preset, coverage: res.coverage });
     cursor += res.bytesRead;
   }
+  return frames;
+}
 
-  if (brushes.length === 0) {
+function pickRepresentativeGihFrame(
+  frames: Array<{ preset: CustomBrushPreset; coverage: number }>
+): CustomBrushPreset | null {
+  if (frames.length === 0) return null;
+  if (frames.length === 1) return frames[0].preset;
+  // Sort by ink coverage and select around the 65th percentile so pressure/random hoses
+  // use a richly defined mid-heavy bristle/splatter stamp instead of an empty/tiny frame 0.
+  const sorted = [...frames].sort((a, b) => a.coverage - b.coverage);
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.65));
+  return sorted[idx].preset;
+}
+
+function decodeGihPack(buffer: ArrayBuffer, filename: string): DecodedBrushPack {
+  const packName = cleanBrushPackName(filename);
+  const frames = decodeGihFrames(buffer, packName);
+
+  if (frames.length === 0) {
     throw new Error('No readable brush frames found inside .gih file');
   }
   return {
     packName,
     formatLabel: 'GIH',
-    sourceSubtitle: `GIMP Hose .GIH (${brushes.length} frames)`,
-    brushes,
+    sourceSubtitle: `GIMP Hose .GIH (${frames.length} frames)`,
+    brushes: frames.map((f) => f.preset),
   };
 }
 
@@ -1097,12 +1386,16 @@ interface ParsedKritaPresetMeta {
   tipFilename: string | null;
   patternFilename: string | null;
   patternEnabled: boolean;
+  patternScale: number;
+  patternInvert: boolean;
   size: number;
   opacity: number;
   spacing: number;
+  hasExplicitSpacing: boolean;
   hardness: number;
   roundness: number;
   angle: number;
+  angleJitter: number;
   fadeRate: number;
   grainDepth: number;
   wetness: number;
@@ -1114,7 +1407,16 @@ interface ParsedKritaPresetMeta {
   tiltAngle: number;
   followStrokeAngle: boolean;
   nibAngleMode: BrushShaderParams['nibAngleMode'];
+  kritaPresetRole: BrushShaderParams['kritaPresetRole'];
   hasPresetXml: boolean;
+}
+
+function cleanKritaPresetDisplayName(raw: string): string {
+  return raw
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 async function parseKritaKppMetadata(
@@ -1124,15 +1426,16 @@ async function parseKritaKppMetadata(
   const chunks = await extractPngTextChunks(bytes);
   const rawPreset = chunks.preset || Object.values(chunks).join('\n');
   const fallbackAscii = rawPreset ? '' : new TextDecoder('latin1').decode(bytes);
-  const combined = unescapeXmlEntities(rawPreset || fallbackAscii);
+  // Double-unescape because Krita embeds brush_definition XML escaped inside <param>
+  const combined = unescapeXmlEntities(unescapeXmlEntities(rawPreset || fallbackAscii));
   const hasPresetXml =
     Boolean(chunks.preset) ||
     /<Preset\b|paintopid=|brush_definition|BrushSize/i.test(combined);
 
-  let name = fallbackName;
-  const presetNameMatch = combined.match(/<Preset\b[^>]*\bname=["']([^"']{1,60})["']/i);
+  let name = cleanKritaPresetDisplayName(fallbackName);
+  const presetNameMatch = combined.match(/<Preset\b[^>]*\bname=["']([^"']{1,72})["']/i);
   if (presetNameMatch?.[1]?.trim()) {
-    name = presetNameMatch[1].trim().replace(/[-_]+/g, ' ');
+    name = cleanKritaPresetDisplayName(presetNameMatch[1]);
   }
 
   const paintOp =
@@ -1142,25 +1445,38 @@ async function parseKritaKppMetadata(
 
   const tipFilenameMatch =
     combined.match(/<Brush\b[^>]*\bfilename=["']([^"']+)["']/i) ??
-    combined.match(/brush_definition[\s\S]{0,400}?filename=["']([^"']+)["']/i);
+    combined.match(/brush_definition[\s\S]{0,600}?filename=["']([^"']+)["']/i);
   const tipFilename = tipFilenameMatch?.[1]?.trim() || null;
 
   const patternFilenameMatch =
+    combined.match(/name=["']Texture\/Pattern\/PatternFileName["'][^>]*>([^<]+)</i) ??
     combined.match(/name=["']Pattern\/PatternFileName["'][^>]*>([^<]+)</i) ??
-    combined.match(/name=["']Texture\/Pattern\/PatternFileName["'][^>]*>([^<]+)</i);
+    combined.match(/name=["']Texture\/Pattern\/Name["'][^>]*>([^<]+)</i);
   const patternFilename = patternFilenameMatch?.[1]?.trim() || null;
   const patternEnabled =
     /name=["']Texture\/Pattern\/Enabled["'][^>]*>true</i.test(combined) ||
     /name=["']Pattern\/Enabled["'][^>]*>true</i.test(combined);
+  const patternInvert =
+    /name=["']Texture\/Pattern\/Invert["'][^>]*>true</i.test(combined);
+
+  const compositeOp =
+    combined.match(/name=["']CompositeOp["'][^>]*>([^<]+)</i)?.[1]?.trim().toLowerCase() ?? '';
+  const isEraserMode =
+    compositeOp === 'erase' ||
+    /name=["']EraserMode["'][^>]*>true</i.test(combined) ||
+    /\beraser\b/i.test(name);
 
   let size = 44;
   let opacity = 0.92;
   let spacing = 0.1;
+  let hasExplicitSpacing = false;
   let hardness = 0.88;
   let roundness = 1;
   let angle = 0;
+  let angleJitter = 0.04;
   let fadeRate = 0;
-  let grainDepth = 0.08;
+  let grainDepth = 0;
+  let patternScale = 1;
   let wetness = 0;
   let mixSpeed = 0;
   let scatter = 0;
@@ -1168,8 +1484,8 @@ async function parseKritaKppMetadata(
   let pressureOpacity = 0.26;
   let tiltSize = 0;
   let tiltAngle = 0;
-  let followStrokeAngle = true;
-  let nibAngleMode: BrushShaderParams['nibAngleMode'] = 'followStroke';
+  let followStrokeAngle = false;
+  let nibAngleMode: BrushShaderParams['nibAngleMode'] = 'fixedAngle';
 
   const readParam = (patterns: RegExp[]): number | null => {
     for (const re of patterns) {
@@ -1183,6 +1499,8 @@ async function parseKritaKppMetadata(
   };
 
   const sz = readParam([
+    /<MaskGenerator\b[^>]*\bdiameter=["']([0-9.]+)["']/i,
+    /<Brush\b[^>]*\bscale=["']([0-9.]+)["']/i,
     /diameter=["']([0-9.]+)["']/i,
     /BrushSize[^>]*>([0-9.]+)</i,
     /name=["']size["'][^>]*>([0-9.]+)</i,
@@ -1201,23 +1519,39 @@ async function parseKritaKppMetadata(
 
   const op = readParam([
     /name=["']OpacityValue["'][^>]*>([0-9.]+)</i,
+    /name=["']FlowValue["'][^>]*>([0-9.]+)</i,
     /opacity["']?\s*[:=]\s*["']?([0-9.]+)/i,
   ]);
   if (op !== null && op > 0.04 && op <= 1) opacity = op;
 
-  const sp = readParam([
+  const useAutoSpacing = /<Brush\b[^>]*\buseAutoSpacing=["']true["']/i.test(combined);
+  const autoSpacingCoeff = readParam([
+    /<Brush\b[^>]*\bautoSpacingCoeff=["']([0-9.]+)["']/i,
+  ]);
+  const explicitBrushSpacing = readParam([
     /<Brush\b[^>]*\bspacing=["']([0-9.]+)["']/i,
     /name=["']Spacing["'][^>]*>([0-9.]+)</i,
-    /spacing["']?\s*[:=]\s*["']?([0-9.]+)/i,
   ]);
-  if (sp !== null && sp >= 0.01 && sp <= 2) spacing = clampCodec(sp, 0.03, 0.85);
+  if (useAutoSpacing) {
+    const coeff = autoSpacingCoeff !== null ? autoSpacingCoeff : 1;
+    spacing = clampCodec(0.06 + coeff * 0.08, 0.04, 0.34);
+    hasExplicitSpacing = true;
+  } else if (explicitBrushSpacing !== null && explicitBrushSpacing >= 0.01 && explicitBrushSpacing <= 2) {
+    spacing = clampCodec(explicitBrushSpacing, 0.03, 0.85);
+    hasExplicitSpacing = true;
+  }
 
+  const maskType =
+    combined.match(/<MaskGenerator\b[^>]*\btype=["']([^"']+)["']/i)?.[1]?.toLowerCase() ?? '';
   const soft = readParam([
     /softness["']?\s*[:=]\s*["']?([0-9.]+)/i,
     /hardness["']?\s*[:=]\s*["']?([0-9.]+)/i,
   ]);
   if (soft !== null) {
     hardness = clampCodec(soft > 1 ? soft / 100 : soft, 0.08, 0.99);
+  }
+  if (maskType === 'gaussian' || maskType === 'soft') {
+    hardness = Math.min(hardness, 0.32);
   }
 
   const fade = readParam([
@@ -1227,21 +1561,42 @@ async function parseKritaKppMetadata(
   ]);
   if (fade !== null && fade >= 0 && fade <= 1) {
     fadeRate = clampCodec(1 - fade, 0, 0.82);
-    if (soft === null) hardness = clampCodec(0.28 + fade * 0.7, 0.12, 0.98);
+    if (soft === null) hardness = clampCodec(0.22 + fade * 0.76, 0.1, 0.98);
   }
 
   const rot = readParam([
     /<Brush\b[^>]*\bangle=["'](-?[0-9.]+)["']/i,
     /BrushRotation[^>]*>(-?[0-9.]+)</i,
-    /rotation["']?\s*[:=]\s*["']?(-?[0-9.]+)/i,
   ]);
   if (rot !== null && Math.abs(rot) <= 360) {
     // Krita stores Brush angle in radians when small (< 6.3) or degrees
     angle = Math.abs(rot) <= Math.PI * 2 + 0.01 ? (rot * 180) / Math.PI : rot;
-    if (Math.abs(angle) > 1) {
-      nibAngleMode = 'fixedAngle';
-      followStrokeAngle = false;
-    }
+  }
+
+  const hasDrawingAngle =
+    /RotationOption[\s\S]{0,400}?(DrawingAngle|drawingangle)/i.test(combined) ||
+    /name=["']RotationValue["'][\s\S]{0,200}?DrawingAngle/i.test(combined);
+  const hasFuzzyRotation =
+    /RotationOption[\s\S]{0,400}?(FuzzyDab|FuzzyStroke|fuzzy)/i.test(combined);
+  if (hasDrawingAngle) {
+    followStrokeAngle = true;
+    nibAngleMode = 'followStroke';
+  }
+  if (hasFuzzyRotation) {
+    angleJitter = 0.72;
+  } else if (/(texture|splatter|spray|sponge|chalk|foliage|stamp|spatter)/i.test(name)) {
+    angleJitter = 0.55;
+  } else if (/(bristle|dry|rake|flat|knife)/i.test(name)) {
+    followStrokeAngle = true;
+    nibAngleMode = 'followStroke';
+    angleJitter = 0.08;
+  }
+
+  const texScale = readParam([
+    /name=["']Texture\/Pattern\/Scale["'][^>]*>([0-9.]+)</i,
+  ]);
+  if (texScale !== null && texScale > 0.05 && texScale <= 10) {
+    patternScale = clampCodec(texScale, 0.25, 3.5);
   }
 
   const texStrength = readParam([
@@ -1249,31 +1604,53 @@ async function parseKritaKppMetadata(
     /Texture\/Strength["'][^>]*>([0-9.]+)</i,
     /Pattern\/Strength["'][^>]*>([0-9.]+)</i,
   ]);
-  if (texStrength !== null && texStrength >= 0 && texStrength <= 1) {
-    grainDepth = clampCodec(texStrength, 0, 0.92);
-  } else if (patternEnabled && patternFilename) {
-    grainDepth = 0.34;
+  if (patternEnabled || patternFilename) {
+    if (texStrength !== null && texStrength >= 0 && texStrength <= 1) {
+      grainDepth = clampCodec(Math.max(0.28, texStrength), 0, 0.94);
+    } else {
+      grainDepth = 0.52;
+    }
   }
 
   const smudgeRate = readParam([
+    /name=["']SmudgeRateValue["'][^>]*>([0-9.]+)</i,
     /SmudgeRate["'][^>]*>([0-9.]+)</i,
     /smudge_rate["']?\s*[:=]\s*["']?([0-9.]+)/i,
   ]);
+  const colorRate = readParam([
+    /name=["']ColorRateValue["'][^>]*>([0-9.]+)</i,
+    /ColorRate["'][^>]*>([0-9.]+)</i,
+  ]);
   const isColorSmudge = paintOp.includes('smudge');
-  if (smudgeRate !== null && smudgeRate > 0.02 && smudgeRate <= 1) {
-    wetness = clampCodec(smudgeRate, 0.15, 0.95);
-    mixSpeed = clampCodec(0.28 + smudgeRate * 0.68, 0.22, 0.95);
-  } else if (isColorSmudge) {
-    wetness = 0.58;
-    mixSpeed = 0.62;
+  const isPureBlender =
+    !isEraserMode &&
+    ((isColorSmudge && colorRate !== null && colorRate <= 0.08) ||
+      /\b(blender|blend[-_ ]|blur)\b/i.test(name));
+  const isSmudgePainter =
+    !isEraserMode && !isPureBlender && (isColorSmudge || /\bsmudge\b/i.test(name));
+
+  if (isPureBlender) {
+    wetness = clampCodec(smudgeRate ?? 0.86, 0.55, 0.96);
+    mixSpeed = clampCodec(0.68 + wetness * 0.28, 0.58, 0.96);
+    opacity = Math.min(opacity, 0.62);
+  } else if (smudgeRate !== null && smudgeRate > 0.02 && smudgeRate <= 1) {
+    wetness = clampCodec(smudgeRate, 0.18, 0.94);
+    mixSpeed = clampCodec(0.28 + smudgeRate * 0.65, 0.22, 0.94);
+  } else if (isSmudgePainter) {
+    wetness = 0.64;
+    mixSpeed = 0.68;
   }
 
+  const scatterEnabled = /name=["']Scattering\/Enabled["'][^>]*>true</i.test(combined);
   const scatterVal = readParam([
+    /name=["']ScatteringValue["'][^>]*>([0-9.]+)</i,
+    /name=["']Scattering\/Scatter["'][^>]*>([0-9.]+)</i,
     /ScatteringValue["'][^>]*>([0-9.]+)</i,
-    /scatter["']?\s*[:=]\s*["']?([0-9.]+)/i,
   ]);
-  if (scatterVal !== null && scatterVal > 0.01) {
-    scatter = clampCodec(scatterVal > 1 ? scatterVal / 5 : scatterVal, 0.02, 0.75);
+  if ((scatterEnabled || scatterVal !== null) && scatterVal !== null && scatterVal > 0.01) {
+    scatter = clampCodec(scatterVal > 1 ? scatterVal / 5 : scatterVal, 0.04, 0.82);
+  } else if (/(splatter|spatter|spray|stars|snow|dots|speckle)/i.test(name)) {
+    scatter = Math.max(scatter, 0.42);
   }
 
   const hasPressure = /Pressure|sensor=["']pressure["']|UsePressure[^>]*>true/i.test(combined);
@@ -1282,13 +1659,21 @@ async function parseKritaKppMetadata(
     pressureSize = 0.28;
     pressureOpacity = 0.1;
   } else {
-    pressureSize = 0.8;
-    pressureOpacity = 0.3;
+    pressureSize = 0.78;
+    pressureOpacity = 0.34;
   }
   if (hasTilt) {
     tiltSize = 0.55;
     tiltAngle = 0.6;
   }
+
+  const kritaPresetRole: BrushShaderParams['kritaPresetRole'] = isEraserMode
+    ? 'eraser'
+    : isPureBlender
+    ? 'blender'
+    : isSmudgePainter
+    ? 'smudge'
+    : 'paint';
 
   return {
     name,
@@ -1296,13 +1681,17 @@ async function parseKritaKppMetadata(
     brushType,
     tipFilename,
     patternFilename,
-    patternEnabled: patternEnabled || grainDepth > 0.12,
+    patternEnabled: patternEnabled || Boolean(patternFilename) || grainDepth > 0.12,
+    patternScale,
+    patternInvert,
     size,
     opacity,
     spacing,
+    hasExplicitSpacing,
     hardness,
     roundness,
     angle,
+    angleJitter,
     fadeRate,
     grainDepth,
     wetness,
@@ -1314,6 +1703,7 @@ async function parseKritaKppMetadata(
     tiltAngle,
     followStrokeAngle,
     nibAngleMode,
+    kritaPresetRole,
     hasPresetXml,
   };
 }
@@ -1323,7 +1713,8 @@ function buildPresetFromKritaMeta(
   index: number,
   resolvedTipUrl?: string,
   resolvedGrainUrl?: string,
-  tipSpacingOverride?: number
+  tipSpacingOverride?: number,
+  iconDataUrl?: string
 ): CustomBrushPreset {
   const hint = `${meta.name} ${meta.paintOp}`.toLowerCase();
   const matched = resolveMybTipAndGrain(meta.name, meta.paintOp || 'krita', {
@@ -1337,7 +1728,9 @@ function buildPresetFromKritaMeta(
   });
 
   let baseTool: BrushToolType = matched.baseTool;
-  if (meta.wetness >= 0.42 || meta.paintOp.includes('smudge')) {
+  if (meta.kritaPresetRole === 'eraser') {
+    baseTool = meta.hardness < 0.5 ? 'airbrush' : 'brush';
+  } else if (meta.kritaPresetRole === 'blender' || meta.kritaPresetRole === 'smudge') {
     baseTool = 'oil';
   } else if (/(watercolor|water|wash|aquarelle)/.test(hint)) {
     baseTool = 'water';
@@ -1353,23 +1746,37 @@ function buildPresetFromKritaMeta(
     baseTool = 'airbrush';
   } else if (/(marker|chisel|highlighter)/.test(hint)) {
     baseTool = 'marker';
+  } else if (/(splatter|spatter|spray|texture|stamp|sponge|foliage)/.test(hint)) {
+    baseTool = 'splatter';
+  } else if (meta.wetness >= 0.42 || meta.paintOp.includes('smudge')) {
+    baseTool = 'oil';
   }
 
   const useTipUrl = resolvedTipUrl || '';
   const useProceduralTip = !useTipUrl ? matched.tipId : undefined;
+  // Always prefer Krita XML preset spacing over raw .gbr header default spacing (which is often 1.0!)
+  const resolvedSpacing = meta.hasExplicitSpacing
+    ? meta.spacing
+    : tipSpacingOverride !== undefined
+    ? clampCodec(tipSpacingOverride, 0.04, 0.45)
+    : meta.spacing;
 
   return makePresetFromTip(useTipUrl, meta.name, 'kpp', index, {
     baseTool,
     proceduralTipId: useProceduralTip,
     grainImageDataUrl: resolvedGrainUrl,
-    grainTextureId: !resolvedGrainUrl && meta.grainDepth > 0.08 ? matched.grainId : undefined,
-    grainDepth: resolvedGrainUrl ? Math.max(0.24, meta.grainDepth) : meta.grainDepth,
+    grainTextureId: !resolvedGrainUrl && meta.grainDepth > 0.1 ? matched.grainId : undefined,
+    grainDepth: resolvedGrainUrl ? Math.max(0.38, meta.grainDepth) : meta.grainDepth,
+    grainScale: meta.patternScale,
+    grainContrast: resolvedGrainUrl ? 1.38 : undefined,
+    toothSoftness: resolvedGrainUrl ? 0.34 : undefined,
     size: meta.size,
     opacity: meta.opacity,
-    spacing: tipSpacingOverride ?? meta.spacing,
+    spacing: resolvedSpacing,
     hardness: meta.hardness,
     roundness: meta.roundness,
     angle: meta.angle,
+    angleJitter: meta.angleJitter,
     nibAngleMode: meta.nibAngleMode,
     followStrokeAngle: meta.followStrokeAngle,
     fadeRate: meta.fadeRate,
@@ -1381,6 +1788,8 @@ function buildPresetFromKritaMeta(
     tiltSize: meta.tiltSize,
     tiltAngle: meta.tiltAngle,
     pigmentMixing: true,
+    kritaPresetRole: meta.kritaPresetRole,
+    iconDataUrl,
     sourceKind: 'userImported',
   });
 }
@@ -1389,6 +1798,7 @@ async function decodeKppPack(buffer: ArrayBuffer, filename: string): Promise<Dec
   const bytes = new Uint8Array(buffer);
   const packName = cleanBrushPackName(filename);
   const meta = await parseKritaKppMetadata(bytes, packName);
+  const iconDataUrl = await imageBytesToIconDataUrl(bytes, 'image/png', 80);
 
   // Krita .kpp PNGs are colorful 200x200 UI icon thumbnails, NOT brush tip masks.
   // If we successfully read Krita preset XML, map to a clean procedural brush tip instead of
@@ -1406,7 +1816,7 @@ async function decodeKppPack(buffer: ArrayBuffer, filename: string): Promise<Dec
     packName: meta.name || packName,
     formatLabel: 'KRITA',
     sourceSubtitle: 'Krita .KPP preset',
-    brushes: [buildPresetFromKritaMeta(meta, 0, tipUrl)],
+    brushes: [buildPresetFromKritaMeta(meta, 0, tipUrl, undefined, undefined, iconDataUrl)],
   };
 }
 
@@ -1529,7 +1939,7 @@ async function decodeProcreateBrushFolder(
       const grainBytes = await grainFile.async('uint8array');
       const ext = getFileExtension(grainFile.name);
       const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
-      grainUrl = await imageBytesToBrushTipDataUrl(grainBytes, mime, 192);
+      grainUrl = await imageBytesToGrainDataUrl(grainBytes, mime, 256);
     } catch {
       grainUrl = undefined;
     }
@@ -1545,7 +1955,7 @@ async function decodeProcreateBrushFolder(
 
 const MAX_ZIP_ENTRIES = 1500;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 120 * 1024 * 1024;
-const MAX_BRUSHES_PER_PACK = 80;
+const MAX_BRUSHES_PER_PACK = 120;
 
 const yieldToMain = (): Promise<void> =>
   new Promise((resolve) => window.setTimeout(resolve, 0));
@@ -1586,7 +1996,14 @@ async function decodeKritaBundle(
     }
   }
 
-  const presetEntries = entries.filter((f) => /\.kpp$/i.test(f.name));
+  const presetEntries = entries
+    .filter((f) => /\.kpp$/i.test(f.name))
+    .sort((a, b) =>
+      normalizeLookupKey(a.name).localeCompare(normalizeLookupKey(b.name), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      })
+    );
   const tipEntries = entries.filter((f) => {
     const lower = f.name.toLowerCase();
     const isInBrushesDir = /(^|\/)brushes\//i.test(lower);
@@ -1598,9 +2015,11 @@ async function decodeKritaBundle(
   });
   const patternEntries = entries.filter((f) => {
     const lower = f.name.toLowerCase();
-    if (!/(^|\/)patterns\//i.test(lower)) return false;
     const e = getFileExtension(lower);
-    return ['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(e);
+    if (/(^|\/)patterns\//i.test(lower)) {
+      return ['pat', 'png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(e);
+    }
+    return e === 'pat';
   });
 
   if (presetEntries.length === 0 && tipEntries.length === 0) {
@@ -1654,8 +2073,21 @@ async function decodeKritaBundle(
         return res;
       }
       if (innerExt === 'gih') {
-        const gih = decodeGihPack(buf, entry.name);
-        const first = gih.brushes[0];
+        const frames = decodeGihFrames(buf, cleanBrushPackName(entry.name));
+        const chosen = pickRepresentativeGihFrame(frames);
+        const res = chosen?.settings.shaderParams?.tipImageDataUrl
+          ? {
+              tipUrl: chosen.settings.shaderParams.tipImageDataUrl,
+              spacing: chosen.settings.shaderParams.spacing,
+            }
+          : null;
+        decodedTipCache.set(entry.name, res);
+        return res;
+      }
+      if (innerExt === 'vbr') {
+        const text = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+        const vbr = decodeVbrPack(text, entry.name);
+        const first = vbr.brushes[0];
         const res = first?.settings.shaderParams?.tipImageDataUrl
           ? {
               tipUrl: first.settings.shaderParams.tipImageDataUrl,
@@ -1684,46 +2116,58 @@ async function decodeKritaBundle(
     return null;
   };
 
-  const resolvePatternAsset = async (refName: string | null): Promise<string | undefined> => {
+  const resolvePatternAsset = async (
+    refName: string | null,
+    invert = false
+  ): Promise<string | undefined> => {
     if (!refName) return undefined;
     const base = normalizeLookupKey(refName);
     const entry = patternMap.get(base) ?? patternMap.get(stripExtensionKey(base));
     if (!entry) return undefined;
-    if (decodedPatternCache.has(entry.name)) {
-      return decodedPatternCache.get(entry.name) ?? undefined;
+    const cacheKey = `${entry.name}|${invert ? 1 : 0}`;
+    if (decodedPatternCache.has(cacheKey)) {
+      return decodedPatternCache.get(cacheKey) ?? undefined;
     }
     try {
       const buf = await entry.async('arraybuffer');
       const innerExt = getFileExtension(entry.name);
-      const mime =
-        innerExt === 'jpg' || innerExt === 'jpeg'
-          ? 'image/jpeg'
-          : innerExt === 'webp'
-          ? 'image/webp'
-          : 'image/png';
-      const url = await imageBytesToBrushTipDataUrl(new Uint8Array(buf), mime, 192);
-      decodedPatternCache.set(entry.name, url);
-      return url;
+      let url: string | null = null;
+      if (innerExt === 'pat') {
+        url = decodePatToGrainDataUrl(buf, 256, invert);
+      } else {
+        const mime =
+          innerExt === 'jpg' || innerExt === 'jpeg'
+            ? 'image/jpeg'
+            : innerExt === 'webp'
+            ? 'image/webp'
+            : 'image/png';
+        url = await imageBytesToGrainDataUrl(new Uint8Array(buf), mime, 256, invert);
+      }
+      decodedPatternCache.set(cacheKey, url);
+      return url ?? undefined;
     } catch {
-      decodedPatternCache.set(entry.name, null);
+      decodedPatternCache.set(cacheKey, null);
       return undefined;
     }
   };
 
   const brushes: CustomBrushPreset[] = [];
 
-  // 1. Decode every .kpp preset and link its real tip + pattern from the bundle
+  // 1. Decode every .kpp preset and link its real tip + pattern + embedded icon from the bundle
   if (presetEntries.length > 0) {
     for (let i = 0; i < presetEntries.length && brushes.length < MAX_BRUSHES_PER_PACK; i++) {
       const entry = presetEntries[i];
       try {
         const bytes = await entry.async('uint8array');
         const fallbackName = cleanBrushPackName(entry.name);
-        const meta = await parseKritaKppMetadata(bytes, fallbackName);
+        const [meta, iconDataUrl] = await Promise.all([
+          parseKritaKppMetadata(bytes, fallbackName),
+          imageBytesToIconDataUrl(bytes, 'image/png', 80),
+        ]);
         const resolvedTip = await resolveTipAsset(meta.tipFilename);
         const resolvedGrain =
           meta.patternEnabled || meta.patternFilename
-            ? await resolvePatternAsset(meta.patternFilename)
+            ? await resolvePatternAsset(meta.patternFilename, meta.patternInvert)
             : undefined;
         brushes.push(
           buildPresetFromKritaMeta(
@@ -1731,13 +2175,14 @@ async function decodeKritaBundle(
             brushes.length,
             resolvedTip?.tipUrl,
             resolvedGrain,
-            resolvedTip?.spacing
+            resolvedTip?.spacing,
+            iconDataUrl
           )
         );
       } catch {
         continue;
       }
-      if (i % 6 === 5) await yieldToMain();
+      if (i % 5 === 4) await yieldToMain();
     }
   }
 

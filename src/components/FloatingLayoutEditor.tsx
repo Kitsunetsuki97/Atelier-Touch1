@@ -52,11 +52,11 @@ const WIDGET_TABS: { id: Exclude<FloatingWidgetId, 'assist'>; label: string }[] 
 ];
 
 const RESIZABLE_CONTROLS: { id: ResizableControlId; label: string }[] = [
-  { id: 'topbar', label: 'Top Bar' },
-  { id: 'sliders', label: 'Sliders' },
-  { id: 'layers', label: 'Layers' },
-  { id: 'colors', label: 'Colors' },
   { id: 'dock', label: 'Tool Bar' },
+  { id: 'sliders', label: 'Sliders' },
+  { id: 'colors', label: 'Colors' },
+  { id: 'topbar', label: 'Top Bar' },
+  { id: 'layers', label: 'Layers' },
 ];
 
 const ALL_CONTROL_IDS: ResizableControlId[] = RESIZABLE_CONTROLS.map((c) => c.id);
@@ -78,6 +78,7 @@ const SIZE_PRESETS: { label: string; value: number }[] = [
   { label: 'M', value: 1.05 },
   { label: 'L', value: 1.25 },
   { label: 'XL', value: 1.45 },
+  { label: 'XXL', value: 1.65 },
 ];
 
 export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
@@ -133,6 +134,10 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
 
   const toggleSizeTarget = (id: ResizableControlId) => {
     setSelectedSizeTargets((prev) => {
+      // When everything is selected, tapping a single bar focuses just that bar for 1-tap resizing
+      if (prev.length === ALL_CONTROL_IDS.length) {
+        return [id];
+      }
       if (prev.includes(id)) {
         // Keep at least one item selected so the slider is always actionable
         if (prev.length === 1) return prev;
@@ -223,19 +228,19 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
                     type="button"
                     aria-pressed={checked}
                     onClick={() => toggleSizeTarget(ctrl.id)}
-                    className={`min-h-[38px] px-2 py-1 rounded-xl border text-left transition active:scale-95 flex flex-col justify-center ${
+                    className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-left transition active:scale-95 flex flex-col justify-center ${
                       checked
                         ? 'bg-[#E85D3F]/12 border-[#E85D3F] text-[#141418] shadow-xs'
                         : 'bg-[#F6F7F9] border-black/10 text-[#52525E] hover:bg-black/[0.05]'
                     }`}
                   >
                     <span className="flex items-center justify-between gap-1 w-full">
-                      <span className="text-[11px] font-semibold leading-tight truncate">
+                      <span className="text-[11.5px] font-semibold leading-tight truncate">
                         {ctrl.label}
                       </span>
-                      {checked && <Check className="w-3 h-3 text-[#E85D3F] shrink-0" />}
+                      {checked && <Check className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />}
                     </span>
-                    <span className="text-[9.5px] font-mono tabular-nums text-[#52525E] leading-tight">
+                    <span className="text-[10px] font-mono tabular-nums text-[#52525E] leading-tight">
                       {ctrlPct}%
                     </span>
                   </button>
@@ -244,43 +249,47 @@ export const FloatingLayoutEditor: React.FC<FloatingLayoutEditorProps> = ({
             </div>
 
             {/* Presets + Live Slider */}
-            <div className="space-y-1.5 pt-0.5">
+            <div className="space-y-2 pt-0.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] font-medium text-[#52525E]">{selectionSummary}</span>
-                <div className="flex items-center gap-1">
-                  {SIZE_PRESETS.map((preset) => {
-                    const isMatch = Math.abs(avgScale - preset.value) < 0.04;
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => applyScale(preset.value)}
-                        className={`min-w-[28px] h-6 px-1.5 rounded-md text-[10.5px] font-mono font-semibold transition ${
-                          isMatch
-                            ? 'bg-[#E85D3F] text-white'
-                            : 'bg-black/[0.06] text-[#52525E] hover:text-[#141418]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                  <span className="ml-1 min-w-[38px] text-right text-[11px] font-mono font-semibold tabular-nums text-[#141418]">
-                    {scalePct}%
-                  </span>
-                </div>
+                <span className="text-[11px] font-medium text-[#52525E]">{selectionSummary}</span>
+                <span className="text-[12px] font-mono font-semibold tabular-nums text-[#141418]">
+                  {scalePct}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1">
+                {SIZE_PRESETS.map((preset) => {
+                  const isMatch = Math.abs(avgScale - preset.value) < 0.04;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => applyScale(preset.value)}
+                      className={`min-h-[34px] rounded-lg text-[11px] font-mono font-semibold transition active:scale-95 ${
+                        isMatch
+                          ? 'bg-[#E85D3F] text-white shadow-xs'
+                          : 'bg-black/[0.06] text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <input
                 type="range"
                 min={75}
-                max={165}
+                max={180}
                 step={5}
-                value={Math.min(165, Math.max(75, scalePct))}
+                value={Math.min(180, Math.max(75, scalePct))}
                 aria-label={`Resize ${selectionSummary}`}
                 onChange={(e) => applyScale(Number(e.target.value) / 100)}
-                className="w-full accent-[#E85D3F] cursor-pointer"
+                className="w-full h-7 accent-[#E85D3F] cursor-pointer"
               />
+              <p className="text-[10.5px] text-[#646472] leading-snug">
+                Nearby controls auto-shift or lift when enlarged so buttons never crowd or overlap.
+              </p>
             </div>
           </div>
 

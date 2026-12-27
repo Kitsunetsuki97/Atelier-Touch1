@@ -1777,12 +1777,14 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
         aria-label="Layers"
         style={phoneSheet.sheetDragStyle}
         className={`${
-          phoneSheet.isExpanded
-            ? 'max-h-[min(80dvh,640px)]'
-            : 'max-h-[min(48dvh,400px)]'
-        } sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-8px_32px_rgba(20,20,24,0.14)] sm:shadow-2xl flex flex-col overflow-hidden transition-[max-height] duration-200 ${
-          phoneSheet.peekOpacityClass || fadeClassName
-        }`}
+          phoneSheet.hasCustomHeight
+            ? ''
+            : phoneSheet.isExpanded
+            ? 'h-[min(84dvh,720px)] max-h-[min(84dvh,720px)]'
+            : 'max-h-[min(50dvh,420px)]'
+        } sm:h-auto sm:max-h-[min(var(--studio-panel-max-h,68dvh),540px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),var(--studio-panel-max-w,300px))] rounded-t-[26px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-2xl flex flex-col overflow-hidden ${
+          phoneSheet.dragging ? '' : 'transition-[height,max-height] duration-200'
+        } ${phoneSheet.peekOpacityClass || fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Tactile mobile drag/resize/peek handle */}

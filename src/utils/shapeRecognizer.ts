@@ -13,6 +13,20 @@ export type RecognizedShape =
       label: string;
     }
   | {
+      kind: 'arc';
+      x0: number;
+      y0: number;
+      cx: number;
+      cy: number;
+      x1: number;
+      y1: number;
+      /** Signed perpendicular height of Bezier control point divided by chord length */
+      bulgeRatio: number;
+      /** Parallel offset of Bezier control point along chord from midpoint divided by chord length */
+      alongRatio: number;
+      label: string;
+    }
+  | {
       kind: 'circle';
       cx: number;
       cy: number;
@@ -38,10 +52,32 @@ export type RecognizedShape =
       vertices: [Point2D, Point2D, Point2D, Point2D];
       isSquare: boolean;
       label: string;
+    }
+  | {
+      kind: 'polygon';
+      vertices: Point2D[];
+      label: string;
     };
+
+export interface TransformedShapeResult {
+  shape: RecognizedShape;
+  constraintStepKey: string | null;
+}
 
 function dist(a: Point2D, b: Point2D): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function clampVal(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function snapAngle15Deg(angleRad: number): { rad: number; deg: number } {
+  const step = Math.PI / 12; // 15°
+  const snappedIdx = Math.round(angleRad / step);
+  const rad = snappedIdx * step;
+  const deg = (((snappedIdx * 15) % 360) + 360) % 360;
+  return { rad, deg };
 }
 
 function pointToSegmentDist(p: Point2D, a: Point2D, b: Point2D): number {
@@ -201,6 +237,125 @@ function meanDistToPolygon(pts: Point2D[], vertices: Point2D[]): number {
     sum += best;
   }
   return sum / Math.max(1, pts.length);
+}
+
+/**
+ * Fits a clean single-arch quadratic Bezier curve to an open freehand curve.
+ * Uses exact closed-form least-squares for the quadratic control point and rejects
+ * S-curves, zigzags, or sharp V-kinks.
+ */
+function fitSmoothArc(
+  rawPoints: Point2D[],
+  pathLen: number,
+  startEndDist: number
+): Extract<RecognizedShape, { kind: 'arc' }> | null {
+  if (startEndDist < 30 || startEndDist < pathLen * 0.34) return null;
+
+  const resampled = resamplePolyline(rawPoints, 48);
+  const n = resampled.length;
+  if (n < 12) return null;
+
+  const p0 = resampled[0];
+  const p1 = resampled[n - 1];
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const chordLen = Math.hypot(dx, dy);
+  if (chordLen < 28) return null;
+
+  const tx = dx / chordLen;
+  const ty = dy / chordLen;
+  const nx = -ty;
+  const ny = tx;
+
+  let maxPosH = 0;
+  let maxNegH = 0;
+  for (let i = 2; i < n - 2; i++) {
+    const rx = resampled[i].x - p0.x;
+    const ry = resampled[i].y - p0.y;
+    const h = rx * nx + ry * ny;
+    if (h > maxPosH) maxPosH = h;
+    if (-h > maxNegH) maxNegH = -h;
+  }
+
+  const dominantPeak = Math.max(maxPosH, maxNegH);
+  const minorPeak = Math.min(maxPosH, maxNegH);
+
+  // Must have clear curve bulge and stay consistently on one side of the chord (no S-waves)
+  if (dominantPeak < Math.max(9, chordLen * 0.06)) return null;
+  if (minorPeak > dominantPeak * 0.25) return null;
+
+  // Reject sharp V-corners by inspecting turn angles on a coarse 10-segment skeleton
+  const coarse = resamplePolyline(resampled, 11);
+  let sharpestCos = 1;
+  for (let i = 1; i < coarse.length - 1; i++) {
+    const ax = coarse[i].x - coarse[i - 1].x;
+    const ay = coarse[i].y - coarse[i - 1].y;
+    const bx = coarse[i + 1].x - coarse[i].x;
+    const by = coarse[i + 1].y - coarse[i].y;
+    const la = Math.hypot(ax, ay);
+    const lb = Math.hypot(bx, by);
+    if (la < 1e-4 || lb < 1e-4) continue;
+    const c = (ax * bx + ay * by) / (la * lb);
+    if (c < sharpestCos) sharpestCos = c;
+  }
+  if (sharpestCos < 0.08) return null; // >85° sudden kink is a corner, not a smooth curve
+
+  // Closed-form least squares quadratic Bezier control point C:
+  // B(t) = (1-t)^2 P0 + 2(1-t)t C + t^2 P1
+  let sumW2 = 0;
+  let sumWx = 0;
+  let sumWy = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const t = i / (n - 1);
+    const omt = 1 - t;
+    const w = 2 * omt * t;
+    const rx = resampled[i].x - omt * omt * p0.x - t * t * p1.x;
+    const ry = resampled[i].y - omt * omt * p0.y - t * t * p1.y;
+    sumW2 += w * w;
+    sumWx += w * rx;
+    sumWy += w * ry;
+  }
+  if (sumW2 < 1e-5) return null;
+
+  const cx = sumWx / sumW2;
+  const cy = sumWy / sumW2;
+
+  // Validate fit residuals against the quadratic Bezier curve
+  let errSum = 0;
+  let maxErr = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const t = i / (n - 1);
+    const omt = 1 - t;
+    const bx = omt * omt * p0.x + 2 * omt * t * cx + t * t * p1.x;
+    const by = omt * omt * p0.y + 2 * omt * t * cy + t * t * p1.y;
+    const e = Math.hypot(resampled[i].x - bx, resampled[i].y - by);
+    errSum += e;
+    if (e > maxErr) maxErr = e;
+  }
+
+  const meanNormErr = errSum / (n - 2) / Math.max(1, pathLen);
+  const maxNormErr = maxErr / Math.max(1, pathLen);
+  if (meanNormErr > 0.052 || maxNormErr > 0.125) return null;
+
+  const midX = (p0.x + p1.x) * 0.5;
+  const midY = (p0.y + p1.y) * 0.5;
+  const relCx = cx - midX;
+  const relCy = cy - midY;
+  const bulgeRatio = clampVal((relCx * nx + relCy * ny) / chordLen, -1.8, 1.8);
+  const alongRatio = clampVal((relCx * tx + relCy * ty) / chordLen, -0.36, 0.36);
+
+  return {
+    kind: 'arc',
+    x0: p0.x,
+    y0: p0.y,
+    cx: midX + tx * alongRatio * chordLen + nx * bulgeRatio * chordLen,
+    cy: midY + ty * alongRatio * chordLen + ny * bulgeRatio * chordLen,
+    x1: p1.x,
+    y1: p1.y,
+    bulgeRatio,
+    alongRatio,
+    label: 'Arc',
+  };
 }
 
 function fitOrientedOval(
@@ -364,16 +519,46 @@ function buildCleanOrientedQuad(
   return { vertices: world, isSquare };
 }
 
+function polygonCentroid(vertices: Point2D[]): Point2D {
+  if (vertices.length === 0) return { x: 0, y: 0 };
+  let sx = 0;
+  let sy = 0;
+  for (const v of vertices) {
+    sx += v.x;
+    sy += v.y;
+  }
+  return { x: sx / vertices.length, y: sy / vertices.length };
+}
+
+function buildRegularPolygonVertices(
+  cx: number,
+  cy: number,
+  radius: number,
+  sides: number,
+  startAngle: number
+): Point2D[] {
+  const out: Point2D[] = [];
+  for (let i = 0; i < sides; i++) {
+    const a = startAngle + (i / sides) * Math.PI * 2;
+    out.push({
+      x: cx + Math.cos(a) * radius,
+      y: cy + Math.sin(a) * radius,
+    });
+  }
+  return out;
+}
+
 /**
  * Procreate-style QuickShape recognizer:
  * Analyzes a completed freehand stroke and recognizes clean Straight Lines,
- * Circles, Ovals (including angled ellipses), Squares/Rectangles, and Triangles.
+ * Smooth Curves / Arcs, Circles, Ovals (including angled ellipses),
+ * Squares/Rectangles, Triangles, and clean 5–6 sided Polygons.
  */
 export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | null {
   if (rawPoints.length < 6) return null;
 
   const pathLen = polylineLength(rawPoints);
-  if (pathLen < 42) return null;
+  if (pathLen < 38) return null;
 
   let minX = Infinity;
   let minY = Infinity;
@@ -389,20 +574,20 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
   const bboxW = maxX - minX;
   const bboxH = maxY - minY;
   const bboxDiag = Math.hypot(bboxW, bboxH);
-  if (bboxDiag < 28) return null;
+  if (bboxDiag < 26) return null;
 
   const first = rawPoints[0];
   const last = rawPoints[rawPoints.length - 1];
   const startEndDist = dist(first, last);
 
-  // 1. Straight Line detection
-  if (startEndDist > pathLen * 0.8 && startEndDist > 36) {
+  // 1. Straight Line detection (tight threshold so gentle deliberate curves promote to Smooth Arc)
+  if (startEndDist > pathLen * 0.88 && startEndDist > 34) {
     let maxDev = 0;
     for (const p of rawPoints) {
       const d = pointToSegmentDist(p, first, last);
       if (d > maxDev) maxDev = d;
     }
-    if (maxDev < Math.max(14, startEndDist * 0.13)) {
+    if (maxDev < Math.max(10, startEndDist * 0.082)) {
       return {
         kind: 'line',
         x0: first.x,
@@ -414,10 +599,35 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
     }
   }
 
-  // 2. Closed shape detection: Circle, Oval, Triangle, Square / Rectangle
+  // 2. Closed shape detection: Circle, Oval, Triangle, Square / Rectangle, Pentagon / Hexagon
   const isClosed =
-    startEndDist < Math.max(64, bboxDiag * 0.48) && pathLen > bboxDiag * 1.82;
-  if (!isClosed) return null;
+    startEndDist < Math.max(64, bboxDiag * 0.46) && pathLen > bboxDiag * 1.82;
+
+  if (!isClosed) {
+    // 2b. Open Smooth Arc / Curve detection (quadratic Bezier arch)
+    const arc = fitSmoothArc(rawPoints, pathLen, startEndDist);
+    if (arc) return arc;
+
+    // Fallback: looser straight line if user drew a slightly wobbly long straight line
+    if (startEndDist > pathLen * 0.8 && startEndDist > 42) {
+      let maxDev = 0;
+      for (const p of rawPoints) {
+        const d = pointToSegmentDist(p, first, last);
+        if (d > maxDev) maxDev = d;
+      }
+      if (maxDev < Math.max(15, startEndDist * 0.13)) {
+        return {
+          kind: 'line',
+          x0: first.x,
+          y0: first.y,
+          x1: last.x,
+          y1: last.y,
+          label: 'Line',
+        };
+      }
+    }
+    return null;
+  }
 
   const resampled = resamplePolyline(rawPoints, 76);
 
@@ -436,15 +646,16 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
     oval.aspect < 0.83 &&
     oval.normErr < 0.082;
 
-  // Candidate B & C: Polygon corners (Triangle / Square / Rectangle)
+  // Candidate B, C & D: Polygon corners (Triangle / Square / Rectangle / 5-6 sided Polygon)
   let bestTriangle: { vertices: [Point2D, Point2D, Point2D]; err: number } | null = null;
   let bestQuad: {
     vertices: [Point2D, Point2D, Point2D, Point2D];
     isSquare: boolean;
     err: number;
   } | null = null;
+  let bestPoly: { vertices: Point2D[]; err: number } | null = null;
 
-  for (const epsFactor of [0.068, 0.088, 0.108]) {
+  for (const epsFactor of [0.064, 0.084, 0.106]) {
     const corners = extractClosedCorners(resampled, bboxDiag, epsFactor);
 
     if (corners.length === 3) {
@@ -464,6 +675,17 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
       if (!bestQuad || err < bestQuad.err) {
         bestQuad = { ...quad, err };
       }
+    } else if (corners.length === 5 || corners.length === 6) {
+      let minSide = Infinity;
+      for (let i = 0; i < corners.length; i++) {
+        minSide = Math.min(minSide, dist(corners[i], corners[(i + 1) % corners.length]));
+      }
+      if (minSide > bboxDiag * 0.17) {
+        const err = meanDistToPolygon(resampled, corners) / bboxDiag;
+        if (!bestPoly || err < bestPoly.err) {
+          bestPoly = { vertices: corners, err };
+        }
+      }
     }
   }
 
@@ -482,7 +704,7 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
 
   if (circleValid) {
     candidates.push({
-      score: circleNormErr * 0.94,
+      score: circleNormErr * 0.92,
       shape: {
         kind: 'circle',
         cx: oval.cx,
@@ -493,7 +715,7 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
     });
   } else if (ovalValid) {
     candidates.push({
-      score: oval.normErr * 0.96,
+      score: oval.normErr * 0.95,
       shape: {
         kind: 'oval',
         cx: oval.cx,
@@ -529,8 +751,290 @@ export function recognizeDrawnShape(rawPoints: Point2D[]): RecognizedShape | nul
     });
   }
 
+  // Only promote 5-6 sided polygon when it beats circle/oval noticeably (crisp straight edges)
+  if (bestPoly && bestPoly.err < 0.045) {
+    const sideCount = bestPoly.vertices.length;
+    candidates.push({
+      score: bestPoly.err * 1.12,
+      shape: {
+        kind: 'polygon',
+        vertices: bestPoly.vertices,
+        label: sideCount === 5 ? 'Pentagon' : 'Hexagon',
+      },
+    });
+  }
+
   if (candidates.length === 0) return null;
 
   candidates.sort((a, b) => a.score - b.score);
   return candidates[0].shape;
+}
+
+/**
+ * Live Procreate-style post-snap adjustment:
+ * - Dragging stretches/rotates lines & smooth arcs from their start anchor, or scales/rotates
+ *   circles, ovals, and polygons around their center.
+ * - Holding a second finger (`constrained = true`) locks lines/arcs/polygons to 15° increments,
+ *   turns arcs into symmetric circular arcs, ovals into perfect circles, rectangles into squares,
+ *   and triangles/polygons into regular shapes.
+ */
+export function transformSnappedShape(
+  base: RecognizedShape,
+  dragStart: Point2D,
+  current: Point2D,
+  constrained: boolean
+): TransformedShapeResult {
+  if (base.kind === 'line') {
+    const dx = current.x - base.x0;
+    const dy = current.y - base.y0;
+    const len = Math.max(8, Math.hypot(dx, dy));
+    if (constrained) {
+      const snapped = snapAngle15Deg(Math.atan2(dy, dx));
+      return {
+        shape: {
+          kind: 'line',
+          x0: base.x0,
+          y0: base.y0,
+          x1: base.x0 + Math.cos(snapped.rad) * len,
+          y1: base.y0 + Math.sin(snapped.rad) * len,
+          label: `Line · ${snapped.deg}°`,
+        },
+        constraintStepKey: `line-${snapped.deg}`,
+      };
+    }
+    return {
+      shape: {
+        kind: 'line',
+        x0: base.x0,
+        y0: base.y0,
+        x1: current.x,
+        y1: current.y,
+        label: 'Line',
+      },
+      constraintStepKey: null,
+    };
+  }
+
+  if (base.kind === 'arc') {
+    const dx = current.x - base.x0;
+    const dy = current.y - base.y0;
+    const chordLen = Math.max(14, Math.hypot(dx, dy));
+    let rawAngle = Math.atan2(dy, dx);
+    let deg: number | null = null;
+    if (constrained) {
+      const snapped = snapAngle15Deg(rawAngle);
+      rawAngle = snapped.rad;
+      deg = snapped.deg;
+    }
+    const tx = Math.cos(rawAngle);
+    const ty = Math.sin(rawAngle);
+    const nx = -ty;
+    const ny = tx;
+    const x1 = base.x0 + tx * chordLen;
+    const y1 = base.y0 + ty * chordLen;
+    const midX = (base.x0 + x1) * 0.5;
+    const midY = (base.y0 + y1) * 0.5;
+    // In constrained mode, symmetrize into a clean circular arch
+    const along = constrained ? 0 : base.alongRatio;
+    const bulge = constrained
+      ? Math.sign(base.bulgeRatio || 1) * clampVal(Math.abs(base.bulgeRatio), 0.18, 1.0)
+      : base.bulgeRatio;
+    const cx = midX + tx * along * chordLen + nx * bulge * chordLen;
+    const cy = midY + ty * along * chordLen + ny * bulge * chordLen;
+    return {
+      shape: {
+        kind: 'arc',
+        x0: base.x0,
+        y0: base.y0,
+        cx,
+        cy,
+        x1,
+        y1,
+        bulgeRatio: bulge,
+        alongRatio: along,
+        label: constrained && deg !== null ? `Arc · ${deg}°` : 'Arc',
+      },
+      constraintStepKey: constrained && deg !== null ? `arc-${deg}` : null,
+    };
+  }
+
+  if (base.kind === 'circle') {
+    const center = { x: base.cx, y: base.cy };
+    const startDist = Math.max(12, dist(center, dragStart));
+    const currDist = Math.max(8, dist(center, current));
+    const rawR = Math.max(8, base.radius * (currDist / startDist));
+    if (constrained) {
+      const snappedR = Math.max(10, Math.round(rawR / 10) * 10);
+      return {
+        shape: {
+          kind: 'circle',
+          cx: base.cx,
+          cy: base.cy,
+          radius: snappedR,
+          label: `Circle · ${snappedR}px`,
+        },
+        constraintStepKey: `circle-${snappedR}`,
+      };
+    }
+    return {
+      shape: {
+        kind: 'circle',
+        cx: base.cx,
+        cy: base.cy,
+        radius: rawR,
+        label: 'Circle',
+      },
+      constraintStepKey: null,
+    };
+  }
+
+  if (base.kind === 'oval') {
+    const center = { x: base.cx, y: base.cy };
+    const startDist = Math.max(12, dist(center, dragStart));
+    const currDist = Math.max(8, dist(center, current));
+    const scale = clampVal(currDist / startDist, 0.18, 6);
+    const startAng = Math.atan2(dragStart.y - center.y, dragStart.x - center.x);
+    const currAng = Math.atan2(current.y - center.y, current.x - center.x);
+    const dAng = currAng - startAng;
+
+    if (constrained) {
+      const radius = Math.max(8, ((base.rx + base.ry) * 0.5) * scale);
+      return {
+        shape: {
+          kind: 'circle',
+          cx: base.cx,
+          cy: base.cy,
+          radius,
+          label: 'Circle',
+        },
+        constraintStepKey: 'oval-to-circle',
+      };
+    }
+    return {
+      shape: {
+        kind: 'oval',
+        cx: base.cx,
+        cy: base.cy,
+        rx: Math.max(6, base.rx * scale),
+        ry: Math.max(6, base.ry * scale),
+        angle: base.angle + dAng,
+        label: 'Oval',
+      },
+      constraintStepKey: null,
+    };
+  }
+
+  // Polygons: triangle, square/rectangle, pentagon/hexagon
+  const verts = base.vertices;
+  const center = polygonCentroid(verts);
+  const startDist = Math.max(12, dist(center, dragStart));
+  const currDist = Math.max(8, dist(center, current));
+  const scale = clampVal(currDist / startDist, 0.18, 6);
+  const startAng = Math.atan2(dragStart.y - center.y, dragStart.x - center.x);
+  const currAng = Math.atan2(current.y - center.y, current.x - center.x);
+  const dAng = currAng - startAng;
+
+  if (constrained) {
+    let meanR = 0;
+    for (const v of verts) {
+      meanR += dist(center, v);
+    }
+    meanR = Math.max(10, (meanR / Math.max(1, verts.length)) * scale);
+
+    if (base.kind === 'square') {
+      const baseEdgeAng = Math.atan2(verts[1].y - verts[0].y, verts[1].x - verts[0].x);
+      const snapped = snapAngle15Deg(baseEdgeAng + dAng);
+      const halfSide = meanR / Math.SQRT2;
+      const cos = Math.cos(snapped.rad);
+      const sin = Math.sin(snapped.rad);
+      const corners: [number, number][] = [
+        [-halfSide, -halfSide],
+        [halfSide, -halfSide],
+        [halfSide, halfSide],
+        [-halfSide, halfSide],
+      ];
+      const nextVerts = corners.map(([u, v]) => ({
+        x: center.x + u * cos - v * sin,
+        y: center.y + u * sin + v * cos,
+      })) as [Point2D, Point2D, Point2D, Point2D];
+      return {
+        shape: {
+          kind: 'square',
+          vertices: nextVerts,
+          isSquare: true,
+          label: `Square · ${snapped.deg}°`,
+        },
+        constraintStepKey: `square-${snapped.deg}`,
+      };
+    }
+
+    const baseFirstAng = Math.atan2(verts[0].y - center.y, verts[0].x - center.x);
+    const snapped = snapAngle15Deg(baseFirstAng + dAng);
+    const regVerts = buildRegularPolygonVertices(
+      center.x,
+      center.y,
+      meanR,
+      verts.length,
+      snapped.rad
+    );
+    if (base.kind === 'triangle') {
+      return {
+        shape: {
+          kind: 'triangle',
+          vertices: regVerts as [Point2D, Point2D, Point2D],
+          label: `Equilateral · ${snapped.deg}°`,
+        },
+        constraintStepKey: `tri-${snapped.deg}`,
+      };
+    }
+    return {
+      shape: {
+        kind: 'polygon',
+        vertices: regVerts,
+        label: `${base.label} · ${snapped.deg}°`,
+      },
+      constraintStepKey: `poly-${verts.length}-${snapped.deg}`,
+    };
+  }
+
+  const cos = Math.cos(dAng);
+  const sin = Math.sin(dAng);
+  const transformedVerts = verts.map((v) => {
+    const rx = (v.x - center.x) * scale;
+    const ry = (v.y - center.y) * scale;
+    return {
+      x: center.x + rx * cos - ry * sin,
+      y: center.y + rx * sin + ry * cos,
+    };
+  });
+
+  if (base.kind === 'triangle') {
+    return {
+      shape: {
+        kind: 'triangle',
+        vertices: transformedVerts as [Point2D, Point2D, Point2D],
+        label: base.label,
+      },
+      constraintStepKey: null,
+    };
+  }
+  if (base.kind === 'square') {
+    return {
+      shape: {
+        kind: 'square',
+        vertices: transformedVerts as [Point2D, Point2D, Point2D, Point2D],
+        isSquare: base.isSquare,
+        label: base.label,
+      },
+      constraintStepKey: null,
+    };
+  }
+  return {
+    shape: {
+      kind: 'polygon',
+      vertices: transformedVerts,
+      label: base.label,
+    },
+    constraintStepKey: null,
+  };
 }

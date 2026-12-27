@@ -1273,6 +1273,7 @@ export interface BrushAssetRecord {
   tipImageDataUrl?: string;
   grainImageDataUrl?: string;
   dualTipImageDataUrl?: string;
+  iconDataUrl?: string;
   updatedAt: number;
 }
 
@@ -1284,7 +1285,8 @@ export async function saveBrushAssetsToIDB(
       Boolean(entry.brushId) &&
       (entry.tipImageDataUrl !== undefined ||
         entry.grainImageDataUrl !== undefined ||
-        entry.dualTipImageDataUrl !== undefined)
+        entry.dualTipImageDataUrl !== undefined ||
+        entry.iconDataUrl !== undefined)
   );
   if (validEntries.length === 0) return;
 
@@ -1313,6 +1315,10 @@ export async function saveBrushAssetsToIDB(
               entry.dualTipImageDataUrl !== undefined
                 ? entry.dualTipImageDataUrl
                 : existing?.dualTipImageDataUrl,
+            iconDataUrl:
+              entry.iconDataUrl !== undefined
+                ? entry.iconDataUrl
+                : existing?.iconDataUrl,
             updatedAt: entry.updatedAt ?? now,
           };
           store.put(merged);
@@ -1356,31 +1362,45 @@ export async function hydrateBrushLibrariesFromIDB(
       for (const [cid, preset] of Object.entries(lib.customBrushes)) {
         const asset = assetMap.get(cid);
         const sp = preset.settings.shaderParams;
-        if (asset && sp) {
+        if (asset) {
           const fillTip =
-            !sp.tipImageDataUrl && typeof asset.tipImageDataUrl === 'string' && asset.tipImageDataUrl.length > 0;
+            Boolean(sp) &&
+            !sp?.tipImageDataUrl &&
+            typeof asset.tipImageDataUrl === 'string' &&
+            asset.tipImageDataUrl.length > 0;
           const fillGrain =
-            !sp.grainImageDataUrl &&
+            Boolean(sp) &&
+            !sp?.grainImageDataUrl &&
             typeof asset.grainImageDataUrl === 'string' &&
             asset.grainImageDataUrl.length > 0;
           const fillDualTip =
-            !sp.dualTipImageDataUrl &&
+            Boolean(sp) &&
+            !sp?.dualTipImageDataUrl &&
             typeof asset.dualTipImageDataUrl === 'string' &&
             asset.dualTipImageDataUrl.length > 0;
-          if (fillTip || fillGrain || fillDualTip) {
+          const fillIcon =
+            !preset.iconDataUrl &&
+            typeof asset.iconDataUrl === 'string' &&
+            asset.iconDataUrl.length > 0;
+          if (fillTip || fillGrain || fillDualTip || fillIcon) {
             libChanged = true;
             anyChanged = true;
             nextCustom[cid] = {
               ...preset,
-              settings: {
-                ...preset.settings,
-                shaderParams: {
-                  ...sp,
-                  ...(fillTip ? { tipImageDataUrl: asset.tipImageDataUrl } : {}),
-                  ...(fillGrain ? { grainImageDataUrl: asset.grainImageDataUrl } : {}),
-                  ...(fillDualTip ? { dualTipImageDataUrl: asset.dualTipImageDataUrl } : {}),
-                },
-              },
+              ...(fillIcon ? { iconDataUrl: asset.iconDataUrl } : {}),
+              ...(sp && (fillTip || fillGrain || fillDualTip)
+                ? {
+                    settings: {
+                      ...preset.settings,
+                      shaderParams: {
+                        ...sp,
+                        ...(fillTip ? { tipImageDataUrl: asset.tipImageDataUrl } : {}),
+                        ...(fillGrain ? { grainImageDataUrl: asset.grainImageDataUrl } : {}),
+                        ...(fillDualTip ? { dualTipImageDataUrl: asset.dualTipImageDataUrl } : {}),
+                      },
+                    },
+                  }
+                : {}),
             };
             continue;
           }
@@ -2032,13 +2052,13 @@ export function loadInterfacePrefs(): InterfacePrefs {
     merged.autoDeviceScale =
       typeof merged.autoDeviceScale === 'boolean' ? merged.autoDeviceScale : true;
     merged.overlayScaleOverride = Number.isFinite(merged.overlayScaleOverride)
-      ? Math.min(1.25, Math.max(0.8, Number(merged.overlayScaleOverride)))
+      ? Math.min(1.35, Math.max(0.8, Number(merged.overlayScaleOverride)))
       : 1;
     const rawScales = parsed && typeof parsed === 'object' ? parsed.uiScales : null;
     merged.uiScales = {
-      topbar: Number.isFinite(rawScales?.topbar) ? Math.min(1.65, Math.max(0.75, Number(rawScales.topbar))) : 1,
-      sliders: Number.isFinite(rawScales?.sliders) ? Math.min(1.65, Math.max(0.75, Number(rawScales.sliders))) : 1,
-      steady: Number.isFinite(rawScales?.steady) ? Math.min(1.65, Math.max(0.75, Number(rawScales.steady))) : 1,
+      topbar: Number.isFinite(rawScales?.topbar) ? Math.min(1.8, Math.max(0.75, Number(rawScales.topbar))) : 1,
+      sliders: Number.isFinite(rawScales?.sliders) ? Math.min(1.8, Math.max(0.75, Number(rawScales.sliders))) : 1,
+      steady: Number.isFinite(rawScales?.steady) ? Math.min(1.8, Math.max(0.75, Number(rawScales.steady))) : 1,
     };
     const c = merged.sPenPressureCurve;
     const isLegacyLinear =
@@ -2467,6 +2487,9 @@ export function loadBrushLibraries(): BrushLibraryCollection[] {
             ...(entry.sourceKind && VALID_SOURCE_KINDS.has(entry.sourceKind)
               ? { sourceKind: entry.sourceKind }
               : {}),
+            ...(typeof entry.iconDataUrl === 'string' && entry.iconDataUrl.startsWith('data:image/')
+              ? { iconDataUrl: entry.iconDataUrl }
+              : {}),
           };
         }
       }
@@ -2582,43 +2605,55 @@ export function saveBrushLibraries(libraries: BrushLibraryCollection[]): boolean
     const compactCustom: Record<string, CustomBrushPreset> = {};
     for (const [cid, preset] of Object.entries(lib.customBrushes)) {
       const sp = preset.settings.shaderParams;
-      if (!sp) {
-        compactCustom[cid] = preset;
-        continue;
-      }
       const hasTipData =
-        typeof sp.tipImageDataUrl === 'string' && sp.tipImageDataUrl.startsWith('data:');
+        Boolean(sp) &&
+        typeof sp?.tipImageDataUrl === 'string' &&
+        sp.tipImageDataUrl.startsWith('data:');
       const hasGrainData =
-        typeof sp.grainImageDataUrl === 'string' && sp.grainImageDataUrl.startsWith('data:');
+        Boolean(sp) &&
+        typeof sp?.grainImageDataUrl === 'string' &&
+        sp.grainImageDataUrl.startsWith('data:');
       const hasDualTipData =
-        typeof sp.dualTipImageDataUrl === 'string' && sp.dualTipImageDataUrl.startsWith('data:');
+        Boolean(sp) &&
+        typeof sp?.dualTipImageDataUrl === 'string' &&
+        sp.dualTipImageDataUrl.startsWith('data:');
+      const hasIconData =
+        typeof preset.iconDataUrl === 'string' && preset.iconDataUrl.startsWith('data:');
 
-      if (!hasTipData && !hasGrainData && !hasDualTipData) {
+      if (!hasTipData && !hasGrainData && !hasDualTipData && !hasIconData) {
         compactCustom[cid] = preset;
         continue;
       }
 
-      const clonedShader = { ...sp };
+      const clonedShader = sp ? { ...sp } : undefined;
       const assetEntry: Omit<BrushAssetRecord, 'updatedAt'> = { brushId: cid };
-      if (hasTipData && sp.tipImageDataUrl) {
+      if (hasTipData && clonedShader && sp?.tipImageDataUrl) {
         assetEntry.tipImageDataUrl = sp.tipImageDataUrl;
         delete clonedShader.tipImageDataUrl;
       }
-      if (hasGrainData && sp.grainImageDataUrl) {
+      if (hasGrainData && clonedShader && sp?.grainImageDataUrl) {
         assetEntry.grainImageDataUrl = sp.grainImageDataUrl;
         delete clonedShader.grainImageDataUrl;
       }
-      if (hasDualTipData && sp.dualTipImageDataUrl) {
+      if (hasDualTipData && clonedShader && sp?.dualTipImageDataUrl) {
         assetEntry.dualTipImageDataUrl = sp.dualTipImageDataUrl;
         delete clonedShader.dualTipImageDataUrl;
       }
+      if (hasIconData && preset.iconDataUrl) {
+        assetEntry.iconDataUrl = preset.iconDataUrl;
+      }
       assetEntries.push(assetEntry);
+      const { iconDataUrl: _omitIcon, ...restPreset } = preset;
       compactCustom[cid] = {
-        ...preset,
-        settings: {
-          ...preset.settings,
-          shaderParams: clonedShader,
-        },
+        ...restPreset,
+        ...(clonedShader
+          ? {
+              settings: {
+                ...preset.settings,
+                shaderParams: clonedShader,
+              },
+            }
+          : {}),
       };
     }
     return {
@@ -2681,6 +2716,9 @@ export function parseImportedBrushPayload(rawText: string): BrushLibraryExportPa
       createdAt: Date.now(),
       ...(obj.sourceKind && VALID_SOURCE_KINDS.has(obj.sourceKind)
         ? { sourceKind: obj.sourceKind }
+        : {}),
+      ...(typeof obj.iconDataUrl === 'string' && obj.iconDataUrl.startsWith('data:image/')
+        ? { iconDataUrl: obj.iconDataUrl }
         : {}),
     };
   };

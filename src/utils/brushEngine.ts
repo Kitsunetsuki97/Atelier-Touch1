@@ -333,9 +333,14 @@ let grainMaskUploadCtx: CanvasRenderingContext2D | null = null;
 let grainMaskUploadImg: ImageData | null = null;
 
 const customTipImageCache = new Map<string, HTMLImageElement>();
+const customTipFailedSet = new Set<string>();
 const tintedTipCache = new Map<string, HTMLCanvasElement>();
 const grainFieldCache = new Map<
   SeamlessGrainId,
+  { size: number; data: Float32Array; isPow2: boolean; mask: number }
+>();
+const customGrainFieldCache = new Map<
+  string,
   { size: number; data: Float32Array; isPow2: boolean; mask: number }
 >();
 
@@ -397,7 +402,7 @@ function ensureTieredDabScratch(dim: number): GpuScratchEntry | null {
 }
 
 function getGrainMaskPattern(
-  grainId: SeamlessGrainId,
+  grainId: string,
   grainField: { size: number; data: Float32Array },
   grainContrast: number,
   grainBrightness: number,
@@ -726,6 +731,61 @@ function getGrainField(
   return entry;
 }
 
+function getCustomGrainField(
+  dataUrl: string
+): { size: number; data: Float32Array; isPow2: boolean; mask: number } | null {
+  if (!dataUrl || typeof document === 'undefined') return null;
+  const cached = customGrainFieldCache.get(dataUrl);
+  if (cached) return cached;
+  const img = customTipImageCache.get(dataUrl) ?? preloadCustomBrushTip(dataUrl);
+  if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, size, size);
+  const pixels = ctx.getImageData(0, 0, size, size).data;
+  c.width = 0;
+  c.height = 0;
+
+  // Detect legacy alpha-only grain textures (white RGB + alpha mask) vs proper grayscale luminance patterns
+  let hasNonWhiteRgb = false;
+  let hasAlphaVariance = false;
+  for (let i = 0; i < pixels.length; i += 16) {
+    if (pixels[i] < 245 || pixels[i + 1] < 245 || pixels[i + 2] < 245) {
+      hasNonWhiteRgb = true;
+      break;
+    }
+    if (pixels[i + 3] < 245) hasAlphaVariance = true;
+  }
+
+  const data = new Float32Array(size * size);
+  for (let i = 0; i < data.length; i++) {
+    const off = i * 4;
+    if (!hasNonWhiteRgb && hasAlphaVariance) {
+      data[i] = pixels[off + 3] / 255;
+    } else {
+      const lum = (0.299 * pixels[off] + 0.587 * pixels[off + 1] + 0.114 * pixels[off + 2]) / 255;
+      const a = pixels[off + 3] / 255;
+      data[i] = lum * a + (1 - a);
+    }
+  }
+
+  // Cap cache to avoid unbounded memory growth across huge brush libraries
+  if (customGrainFieldCache.size >= 64) {
+    const oldestKey = customGrainFieldCache.keys().next().value;
+    if (oldestKey) customGrainFieldCache.delete(oldestKey);
+  }
+  const entry = { size, data, isPow2: true, mask: size - 1 };
+  customGrainFieldCache.set(dataUrl, entry);
+  return entry;
+}
+
 /* ─── Public Utility Exports ─── */
 
 export function mixHexColors(hexA: string, hexB: string, t: number): string {
@@ -804,19 +864,49 @@ export function preloadCustomBrushTip(
   onReady?: () => void
 ): HTMLImageElement | null {
   if (!dataUrl || typeof Image === 'undefined') return null;
+  if (customTipFailedSet.has(dataUrl)) {
+    onReady?.();
+    return null;
+  }
   const cached = customTipImageCache.get(dataUrl);
   if (cached) {
     if (onReady) {
       if (cached.complete && cached.naturalWidth > 0) onReady();
-      else cached.addEventListener('load', onReady, { once: true });
+      else {
+        cached.addEventListener('load', onReady, { once: true });
+        cached.addEventListener('error', onReady, { once: true });
+      }
     }
     return cached;
   }
   const img = new Image();
+  img.addEventListener(
+    'error',
+    () => {
+      customTipFailedSet.add(dataUrl);
+      customTipImageCache.delete(dataUrl);
+      onReady?.();
+    },
+    { once: true }
+  );
   if (onReady) img.addEventListener('load', onReady, { once: true });
   img.src = dataUrl;
   customTipImageCache.set(dataUrl, img);
   return img;
+}
+
+export function isCustomBrushAssetsReady(sp?: BrushShaderParams): boolean {
+  if (!sp) return true;
+  const urls = [sp.tipImageDataUrl, sp.grainImageDataUrl, sp.dualTipImageDataUrl];
+  for (const url of urls) {
+    if (!url) continue;
+    if (customTipFailedSet.has(url)) continue;
+    const img = customTipImageCache.get(url);
+    if (!img || !img.complete || img.naturalWidth <= 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function expandBoundsForPoint(
@@ -1929,6 +2019,7 @@ function renderDab(
       ? mapCanvasPaperToGrain(globalPaper.mode)
       : null;
 
+  const customGrainUrl = !isPaperToothEraser && !canvasPaperGrain ? sp.grainImageDataUrl : undefined;
   const grainId: SeamlessGrainId | undefined = isPaperToothEraser
     ? canvasPaperGrain ?? (isKneadedEraser ? 'fluffySketchTooth' : 'roughCottonRag')
     : canvasPaperGrain ?? sp.grainTextureId;
@@ -1937,7 +2028,7 @@ function renderDab(
       ? 0.58
       : 0.78
     : clamp((sp.grainDepth ?? 0) + (isGraphiteMedium ? tiltMag * 0.24 : 0), 0, 1);
-  const useGrain = Boolean(grainId) && grainDepth > 0.04;
+  const useGrain = Boolean(grainId || customGrainUrl) && grainDepth > 0.04;
   const useDual = !isEraser && Boolean(sp.dualBrushEnabled) && Boolean(sp.dualTipId || sp.dualTipImageDataUrl);
 
   const dabX = x + ox;
@@ -2053,7 +2144,17 @@ function renderDab(
   const localR = radius / blitScale;
   const half = dim * 0.5;
 
-  const grainField = useGrain && grainId ? getGrainField(grainId) : null;
+  const grainField = useGrain
+    ? customGrainUrl
+      ? getCustomGrainField(customGrainUrl) ?? (grainId ? getGrainField(grainId) : null)
+      : grainId
+      ? getGrainField(grainId)
+      : null
+    : null;
+  const grainPatternKey =
+    customGrainUrl && grainField
+      ? `cg:${customGrainUrl.length}:${customGrainUrl.slice(-28)}`
+      : grainId ?? '';
   const rawGrainScale = isPaperToothEraser
     ? isKneadedEraser
       ? 0.96
@@ -2082,7 +2183,7 @@ function renderDab(
 
   // Pre-resolve the cached GPU grain CanvasPattern once per dab (shared across all symmetry points)
   let grainPattern: CanvasPattern | null = null;
-  if (grainField && grainId) {
+  if (grainField && grainPatternKey) {
     const useGraphiteToothCurve = isGraphiteMedium || isPaperToothEraser;
     const tinyGrainAtten = useGraphiteToothCurve
       ? 0.68 + 0.32 * smoothstepRange(0.7, 3.2, radius)
@@ -2101,7 +2202,7 @@ function renderDab(
         : clamp(0.54 - safeP * 0.68 + velDryBreak * velNorm * 0.24, -0.15, 0.54);
       const wetBlend = smoothstepRange(0.35, 0.85, session.wetness);
       grainPattern = getGrainMaskPattern(
-        grainId,
+        grainPatternKey,
         grainField,
         grainContrast,
         grainBrightness,
@@ -2640,9 +2741,11 @@ export function renderLineShape(
   canvasWidth = 2400,
   canvasHeight = 3200,
   symmetry: SymmetryMode = 'off',
-  fixedSeed = 1001
+  fixedSeed = 1001,
+  pressure = 0.85
 ): ActiveStrokeSession {
-  const session = createStrokeSession(tool, color, settings, x0, y0, 0.85, 'touch', 1000, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const safeP = clamp(pressure, 0.16, 1);
+  const session = createStrokeSession(tool, color, settings, x0, y0, safeP, 'pen', 1000, canvasWidth, canvasHeight, symmetry, fixedSeed);
   const dist = Math.hypot(x1 - x0, y1 - y0);
   if (dist < 1) {
     stampInitialPoint(ctx, session);
@@ -2652,7 +2755,47 @@ export function renderLineShape(
   const pts: VectorPoint[] = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    pts.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, p: 0.85 });
+    pts.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, p: safeP });
+  }
+  renderPointsLinear(ctx, session, pts);
+  return session;
+}
+
+export function renderArcShape(
+  ctx: CanvasRenderingContext2D,
+  tool: VectorToolType,
+  color: string,
+  settings: ToolSettings,
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number,
+  canvasWidth = 2400,
+  canvasHeight = 3200,
+  symmetry: SymmetryMode = 'off',
+  fixedSeed = 1501,
+  pressure = 0.85
+): ActiveStrokeSession {
+  const safeP = clamp(pressure, 0.16, 1);
+  const session = createStrokeSession(tool, color, settings, x0, y0, safeP, 'pen', 1500, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const approxLen =
+    Math.hypot(cx - x0, cy - y0) + Math.hypot(x1 - cx, y1 - cy);
+  if (approxLen < 1) {
+    stampInitialPoint(ctx, session);
+    return session;
+  }
+  const steps = Math.max(16, Math.min(280, Math.ceil(approxLen / Math.max(2, settings.size * 0.24))));
+  const pts: VectorPoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const omt = 1 - t;
+    pts.push({
+      x: omt * omt * x0 + 2 * omt * t * cx + t * t * x1,
+      y: omt * omt * y0 + 2 * omt * t * cy + t * t * y1,
+      p: safeP,
+    });
   }
   renderPointsLinear(ctx, session, pts);
   return session;
@@ -2669,15 +2812,17 @@ export function renderCircleShape(
   canvasWidth = 2400,
   canvasHeight = 3200,
   symmetry: SymmetryMode = 'off',
-  fixedSeed = 2001
+  fixedSeed = 2001,
+  pressure = 0.85
 ): ActiveStrokeSession {
+  const safeP = clamp(pressure, 0.16, 1);
   const safeR = Math.max(2, radius);
-  const session = createStrokeSession(tool, color, settings, cx + safeR, cy, 0.85, 'touch', 2000, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const session = createStrokeSession(tool, color, settings, cx + safeR, cy, safeP, 'pen', 2000, canvasWidth, canvasHeight, symmetry, fixedSeed);
   const steps = Math.max(48, Math.min(320, Math.ceil((2 * Math.PI * safeR) / Math.max(2, settings.size * 0.25))));
   const pts: VectorPoint[] = [];
   for (let i = 0; i <= steps; i++) {
     const a = (i / steps) * Math.PI * 2;
-    pts.push({ x: cx + Math.cos(a) * safeR, y: cy + Math.sin(a) * safeR, p: 0.85 });
+    pts.push({ x: cx + Math.cos(a) * safeR, y: cy + Math.sin(a) * safeR, p: safeP });
   }
   renderPointsLinear(ctx, session, pts);
   return session;
@@ -2696,13 +2841,15 @@ export function renderOvalShape(
   canvasWidth = 2400,
   canvasHeight = 3200,
   symmetry: SymmetryMode = 'off',
-  fixedSeed = 2501
+  fixedSeed = 2501,
+  pressure = 0.85
 ): ActiveStrokeSession {
+  const safeP = clamp(pressure, 0.16, 1);
   const safeRx = Math.max(2, rx);
   const safeRy = Math.max(2, ry);
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
-  const session = createStrokeSession(tool, color, settings, cx + safeRx * cosA, cy + safeRx * sinA, 0.85, 'touch', 2500, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const session = createStrokeSession(tool, color, settings, cx + safeRx * cosA, cy + safeRx * sinA, safeP, 'pen', 2500, canvasWidth, canvasHeight, symmetry, fixedSeed);
   const approx = Math.PI * (3 * (safeRx + safeRy) - Math.sqrt((3 * safeRx + safeRy) * (safeRx + 3 * safeRy)));
   const steps = Math.max(52, Math.min(340, Math.ceil(approx / Math.max(2, settings.size * 0.25))));
   const pts: VectorPoint[] = [];
@@ -2710,7 +2857,7 @@ export function renderOvalShape(
     const t = (i / steps) * Math.PI * 2;
     const lx = Math.cos(t) * safeRx;
     const ly = Math.sin(t) * safeRy;
-    pts.push({ x: cx + lx * cosA - ly * sinA, y: cy + lx * sinA + ly * cosA, p: 0.85 });
+    pts.push({ x: cx + lx * cosA - ly * sinA, y: cy + lx * sinA + ly * cosA, p: safeP });
   }
   renderPointsLinear(ctx, session, pts);
   return session;
@@ -2726,10 +2873,12 @@ export function renderPolygonShape(
   canvasWidth = 2400,
   canvasHeight = 3200,
   symmetry: SymmetryMode = 'off',
-  fixedSeed = 3001
+  fixedSeed = 3001,
+  pressure = 0.85
 ): ActiveStrokeSession {
+  const safeP = clamp(pressure, 0.16, 1);
   const first = vertices[0] ?? { x: 0, y: 0 };
-  const session = createStrokeSession(tool, color, settings, first.x, first.y, 0.85, 'touch', 3000, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const session = createStrokeSession(tool, color, settings, first.x, first.y, safeP, 'pen', 3000, canvasWidth, canvasHeight, symmetry, fixedSeed);
   if (vertices.length < 2) {
     stampInitialPoint(ctx, session);
     return session;
@@ -2744,7 +2893,7 @@ export function renderPolygonShape(
     const steps = Math.max(2, Math.min(180, Math.ceil(len / Math.max(2, settings.size * 0.25))));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      renderStrokeSegment(ctx, session, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 0.85, session.lastPoint.timestamp + 8);
+      renderStrokeSegment(ctx, session, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, safeP, session.lastPoint.timestamp + 8);
     }
   }
   finishStrokeTaper(ctx, session);
@@ -2779,6 +2928,9 @@ export function renderVectorStrokeOp(
   const g = op.geometry;
   if (g.kind === 'line') {
     return renderLineShape(ctx, op.tool, op.color, op.settings, g.x0, g.y0, g.x1, g.y1, canvasWidth, canvasHeight, op.symmetry, op.rngSeed);
+  }
+  if (g.kind === 'arc') {
+    return renderArcShape(ctx, op.tool, op.color, op.settings, g.x0, g.y0, g.cx, g.cy, g.x1, g.y1, canvasWidth, canvasHeight, op.symmetry, op.rngSeed);
   }
   if (g.kind === 'circle') {
     return renderCircleShape(ctx, op.tool, op.color, op.settings, g.cx, g.cy, g.radius, canvasWidth, canvasHeight, op.symmetry, op.rngSeed);

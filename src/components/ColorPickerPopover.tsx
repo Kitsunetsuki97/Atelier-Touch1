@@ -363,6 +363,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const tempBaseHsvRef = useRef<HSV | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wheelActivePointersRef = useRef<Set<number>>(new Set());
+  const wheelPointerIdRef = useRef<number | null>(null);
   const ringCacheRef = useRef<HTMLCanvasElement | null>(null);
   const dragModeRef = useRef<'none' | 'ring' | 'square'>('none');
 
@@ -675,22 +677,24 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         aria-label="Color Picker"
         style={phoneSheet.sheetDragStyle}
         className={`w-full sm:w-[324px] ${
-          phoneSheet.isExpanded
-            ? 'max-h-[min(80dvh,640px)]'
-            : 'max-h-[min(50dvh,420px)]'
-        } sm:max-h-[min(var(--studio-panel-max-h,76dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[max(6px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-8px_32px_rgba(20,20,24,0.14)] sm:shadow-2xl flex flex-col overflow-hidden transition-[max-height] duration-200 ${
-          phoneSheet.peekOpacityClass || fadeClassName
-        }`}
+          phoneSheet.hasCustomHeight
+            ? ''
+            : phoneSheet.isExpanded
+            ? 'h-[min(84dvh,720px)] max-h-[min(84dvh,720px)]'
+            : 'max-h-[min(52dvh,440px)]'
+        } sm:h-auto sm:max-h-[min(var(--studio-panel-max-h,76dvh),560px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl pb-[max(6px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-2xl flex flex-col overflow-hidden ${
+          phoneSheet.dragging ? '' : 'transition-[height,max-height] duration-200'
+        } ${phoneSheet.peekOpacityClass || fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Tactile mobile drag/resize/peek handle */}
         <PhoneSheetHandle sheet={phoneSheet} bgClassName="bg-white/98" />
 
-        {/* Slim single-row header with quick-action chips */}
-        <div className="flex items-center justify-between gap-1.5 px-3 py-1.5 sm:py-2 border-b border-black/10 shrink-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="flex items-center gap-1 shrink-0">
-              <div className="flex items-center rounded-lg overflow-hidden border border-black/15 h-7">
+        {/* Clean Single-Row Header */}
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-black/10 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center rounded-xl overflow-hidden border border-black/15 h-8 shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)]">
                 <button
                   type="button"
                   onClick={onSwapColors}
@@ -706,16 +710,16 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 onClick={onSwapColors}
                 aria-label="Swap current and previous color"
                 title="Swap colors (X)"
-                className="w-7 h-7 rounded-lg bg-black/[0.04] hover:bg-black/[0.1] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition active:scale-90"
+                className="w-8 h-8 rounded-xl bg-black/[0.04] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition active:scale-90"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
               </button>
             </div>
             <div className="min-w-0">
-              <h2 className="text-[11.5px] font-semibold tracking-tight text-[#141418] truncate">
+              <h2 className="text-[12.5px] font-semibold tracking-tight text-[#141418] truncate">
                 {colorDesc.name}
               </h2>
-              <p className="hidden sm:block text-[9.5px] text-[#52525E] truncate">
+              <p className="hidden sm:block text-[10px] text-[#646472] truncate">
                 {colorDesc.toneSummary}
               </p>
             </div>
@@ -730,7 +734,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 }
                 aria-label={`Speak color name ${colorDesc.name}`}
                 title="Speak color name"
-                className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] transition"
+                className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08] transition"
               >
                 <Volume2 className="w-3.5 h-3.5" />
               </button>
@@ -743,7 +747,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               disabled={isAlreadySaved}
               aria-label={isAlreadySaved ? 'Color already saved in swatches' : 'Save color to swatches'}
               title={isAlreadySaved ? 'Saved in swatches' : 'Save swatch'}
-              className={`min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg transition active:scale-90 ${
+              className={`min-h-[32px] min-w-[32px] flex items-center justify-center rounded-xl transition active:scale-90 ${
                 isAlreadySaved
                   ? 'text-[#E85D3F] bg-[#E85D3F]/10'
                   : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08]'
@@ -757,7 +761,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               aria-pressed={keepOpen}
               aria-label={keepOpen ? 'Unpin color picker (auto-close on pick)' : 'Pin color picker open'}
               title={keepOpen ? 'Pinned open — tap to auto-close on color pick' : 'Pin open to pick multiple colors'}
-              className={`min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg transition ${
+              className={`min-h-[32px] min-w-[32px] flex items-center justify-center rounded-xl transition ${
                 keepOpen
                   ? 'bg-[#E85D3F]/15 text-[#C84023] border border-[#E85D3F]/45'
                   : 'text-[#52525E] hover:text-[#141418] hover:bg-black/[0.08]'
@@ -769,7 +773,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Done picking color"
-              className="min-h-[32px] px-2.5 rounded-lg bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11px] font-semibold flex items-center gap-1 transition active:scale-95"
+              className="h-8 px-3 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-[11.5px] font-semibold flex items-center gap-1 transition active:scale-95"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Done</span>
@@ -777,8 +781,8 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           </div>
         </div>
 
-        {/* Slim Tab Switcher: Tones | Wheel | [Mix] | [Rainbow] | Saved */}
-        <div className="px-3 py-1.5 border-b border-black/10 shrink-0">
+        {/* Clean Tab Switcher: Tones | Wheel | [Mix] | [Rainbow] | Saved */}
+        <div className="px-3.5 py-2 border-b border-black/10 shrink-0">
           {(() => {
             const tabCount =
               3 +
@@ -787,12 +791,12 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
             const gridCols =
               tabCount === 5 ? 'grid-cols-5' : tabCount === 4 ? 'grid-cols-4' : 'grid-cols-3';
             return (
-          <div className={`grid gap-1 p-0.5 rounded-xl bg-[#F3F4F6] border border-black/10 ${gridCols}`}>
+          <div className={`grid gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10 ${gridCols}`}>
             <button
               type="button"
               onClick={() => selectPickerTab('quick')}
               aria-pressed={pickerTab === 'quick'}
-              className={`min-h-[30px] sm:min-h-[38px] rounded-lg text-[10px] font-medium flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
+              className={`min-h-[32px] sm:min-h-[38px] rounded-lg text-[10.5px] font-semibold flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
                 pickerTab === 'quick'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
@@ -805,7 +809,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               type="button"
               onClick={() => selectPickerTab('wheel')}
               aria-pressed={pickerTab === 'wheel'}
-              className={`min-h-[30px] sm:min-h-[38px] rounded-lg text-[10px] font-medium flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
+              className={`min-h-[32px] sm:min-h-[38px] rounded-lg text-[10.5px] font-semibold flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
                 pickerTab === 'wheel'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
@@ -819,7 +823,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 type="button"
                 onClick={() => selectPickerTab('mix')}
                 aria-pressed={pickerTab === 'mix'}
-                className={`min-h-[30px] sm:min-h-[38px] rounded-lg text-[10px] font-medium flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
+                className={`min-h-[32px] sm:min-h-[38px] rounded-lg text-[10.5px] font-semibold flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
                   pickerTab === 'mix'
                     ? 'bg-[#E85D3F] text-white shadow-sm'
                     : 'text-[#52525E] hover:text-[#141418]'
@@ -835,7 +839,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 onClick={() => selectPickerTab('rainbow')}
                 aria-pressed={pickerTab === 'rainbow'}
                 aria-label="Rainbow and multicolor brush"
-                className={`relative min-h-[30px] sm:min-h-[38px] rounded-lg text-[10px] font-medium flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
+                className={`relative min-h-[32px] sm:min-h-[38px] rounded-lg text-[10.5px] font-semibold flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
                   pickerTab === 'rainbow'
                     ? 'bg-[#E85D3F] text-white shadow-sm'
                     : 'text-[#52525E] hover:text-[#141418]'
@@ -859,7 +863,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               type="button"
               onClick={() => selectPickerTab('saved')}
               aria-pressed={pickerTab === 'saved'}
-              className={`min-h-[30px] sm:min-h-[38px] rounded-lg text-[10px] font-medium flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
+              className={`min-h-[32px] sm:min-h-[38px] rounded-lg text-[10.5px] font-semibold flex flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 transition whitespace-nowrap ${
                 pickerTab === 'saved'
                   ? 'bg-[#E85D3F] text-white shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
@@ -1272,23 +1276,56 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                   style={{ width: WHEEL_SIZE, height: WHEEL_SIZE, touchAction: 'none' }}
                   className="cursor-crosshair select-none"
                   onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId);
+                    e.stopPropagation();
+                    wheelActivePointersRef.current.add(e.pointerId);
+                    // Only register a single finger/pen on the color wheel; ignore multi-touch
+                    if (wheelActivePointersRef.current.size > 1) {
+                      wheelPointerIdRef.current = null;
+                      dragModeRef.current = 'none';
+                      return;
+                    }
+                    wheelPointerIdRef.current = e.pointerId;
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore capture errors
+                    }
                     updateFromPointer(e.clientX, e.clientY, true);
                   }}
                   onPointerMove={(e) => {
+                    if (
+                      wheelActivePointersRef.current.size !== 1 ||
+                      wheelPointerIdRef.current !== e.pointerId
+                    ) {
+                      return;
+                    }
                     if (dragModeRef.current !== 'none') {
                       updateFromPointer(e.clientX, e.clientY, false);
                     }
                   }}
-                  onPointerUp={() => {
+                  onPointerUp={(e) => {
+                    wheelActivePointersRef.current.delete(e.pointerId);
+                    try {
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    } catch {
+                      // Ignore
+                    }
+                    if (wheelPointerIdRef.current !== e.pointerId) return;
+                    wheelPointerIdRef.current = null;
                     const finishedMode = dragModeRef.current;
                     dragModeRef.current = 'none';
                     if (finishedMode === 'square' && !keepOpen) {
                       onClose();
                     }
                   }}
-                  onPointerCancel={() => {
-                    dragModeRef.current = 'none';
+                  onPointerCancel={(e) => {
+                    wheelActivePointersRef.current.delete(e.pointerId);
+                    if (wheelPointerIdRef.current === e.pointerId) {
+                      wheelPointerIdRef.current = null;
+                      dragModeRef.current = 'none';
+                    }
                   }}
                 />
 

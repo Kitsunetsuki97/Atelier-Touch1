@@ -243,6 +243,13 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
       )}
 
       {/* Minimal Top Bar: Undo & Redo on Left · Three-Dot Menu & Gallery on Right */}
+      {(() => {
+        const safeTopScale = Math.min(phoneUnifiedControls ? 1.32 : 1.45, Math.max(0.75, uiScale));
+        const clusterScaleStyle = (origin: string): React.CSSProperties | undefined =>
+          safeTopScale !== 1
+            ? { transform: `scale(${safeTopScale})`, transformOrigin: origin }
+            : undefined;
+        return (
       <header
         data-studio-toolbar=""
         className={`fixed ${isLandscapePhone ? 'top-1' : 'top-2 min-[400px]:top-2.5'} inset-x-0 ${
@@ -251,13 +258,12 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         style={{
           paddingLeft: `calc(env(safe-area-inset-left, 0px) + ${(headerLeftTaken ? 58 : 8) + insetLeft}px)`,
           paddingRight: `calc(env(safe-area-inset-right, 0px) + ${(headerRightTaken ? 58 : 8) + insetRight}px)`,
-          transform: uiScale !== 1 ? `scale(${Math.min(1.45, Math.max(0.75, uiScale))})` : undefined,
-          transformOrigin: 'top center',
         }}
       >
         {/* Left: Undo / Redo / Rotation Reset */}
         <div
           className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 shrink-0"
+          style={clusterScaleStyle('left center')}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -319,11 +325,14 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         {/* Center: Three-Dot Arc Menu Button */}
         <div
           className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-0 flex items-center pt-[env(safe-area-inset-top)]"
-          style={
-            insetLeft > 0 || insetRight > 0
+          style={{
+            ...(insetLeft > 0 || insetRight > 0
               ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
-              : undefined
-          }
+              : {}),
+            ...(safeTopScale !== 1
+              ? { transform: `translateX(-50%) scale(${safeTopScale})`, transformOrigin: 'center center' }
+              : {}),
+          }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -373,6 +382,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         {/* Right: Gallery (+ unified compact Layers & Color on phone to eliminate 4-edge clutter) */}
         <div
           className="pointer-events-auto flex items-center gap-1 shrink-0"
+          style={clusterScaleStyle('right center')}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -427,6 +437,8 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
           )}
         </div>
       </header>
+        );
+      })()}
 
       {/* Downward Arc Bubble Menu radiating from the top-center three dots */}
       <AnimatePresence>

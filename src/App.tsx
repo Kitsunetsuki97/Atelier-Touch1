@@ -106,6 +106,7 @@ import {
   TimelapseRecorder,
   loadImageElement,
 } from './utils/timelapseRecorder';
+import { computeDockCollisionLayout } from './utils/floatingLayout';
 import {
   ADJUSTMENT_TYPE_LABELS,
   AdjustmentConfig,
@@ -170,6 +171,7 @@ import {
   getStrokeDirtyRect,
   getSymmetryPoints,
   preloadCustomBrushTip,
+  renderArcShape,
   renderCircleShape,
   renderLineShape,
   renderOvalShape,
@@ -261,7 +263,12 @@ import {
   normalizeSPenHardwarePressure,
   triggerSPenHaptic,
 } from './utils/sPenUtils';
-import { Point2D, recognizeDrawnShape } from './utils/shapeRecognizer';
+import {
+  Point2D,
+  RecognizedShape,
+  recognizeDrawnShape,
+  transformSnappedShape,
+} from './utils/shapeRecognizer';
 import {
   DEFAULT_TOOL_SETTINGS,
   IncrementalSaveCache,
@@ -412,7 +419,8 @@ const HOLD_RING_DELAY_MS = 260;
 const HOLD_LINE_MS = 1200;
 const HOLD_CIRCLE_MS = 2200;
 const HOLD_MOVE_TOLERANCE_PX = 14;
-const QUICKSHAPE_PAUSE_MS = 520;
+const QUICKSHAPE_PAUSE_MS = 380;
+const QUICKSHAPE_STILL_RADIUS_PX = 4.5;
 const QUICKSHAPE_STORAGE_KEY = 'atelier-touch-quickshape';
 const EMPTY_WET_SAMPLE: { hex: string | null; wetness: number } = { hex: null, wetness: 0 };
 
@@ -1540,11 +1548,35 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     timerId: number | null;
     snapped: boolean;
     lastMoveAt: number;
+    stillScreenX: number;
+    stillScreenY: number;
+    pressureSum: number;
+    pressureCount: number;
+    baseShape: RecognizedShape | null;
+    dragStartCanvas: Point2D | null;
+    lastCanvasPos: Point2D | null;
+    constraintPointerId: number | null;
+    lastConstraintKey: string | null;
+    snapPressure: number;
+    lastRenderAt: number;
+    lastToastLabel: string;
   }>({
     points: [],
     timerId: null,
     snapped: false,
     lastMoveAt: 0,
+    stillScreenX: 0,
+    stillScreenY: 0,
+    pressureSum: 0,
+    pressureCount: 0,
+    baseShape: null,
+    dragStartCanvas: null,
+    lastCanvasPos: null,
+    constraintPointerId: null,
+    lastConstraintKey: null,
+    snapPressure: 0.78,
+    lastRenderAt: 0,
+    lastToastLabel: '',
   });
 
   const opacityBaselineRef = useRef<{ layerId: string; startOpacity: number } | null>(null);
@@ -1755,7 +1787,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     if (interfacePrefsRef.current.feedbackSounds) {
       if (explicitCue) {
         playStudioCue(explicitCue);
-      } else if (/quickshape|snapped|line|circle|oval|triangle|square/i.test(msg)) {
+      } else if (/quickshape|snapped|line|arc|circle|oval|triangle|square|rectangle|pentagon|hexagon|equilateral/i.test(msg)) {
         playStudioCue('snap');
       } else if (/picked/i.test(msg)) {
         playStudioCue('eyedropper');
@@ -5236,7 +5268,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
   const handleApplyScaleToTargets = useCallback(
     (targets: ResizableControlId[], scale: number) => {
-      const clamped = Math.min(1.65, Math.max(0.75, Math.round(scale * 100) / 100));
+      const clamped = Math.min(1.8, Math.max(0.75, Math.round(scale * 100) / 100));
       const floatingTargets = targets.filter(
         (id): id is 'layers' | 'colors' | 'dock' =>
           id === 'layers' || id === 'colors' || id === 'dock'
@@ -6193,6 +6225,16 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     }
     qs.points = [];
     qs.snapped = false;
+    qs.pressureSum = 0;
+    qs.pressureCount = 0;
+    qs.baseShape = null;
+    qs.dragStartCanvas = null;
+    qs.lastCanvasPos = null;
+    qs.constraintPointerId = null;
+    qs.lastConstraintKey = null;
+    qs.snapPressure = 0.78;
+    qs.lastRenderAt = 0;
+    qs.lastToastLabel = '';
   }, []);
 
   const clearLiveStrokeCanvas = useCallback((dirty?: DirtyRect | null) => {
@@ -6221,6 +6263,148 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     liveCanvasDirtyRef.current = false;
   }, []);
 
+  const renderQuickShapeToLiveCanvas = useCallback(
+    (shape: RecognizedShape, pressure: number): boolean => {
+      const session = strokeSessionRef.current;
+      if (!session) return false;
+      const live = liveStrokeCanvasRef.current;
+      let liveCtx = liveStrokeCtxRef.current;
+      if (live && (!liveCtx || liveCtx.canvas !== live)) {
+        liveCtx = live.getContext('2d');
+        liveStrokeCtxRef.current = liveCtx;
+      }
+      if (!live || !liveCtx) return false;
+
+      const { width, height } = canvasSizeRef.current;
+      const settings = toolSettingsRef.current[session.tool];
+      webglRendererRef.current?.clearLiveStrokeTiles();
+      if (liveCanvasDirtyRef.current) {
+        liveCtx.clearRect(0, 0, width, height);
+      }
+      liveCanvasDirtyRef.current = true;
+      predictedPointsRef.current = [];
+
+      let nextSession: ActiveStrokeSession;
+      if (shape.kind === 'line') {
+        nextSession = renderLineShape(
+          liveCtx,
+          session.tool,
+          session.color,
+          settings,
+          shape.x0,
+          shape.y0,
+          shape.x1,
+          shape.y1,
+          width,
+          height,
+          symmetryRef.current,
+          session.initialSeed,
+          pressure
+        );
+      } else if (shape.kind === 'arc') {
+        nextSession = renderArcShape(
+          liveCtx,
+          session.tool,
+          session.color,
+          settings,
+          shape.x0,
+          shape.y0,
+          shape.cx,
+          shape.cy,
+          shape.x1,
+          shape.y1,
+          width,
+          height,
+          symmetryRef.current,
+          session.initialSeed,
+          pressure
+        );
+      } else if (shape.kind === 'circle') {
+        nextSession = renderCircleShape(
+          liveCtx,
+          session.tool,
+          session.color,
+          settings,
+          shape.cx,
+          shape.cy,
+          shape.radius,
+          width,
+          height,
+          symmetryRef.current,
+          session.initialSeed,
+          pressure
+        );
+      } else if (shape.kind === 'oval') {
+        nextSession = renderOvalShape(
+          liveCtx,
+          session.tool,
+          session.color,
+          settings,
+          shape.cx,
+          shape.cy,
+          shape.rx,
+          shape.ry,
+          shape.angle,
+          width,
+          height,
+          symmetryRef.current,
+          session.initialSeed,
+          pressure
+        );
+      } else {
+        nextSession = renderPolygonShape(
+          liveCtx,
+          session.tool,
+          session.color,
+          settings,
+          shape.vertices,
+          true,
+          width,
+          height,
+          symmetryRef.current,
+          session.initialSeed,
+          pressure
+        );
+      }
+
+      strokeSessionRef.current = nextSession;
+      scheduleComposite();
+      return true;
+    },
+    [scheduleComposite]
+  );
+
+  const updateSnappedQuickShape = useCallback(
+    (currentCanvas: Point2D | null, constrained: boolean, forceRender = false) => {
+      const qs = quickShapeRef.current;
+      if (!qs.snapped || !qs.baseShape || !qs.dragStartCanvas || !currentCanvas) return;
+      qs.lastCanvasPos = currentCanvas;
+      const now = performance.now();
+      if (!forceRender && now - qs.lastRenderAt < 14) return;
+      qs.lastRenderAt = now;
+
+      const { shape, constraintStepKey } = transformSnappedShape(
+        qs.baseShape,
+        qs.dragStartCanvas,
+        currentCanvas,
+        constrained
+      );
+      if (!renderQuickShapeToLiveCanvas(shape, qs.snapPressure)) return;
+
+      if (constraintStepKey !== qs.lastConstraintKey) {
+        qs.lastConstraintKey = constraintStepKey;
+        if (constraintStepKey !== null) {
+          triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 8);
+          if (shape.label !== qs.lastToastLabel) {
+            qs.lastToastLabel = shape.label;
+            showToast(shape.label);
+          }
+        }
+      }
+    },
+    [renderQuickShapeToLiveCanvas, showToast]
+  );
+
   const attemptQuickShapeSnap = useCallback(() => {
     const qs = quickShapeRef.current;
     qs.timerId = null;
@@ -6228,113 +6412,68 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     if (shapeHoldRef.current.mode !== 'none' || shapeHoldRef.current.draggingShape) return;
 
     const session = strokeSessionRef.current;
-    if (!session || session.tool === 'eraser' || session.tool === 'airbrush') return;
+    if (!session) return;
 
     const recognized = recognizeDrawnShape(qs.points);
     if (!recognized) return;
 
-    const live = liveStrokeCanvasRef.current;
-    let liveCtx = liveStrokeCtxRef.current;
-    if (live && (!liveCtx || liveCtx.canvas !== live)) {
-      liveCtx = live.getContext('2d');
-      liveStrokeCtxRef.current = liveCtx;
-    }
-    if (!live || !liveCtx) return;
+    const avgP =
+      qs.pressureCount > 0
+        ? Math.min(0.95, Math.max(0.24, qs.pressureSum / qs.pressureCount))
+        : Math.min(0.95, Math.max(0.28, session.smoothedPressure || 0.78));
+    qs.snapPressure = avgP;
 
-    const { width, height } = canvasSizeRef.current;
-    const settings = toolSettingsRef.current[session.tool];
-    webglRendererRef.current?.clearLiveStrokeTiles();
-    if (liveCanvasDirtyRef.current) {
-      liveCtx.clearRect(0, 0, width, height);
-    }
-    liveCanvasDirtyRef.current = true;
+    const lastPt = qs.points[qs.points.length - 1];
+    qs.baseShape = recognized;
+    qs.dragStartCanvas = lastPt ? { x: lastPt.x, y: lastPt.y } : null;
+    qs.lastCanvasPos = qs.dragStartCanvas;
 
-    let nextSession: ActiveStrokeSession;
-    if (recognized.kind === 'line') {
-      nextSession = renderLineShape(
-        liveCtx,
-        session.tool,
-        session.color,
-        settings,
-        recognized.x0,
-        recognized.y0,
-        recognized.x1,
-        recognized.y1,
-        width,
-        height,
-        symmetryRef.current,
-        session.initialSeed
-      );
-    } else if (recognized.kind === 'circle') {
-      nextSession = renderCircleShape(
-        liveCtx,
-        session.tool,
-        session.color,
-        settings,
-        recognized.cx,
-        recognized.cy,
-        recognized.radius,
-        width,
-        height,
-        symmetryRef.current,
-        session.initialSeed
-      );
-    } else if (recognized.kind === 'oval') {
-      nextSession = renderOvalShape(
-        liveCtx,
-        session.tool,
-        session.color,
-        settings,
-        recognized.cx,
-        recognized.cy,
-        recognized.rx,
-        recognized.ry,
-        recognized.angle,
-        width,
-        height,
-        symmetryRef.current,
-        session.initialSeed
-      );
-    } else {
-      nextSession = renderPolygonShape(
-        liveCtx,
-        session.tool,
-        session.color,
-        settings,
-        recognized.vertices,
-        true,
-        width,
-        height,
-        symmetryRef.current,
-        session.initialSeed
-      );
-    }
+    const constrainedNow = qs.constraintPointerId !== null;
+    const initialShape =
+      constrainedNow && qs.dragStartCanvas
+        ? transformSnappedShape(recognized, qs.dragStartCanvas, qs.dragStartCanvas, true).shape
+        : recognized;
+
+    if (!renderQuickShapeToLiveCanvas(initialShape, avgP)) return;
 
     qs.snapped = true;
-    strokeSessionRef.current = nextSession;
-    scheduleComposite();
-    showToast(`Snapped · ${recognized.label}`);
-  }, [scheduleComposite, showToast]);
+    qs.lastRenderAt = performance.now();
+    qs.lastToastLabel = initialShape.label;
+    triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 18);
+    showToast(`Snapped · ${initialShape.label}`);
+  }, [renderQuickShapeToLiveCanvas, showToast]);
 
-  const scheduleQuickShapeCheck = useCallback(() => {
-    const qs = quickShapeRef.current;
-    if (!quickShapeEnabledRef.current || qs.snapped) return;
-    if (shapeHoldRef.current.mode !== 'none' || shapeHoldRef.current.draggingShape) return;
-    if (qs.points.length < 5) return;
-    qs.lastMoveAt = performance.now();
-    if (qs.timerId !== null) return;
-    const poll = () => {
-      const state = quickShapeRef.current;
-      const remaining = QUICKSHAPE_PAUSE_MS - (performance.now() - state.lastMoveAt);
-      if (remaining > 16) {
-        state.timerId = window.setTimeout(poll, remaining);
-        return;
+  const scheduleQuickShapeCheck = useCallback(
+    (screenX: number, screenY: number) => {
+      const qs = quickShapeRef.current;
+      if (!quickShapeEnabledRef.current || qs.snapped) return;
+      if (shapeHoldRef.current.mode !== 'none' || shapeHoldRef.current.draggingShape) return;
+      if (qs.points.length < 5) return;
+
+      const now = performance.now();
+      const movedFromStill = Math.hypot(screenX - qs.stillScreenX, screenY - qs.stillScreenY);
+      // Ignore tiny S-Pen micro-jitter within a 4.5px deadzone so hold-to-snap fires reliably
+      if (qs.timerId === null || movedFromStill > QUICKSHAPE_STILL_RADIUS_PX) {
+        qs.stillScreenX = screenX;
+        qs.stillScreenY = screenY;
+        qs.lastMoveAt = now;
       }
-      state.timerId = null;
-      attemptQuickShapeSnap();
-    };
-    qs.timerId = window.setTimeout(poll, QUICKSHAPE_PAUSE_MS);
-  }, [attemptQuickShapeSnap]);
+
+      if (qs.timerId !== null) return;
+      const poll = () => {
+        const state = quickShapeRef.current;
+        const remaining = QUICKSHAPE_PAUSE_MS - (performance.now() - state.lastMoveAt);
+        if (remaining > 16) {
+          state.timerId = window.setTimeout(poll, remaining);
+          return;
+        }
+        state.timerId = null;
+        attemptQuickShapeSnap();
+      };
+      qs.timerId = window.setTimeout(poll, QUICKSHAPE_PAUSE_MS);
+    },
+    [attemptQuickShapeSnap]
+  );
 
   const startHoldMonitor = useCallback(
     (
@@ -7565,6 +7704,21 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const activeDrawingPtr =
         activeDrawingId !== null ? activePointersRef.current.get(activeDrawingId) : undefined;
       if (e.pointerType === 'touch' && activeDrawingPtr?.pointerType === 'pen') {
+        const qs = quickShapeRef.current;
+        const contactW = e.width || 0;
+        const contactH = e.height || 0;
+        const isDeliberateFinger = contactW <= 42 && contactH <= 42;
+        if (qs.snapped && qs.constraintPointerId === null && isDeliberateFinger) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore capture failures
+          }
+          qs.constraintPointerId = e.pointerId;
+          gestureMetaRef.current.wasPinchOrMulti = true;
+          gestureMetaRef.current.threeTriggered = true;
+          updateSnappedQuickShape(qs.lastCanvasPos ?? qs.dragStartCanvas, true, true);
+        }
         return;
       }
 
@@ -8291,6 +8445,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         beginToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
         resetQuickShape();
         quickShapeRef.current.points = startsInsideCanvas ? [{ x: pos.x, y: pos.y }] : [];
+        quickShapeRef.current.stillScreenX = eff.x;
+        quickShapeRef.current.stillScreenY = eff.y;
+        quickShapeRef.current.lastMoveAt = now;
 
         const live = liveStrokeCanvasRef.current;
         let liveCtx = liveStrokeCtxRef.current;
@@ -8346,6 +8503,23 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         if (startsInsideCanvas) {
           scheduleComposite();
         }
+      } else if (
+        count === 2 &&
+        quickShapeRef.current.snapped &&
+        drawingPointerIdRef.current !== null &&
+        e.pointerId !== drawingPointerIdRef.current &&
+        quickShapeRef.current.constraintPointerId === null
+      ) {
+        // Second-finger QuickShape constraint for touch-drawn shapes (locks 15° / perfect circle / square)
+        quickShapeRef.current.constraintPointerId = e.pointerId;
+        gestureMetaRef.current.wasPinchOrMulti = true;
+        gestureMetaRef.current.threeTriggered = true;
+        updateSnappedQuickShape(
+          quickShapeRef.current.lastCanvasPos ?? quickShapeRef.current.dragStartCanvas,
+          true,
+          true
+        );
+        return;
       } else if (count >= 2) {
         spacePanRef.current.dragging = false;
         cancelTouchHoldEyedropper();
@@ -8480,6 +8654,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       showToast,
       startHoldMonitor,
       updatePointerCursor,
+      updateSnappedQuickShape,
     ]
   );
 
@@ -8912,7 +9087,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return;
       }
 
-      if (activePointersRef.current.size !== 1 || drawingPointerIdRef.current !== e.pointerId) {
+      const isQuickShapeConstrainedDrag =
+        quickShapeRef.current.snapped &&
+        quickShapeRef.current.constraintPointerId !== null &&
+        activePointersRef.current.size === 2;
+      if (
+        (!isQuickShapeConstrainedDrag && activePointersRef.current.size !== 1) ||
+        drawingPointerIdRef.current !== e.pointerId
+      ) {
         return;
       }
 
@@ -9300,7 +9482,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         }
       }
 
-      if (quickShapeRef.current.snapped) return;
+      if (quickShapeRef.current.snapped) {
+        const snapPos = clientToCanvas(eff.x, eff.y);
+        const constrained =
+          quickShapeRef.current.constraintPointerId !== null || Boolean(e.shiftKey);
+        updateSnappedQuickShape(snapPos, constrained);
+        return;
+      }
 
       // Coalesced high-frequency freehand pixel stroke (with optional Perspective Snap Assist!)
       let liveCtx = liveStrokeCtxRef.current;
@@ -9445,7 +9633,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           repositionStrokeSession(session, pos.x, pos.y, sampleTs, false);
         }
 
-        const qsPts = quickShapeRef.current.points;
+        const qs = quickShapeRef.current;
+        const qsPts = qs.points;
         if (qsPts.length < MAX_QUICKSHAPE_POINTS) {
           const prevPt = qsPts[qsPts.length - 1];
           const sx = clip.bx;
@@ -9457,6 +9646,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             qsPts.push({ x: sx, y: sy });
           }
         }
+        qs.pressureSum += session.smoothedPressure || 0.72;
+        qs.pressureCount += 1;
       }
       if (didPaintAny) {
         liveCanvasDirtyRef.current = true;
@@ -9528,7 +9719,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         quickShapeRef.current.points.length >= 2 &&
         quickShapeRef.current.points.length < MAX_QUICKSHAPE_POINTS
       ) {
-        scheduleQuickShapeCheck();
+        scheduleQuickShapeCheck(eff.x, eff.y);
       }
 
       if (collabRoomCodeRef.current && collabClientRef.current) {
@@ -9587,6 +9778,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       scheduleQuickShapeCheck,
       showToast,
       updatePointerCursor,
+      updateSnappedQuickShape,
       updateToolbarProximity,
     ]
   );
@@ -9610,6 +9802,19 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         spacePanRef.current.dragging = false;
         activePointersRef.current.delete(e.pointerId);
         commitViewport(viewportRef.current, true);
+        return;
+      }
+
+      if (quickShapeRef.current.constraintPointerId === e.pointerId) {
+        quickShapeRef.current.constraintPointerId = null;
+        activePointersRef.current.delete(e.pointerId);
+        if (quickShapeRef.current.snapped && drawingPointerIdRef.current !== null) {
+          updateSnappedQuickShape(
+            quickShapeRef.current.lastCanvasPos ?? quickShapeRef.current.dragStartCanvas,
+            false,
+            true
+          );
+        }
         return;
       }
 
@@ -9693,6 +9898,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       resetQuickShape,
       resetShapeHold,
       showToast,
+      updateSnappedQuickShape,
     ]
   );
 
@@ -9890,20 +10096,30 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       if (cancelled || hydrated === brushLibrariesRef.current) return;
       const hydratedAssets = new Map<
         string,
-        { tipImageDataUrl?: string; grainImageDataUrl?: string; dualTipImageDataUrl?: string }
+        {
+          tipImageDataUrl?: string;
+          grainImageDataUrl?: string;
+          dualTipImageDataUrl?: string;
+          iconDataUrl?: string;
+        }
       >();
       for (const lib of hydrated) {
         for (const [cid, preset] of Object.entries(lib.customBrushes)) {
           const sp = preset.settings.shaderParams;
-          if (!sp) continue;
-          if (sp.tipImageDataUrl || sp.grainImageDataUrl || sp.dualTipImageDataUrl) {
-            if (sp.tipImageDataUrl) preloadCustomBrushTip(sp.tipImageDataUrl);
-            if (sp.grainImageDataUrl) preloadCustomBrushTip(sp.grainImageDataUrl);
-            if (sp.dualTipImageDataUrl) preloadCustomBrushTip(sp.dualTipImageDataUrl);
+          if (
+            sp?.tipImageDataUrl ||
+            sp?.grainImageDataUrl ||
+            sp?.dualTipImageDataUrl ||
+            preset.iconDataUrl
+          ) {
+            if (sp?.tipImageDataUrl) preloadCustomBrushTip(sp.tipImageDataUrl);
+            if (sp?.grainImageDataUrl) preloadCustomBrushTip(sp.grainImageDataUrl);
+            if (sp?.dualTipImageDataUrl) preloadCustomBrushTip(sp.dualTipImageDataUrl);
             hydratedAssets.set(`${lib.id}:${cid}`, {
-              tipImageDataUrl: sp.tipImageDataUrl,
-              grainImageDataUrl: sp.grainImageDataUrl,
-              dualTipImageDataUrl: sp.dualTipImageDataUrl,
+              tipImageDataUrl: sp?.tipImageDataUrl,
+              grainImageDataUrl: sp?.grainImageDataUrl,
+              dualTipImageDataUrl: sp?.dualTipImageDataUrl,
+              iconDataUrl: preset.iconDataUrl,
             });
           }
         }
@@ -9917,24 +10133,34 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           for (const [cid, preset] of Object.entries(lib.customBrushes)) {
             const asset = hydratedAssets.get(`${lib.id}:${cid}`);
             const sp = preset.settings.shaderParams;
-            if (asset && sp) {
-              const fillTip = !sp.tipImageDataUrl && Boolean(asset.tipImageDataUrl);
-              const fillGrain = !sp.grainImageDataUrl && Boolean(asset.grainImageDataUrl);
-              const fillDualTip = !sp.dualTipImageDataUrl && Boolean(asset.dualTipImageDataUrl);
-              if (fillTip || fillGrain || fillDualTip) {
+            if (asset) {
+              const fillTip = Boolean(sp && !sp.tipImageDataUrl && asset.tipImageDataUrl);
+              const fillGrain = Boolean(sp && !sp.grainImageDataUrl && asset.grainImageDataUrl);
+              const fillDualTip = Boolean(
+                sp && !sp.dualTipImageDataUrl && asset.dualTipImageDataUrl
+              );
+              const fillIcon = !preset.iconDataUrl && Boolean(asset.iconDataUrl);
+              if (fillTip || fillGrain || fillDualTip || fillIcon) {
                 libChanged = true;
                 changed = true;
                 mergedCustom[cid] = {
                   ...preset,
-                  settings: {
-                    ...preset.settings,
-                    shaderParams: {
-                      ...sp,
-                      ...(fillTip ? { tipImageDataUrl: asset.tipImageDataUrl } : {}),
-                      ...(fillGrain ? { grainImageDataUrl: asset.grainImageDataUrl } : {}),
-                      ...(fillDualTip ? { dualTipImageDataUrl: asset.dualTipImageDataUrl } : {}),
-                    },
-                  },
+                  ...(fillIcon ? { iconDataUrl: asset.iconDataUrl } : {}),
+                  ...(sp && (fillTip || fillGrain || fillDualTip)
+                    ? {
+                        settings: {
+                          ...preset.settings,
+                          shaderParams: {
+                            ...sp,
+                            ...(fillTip ? { tipImageDataUrl: asset.tipImageDataUrl } : {}),
+                            ...(fillGrain ? { grainImageDataUrl: asset.grainImageDataUrl } : {}),
+                            ...(fillDualTip
+                              ? { dualTipImageDataUrl: asset.dualTipImageDataUrl }
+                              : {}),
+                          },
+                        },
+                      }
+                    : {}),
                 };
                 continue;
               }
@@ -10025,6 +10251,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         newCustom[preset.id] = preset;
         ids.push(preset.id);
       }
+      const normalizedPackName = (pack.packName.slice(0, 40) || 'Imported').trim().toLowerCase();
       const newSet: BrushSetCollection = {
         id: `set-ext-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         name: pack.packName.slice(0, 40) || 'Imported',
@@ -10032,15 +10259,27 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         brushIds: ids,
       };
       setBrushLibraries((prev) => {
-        const next = prev.map((lib) =>
-          lib.id === activeLibraryId
-            ? {
-                ...lib,
-                customBrushes: { ...lib.customBrushes, ...newCustom },
-                sets: [newSet, ...lib.sets],
-              }
-            : lib
-        );
+        const next = prev.map((lib) => {
+          if (lib.id !== activeLibraryId) return lib;
+          // If re-importing an existing pack with the same name, replace its older entries cleanly
+          const replacedBrushIds = new Set<string>();
+          const remainingSets = lib.sets.filter((s) => {
+            if (!s.isDefault && s.name.trim().toLowerCase() === normalizedPackName) {
+              for (const bid of s.brushIds) replacedBrushIds.add(bid);
+              return false;
+            }
+            return true;
+          });
+          const nextCustom = { ...lib.customBrushes };
+          for (const oldId of replacedBrushIds) {
+            delete nextCustom[oldId];
+          }
+          return {
+            ...lib,
+            customBrushes: { ...nextCustom, ...newCustom },
+            sets: [newSet, ...remainingSets],
+          };
+        });
         saveBrushLibraries(next);
         return next;
       });
@@ -14620,6 +14859,38 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const videoDockRight =
     videoDockActive && videoDockLayout.mode === 'dock-right' ? videoDockLayout.width : 0;
 
+  const showWetDryButton =
+    activeTool === 'water' ||
+    (activeTool === 'blend' && toolSettings.blend.blendModeType === 'watercolor') ||
+    hasWetPaint;
+  const effectivePhoneColorsLayout = phoneUnifiedTopBar
+    ? { ...floatingLayout.colors, dock: 'bottom-left' as const, x: 0.1, y: 0.92 }
+    : floatingLayout.colors;
+  const dockCollisionClearance = computeDockCollisionLayout({
+    viewportWidth: adaptiveProfile.metrics.width,
+    insetLeft: videoDockLeft,
+    insetRight: videoDockRight,
+    displayScale: adaptiveProfile.displayScale,
+    compactPhone: adaptiveProfile.effectiveMode === 'phone',
+    edgeGapPx: adaptiveProfile.metrics.edgeGapPx,
+    dockLayout: floatingLayout.dock,
+    colorsLayout: effectivePhoneColorsLayout,
+    layersLayout: floatingLayout.layers,
+    layersVisible: !phoneUnifiedTopBar || layoutEditMode || floatingControlsHidden,
+    dryClusterWidthPx:
+      showWetDryButton && !layoutEditMode
+        ? activeTool === 'water'
+          ? 112
+          : hasWetPaint
+          ? 78
+          : 44
+        : 0,
+  });
+  const topBarClearancePx = Math.ceil(
+    (adaptiveProfile.metrics.isLandscapePhone ? 52 : 64) *
+      Math.min(1.35, Math.max(1, uiScales.topbar ?? 1))
+  );
+
   const guidesActive =
     symmetry !== 'off' ||
     perspective.mode !== 'off' ||
@@ -15526,6 +15797,15 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           cleanMode={cleanMode}
           dockOffsetPx={interfacePrefs.rightHandInterface ? videoDockRight : videoDockLeft}
           uiScale={uiScales.sliders}
+          viewportHeight={adaptiveProfile.metrics.height}
+          topClearancePx={topBarClearancePx}
+          bottomClearancePx={
+            interfacePrefs.rightHandInterface
+              ? dockCollisionClearance.rightBottomClearancePx
+              : dockCollisionClearance.leftBottomClearancePx
+          }
+          railSizeH={adaptiveProfile.metrics.railSizeH}
+          railOpacityH={adaptiveProfile.metrics.railOpacityH}
           yOffset={interfacePrefs.sidebarYOffset}
           modifyAction={interfacePrefs.modifyAction}
           eyedropperActive={eyedropperMode}
@@ -15861,15 +16141,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           eyedropperActive={eyedropperMode}
           insetLeft={videoDockLeft}
           insetRight={videoDockRight}
+          viewportWidth={adaptiveProfile.metrics.width}
+          edgeGapPx={adaptiveProfile.metrics.edgeGapPx}
           displayScale={adaptiveProfile.displayScale}
           hideLayersOrb={phoneUnifiedTopBar}
           compactPhone={adaptiveProfile.effectiveMode === 'phone'}
           phoneColorBottomCorner={phoneUnifiedTopBar ? 'bottom-left' : undefined}
-          showDryButton={
-            activeTool === 'water' ||
-            (activeTool === 'blend' && toolSettings.blend.blendModeType === 'watercolor') ||
-            hasWetPaint
-          }
+          showDryButton={showWetDryButton}
           showFlowPause={activeTool === 'water'}
           hasWetPaint={hasWetPaint}
           wcFlowPaused={wcFlowPaused}

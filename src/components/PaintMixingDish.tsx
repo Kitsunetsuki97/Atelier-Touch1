@@ -47,6 +47,8 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
   const [loupe, setLoupe] = useState<{ x: number; y: number; hex: string } | null>(null);
 
   const activePointerIdRef = useRef<number | null>(null);
+  const activePointersRef = useRef<Set<number>>(new Set());
+  const multiTouchBlockedRef = useRef(false);
   const draggingRef = useRef(false);
   const movedDistRef = useRef(0);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
@@ -320,11 +322,39 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
     }
   };
 
+  const finishActiveMixStroke = (shouldPersist: boolean) => {
+    const wasDragging = draggingRef.current;
+    activePointerIdRef.current = null;
+    draggingRef.current = false;
+    lastPtRef.current = null;
+    setLoupe(null);
+    if (wasDragging && loadedPigmentRef.current) {
+      const finalHex = rgbToHex(loadedPigmentRef.current);
+      setMixedPreviewHex(finalHex);
+      onSelectColor(finalHex, false);
+      if (shouldPersist && mode !== 'pick' && (mode === 'paint' || movedDistRef.current > 2)) {
+        persistDish();
+      }
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
-    if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+    // Ignore wide palm contacts
+    if (e.pointerType === 'touch' && ((e.width || 0) > 42 || (e.height || 0) > 42)) {
       return;
     }
+
+    activePointersRef.current.add(e.pointerId);
+
+    // Strictly register ONLY one finger for drawing/mixing — if a second finger touches down,
+    // end the active stroke cleanly and lock out multi-touch drawing until all fingers lift.
+    if (activePointersRef.current.size > 1 || multiTouchBlockedRef.current) {
+      multiTouchBlockedRef.current = true;
+      finishActiveMixStroke(true);
+      return;
+    }
+
     activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -366,7 +396,14 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!draggingRef.current || activePointerIdRef.current !== e.pointerId) return;
+    if (
+      !draggingRef.current ||
+      multiTouchBlockedRef.current ||
+      activePointersRef.current.size !== 1 ||
+      activePointerIdRef.current !== e.pointerId
+    ) {
+      return;
+    }
     e.stopPropagation();
     const pt = toDishPoint(e.clientX, e.clientY);
     const prev = lastPtRef.current ?? { x: pt.x, y: pt.y };
@@ -390,7 +427,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (activePointerIdRef.current !== e.pointerId) return;
+    activePointersRef.current.delete(e.pointerId);
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -398,27 +435,22 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
     } catch {
       // Ignore synthetic events
     }
-    activePointerIdRef.current = null;
-    if (!draggingRef.current) return;
-    draggingRef.current = false;
-    lastPtRef.current = null;
-    setLoupe(null);
-    if (loadedPigmentRef.current) {
-      const finalHex = rgbToHex(loadedPigmentRef.current);
-      setMixedPreviewHex(finalHex);
-      onSelectColor(finalHex, false);
-      if (mode !== 'pick' && (mode === 'paint' || movedDistRef.current > 2)) {
-        persistDish();
-      }
+
+    if (activePointerIdRef.current === e.pointerId) {
+      finishActiveMixStroke(true);
+    }
+
+    if (activePointersRef.current.size === 0) {
+      multiTouchBlockedRef.current = false;
     }
   };
 
   const mixedInfo = describeColor(mixedPreviewHex);
 
   return (
-    <div className="space-y-2.5">
-      {/* Spacious 5×2 Protected Studio Paint Wells (100% separate from mixing dish) */}
-      <div className="grid grid-cols-5 gap-2">
+    <div className="space-y-3">
+      {/* Clean 5×2 Studio Paint Wells */}
+      <div className="grid grid-cols-5 gap-1.5">
         {STUDIO_PIGMENTS.map((pigment) => {
           const isSelected = mode === 'paint' && selectedWellId === pigment.id;
           const info = describeColor(pigment.hex);
@@ -433,16 +465,16 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
               aria-pressed={isSelected}
               aria-label={`Load ${pigment.name}`}
               title={pigment.name}
-              className={`h-10 rounded-xl border flex items-center justify-center transition active:scale-95 ${
+              className={`h-9 rounded-xl border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.28)] transition active:scale-95 ${
                 isSelected
-                  ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-white'
-                  : 'border-black/15 hover:border-black/35'
+                  ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-white scale-[1.03]'
+                  : 'border-black/14 hover:border-black/32'
               }`}
               style={{ backgroundColor: pigment.hex }}
             >
               {isSelected && (
                 <Check
-                  className="w-4 h-4"
+                  className="w-4 h-4 stroke-[2.5]"
                   style={{ color: info.isLight ? '#141418' : '#FFFFFF' }}
                 />
               )}
@@ -460,10 +492,10 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           aria-pressed={mode === 'paint' && selectedWellId === 'active'}
           aria-label="Load your current color onto mixing dish"
           title="Your Current Color"
-          className={`h-10 rounded-xl border flex items-center justify-center text-[10px] font-bold transition active:scale-95 ${
+          className={`h-9 rounded-xl border flex items-center justify-center text-[10.5px] font-semibold tracking-tight shadow-[inset_0_1px_2px_rgba(255,255,255,0.24)] transition active:scale-95 ${
             mode === 'paint' && selectedWellId === 'active'
-              ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-white'
-              : 'border-black/20 hover:border-black/45'
+              ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-white scale-[1.03]'
+              : 'border-black/18 hover:border-black/40'
           }`}
           style={{
             backgroundColor: activeColor,
@@ -471,15 +503,15 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           }}
         >
           {mode === 'paint' && selectedWellId === 'active' ? (
-            <Check className="w-4 h-4" />
+            <Check className="w-4 h-4 stroke-[2.5]" />
           ) : (
             <span>Mine</span>
           )}
         </button>
       </div>
 
-      {/* Wide-Open Glazed Porcelain Mixing Dish */}
-      <div className="relative rounded-2xl overflow-hidden border border-black/15 shadow-inner bg-[#EFE9DD]">
+      {/* Glazed Porcelain Mixing Dish */}
+      <div className="relative rounded-2xl overflow-hidden border border-black/14 shadow-[inset_0_2px_8px_rgba(68,56,40,0.08)] bg-[#EFE9DD]">
         <canvas
           ref={displayCanvasRef}
           width={DISH_W}
@@ -488,29 +520,29 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          aria-label="Porcelain paint mixing dish — tap a paint above, then dab and swirl here"
+          aria-label="Porcelain paint mixing dish — tap a paint above, then dab and swirl with one finger"
           className={`w-full block select-none ${
             mode === 'pick' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
           }`}
           style={{ aspectRatio: `${DISH_W} / ${DISH_H}`, touchAction: 'none' }}
         />
 
-        {/* Helpful Empty-Dish Prompt (disappears on first dab) */}
+        {/* Subtle Empty-Dish Prompt */}
         {!hasPaintOnDish && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
-            <span className="text-xs font-semibold text-[#6F6556]">
-              Tap a paint above, then drag here to mix
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
+            <span className="text-[12px] font-semibold text-[#665C4E]">
+              Tap a paint above, then mix here
             </span>
-            <span className="text-[11px] text-[#8E8271] mt-0.5">
-              Blue + Yellow blends into natural green
+            <span className="text-[10.5px] text-[#8E8271] mt-0.5">
+              One finger to paint, swirl, or pick
             </span>
           </div>
         )}
 
-        {/* Floating Live Color Loupe (offset above finger so thumb never hides the mixed shade) */}
+        {/* Floating Live Color Loupe */}
         {loupe && (
           <div
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-[150%] w-11 h-11 rounded-full border-[3px] border-white shadow-xl"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-[150%] w-11 h-11 rounded-full border-[3px] border-white shadow-[0_8px_22px_rgba(20,20,24,0.28)]"
             style={{
               left: `${clamp(loupe.x, 12, 88)}%`,
               top: `${clamp(loupe.y, 26, 92)}%`,
@@ -519,31 +551,35 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           />
         )}
 
-        {/* Quiet Porcelain Status Caption */}
+        {/* Quiet Porcelain Footer Readout */}
         {hasPaintOnDish && (
-          <div className="pointer-events-none absolute bottom-1.5 inset-x-2.5 flex items-center justify-between text-[10.5px] text-[#5C5346]/90 font-medium">
-            <span className="truncate max-w-[165px]">
+          <div className="pointer-events-none absolute bottom-2 inset-x-3 flex items-center justify-between gap-2 text-[10.5px] text-[#5C5346] font-medium">
+            <span className="truncate">
               {mode === 'paint'
                 ? selectedWellLabel
                 : mode === 'swirl'
-                ? 'Swirl puddles together'
-                : 'Tap any spot to pick'}
+                ? 'Swirl to blend'
+                : 'Tap to sample'}
             </span>
-            <span className="font-mono tabular-nums truncate max-w-[115px]">
-              {mixedInfo.name}
+            <span className="flex items-center gap-1.5 shrink-0 max-w-[130px]">
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                style={{ backgroundColor: mixedPreviewHex }}
+              />
+              <span className="truncate font-medium">{mixedInfo.name}</span>
             </span>
           </div>
         )}
       </div>
 
-      {/* One Clean Bottom Action Row: Paint | Swirl | Pick + Save + Clear */}
+      {/* Balanced Bottom Action Row: Paint | Swirl | Pick + Save + Clear */}
       <div className="flex items-center gap-1.5">
-        <div className="flex-1 grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#EEF0F4] border border-black/10">
+        <div className="flex-1 h-10 grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
           <button
             type="button"
             onClick={() => setMode('paint')}
             aria-pressed={mode === 'paint'}
-            className={`h-9 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+            className={`h-full rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
               mode === 'paint'
                 ? 'bg-[#E85D3F] text-white shadow-sm'
                 : 'text-[#52525E] hover:text-[#141418]'
@@ -556,7 +592,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
             type="button"
             onClick={() => setMode('swirl')}
             aria-pressed={mode === 'swirl'}
-            className={`h-9 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+            className={`h-full rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
               mode === 'swirl'
                 ? 'bg-[#E85D3F] text-white shadow-sm'
                 : 'text-[#52525E] hover:text-[#141418]'
@@ -569,7 +605,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
             type="button"
             onClick={() => setMode('pick')}
             aria-pressed={mode === 'pick'}
-            className={`h-9 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition whitespace-nowrap ${
+            className={`h-full rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
               mode === 'pick'
                 ? 'bg-[#E85D3F] text-white shadow-sm'
                 : 'text-[#52525E] hover:text-[#141418]'
@@ -588,7 +624,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           title={isColorSaved ? 'Saved to swatches' : 'Save mixed color'}
           className={`h-10 w-10 rounded-xl border flex items-center justify-center transition active:scale-95 shrink-0 ${
             isColorSaved
-              ? 'bg-[#E85D3F]/14 border-[#E85D3F]/50 text-[#C84023]'
+              ? 'bg-[#E85D3F]/14 border-[#E85D3F]/45 text-[#C84023]'
               : 'bg-[#F3F4F6] hover:bg-black/[0.08] border-black/10 text-[#141418]'
           }`}
         >

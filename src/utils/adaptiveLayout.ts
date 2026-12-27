@@ -84,15 +84,18 @@ function getTierDisplayName(tier: DisplayTier): string {
 function computeAutoErgonomicAdjustment(
   tier: DisplayTier,
   dpr: number,
-  coarsePointer: boolean
+  coarsePointer: boolean,
+  height: number
 ): number {
   let factor = 1;
-  // High-DPI phones (3x+ like Galaxy S Ultra / Pixel Pro) benefit from crisp, slightly tighter chrome
-  // while coarse touch tablets get a tiny lift for confident thumb taps.
+  // Compact high-DPI phones stay crisp and roomy; large/tall touch phones and tablets
+  // get a slight ergonomic lift so tool bars and resize sliders feel effortless to hit.
   if (tier === 'phone-compact' && dpr >= 3) {
-    factor *= 0.97;
+    factor *= 0.98;
+  } else if (tier === 'phone-standard' && coarsePointer && height >= 840) {
+    factor *= 1.03;
   } else if (tier === 'phone-large' && coarsePointer) {
-    factor *= 1.02;
+    factor *= 1.04;
   } else if (tier === 'tablet' && coarsePointer) {
     factor *= 1.02;
   } else if (tier === 'desktop' && !coarsePointer && dpr >= 2) {
@@ -108,14 +111,14 @@ function applyOverlayScaleMultiplier(
   dpr: number,
   coarsePointer: boolean
 ): DisplayMetrics {
-  const autoAdjust = computeAutoErgonomicAdjustment(base.tier, dpr, coarsePointer);
-  const autoScale = Number(clampNum(base.displayScale * autoAdjust, 0.82, 1.12).toFixed(3));
+  const autoAdjust = computeAutoErgonomicAdjustment(base.tier, dpr, coarsePointer, base.height);
+  const autoScale = Number(clampNum(base.displayScale * autoAdjust, 0.84, 1.16).toFixed(3));
   const multiplier = autoDeviceScale
     ? autoAdjust
-    : clampNum(overlayScaleOverride || 1, 0.8, 1.25);
+    : clampNum(overlayScaleOverride || 1, 0.8, 1.35);
 
-  const finalUiScale = Number(clampNum(base.uiScale * multiplier, 0.78, 1.28).toFixed(3));
-  const finalDisplayScale = Number(clampNum(base.displayScale * multiplier, 0.78, 1.28).toFixed(3));
+  const finalUiScale = Number(clampNum(base.uiScale * multiplier, 0.8, 1.38).toFixed(3));
+  const finalDisplayScale = Number(clampNum(base.displayScale * multiplier, 0.8, 1.38).toFixed(3));
   const pct = Math.round(finalDisplayScale * 100);
   const tierName = getTierDisplayName(base.tier);
 
@@ -126,12 +129,12 @@ function applyOverlayScaleMultiplier(
     autoComputedScale: autoScale,
     appliedMultiplier: Number(multiplier.toFixed(3)),
     isAutoScaled: autoDeviceScale,
-    btnSizePx: Math.round(clampNum(base.btnSizePx * multiplier, 34, 54)),
-    iconSizePx: Math.round(clampNum(base.iconSizePx * multiplier, 17, 26)),
-    dockSlotW: Math.round(clampNum(base.dockSlotW * multiplier, 30, 52)),
-    dockSlotH: Math.round(clampNum(base.dockSlotH * multiplier, 48, 108)),
-    railSizeH: Math.round(clampNum(base.railSizeH * multiplier, 74, 196)),
-    railOpacityH: Math.round(clampNum(base.railOpacityH * multiplier, 66, 176)),
+    btnSizePx: Math.round(clampNum(base.btnSizePx * multiplier, 34, 56)),
+    iconSizePx: Math.round(clampNum(base.iconSizePx * multiplier, 17, 28)),
+    dockSlotW: Math.round(clampNum(base.dockSlotW * multiplier, 32, 56)),
+    dockSlotH: Math.round(clampNum(base.dockSlotH * multiplier, 50, 114)),
+    railSizeH: Math.round(clampNum(base.railSizeH * multiplier, 76, 224)),
+    railOpacityH: Math.round(clampNum(base.railOpacityH * multiplier, 68, 200)),
     edgeGapPx: Math.round(clampNum(base.edgeGapPx * (0.65 + multiplier * 0.35), 5, 14)),
     scaleSummary: `${autoDeviceScale ? 'Auto' : 'Manual'} · ${tierName} · ${pct}%`,
   };
@@ -140,7 +143,7 @@ function applyOverlayScaleMultiplier(
 /**
  * Computes responsive display sizing covering modern phones, tablets, and desktops:
  * - Compact phones: 360x640-375x812 (Galaxy S base, iPhone SE 2/3, iPhone 12/13 mini)
- * - Standard phones: 384x854-412x915 (iPhone 12-16/Pro, Pixel 6-9, Galaxy S+)
+ * - Standard phones: 384x854-412x915 (iPhone 12-16/Pro, Pixel 6-9, Galaxy S+/Ultra default dp)
  * - Large phones: 420x915-456x998 (iPhone Pro Max/Plus, Galaxy Ultra, Pixel Pro XL)
  * - Landscape phones: height <= 500px (640x360 through 956x440)
  * - Foldables & tablets: minSide >= 600px
@@ -170,20 +173,20 @@ export function computeDisplayMetrics(
       window.matchMedia('(pointer: coarse)').matches);
 
   if (safeH <= 500 && isLandscape && safeW < 1080) {
-    const hFactor = clampNum(safeH / 380, 0.86, 0.96);
+    const hFactor = clampNum(safeH / 380, 0.86, 0.98);
     return applyOverlayScaleMultiplier(
       {
         tier: 'phone-landscape',
         width: safeW,
         height: safeH,
         uiScale: Number(hFactor.toFixed(3)),
-        displayScale: Number(clampNum(hFactor, 0.85, 0.94).toFixed(3)),
-        btnSizePx: Math.round(clampNum(safeH * 0.094, 34, 40)),
-        iconSizePx: Math.round(clampNum(safeH * 0.05, 18, 21)),
-        dockSlotW: Math.round(clampNum(safeH * 0.09, 32, 38)),
-        dockSlotH: Math.round(clampNum(safeH * 0.145, 50, 60)),
-        railSizeH: Math.round(clampNum(safeH * 0.24, 76, 106)),
-        railOpacityH: Math.round(clampNum(safeH * 0.21, 68, 94)),
+        displayScale: Number(clampNum(hFactor, 0.85, 0.96).toFixed(3)),
+        btnSizePx: Math.round(clampNum(safeH * 0.096, 34, 42)),
+        iconSizePx: Math.round(clampNum(safeH * 0.052, 18, 22)),
+        dockSlotW: Math.round(clampNum(safeH * 0.094, 34, 40)),
+        dockSlotH: Math.round(clampNum(safeH * 0.15, 52, 64)),
+        railSizeH: Math.round(clampNum(safeH * 0.25, 78, 112)),
+        railOpacityH: Math.round(clampNum(safeH * 0.22, 70, 98)),
         edgeGapPx: 6,
         panelMaxW: Math.min(380, safeW - 20),
         panelMaxHDvh: 88,
@@ -199,20 +202,20 @@ export function computeDisplayMetrics(
 
   if (minSide < 600 && maxSide < 1040 && !isLandscape) {
     if (safeW < 385 || safeH <= 700) {
-      const s = clampNum(Math.min(safeW / 385, safeH / 740), 0.88, 0.94);
+      const s = clampNum(Math.min(safeW / 385, safeH / 740), 0.9, 0.96);
       return applyOverlayScaleMultiplier(
         {
           tier: 'phone-compact',
           width: safeW,
           height: safeH,
           uiScale: Number(s.toFixed(3)),
-          displayScale: Number(clampNum(s, 0.88, 0.92).toFixed(3)),
-          btnSizePx: safeW < 368 ? 38 : 40,
+          displayScale: Number(clampNum(s, 0.9, 0.95).toFixed(3)),
+          btnSizePx: safeW < 368 ? 39 : 41,
           iconSizePx: 20,
-          dockSlotW: safeW < 368 ? 33 : 35,
-          dockSlotH: safeH <= 680 ? 58 : 62,
-          railSizeH: safeH <= 680 ? 100 : 108,
-          railOpacityH: safeH <= 680 ? 88 : 96,
+          dockSlotW: safeW < 368 ? 34 : 36,
+          dockSlotH: safeH <= 680 ? 58 : 64,
+          railSizeH: safeH <= 680 ? 104 : 118,
+          railOpacityH: safeH <= 680 ? 92 : 104,
           edgeGapPx: 6,
           panelMaxW: Math.min(352, safeW - 12),
           panelMaxHDvh: safeH <= 680 ? 84 : 80,
@@ -227,23 +230,28 @@ export function computeDisplayMetrics(
     }
 
     if (safeW < 420) {
-      const s = clampNum(safeW / 412, 0.92, 0.96);
+      const isTallFlagship = safeW >= 400 && safeH >= 840;
+      const baseScale = isTallFlagship ? 1.0 : clampNum(safeW / 408, 0.95, 0.99);
       return applyOverlayScaleMultiplier(
         {
           tier: 'phone-standard',
           width: safeW,
           height: safeH,
-          uiScale: Number(s.toFixed(3)),
-          displayScale: Number(clampNum(s, 0.91, 0.95).toFixed(3)),
-          btnSizePx: 40,
-          iconSizePx: 20,
-          dockSlotW: safeW < 400 ? 35 : 37,
-          dockSlotH: safeW < 400 ? 64 : 68,
-          railSizeH: 118,
-          railOpacityH: 104,
+          uiScale: Number(baseScale.toFixed(3)),
+          displayScale: Number(baseScale.toFixed(3)),
+          btnSizePx: isTallFlagship ? 44 : 42,
+          iconSizePx: isTallFlagship ? 22 : 21,
+          dockSlotW: isTallFlagship ? 41 : 38,
+          dockSlotH: isTallFlagship ? 74 : 68,
+          railSizeH: isTallFlagship
+            ? Math.round(clampNum(safeH * 0.172, 148, 176))
+            : Math.round(clampNum(safeH * 0.155, 124, 148)),
+          railOpacityH: isTallFlagship
+            ? Math.round(clampNum(safeH * 0.15, 130, 156))
+            : Math.round(clampNum(safeH * 0.138, 110, 132)),
           edgeGapPx: 6,
-          panelMaxW: Math.min(384, safeW - 14),
-          panelMaxHDvh: 80,
+          panelMaxW: Math.min(388, safeW - 14),
+          panelMaxHDvh: 82,
           isLandscapePhone: false,
           isCompactPhone: false,
         },
@@ -255,23 +263,23 @@ export function computeDisplayMetrics(
     }
 
     // Large portrait phones: 420–599px (iPhone Pro Max / Plus, Galaxy Ultra, Pixel Pro XL)
-    const s = clampNum(safeW / 440, 0.94, 0.99);
+    const s = clampNum(safeW / 425, 1.0, 1.05);
     return applyOverlayScaleMultiplier(
       {
         tier: 'phone-large',
         width: safeW,
         height: safeH,
         uiScale: Number(s.toFixed(3)),
-        displayScale: Number(clampNum(s, 0.94, 0.98).toFixed(3)),
-        btnSizePx: 42,
-        iconSizePx: 21,
-        dockSlotW: 38,
-        dockSlotH: 70,
-        railSizeH: 128,
-        railOpacityH: 114,
+        displayScale: Number(clampNum(s, 1.0, 1.04).toFixed(3)),
+        btnSizePx: 44,
+        iconSizePx: 22,
+        dockSlotW: 42,
+        dockSlotH: 76,
+        railSizeH: Math.round(clampNum(safeH * 0.176, 154, 184)),
+        railOpacityH: Math.round(clampNum(safeH * 0.155, 136, 164)),
         edgeGapPx: 7,
         panelMaxW: Math.min(416, safeW - 16),
-        panelMaxHDvh: 80,
+        panelMaxHDvh: 82,
         isLandscapePhone: false,
         isCompactPhone: false,
       },

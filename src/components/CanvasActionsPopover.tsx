@@ -375,6 +375,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                 <button
                   type="button"
                   onClick={onToggleQuickShape}
+                  title="Hold at end of a stroke to snap lines, smooth arcs, circles, ovals, and polygons. Drag to adjust, or touch a second finger to lock 15° angles and perfect shapes."
                   className={`min-h-[48px] px-3 rounded-2xl border flex items-center justify-between gap-2 transition ${
                     quickShapeEnabled
                       ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
@@ -383,7 +384,7 @@ export const CanvasActionsPopover: React.FC<CanvasActionsPopoverProps> = ({
                 >
                   <span className="flex items-center gap-2">
                     <Shapes className="w-4 h-4 text-[#E85D3F] shrink-0" />
-                    <span className="text-xs font-medium text-[#141418]">Auto-Shape</span>
+                    <span className="text-xs font-medium text-[#141418]">QuickShape</span>
                   </span>
                   <span className="font-mono text-[11px]">{quickShapeEnabled ? 'On' : 'Off'}</span>
                 </button>

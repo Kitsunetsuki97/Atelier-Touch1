@@ -241,6 +241,9 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
   const liveDataUrlRef = useRef<string | null>(null);
   const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const scratchSessionRef = useRef<ActiveStrokeSession | null>(null);
+  const scratchActivePointersRef = useRef<Set<number>>(new Set());
+  const scratchPointerIdRef = useRef<number | null>(null);
+  const scratchMultiTouchBlockedRef = useRef(false);
   const prevOpenRef = useRef(false);
   const hasDrawnPadRef = useRef(false);
   hasDrawnPadRef.current = hasDrawnPad;
@@ -516,12 +519,44 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
     };
   }, [open, redrawPreview]);
 
+  const finalizeScratchStroke = () => {
+    const session = scratchSessionRef.current;
+    const canvas = scratchCanvasRef.current;
+    if (session && canvas) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) finishStrokeTaper(ctx, session);
+    }
+    scratchSessionRef.current = null;
+    scratchPointerIdRef.current = null;
+  };
+
   const handleScratchPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    // Reject wide palm contacts
+    if (e.pointerType === 'touch' && ((e.width || 0) > 42 || (e.height || 0) > 42)) {
+      return;
+    }
+
+    scratchActivePointersRef.current.add(e.pointerId);
+
+    // Strictly register ONLY one finger/pen for drawing on the brush test pad
+    if (scratchActivePointersRef.current.size > 1 || scratchMultiTouchBlockedRef.current) {
+      scratchMultiTouchBlockedRef.current = true;
+      finalizeScratchStroke();
+      return;
+    }
+
     const canvas = scratchCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+
+    scratchPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic capture errors
+    }
     const rect = canvas.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
@@ -550,6 +585,13 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
   };
 
   const handleScratchPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (
+      scratchMultiTouchBlockedRef.current ||
+      scratchActivePointersRef.current.size !== 1 ||
+      scratchPointerIdRef.current !== e.pointerId
+    ) {
+      return;
+    }
     const session = scratchSessionRef.current;
     const canvas = scratchCanvasRef.current;
     if (!session || !canvas) return;
@@ -562,14 +604,21 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
     renderStrokeSegment(ctx, session, x, y, p, e.timeStamp);
   };
 
-  const handleScratchPointerUp = () => {
-    const session = scratchSessionRef.current;
-    const canvas = scratchCanvasRef.current;
-    if (session && canvas) {
-      const ctx = canvas.getContext('2d');
-      if (ctx) finishStrokeTaper(ctx, session);
+  const handleScratchPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    scratchActivePointersRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore capture errors
     }
-    scratchSessionRef.current = null;
+    if (scratchPointerIdRef.current === e.pointerId) {
+      finalizeScratchStroke();
+    }
+    if (scratchActivePointersRef.current.size === 0) {
+      scratchMultiTouchBlockedRef.current = false;
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -674,13 +723,17 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
         className="w-full max-w-[780px] max-h-[90dvh] rounded-2xl bg-white border border-black/12 shadow-2xl text-[#141418] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-black/10 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="w-4 h-4 text-[#E85D3F] shrink-0" />
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-black/10 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[#E85D3F]/10 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 text-[#E85D3F]" />
+            </div>
             <div className="min-w-0">
-              <div className="text-[14px] font-semibold truncate">Tip &amp; Grain Variation Studio</div>
-              <div className="text-[11px] text-[#52525E] truncate">
-                Generate organic variations digitally or convert a photo/scan into a brush mask
+              <div className="text-[14.5px] font-semibold tracking-tight truncate">
+                Tip &amp; Grain Studio
+              </div>
+              <div className="hidden sm:block text-[11px] text-[#646472] truncate">
+                Create organic digital textures or convert a photo into a brush mask
               </div>
             </div>
           </div>
@@ -688,7 +741,7 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close creator"
-            className="min-w-[38px] min-h-[38px] rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] flex items-center justify-center transition"
+            className="min-w-[36px] min-h-[36px] rounded-xl bg-black/[0.05] hover:bg-black/[0.09] text-[#52525E] hover:text-[#141418] flex items-center justify-center transition active:scale-95"
           >
             <X className="w-4 h-4" />
           </button>
@@ -702,9 +755,9 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
           onChange={handleFileChange}
         />
 
-        {/* Source Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-black/8 bg-[#F8F8FA] shrink-0">
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-black/[0.06]">
+        {/* Clean Source & Target Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-black/8 bg-[#F8F8FA] shrink-0">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/[0.06]">
             <button
               type="button"
               onClick={() => {
@@ -712,14 +765,14 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                 setName(suggestDigitalName(mode, baseTipId, baseGrainId, variation.seed));
                 setHasDrawnPad(false);
               }}
-              className={`min-h-[32px] px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition ${
+              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition ${
                 source === 'digital'
                   ? 'bg-white text-[#141418] shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               <Wand2 className="w-3.5 h-3.5 text-[#E85D3F]" />
-              <span>Generate Digital</span>
+              <span>Digital</span>
             </button>
             <button
               type="button"
@@ -727,18 +780,18 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                 setSource('photo');
                 setHasDrawnPad(false);
               }}
-              className={`min-h-[32px] px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition ${
+              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition ${
                 source === 'photo'
                   ? 'bg-white text-[#141418] shadow-sm'
                   : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>From Photo / Scan</span>
+              <span>Photo / Scan</span>
             </button>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-black/[0.06]">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/[0.06]">
             <button
               type="button"
               onClick={() => {
@@ -750,8 +803,8 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                 }
                 setHasDrawnPad(false);
               }}
-              className={`min-h-[32px] px-3 rounded-lg text-[11.5px] font-semibold transition ${
-                mode === 'tip' ? 'bg-white text-[#141418] shadow-sm' : 'text-[#52525E]'
+              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold transition ${
+                mode === 'tip' ? 'bg-white text-[#141418] shadow-sm' : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               Brush Tip
@@ -767,8 +820,8 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                 }
                 setHasDrawnPad(false);
               }}
-              className={`min-h-[32px] px-3 rounded-lg text-[11.5px] font-semibold transition ${
-                mode === 'grain' ? 'bg-white text-[#141418] shadow-sm' : 'text-[#52525E]'
+              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold transition ${
+                mode === 'grain' ? 'bg-white text-[#141418] shadow-sm' : 'text-[#52525E] hover:text-[#141418]'
               }`}
             >
               Paper Grain
@@ -779,8 +832,8 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
         {/* Body */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_300px] overflow-y-auto">
           {/* Preview + Live Scratchpad Column */}
-          <div className="p-4 flex flex-col gap-3 border-b md:border-b-0 md:border-r border-black/10">
-            <div className="relative aspect-square max-h-[250px] w-full mx-auto rounded-xl overflow-hidden border border-black/15 bg-[#111115] flex items-center justify-center">
+          <div className="p-4 flex flex-col gap-3.5 border-b md:border-b-0 md:border-r border-black/10">
+            <div className="relative aspect-square max-h-[240px] w-full mx-auto rounded-2xl overflow-hidden border border-black/14 bg-[#111115] shadow-inner flex items-center justify-center">
               <canvas
                 ref={previewCanvasRef}
                 width={320}
@@ -794,12 +847,12 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                     Upload or photograph a mark on white paper
                   </div>
                   <div className="text-[11px] text-[#9A9AA8]">
-                    Dark marks auto-invert into crisp white-on-black alpha masks
+                    Dark marks auto-invert into crisp alpha masks
                   </div>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="mt-1 min-h-[36px] px-4 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-[12px] font-semibold flex items-center gap-1.5 transition"
+                    className="mt-1 h-9 px-4 rounded-xl bg-[#E85D3F] hover:bg-[#d85033] text-white text-[12px] font-semibold flex items-center gap-1.5 transition active:scale-95"
                   >
                     <ImagePlus className="w-3.5 h-3.5" />
                     <span>Choose Image</span>
@@ -809,16 +862,16 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2 text-[11px] text-[#52525E]">
-              <span>
+              <span className="truncate">
                 {mode === 'grain'
-                  ? '2×2 tiled preview — check seam smoothness'
-                  : 'Alpha mask preview (white = opaque pigment)'}
+                  ? '2×2 seamless tile preview'
+                  : 'Alpha mask preview'}
               </span>
               {source === 'digital' ? (
                 <button
                   type="button"
                   onClick={handleRandomize}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-[#141418] hover:bg-[#E85D3F] text-white text-[11px] font-semibold flex items-center gap-1 transition"
+                  className="h-8 px-3 rounded-lg bg-[#141418] hover:bg-[#E85D3F] text-white text-[11px] font-semibold flex items-center gap-1.5 transition active:scale-95 shrink-0"
                 >
                   <Dices className="w-3.5 h-3.5" />
                   <span>New Variation</span>
@@ -828,20 +881,20 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-semibold text-[#141418] flex items-center gap-1 transition"
+                    className="h-8 px-3 rounded-lg bg-black/[0.05] hover:bg-black/[0.09] text-[11px] font-semibold text-[#141418] flex items-center gap-1.5 transition active:scale-95 shrink-0"
                   >
-                    <ImagePlus className="w-3 h-3" />
+                    <ImagePlus className="w-3.5 h-3.5" />
                     <span>Replace</span>
                   </button>
                 )
               )}
             </div>
 
-            {/* Live Stroke Test Strip / Interactive Scratchpad */}
+            {/* Live Stroke Test Pad */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-[11.5px]">
                 <span className="font-semibold text-[#141418]">
-                  Live Test Pad ({brushTool})
+                  Test Pad
                 </span>
                 <button
                   type="button"
@@ -849,14 +902,14 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                     setHasDrawnPad(false);
                     drawDemoStroke(liveDataUrlRef.current);
                   }}
-                  className="text-[10.5px] font-semibold text-[#E85D3F] hover:underline"
+                  className="text-[11px] font-semibold text-[#E85D3F] hover:underline"
                 >
                   Replay Demo
                 </button>
               </div>
               <div
                 data-keep-light=""
-                className="rounded-xl overflow-hidden border border-black/15 bg-[#FAF8F4]"
+                className="rounded-2xl overflow-hidden border border-black/14 bg-[#FAF8F4] shadow-[inset_0_1px_4px_rgba(20,20,24,0.06)]"
               >
                 <canvas
                   ref={scratchCanvasRef}
@@ -866,12 +919,10 @@ export const TipGrainCreatorModal: React.FC<TipGrainCreatorModalProps> = ({
                   onPointerMove={handleScratchPointerMove}
                   onPointerUp={handleScratchPointerUp}
                   onPointerCancel={handleScratchPointerUp}
-                  className="w-full h-[84px] block touch-none cursor-crosshair"
+                  aria-label="Live brush test pad — draw with one finger or stylus"
+                  className="w-full h-[88px] block touch-none cursor-crosshair select-none"
                 />
               </div>
-              <p className="text-[10px] text-[#646472]">
-                Draw right on the pad above to feel the real brush grain and pressure taper.
-              </p>
             </div>
           </div>
 

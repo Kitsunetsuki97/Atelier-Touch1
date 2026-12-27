@@ -30,6 +30,11 @@ interface StudioRailSlidersProps {
   cleanMode?: boolean;
   dockOffsetPx?: number;
   uiScale?: number;
+  viewportHeight?: number;
+  topClearancePx?: number;
+  bottomClearancePx?: number;
+  railSizeH?: number;
+  railOpacityH?: number;
   yOffset: number;
   modifyAction: ModifyButtonAction;
   eyedropperActive: boolean;
@@ -109,6 +114,11 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   cleanMode = false,
   dockOffsetPx = 0,
   uiScale = 1,
+  viewportHeight,
+  topClearancePx,
+  bottomClearancePx,
+  railSizeH,
+  railOpacityH,
   yOffset,
   modifyAction,
   eyedropperActive,
@@ -442,42 +452,108 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   };
   const calloutSideClass = side === 'left' ? 'left-full ml-3' : 'right-full mr-3';
 
+  const resolvedViewportH =
+    viewportHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 844);
+  const safeTopClearance = Math.max(58, Math.round(topClearancePx ?? 68));
+  const safeBottomClearance = Math.max(68, Math.round(bottomClearancePx ?? 88));
+  const safeBandH = Math.max(180, resolvedViewportH - safeTopClearance - safeBottomClearance);
+  const safeCenterY = Math.round(safeTopClearance + safeBandH / 2);
+
+  const requestedScale = Math.min(1.8, Math.max(0.75, uiScale));
+  const baseSizeH = Math.max(76, Math.round(railSizeH ?? 142));
+  const baseOpacityH = Math.max(68, Math.round(railOpacityH ?? 124));
+  const chromeOverheadH = cleanMode ? 68 : 108;
+  const maxUnscaledTrackSum = Math.max(
+    120,
+    Math.floor(safeBandH / requestedScale - chromeOverheadH)
+  );
+  const baseTrackSum = baseSizeH + baseOpacityH;
+  const trackShrinkRatio =
+    baseTrackSum > maxUnscaledTrackSum ? maxUnscaledTrackSum / baseTrackSum : 1;
+  const computedSizeH = Math.max(64, Math.round(baseSizeH * trackShrinkRatio));
+  const computedOpacityH = Math.max(56, Math.round(baseOpacityH * trackShrinkRatio));
+  const totalScaledRailH = (computedSizeH + computedOpacityH + chromeOverheadH) * requestedScale;
+  const effectiveRailScale =
+    totalScaledRailH > safeBandH
+      ? Number(Math.max(0.75, (requestedScale * safeBandH) / totalScaledRailH).toFixed(3))
+      : requestedScale;
+  const maxShiftHalf = Math.max(
+    44,
+    Math.floor((safeBandH - Math.min(safeBandH * 0.86, totalScaledRailH)) / 2)
+  );
+  const clampedYOffset = clamp(yOffset, -maxShiftHalf, maxShiftHalf);
+
   if (collapsed) {
     return (
       <button
         type="button"
         data-studio-toolbar=""
-        aria-label="Show size and opacity bars (tap or swipe inward)"
-        title="Tap or swipe out to show size & opacity bars"
+        aria-label="Show size and opacity bars (tap, swipe inward, or drag up and down)"
+        title="Tap or swipe out to show · Drag up/down to move"
         onPointerDown={(e) => {
           e.stopPropagation();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore capture errors
+          }
           edgeSwipeRef.current = { startX: e.clientX, startY: e.clientY, swiped: false };
+          repoDragRef.current = { startY: e.clientY, startOffset: clampedYOffset };
         }}
         onPointerMove={(e) => {
           const sw = edgeSwipeRef.current;
           if (!sw || sw.swiped) return;
           const dx = e.clientX - sw.startX;
+          const dy = e.clientY - sw.startY;
           const pulledInward = side === 'left' ? dx > 16 : dx < -16;
-          if (pulledInward && Math.abs(dx) > Math.abs(e.clientY - sw.startY)) {
+          if (pulledInward && Math.abs(dx) > Math.abs(dy)) {
             sw.swiped = true;
+            repoDragRef.current = null;
+            toggleCollapsed(false);
+            return;
+          }
+          if (repoDragRef.current && Math.abs(dy) > 6 && Math.abs(dy) >= Math.abs(dx)) {
+            sw.swiped = false;
+            const next = clamp(
+              Math.round(repoDragRef.current.startOffset + dy),
+              -maxShiftHalf,
+              maxShiftHalf
+            );
+            onChangeYOffset(next);
+          }
+        }}
+        onPointerUp={(e) => {
+          const sw = edgeSwipeRef.current;
+          const draggedVertically = sw ? Math.abs(e.clientY - sw.startY) > 7 : false;
+          edgeSwipeRef.current = null;
+          repoDragRef.current = null;
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+          if (!draggedVertically && sw && !sw.swiped) {
             toggleCollapsed(false);
           }
         }}
-        onPointerUp={() => {
-          edgeSwipeRef.current = null;
-        }}
         onPointerCancel={() => {
           edgeSwipeRef.current = null;
+          repoDragRef.current = null;
         }}
         onClick={(e) => {
+          // Pointer taps handled in onPointerUp; keep keyboard activation working
+          if (e.detail !== 0) return;
           e.stopPropagation();
           toggleCollapsed(false);
         }}
         style={{
           [side]: `calc(env(safe-area-inset-${side}, 0px) + ${dockOffsetPx}px)`,
-          transform: `translateY(calc(-50% + ${yOffset}px))`,
+          top: `${safeCenterY}px`,
+          transform: `translateY(calc(-50% + ${clampedYOffset}px))`,
         }}
-        className={`fixed top-1/2 z-30 w-[22px] h-14 flex items-center justify-center bg-white/90 backdrop-blur-sm border border-black/14 text-[#141418]/70 hover:text-[#141418] hover:w-[26px] shadow-[0_2px_10px_rgba(20,20,24,0.12)] active:scale-95 transition-all touch-none select-none ${
+        className={`fixed z-30 w-[28px] h-16 flex items-center justify-center bg-white/95 backdrop-blur-sm border border-black/14 text-[#141418]/75 hover:text-[#141418] hover:w-[32px] shadow-[0_3px_12px_rgba(20,20,24,0.14)] active:scale-95 transition-[width,background-color,color] touch-none select-none ${
           side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'
         }`}
       >
@@ -496,45 +572,79 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       <aside
         data-studio-toolbar=""
         aria-label="Brush size, modify action, and opacity sidebar"
-        className="fixed top-1/2 z-30 flex flex-col items-center select-none max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-84px)]"
+        className="fixed z-30 flex flex-col items-center select-none"
         style={{
-          transform: `translateY(calc(-50% + ${yOffset}px)) scale(${Math.min(1.65, Math.max(0.75, uiScale))})`,
+          top: `${safeCenterY}px`,
+          transform: `translateY(calc(-50% + ${clampedYOffset}px)) scale(${effectiveRailScale})`,
           transformOrigin: side === 'right' ? 'center right' : 'center left',
           ...edgePosStyle,
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="relative flex flex-col items-center py-0.5">
-          {/* Small Button to Hide Rail Into Screen Edge (also supports flicking toward edge) */}
+          {/* Top Tab Button: Tap or flick outward to tuck, or drag up/down to slide toolbar freely */}
           <button
             type="button"
-            aria-label="Hide size and opacity bars into edge"
-            title="Tap or flick toward edge to tuck sliders"
+            aria-label="Hide or move size and opacity bars"
+            title="Tap or flick toward edge to tuck · Drag up/down to slide toolbar"
             onPointerDown={(e) => {
               e.stopPropagation();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore capture errors
+              }
               edgeSwipeRef.current = { startX: e.clientX, startY: e.clientY, swiped: false };
+              repoDragRef.current = { startY: e.clientY, startOffset: clampedYOffset };
             }}
             onPointerMove={(e) => {
               const sw = edgeSwipeRef.current;
               if (!sw || sw.swiped) return;
               const dx = e.clientX - sw.startX;
-              const pushedOutward = side === 'left' ? dx < -14 : dx > 14;
-              if (pushedOutward) {
+              const dy = e.clientY - sw.startY;
+              const pushedOutward = side === 'left' ? dx < -16 : dx > 16;
+              if (pushedOutward && Math.abs(dx) > Math.abs(dy)) {
                 sw.swiped = true;
+                repoDragRef.current = null;
+                toggleCollapsed(true);
+                return;
+              }
+              if (repoDragRef.current && Math.abs(dy) > 6 && Math.abs(dy) >= Math.abs(dx)) {
+                const next = clamp(
+                  Math.round(repoDragRef.current.startOffset + dy),
+                  -maxShiftHalf,
+                  maxShiftHalf
+                );
+                onChangeYOffset(next);
+              }
+            }}
+            onPointerUp={(e) => {
+              const sw = edgeSwipeRef.current;
+              const draggedVertically = sw ? Math.abs(e.clientY - sw.startY) > 7 : false;
+              edgeSwipeRef.current = null;
+              repoDragRef.current = null;
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // Ignore
+              }
+              if (!draggedVertically && sw && !sw.swiped) {
                 toggleCollapsed(true);
               }
             }}
-            onPointerUp={() => {
-              edgeSwipeRef.current = null;
-            }}
             onPointerCancel={() => {
               edgeSwipeRef.current = null;
+              repoDragRef.current = null;
             }}
             onClick={(e) => {
+              // Keyboard activation only; pointer clicks handled in onPointerUp so dragging never accidentally collapses
+              if (e.detail !== 0) return;
               e.stopPropagation();
               toggleCollapsed(true);
             }}
-            className="mb-1.5 w-8 h-8 rounded-full bg-white/95 border border-black/14 shadow-[0_2px_6px_rgba(20,20,24,0.12)] flex items-center justify-center text-[#141418]/70 hover:text-[#141418] hover:scale-105 active:scale-90 transition-transform touch-manipulation"
+            className="mb-1.5 w-9 h-9 rounded-full bg-white/95 border border-black/14 shadow-[0_2px_8px_rgba(20,20,24,0.12)] flex items-center justify-center text-[#141418]/75 hover:text-[#141418] hover:scale-105 active:scale-90 transition-transform touch-none cursor-grab active:cursor-grabbing"
           >
             {side === 'left' ? (
               <ChevronLeft className="w-4 h-4" />
@@ -555,8 +665,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-valuenow={clamp(size, activeMinSize, activeMaxSize)}
               aria-valuetext={`${formatRailSize(size)} pixels`}
               tabIndex={tool === 'fill' ? -1 : 0}
-              style={{ height: 'var(--studio-rail-size-h, 128px)' }}
-              className={`relative w-[32px] sm:w-[34px] flex items-center justify-center touch-none cursor-ns-resize ${
+              style={{ height: `${computedSizeH}px` }}
+              className={`relative w-[38px] min-[400px]:w-[42px] flex items-center justify-center touch-none cursor-ns-resize ${
                 tool === 'fill' ? 'opacity-30 pointer-events-none' : ''
               }`}
               onKeyDown={handleSizeKeyDown}
@@ -568,7 +678,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerCancel={() => endSliderDrag(true)}
             >
               {/* Clean Slim Capsule Track */}
-              <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden bg-white/92 border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] pointer-events-none">
+              <div className="relative w-[9px] min-[400px]:w-[10px] h-full rounded-full overflow-hidden bg-white/94 border border-black/16 shadow-[0_1px_4px_rgba(20,20,24,0.1)] pointer-events-none">
                 <div
                   className={`absolute bottom-0 left-0 right-0 bg-[#141418] rounded-full ${
                     dragging === 'size' ? '' : 'transition-[height] duration-75'
@@ -585,8 +695,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                   <span
                     key={notch}
                     aria-hidden="true"
-                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[1.5px] rounded-full pointer-events-none transition-[width] duration-150 ${
-                      matched ? 'w-4 bg-[#141418]' : 'w-3 bg-[#141418]/55'
+                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
+                      matched ? 'w-5 bg-[#141418]' : 'w-3.5 bg-[#141418]/55'
                     }`}
                     style={{ bottom: `${pct}%` }}
                   />
@@ -595,7 +705,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
 
               {/* Minimal Round Thumb (tap directly to save or remove this size) */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.75px] shadow-[0_1px_6px_rgba(20,20,24,0.24)] motion-reduce:transition-none ${
                   dragging === 'size' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'transition-[bottom,width,height,background-color] duration-75 ease-out'
@@ -603,12 +713,12 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                     : 'transition-[bottom,width,height,background-color] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'size'
-                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
+                    ? 'w-[20px] h-[20px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
                     : dragging === 'size'
-                    ? 'w-[18px] h-[18px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
+                    ? 'w-[20px] h-[20px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
                     : isOnSavedSizeNotch
-                    ? 'w-[16px] h-[16px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
-                    : 'w-[15px] h-[15px] bg-white border-[#141418]'
+                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
+                    : 'w-[17px] h-[17px] min-[400px]:w-[18px] min-[400px]:h-[18px] bg-white border-[#141418]'
                 }`}
                 style={{ bottom: `${clamp(sizePct, 4, 96)}%` }}
               />
@@ -636,7 +746,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-label={MODIFY_TITLES[effectiveModifyAction]}
               aria-pressed={effectiveModifyAction === 'eyedropper' && eyedropperActive}
               title={MODIFY_TITLES[effectiveModifyAction]}
-              className="w-[34px] min-[400px]:w-[36px] sm:w-[40px] h-[30px] sm:h-[34px] [@media(max-height:500px)]:h-[28px] flex items-center justify-center touch-none group focus:outline-none"
+              className="w-[38px] min-[400px]:w-[42px] h-[34px] sm:h-[38px] [@media(max-height:500px)]:h-[28px] flex items-center justify-center touch-none group focus:outline-none"
               onClick={(e) => {
                 if (e.detail === 0) {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -686,20 +796,20 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
             </button>
             )}
 
-            {/* Minimal Reposition Bar to Slide Sidebar Up/Down Along the Edge */}
+            {/* Tactile Reposition Handle to Slide Sidebar Up/Down Along the Edge */}
             <div
               role="button"
               tabIndex={0}
               aria-label="Drag up or down to reposition brush sidebar"
               title="Drag to move sidebar up or down"
-              className="w-7 h-3 flex items-center justify-center cursor-ns-resize touch-none group"
+              className="w-9 h-5 flex items-center justify-center cursor-ns-resize touch-none group"
               onKeyDown={(e) => {
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  onChangeYOffset(clamp(yOffset - 16, -140, 140));
+                  onChangeYOffset(clamp(clampedYOffset - 16, -maxShiftHalf, maxShiftHalf));
                 } else if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  onChangeYOffset(clamp(yOffset + 16, -140, 140));
+                  onChangeYOffset(clamp(clampedYOffset + 16, -maxShiftHalf, maxShiftHalf));
                 } else if (e.key === 'Home') {
                   e.preventDefault();
                   onChangeYOffset(0);
@@ -712,26 +822,33 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 } catch {
                   // Ignore capture errors
                 }
-                repoDragRef.current = { startY: e.clientY, startOffset: yOffset };
+                repoDragRef.current = { startY: e.clientY, startOffset: clampedYOffset };
               }}
               onPointerMove={(e) => {
                 const drag = repoDragRef.current;
                 if (!drag) return;
                 const next = clamp(
                   Math.round(drag.startOffset + (e.clientY - drag.startY)),
-                  -140,
-                  140
+                  -maxShiftHalf,
+                  maxShiftHalf
                 );
                 onChangeYOffset(next);
               }}
-              onPointerUp={() => {
+              onPointerUp={(e) => {
                 repoDragRef.current = null;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore
+                }
               }}
               onPointerCancel={() => {
                 repoDragRef.current = null;
               }}
             >
-              <span className="w-3.5 h-[3px] rounded-full bg-[#141418]/25 group-hover:bg-[#141418]/55 transition" />
+              <span className="w-4 h-[3.5px] rounded-full bg-[#141418]/28 group-hover:bg-[#141418]/60 group-active:bg-[#E85D3F] transition" />
             </div>
           </div>
 
@@ -747,8 +864,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               aria-valuenow={opacityPctInt}
               aria-valuetext={`${opacityPctInt} percent`}
               tabIndex={0}
-              style={{ height: 'var(--studio-rail-opacity-h, 114px)' }}
-              className="relative w-[32px] sm:w-[34px] flex items-center justify-center touch-none cursor-ns-resize"
+              style={{ height: `${computedOpacityH}px` }}
+              className="relative w-[38px] min-[400px]:w-[42px] flex items-center justify-center touch-none cursor-ns-resize"
               onKeyDown={handleOpacityKeyDown}
               onPointerDown={(e) => startSliderDrag('opacity', e, opacityTrackRef.current)}
               onPointerMove={(e) => {
@@ -758,7 +875,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               onPointerCancel={() => endSliderDrag(true)}
             >
               {/* Clean Slim Checkered Opacity Track */}
-              <div className="relative w-[8px] sm:w-[9px] h-full rounded-full overflow-hidden border border-black/15 shadow-[0_1px_4px_rgba(20,20,24,0.08)] studio-checkerboard-sm pointer-events-none">
+              <div className="relative w-[9px] min-[400px]:w-[10px] h-full rounded-full overflow-hidden border border-black/16 shadow-[0_1px_4px_rgba(20,20,24,0.1)] studio-checkerboard-sm pointer-events-none">
                 <div
                   className="absolute inset-0"
                   style={{
@@ -781,8 +898,8 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                   <span
                     key={notch}
                     aria-hidden="true"
-                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[1.5px] rounded-full pointer-events-none transition-[width] duration-150 ${
-                      matched ? 'w-4 bg-[#141418]' : 'w-3 bg-[#141418]/55'
+                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
+                      matched ? 'w-5 bg-[#141418]' : 'w-3.5 bg-[#141418]/55'
                     }`}
                     style={{ bottom: `${notch}%` }}
                   />
@@ -791,7 +908,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
 
               {/* Minimal Round Thumb (tap directly to save or remove this opacity) */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.5px] shadow-[0_1px_5px_rgba(20,20,24,0.22)] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.75px] shadow-[0_1px_6px_rgba(20,20,24,0.24)] motion-reduce:transition-none ${
                   dragging === 'opacity' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'transition-[bottom,width,height,background-color] duration-75 ease-out'
@@ -799,12 +916,12 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                     : 'transition-[bottom,width,height,background-color] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'opacity'
-                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
+                    ? 'w-[20px] h-[20px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
                     : dragging === 'opacity'
-                    ? 'w-[18px] h-[18px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
+                    ? 'w-[20px] h-[20px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
                     : isOnSavedOpacityNotch
-                    ? 'w-[16px] h-[16px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
-                    : 'w-[15px] h-[15px] bg-white border-[#141418]'
+                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
+                    : 'w-[17px] h-[17px] min-[400px]:w-[18px] min-[400px]:h-[18px] bg-white border-[#141418]'
                 }`}
                 style={{ bottom: `${clamp(opacityPct, 4, 96)}%` }}
               />

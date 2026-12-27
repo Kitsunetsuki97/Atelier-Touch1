@@ -15,6 +15,7 @@ import {
 } from '../types/studio';
 import { clamp, hexToHsv, hsvToHex } from '../utils/color';
 import {
+  computeDockCollisionLayout,
   DOCK_ANCHOR_LABELS,
   detectNearestDockAnchor,
   getFloatingWidgetStyle,
@@ -147,6 +148,8 @@ interface FloatingToolbarProps {
   eyedropperActive: boolean;
   insetLeft?: number;
   insetRight?: number;
+  viewportWidth?: number;
+  edgeGapPx?: number;
   displayScale?: number;
   hideLayersOrb?: boolean;
   compactPhone?: boolean;
@@ -196,6 +199,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   eyedropperActive,
   insetLeft = 0,
   insetRight = 0,
+  viewportWidth,
+  edgeGapPx = 6,
   displayScale = 1,
   hideLayersOrb = false,
   compactPhone = false,
@@ -561,33 +566,78 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         }
       : floatingLayout.colors;
 
-  const layersStyle = getFloatingWidgetStyle(
+  const resolvedViewportW =
+    viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 412);
+  const layersOrbVisible = !hideLayersOrb || layoutEditMode || floatingControlsHidden;
+  const dryClusterWidthPx =
+    showDryButton && onDryPaint && !layoutEditMode
+      ? showFlowPause
+        ? 112
+        : hasWetPaint
+        ? 78
+        : 44
+      : 0;
+
+  const collisionPlan = computeDockCollisionLayout({
+    viewportWidth: resolvedViewportW,
+    insetLeft,
+    insetRight,
+    displayScale,
+    compactPhone,
+    edgeGapPx,
+    dockLayout: floatingLayout.dock,
+    colorsLayout: effectiveColorsLayout,
+    layersLayout: floatingLayout.layers,
+    layersVisible: layersOrbVisible,
+    dryClusterWidthPx,
+  });
+
+  const baseLayersStyle = getFloatingWidgetStyle(
     floatingLayout.layers,
     insetLeft,
     insetRight,
     displayScale
   );
-  const colorsStyle = getFloatingWidgetStyle(
+  const layersStyle: React.CSSProperties =
+    collisionPlan.liftLayersBottomPx !== null
+      ? {
+          ...baseLayersStyle,
+          bottom: `calc(${collisionPlan.liftLayersBottomPx}px + env(safe-area-inset-bottom, 0px))`,
+        }
+      : baseLayersStyle;
+
+  const baseColorsStyle = getFloatingWidgetStyle(
     effectiveColorsLayout,
     insetLeft,
     insetRight,
     displayScale
   );
-  const dockStyle = getFloatingWidgetStyle(
+  const colorsStyle: React.CSSProperties =
+    collisionPlan.liftColorsBottomPx !== null
+      ? {
+          ...baseColorsStyle,
+          bottom: `calc(${collisionPlan.liftColorsBottomPx}px + env(safe-area-inset-bottom, 0px))`,
+        }
+      : baseColorsStyle;
+
+  const baseDockStyle = getFloatingWidgetStyle(
     floatingLayout.dock,
     insetLeft,
     insetRight,
     displayScale
   );
+  const dockStyle: React.CSSProperties =
+    floatingLayout.dock.dock === 'bottom-center' && collisionPlan.dockLeftOffsetPx !== null
+      ? {
+          ...baseDockStyle,
+          left: `calc(env(safe-area-inset-left, 0px) + ${insetLeft + collisionPlan.dockLeftOffsetPx}px)`,
+          transform: `scale(${collisionPlan.effectiveDockScale})`,
+          transformOrigin: 'left bottom',
+        }
+      : baseDockStyle;
   const isDockVertical =
     floatingLayout.dock.dock === 'left-center' || floatingLayout.dock.dock === 'right-center';
-  const dockAtBottom = floatingLayout.dock.dock === 'bottom-center';
-  const liftColorsOnNarrow =
-    dockAtBottom &&
-    (effectiveColorsLayout.dock === 'bottom-left' || effectiveColorsLayout.dock === 'bottom-right');
-  const liftLayersOnNarrow =
-    dockAtBottom &&
-    (floatingLayout.layers.dock === 'bottom-left' || floatingLayout.layers.dock === 'bottom-right');
+  const floatDryAboveDock = !isDockVertical && collisionPlan.floatDryAboveDock;
 
   const editHighlightClass = (id: FloatingWidgetId) => {
     if (!layoutEditMode) return '';
@@ -623,11 +673,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         <div
           data-studio-toolbar=""
           style={layersStyle}
-          className={`z-30 flex flex-col items-center gap-1.5 sm:gap-2 touch-none ${
-            liftLayersOnNarrow
-              ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
-              : ''
-          } ${editHighlightClass('layers')}`}
+          className={`z-30 flex flex-col items-center gap-1.5 sm:gap-2 touch-none transition-[bottom] duration-150 ease-out ${editHighlightClass('layers')}`}
           onPointerDown={(e) => e.stopPropagation()}
           {...makeEditDragHandlers('layers')}
         >
@@ -690,11 +736,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             ref={colorsWidgetRef}
             data-studio-toolbar=""
             style={colorsStyle}
-            className={`${quickColorsOpen || valueRampOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none ${
-              liftColorsOnNarrow
-                ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
-                : ''
-            } ${editHighlightClass('colors')}`}
+            className={`${quickColorsOpen || valueRampOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none transition-[bottom] duration-150 ease-out ${editHighlightClass('colors')}`}
             onPointerDown={(e) => e.stopPropagation()}
             {...makeEditDragHandlers('colors')}
           >
@@ -835,8 +877,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   className={`absolute left-1/2 -translate-x-1/2 ${
                     quickColorsOpenDownward ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
                   } ${
-                    liftColorsOnNarrow
-                      ? 'max-h-[calc(100dvh-204px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[calc(100dvh-156px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
+                    collisionPlan.liftColorsBottomPx !== null
+                      ? 'max-h-[calc(100dvh-224px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[calc(100dvh-168px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
                       : 'max-h-[calc(100dvh-140px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]'
                   } flex flex-col items-center gap-1.5 p-1.5 overflow-y-auto overscroll-contain touch-pan-y pointer-events-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden`}
                 >
@@ -1061,11 +1103,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-label="5-slot tool memory dock and dropper"
           style={dockStyle}
           className={`z-30 flex items-center justify-center gap-2 touch-none overflow-visible ${
-            isDockVertical
-              ? 'flex-col max-h-[82dvh]'
-              : compactPhone
-              ? 'flex-row max-w-[calc(100vw-24px)]'
-              : 'flex-row max-[349px]:max-w-[calc(100vw-16px)] max-w-[calc(100vw-124px)] sm:max-w-[calc(100vw-164px)]'
+            isDockVertical ? 'flex-col max-h-[82dvh]' : 'flex-row'
           } ${editHighlightClass('dock')}`}
           onPointerDown={(e) => e.stopPropagation()}
           {...makeEditDragHandlers('dock')}
@@ -1077,7 +1115,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               isDockVertical
                 ? 'flex-col items-center gap-0.5 px-1.5 py-2 rounded-full'
                 : compactPhone
-                ? 'flex-row items-end gap-0.5 px-2 pt-1 pb-0.5 rounded-full'
+                ? 'flex-row items-end gap-0.5 px-2 pt-1.5 pb-1 rounded-full'
                 : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 min-[400px]:px-2 sm:px-3 pt-1.5 pb-1 rounded-full'
             }`}
           >
@@ -1156,7 +1194,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                     isDockVertical
                       ? 'w-[40px] sm:w-[46px] h-[44px] sm:h-[52px] items-center'
                       : compactPhone
-                      ? 'w-[34px] min-[400px]:w-[38px] h-[42px] items-end'
+                      ? 'w-[36px] min-[400px]:w-[42px] h-[46px] min-[400px]:h-[52px] items-end'
                       : 'w-[32px] min-[400px]:w-[36px] sm:w-[44px] h-[50px] sm:h-[60px] items-end'
                   } justify-center rounded-2xl transition-transform duration-150 ease-out active:scale-95 shrink-0 focus:outline-none touch-manipulation will-change-transform ${verticalShiftClass}`}
                 >
@@ -1181,7 +1219,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                         isDockVertical
                           ? 'w-[26px] h-[38px] sm:w-[30px] sm:h-[44px] shrink-0'
                           : compactPhone
-                          ? 'w-[22px] h-[36px] min-[400px]:w-[24px] min-[400px]:h-[38px] shrink-0'
+                          ? 'w-[23px] h-[38px] min-[400px]:w-[28px] min-[400px]:h-[44px] shrink-0'
                           : 'w-[25px] h-[42px] min-[400px]:w-[27px] min-[400px]:h-[45px] sm:w-[34px] sm:h-[54px] shrink-0'
                       }
                     />
@@ -1200,7 +1238,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 isDockVertical
                   ? 'w-[40px] sm:w-[46px] h-[38px] sm:h-[42px]'
                   : compactPhone
-                  ? 'w-[30px] h-[42px]'
+                  ? 'w-[32px] min-[400px]:w-[36px] h-[46px] min-[400px]:h-[52px]'
                   : 'w-[28px] min-[400px]:w-[32px] sm:w-[36px] h-[50px] sm:h-[60px]'
               } flex items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-90 shrink-0 touch-none focus:outline-none will-change-transform ${
                 eyedropperActive
@@ -1271,7 +1309,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 }
               }}
             >
-              <Pipette className="w-[18px] h-[18px] sm:w-[22px] sm:h-[22px] shrink-0 pointer-events-none" />
+              <Pipette className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px] sm:w-[22px] sm:h-[22px] shrink-0 pointer-events-none" />
             </button>
           </div>
 
@@ -1297,9 +1335,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 className={`shrink-0 flex ${
                   isDockVertical ? 'flex-col' : 'flex-row'
                 } items-center gap-1.5 will-change-transform ${
-                  isDockVertical
-                    ? ''
-                    : 'max-[430px]:absolute max-[430px]:-top-12 max-[430px]:right-0'
+                  floatDryAboveDock ? 'absolute -top-12 right-0' : ''
                 }`}
               >
                 {showFlowPause && onToggleWcFlowPaused && (

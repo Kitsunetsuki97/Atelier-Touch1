@@ -108,12 +108,13 @@ import {
   Globe,
   Loader2,
 } from 'lucide-react';
-import { saveUserBrushes } from '../utils/userBrushStore';
+import { deleteUserBrush, saveUserBrushes } from '../utils/userBrushStore';
 import {
   applyBlendSegment,
   createBlendSession,
   createStrokeSession,
   finishStrokeTaper,
+  isCustomBrushAssetsReady,
   preloadCustomBrushTip,
   renderBrushFootprint,
   renderStrokeSegment,
@@ -1493,29 +1494,34 @@ const HorizontalStrokeSample: React.FC<{
 
   const sp = settings.shaderParams;
   const tipImageUrl = sp?.tipImageDataUrl;
+  const grainImageUrl = sp?.grainImageDataUrl;
   const dualTipImageUrl = sp?.dualTipImageDataUrl;
 
   useEffect(() => {
-    if (!tipImageUrl && !dualTipImageUrl) return;
+    if (!tipImageUrl && !grainImageUrl && !dualTipImageUrl) return;
     let alive = true;
     const bump = () => {
       if (alive) setAssetTick((n) => n + 1);
     };
     if (tipImageUrl) preloadCustomBrushTip(tipImageUrl, bump);
+    if (grainImageUrl) preloadCustomBrushTip(grainImageUrl, bump);
     if (dualTipImageUrl) preloadCustomBrushTip(dualTipImageUrl, bump);
     return () => {
       alive = false;
     };
-  }, [tipImageUrl, dualTipImageUrl]);
+  }, [tipImageUrl, grainImageUrl, dualTipImageUrl]);
 
   const isClearWater = Boolean(sp?.clearWaterMode);
   const isWaterLift = Boolean(sp?.waterLiftMode);
+  const kritaRole = sp?.kritaPresetRole;
   const previewHex = isClearWater
     ? isDarkTheme
       ? '#7DD3FC'
       : '#38BDF8'
     : isWaterLift
     ? '#141418'
+    : kritaRole === 'smudge'
+    ? '#F3BE68'
     : monochrome
     ? isDarkTheme
       ? '#F2F3F7'
@@ -1526,10 +1532,11 @@ const HorizontalStrokeSample: React.FC<{
       ? `${settings.multiColorMode ?? 'gradient'}:${settings.multiColorOrientation ?? 'horizontal'}:${(settings.multiColors ?? []).join(',')}`
       : '0';
   const tipUrlSig = tipImageUrl ? `${tipImageUrl.length}:${tipImageUrl.slice(-24)}` : '';
+  const grainUrlSig = grainImageUrl ? `${grainImageUrl.length}:${grainImageUrl.slice(-24)}` : '';
   const dualTipUrlSig = dualTipImageUrl ? `${dualTipImageUrl.length}:${dualTipImageUrl.slice(-24)}` : '';
   const shaderSig = sp?.enabled
-    ? `v17:${previewShape ?? ''}:${sp.clearWaterMode ? 1 : 0}:${sp.waterLiftMode ? 1 : 0}:${sp.sketchesPatternId ?? ''}:${sp.tipShape ?? ''}:${sp.proceduralTipId ?? ''}:${tipUrlSig}:${sp.dualBrushEnabled ? 1 : 0}:${sp.dualTipId ?? ''}:${dualTipUrlSig}:${sp.grainTextureId ?? ''}:${sp.spacing}:${sp.stippleDotRatio ?? 0}:${sp.roundness}:${sp.hardness}:${sp.minSize ?? ''}:${sp.pressureSize ?? ''}:${sp.pressureCurveGamma ?? 1}:${sp.nibAngleMode ?? ''}:${sp.angle}:${sp.grainDepth}:${sp.grainContrast ?? 1}:${sp.grainBrightness ?? 0}:${sp.toothSoftness ?? 0.35}:${sp.grainScale ?? 1}:${sp.scatter}:${sp.sizeJitter}:${sp.opacityJitter}:${sp.angleJitter}:${sp.strokeGlazeMode ? 1 : 0}:${sp.velocityToDryBreak ?? 0}:${sp.dwellBleed ?? 0}:${sp.entryDwell ?? 0}:${sp.exitDwell ?? 0}:${sp.dilutionFade ?? 0}:${sp.wedgeTaper ?? 0}:${sp.impastoDepth ?? 0}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`
-    : `v17:${previewShape ?? ''}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`;
+    ? `v18:${previewShape ?? ''}:${kritaRole ?? ''}:${sp.clearWaterMode ? 1 : 0}:${sp.waterLiftMode ? 1 : 0}:${sp.sketchesPatternId ?? ''}:${sp.tipShape ?? ''}:${sp.proceduralTipId ?? ''}:${tipUrlSig}:${grainUrlSig}:${sp.dualBrushEnabled ? 1 : 0}:${sp.dualTipId ?? ''}:${dualTipUrlSig}:${sp.grainTextureId ?? ''}:${sp.spacing}:${sp.stippleDotRatio ?? 0}:${sp.roundness}:${sp.hardness}:${sp.minSize ?? ''}:${sp.pressureSize ?? ''}:${sp.pressureCurveGamma ?? 1}:${sp.nibAngleMode ?? ''}:${sp.angle}:${sp.grainDepth}:${sp.grainContrast ?? 1}:${sp.grainBrightness ?? 0}:${sp.toothSoftness ?? 0.35}:${sp.grainScale ?? 1}:${sp.scatter}:${sp.sizeJitter}:${sp.opacityJitter}:${sp.angleJitter}:${sp.strokeGlazeMode ? 1 : 0}:${sp.velocityToDryBreak ?? 0}:${sp.dwellBleed ?? 0}:${sp.entryDwell ?? 0}:${sp.exitDwell ?? 0}:${sp.dilutionFade ?? 0}:${sp.wedgeTaper ?? 0}:${sp.impastoDepth ?? 0}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`
+    : `v18:${previewShape ?? ''}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`;
 
   useLayoutEffect(() => {
     const canvas = ref.current;
@@ -1540,6 +1547,11 @@ const HorizontalStrokeSample: React.FC<{
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
+
+    // Wait for async custom tip / grain PNGs to finish decoding so we never render or cache a fallback circle
+    if (!isCustomBrushAssetsReady(sp)) {
+      return;
+    }
 
     const cacheKey = `${brush}|${stampStyle}|${previewHex}|${compact ? 1 : 0}|${monochrome ? 1 : 0}|${isDarkTheme ? 1 : 0}|${multiSig}|${shaderSig}|${assetTick}`;
     const cached = strokePreviewCache.get(cacheKey);
@@ -1781,7 +1793,85 @@ const HorizontalStrokeSample: React.FC<{
           octx.save();
           octx.imageSmoothingEnabled = true;
           octx.imageSmoothingQuality = 'high';
-          if (isWaterLift) {
+          if (kritaRole === 'eraser') {
+            // Authentic eraser preview: checkerboard strip revealed through an ink band by the actual brush tip
+            const band = document.createElement('canvas');
+            band.width = w;
+            band.height = h;
+            const bctx2 = band.getContext('2d');
+            if (bctx2) {
+              const bx = Math.round(w * 0.04);
+              const by = Math.round(h * 0.14);
+              const bw = Math.round(w * 0.92);
+              const bh = Math.round(h * 0.72);
+              const cell = 6;
+              bctx2.save();
+              bctx2.beginPath();
+              bctx2.roundRect(bx, by, bw, bh, 6);
+              bctx2.clip();
+              for (let yy = by; yy < by + bh; yy += cell) {
+                for (let xx = bx; xx < bx + bw; xx += cell) {
+                  const even = ((Math.floor((xx - bx) / cell) + Math.floor((yy - by) / cell)) & 1) === 0;
+                  bctx2.fillStyle = isDarkTheme
+                    ? even
+                      ? '#3A3A44'
+                      : '#26262E'
+                    : even
+                    ? '#EAEAF0'
+                    : '#D2D2DC';
+                  bctx2.fillRect(xx, yy, cell, cell);
+                }
+              }
+              bctx2.restore();
+              octx.drawImage(band, 0, 0);
+
+              bctx2.clearRect(0, 0, w, h);
+              bctx2.fillStyle = isDarkTheme ? 'rgba(235,237,245,0.78)' : 'rgba(28,28,34,0.82)';
+              bctx2.beginPath();
+              bctx2.roundRect(bx, by, bw, bh, 6);
+              bctx2.fill();
+              bctx2.globalCompositeOperation = 'destination-out';
+              bctx2.globalAlpha = Math.max(0.75, passPreviewSettings.opacity);
+              bctx2.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+              octx.drawImage(band, 0, 0);
+            }
+            band.width = 0;
+            band.height = 0;
+          } else if (kritaRole === 'blender' || kritaRole === 'smudge') {
+            // Painterly color-band backdrop showing blend/smudge drag across soft studio swatches
+            const bx = Math.round(w * 0.04);
+            const by = Math.round(h * 0.14);
+            const bw = Math.round(w * 0.92);
+            const bh = Math.round(h * 0.72);
+            octx.save();
+            octx.beginPath();
+            octx.roundRect(bx, by, bw, bh, 6);
+            octx.clip();
+            const bgGrad = octx.createLinearGradient(bx, 0, bx + bw, 0);
+            bgGrad.addColorStop(0, '#8E97B8');
+            bgGrad.addColorStop(0.28, '#B696C8');
+            bgGrad.addColorStop(0.55, '#99B29E');
+            bgGrad.addColorStop(0.8, '#959FC2');
+            bgGrad.addColorStop(1, '#B58EB8');
+            octx.globalAlpha = isDarkTheme ? 0.62 : 0.76;
+            octx.fillStyle = bgGrad;
+            octx.fillRect(bx, by, bw, bh);
+
+            if (kritaRole === 'blender') {
+              if (typeof octx.filter === 'string') octx.filter = 'blur(2.4px)';
+              octx.globalAlpha = 0.55;
+              octx.globalCompositeOperation = 'soft-light';
+              octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+              octx.filter = 'none';
+              octx.globalCompositeOperation = 'source-over';
+              octx.globalAlpha = 0.28;
+              octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+            } else {
+              octx.globalAlpha = Math.max(0.75, passPreviewSettings.opacity);
+              octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+            }
+            octx.restore();
+          } else if (isWaterLift) {
             // Soft blue watercolor wash band with lifted path through the middle
             const band = document.createElement('canvas');
             band.width = w;
@@ -2824,11 +2914,9 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   };
 
   const recordRecent = (id: string) => {
-    setRecentIds((prev) => {
-      const next = [id, ...prev.filter((item) => item !== id)].slice(0, 8);
-      saveRecentBrushes(next);
-      return next;
-    });
+    const next = [id, ...recentIds.filter((item) => item !== id)].slice(0, 8);
+    setRecentIds(next);
+    saveRecentBrushes(next);
   };
 
   const openBrushStudioForEntry = (entry: ResolvedBrushEntry) => {
@@ -3035,13 +3123,11 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
 
   const togglePin = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setPinnedIds((prev) => {
-      const exists = prev.includes(id);
-      const next = exists ? prev.filter((item) => item !== id) : [id, ...prev];
-      saveFavoriteBrushes(next);
-      notify(exists ? 'Removed from Favorites' : 'Added to Favorites');
-      return next;
-    });
+    const exists = pinnedIds.includes(id);
+    const next = exists ? pinnedIds.filter((item) => item !== id) : [id, ...pinnedIds];
+    setPinnedIds(next);
+    saveFavoriteBrushes(next);
+    notify(exists ? 'Removed from Favorites' : 'Added to Favorites');
   };
 
   const handleClearRecent = () => {
@@ -3187,16 +3273,12 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         })),
       };
     });
-    setPinnedIds((prev) => {
-      const next = prev.filter((id) => id !== brushId);
-      saveFavoriteBrushes(next);
-      return next;
-    });
-    setRecentIds((prev) => {
-      const next = prev.filter((id) => id !== brushId);
-      saveRecentBrushes(next);
-      return next;
-    });
+    const nextPinned = pinnedIds.filter((id) => id !== brushId);
+    setPinnedIds(nextPinned);
+    saveFavoriteBrushes(nextPinned);
+    const nextRecent = recentIds.filter((id) => id !== brushId);
+    setRecentIds(nextRecent);
+    saveRecentBrushes(nextRecent);
     if (activeCustomBrushId === brushId) {
       onSelectBrush(activeBrush);
     }
@@ -3730,11 +3812,31 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         return;
       }
 
-      updateActiveLibrary((lib) => ({
-        ...lib,
-        customBrushes: { ...lib.customBrushes, ...newCustomMap },
-        sets: [...newSetsToPrepend, ...lib.sets],
-      }));
+      const importedPackNames = new Set(
+        newSetsToPrepend.map((s) => s.name.trim().toLowerCase())
+      );
+      const replacedBrushIds: string[] = [];
+      updateActiveLibrary((lib) => {
+        const nextCustom = { ...lib.customBrushes };
+        const keptSets = lib.sets.filter((s) => {
+          if (!s.isDefault && importedPackNames.has(s.name.trim().toLowerCase())) {
+            for (const bid of s.brushIds) {
+              delete nextCustom[bid];
+              replacedBrushIds.push(bid);
+            }
+            return false;
+          }
+          return true;
+        });
+        return {
+          ...lib,
+          customBrushes: { ...nextCustom, ...newCustomMap },
+          sets: [...newSetsToPrepend, ...keptSets],
+        };
+      });
+      for (const oldId of replacedBrushIds) {
+        void deleteUserBrush(oldId);
+      }
       if (presetsToPersist.length > 0) {
         void saveUserBrushes(presetsToPersist);
       }
@@ -4897,7 +4999,15 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     const items: AccordionItem[] = [];
     const seen = new Set<string>();
     for (const lib of libraries) {
-      for (const preset of Object.values(lib.customBrushes)) {
+      const sortedPresets = Object.values(lib.customBrushes).sort((a, b) => {
+        const nameCmp = a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (nameCmp !== 0) return nameCmp;
+        return a.createdAt - b.createdAt;
+      });
+      for (const preset of sortedPresets) {
         if (seen.has(preset.id)) continue;
         if (!profile.allowedBrushes.includes(preset.baseTool)) continue;
         if (!isDownloadedBrush(lib.id, preset)) continue;
@@ -4916,6 +5026,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         items.push({
           key: `downloaded:${preset.id}`,
           pinId: preset.id,
+          label: preset.name,
           searchText: `${preset.name} ${preset.baseTool} ${lib.name} ${fam} downloaded imported`.toLowerCase(),
           family: fam,
           glyph: inferTipGlyph(
@@ -5032,19 +5143,17 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     : null;
 
   const handleEquipAccordionItem = (item: AccordionItem) => {
-    setLastPickedByFamily((prev) => {
-      const next = {
-        ...prev,
-        [`${collectionTab}:${item.family}`]: item.key,
-        ...(collectionTab === 'normal' ? { [item.family]: item.key } : {}),
-      };
-      try {
-        localStorage.setItem('atelier_last_picked_family_v1', JSON.stringify(next));
-      } catch {
-        return next;
-      }
-      return next;
-    });
+    const nextPicked = {
+      ...lastPickedByFamily,
+      [`${collectionTab}:${item.family}`]: item.key,
+      ...(collectionTab === 'normal' ? { [item.family]: item.key } : {}),
+    };
+    setLastPickedByFamily(nextPicked);
+    try {
+      localStorage.setItem('atelier_last_picked_family_v1', JSON.stringify(nextPicked));
+    } catch {
+      // Ignore storage quota errors
+    }
     if (item.utilityKind === 'smudge' && item.blendModeType) {
       onSelectUtilityTool('blend', { blendModeType: item.blendModeType });
       onClose();
@@ -5072,12 +5181,10 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   };
 
   const handleToggleAutoAssign = () => {
-    setAutoAssign((prev) => {
-      const next = !prev;
-      saveAutoAssignNewBrushes(next);
-      notify(next ? 'Auto-assign enabled for new brushes' : 'Auto-assign turned off');
-      return next;
-    });
+    const next = !autoAssign;
+    setAutoAssign(next);
+    saveAutoAssignNewBrushes(next);
+    notify(next ? 'Auto-assign enabled for new brushes' : 'Auto-assign turned off');
   };
 
   const handleAddAllDownloaded = () => {
@@ -5215,16 +5322,29 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           aria-pressed={item.active}
           className="flex-1 min-w-0 h-full flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D3F]/60 rounded-lg"
         >
-          <span
-            className={`w-6 h-6 flex items-center justify-center shrink-0 ${
-              item.active ? 'text-[#E85D3F]' : 'text-[#52525E]'
-            }`}
-          >
-            <TipShapeGlyph kind={item.glyph} active={item.active} className="w-[20px] h-[20px]" />
-          </span>
+          {item.entry?.customBrush?.iconDataUrl ? (
+            <span className="w-9 h-9 rounded-lg overflow-hidden shrink-0 ring-1 ring-black/10 bg-black/[0.04] flex items-center justify-center shadow-[0_1px_2px_rgba(0,0,0,0.08)]">
+              <img
+                src={item.entry.customBrush.iconDataUrl}
+                alt={item.entry.label}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </span>
+          ) : (
+            <span
+              className={`w-6 h-6 flex items-center justify-center shrink-0 ${
+                item.active ? 'text-[#E85D3F]' : 'text-[#52525E]'
+              }`}
+            >
+              <TipShapeGlyph kind={item.glyph} active={item.active} className="w-[20px] h-[20px]" />
+            </span>
+          )}
           {(item.label || item.entry?.label) && (
             <span
-              className={`w-[92px] shrink-0 text-[12px] font-medium truncate ${
+              className={`${
+                item.entry?.customBrush?.iconDataUrl ? 'w-[104px] text-[11.5px] leading-tight line-clamp-2' : 'w-[92px] text-[12px] truncate'
+              } shrink-0 font-medium ${
                 item.active ? 'text-[#E85D3F] font-semibold' : 'text-[#3F3F48]'
               }`}
             >
@@ -5234,7 +5354,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
           <span className="flex-1 min-w-0 block overflow-hidden">
             {renderStrokePreview(item, true)}
           </span>
-          {item.isDownloaded && (
+          {item.isDownloaded && !item.entry?.customBrush?.iconDataUrl && (
             <span
               title="Downloaded brush"
               aria-label="Downloaded brush"
@@ -5314,12 +5434,14 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         style={phoneSheet.sheetDragStyle}
         onPointerDown={(e) => e.stopPropagation()}
         className={`relative w-full sm:max-w-[404px] ${
-          phoneSheet.isExpanded
-            ? 'max-h-[min(80dvh,640px)]'
-            : 'max-h-[min(50dvh,420px)]'
-        } sm:max-h-[min(72dvh,580px)] rounded-t-[26px] rounded-b-none sm:rounded-[28px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-8px_32px_rgba(20,20,24,0.14)] sm:shadow-[0_14px_38px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden transition-[max-height] duration-200 ${
-          phoneSheet.peekOpacityClass
-        }`}
+          phoneSheet.hasCustomHeight
+            ? ''
+            : phoneSheet.isExpanded
+            ? 'h-[min(84dvh,720px)] max-h-[min(84dvh,720px)]'
+            : 'max-h-[min(52dvh,440px)]'
+        } sm:h-auto sm:max-h-[min(72dvh,580px)] rounded-t-[26px] rounded-b-none sm:rounded-[28px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/98 border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-[0_14px_38px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden ${
+          phoneSheet.dragging ? '' : 'transition-[height,max-height] duration-200'
+        } ${phoneSheet.peekOpacityClass}`}
       >
         {/* Tactile mobile drag/resize/peek handle */}
         <PhoneSheetHandle sheet={phoneSheet} bgClassName="bg-white/98" />
