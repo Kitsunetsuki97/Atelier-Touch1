@@ -106,8 +106,9 @@ import {
 import {
   FolderSearch,
   Globe,
+  Loader2,
 } from 'lucide-react';
-import { BRUSH_FILE_ACCEPT } from '../utils/brushFormatUtils';
+import { saveUserBrushes } from '../utils/userBrushStore';
 import {
   applyBlendSegment,
   createBlendSession,
@@ -2696,7 +2697,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   } | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [collectionTab, setCollectionTab] = useState<'downloaded' | 'normal' | 'other'>('normal');
-  const [uploadChoicesOpen, setUploadChoicesOpen] = useState(false);
+  const [importingFileLabel, setImportingFileLabel] = useState<string | null>(null);
   const [manageSetsOpen, setManageSetsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -2977,7 +2978,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
       setQuery('');
       setSearchOpen(false);
       setPlusMenuOpen(false);
-      setUploadChoicesOpen(false);
       setFavoritesOnly(false);
       setAssignTarget(null);
       pendingScrollFamilyRef.current = null;
@@ -3626,117 +3626,136 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
     e.target.value = '';
     if (fileList.length === 0) return;
 
+    setImportingFileLabel(
+      fileList.length === 1 ? fileList[0].name : `${fileList.length} brush files`
+    );
+
     let totalAdded = 0;
     let lastSelected: CustomBrushPreset | null = null;
     let lastSetId = '';
     const newSetsToPrepend: BrushSetCollection[] = [];
     const newCustomMap: Record<string, CustomBrushPreset> = {};
+    const presetsToPersist: CustomBrushPreset[] = [];
     const formatLabels = new Set<string>();
+    let lastErrorMessage = '';
 
-    for (const file of fileList) {
-      try {
-        const lower = file.name.toLowerCase();
-        // Preserve full library structure for Atelier .brushlibrary / JSON library files
-        if (lower.endsWith('.json') || lower.endsWith('.brushlibrary')) {
-          const text = await file.text();
-          const payload = parseImportedBrushPayload(text);
-          if (payload?.kind === 'library') {
-            const libCustom: Record<string, CustomBrushPreset> = {};
-            const sets: BrushSetCollection[] = payload.library.sets.map((s, sIdx) => {
-              const ids: string[] = [];
-              for (const b of s.brushes) {
-                libCustom[b.id] = b;
-                ids.push(b.id);
-              }
-              return {
-                id: `set-imp-${Date.now()}-${sIdx}`,
-                name: s.name,
-                subtitle: s.subtitle,
-                brushIds: ids,
+    try {
+      for (const file of fileList) {
+        setImportingFileLabel(file.name);
+        try {
+          const lower = file.name.toLowerCase();
+          // Preserve full library structure for Atelier .brushlibrary / JSON library files
+          if (lower.endsWith('.json') || lower.endsWith('.brushlibrary')) {
+            const text = await file.text();
+            const payload = parseImportedBrushPayload(text);
+            if (payload?.kind === 'library') {
+              const libCustom: Record<string, CustomBrushPreset> = {};
+              const sets: BrushSetCollection[] = payload.library.sets.map((s, sIdx) => {
+                const ids: string[] = [];
+                for (const b of s.brushes) {
+                  const tagged: CustomBrushPreset = {
+                    ...b,
+                    sourceKind: b.sourceKind ?? 'userImported',
+                  };
+                  libCustom[tagged.id] = tagged;
+                  ids.push(tagged.id);
+                }
+                return {
+                  id: `set-imp-${Date.now()}-${sIdx}`,
+                  name: s.name,
+                  subtitle: s.subtitle,
+                  brushIds: ids,
+                };
+              });
+              const newLib: BrushLibraryCollection = {
+                id: `lib-imp-${Date.now()}`,
+                name: payload.library.name,
+                sets,
+                customBrushes: libCustom,
+                createdAt: Date.now(),
               };
-            });
-            const newLib: BrushLibraryCollection = {
-              id: `lib-imp-${Date.now()}`,
-              name: payload.library.name,
-              sets,
-              customBrushes: libCustom,
-              createdAt: Date.now(),
-            };
-            onChangeLibraries([...libraries, newLib]);
-            onChangeActiveLibraryId(newLib.id);
-            setActivePane(sets[0]?.id ?? 'recent');
-            notify(`Imported library "${newLib.name}"`);
-            return;
-          }
-        }
-
-        const { decodeAnyBrushFile } = await import('../utils/brushFileCodec');
-        const decoded = await decodeAnyBrushFile(file);
-        if (decoded.brushes.length === 0) continue;
-
-        const ids: string[] = [];
-        for (const preset of decoded.brushes) {
-          if (preset.settings.shaderParams?.tipImageDataUrl) {
-            preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
-          }
-          if (preset.settings.shaderParams?.grainImageDataUrl) {
-            preloadCustomBrushTip(preset.settings.shaderParams.grainImageDataUrl);
-          }
-          newCustomMap[preset.id] = preset;
-          ids.push(preset.id);
-          if (!lastSelected) lastSelected = preset;
-        }
-        const newSet: BrushSetCollection = {
-          id: `set-imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          name: decoded.packName.slice(0, 40),
-          subtitle: decoded.sourceSubtitle,
-          brushIds: ids,
-        };
-        newSetsToPrepend.push(newSet);
-        lastSetId = newSet.id;
-        totalAdded += ids.length;
-        formatLabels.add(decoded.formatLabel);
-      } catch {
-        // Keep trying remaining files if multiple were selected
-        if (fileList.length === 1) {
-          // Legacy .abr fallback in case binary parser wants direct error messaging
-          try {
-            if (file.name.toLowerCase().endsWith('.abr')) {
-              const { decodeAbrFile } = await import('../utils/abrCodec');
-              const buffer = await file.arrayBuffer();
-              decodeAbrFile(buffer, file.name);
+              onChangeLibraries([...libraries, newLib]);
+              onChangeActiveLibraryId(newLib.id);
+              setActivePane(sets[0]?.id ?? 'recent');
+              setFavoritesOnly(false);
+              setCollectionTab('downloaded');
+              notify(`Imported library "${newLib.name}"`);
+              return;
             }
-          } catch (err) {
-            notify(err instanceof Error ? err.message : 'Unsupported brush file format');
+          }
+
+          const { decodeAnyBrushFile } = await import('../utils/brushFileCodec');
+          const decoded = await decodeAnyBrushFile(file);
+          if (decoded.brushes.length === 0) continue;
+
+          const ids: string[] = [];
+          for (const rawPreset of decoded.brushes) {
+            const preset: CustomBrushPreset = {
+              ...rawPreset,
+              sourceKind: rawPreset.sourceKind ?? 'userImported',
+            };
+            if (preset.settings.shaderParams?.tipImageDataUrl) {
+              preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
+            }
+            if (preset.settings.shaderParams?.grainImageDataUrl) {
+              preloadCustomBrushTip(preset.settings.shaderParams.grainImageDataUrl);
+            }
+            newCustomMap[preset.id] = preset;
+            presetsToPersist.push(preset);
+            ids.push(preset.id);
+            if (!lastSelected) lastSelected = preset;
+          }
+          const newSet: BrushSetCollection = {
+            id: `set-imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            name: decoded.packName.slice(0, 40),
+            subtitle: decoded.sourceSubtitle,
+            brushIds: ids,
+          };
+          newSetsToPrepend.push(newSet);
+          lastSetId = newSet.id;
+          totalAdded += ids.length;
+          formatLabels.add(decoded.formatLabel);
+        } catch (err) {
+          lastErrorMessage = err instanceof Error ? err.message : '';
+          // Keep trying remaining files if multiple were selected
+          if (fileList.length === 1) {
+            notify(lastErrorMessage || `Could not read "${file.name}"`);
             return;
           }
-          notify(`Could not read "${file.name}"`);
-          return;
         }
       }
-    }
 
-    if (totalAdded === 0) {
-      notify('No supported brushes found in selected file(s)');
-      return;
-    }
+      if (totalAdded === 0) {
+        notify(lastErrorMessage || 'No supported brushes found in selected file(s)');
+        return;
+      }
 
-    updateActiveLibrary((lib) => ({
-      ...lib,
-      customBrushes: { ...lib.customBrushes, ...newCustomMap },
-      sets: [...newSetsToPrepend, ...lib.sets],
-    }));
-    if (lastSetId) setActivePane(lastSetId);
-    if (lastSelected) {
-      onSelectCustomBrush(lastSelected);
-      recordRecent(lastSelected.id);
+      updateActiveLibrary((lib) => ({
+        ...lib,
+        customBrushes: { ...lib.customBrushes, ...newCustomMap },
+        sets: [...newSetsToPrepend, ...lib.sets],
+      }));
+      if (presetsToPersist.length > 0) {
+        void saveUserBrushes(presetsToPersist);
+      }
+      if (lastSetId) setActivePane(lastSetId);
+      setFavoritesOnly(false);
+      setCollectionTab('downloaded');
+      if (lastSelected) {
+        const fam = resolveFamilyForTool(lastSelected.baseTool, lastSelected.name, false);
+        setExpandedFamily(fam);
+        onSelectCustomBrush(lastSelected);
+        recordRecent(lastSelected.id);
+      }
+      const fmtText = Array.from(formatLabels).join(', ');
+      notify(
+        totalAdded === 1 && lastSelected
+          ? `Added "${lastSelected.name}" (${fmtText})`
+          : `Added ${totalAdded} brushes (${fmtText})`
+      );
+    } finally {
+      setImportingFileLabel(null);
     }
-    const fmtText = Array.from(formatLabels).join(', ');
-    notify(
-      totalAdded === 1 && lastSelected
-        ? `Added "${lastSelected.name}" (${fmtText})`
-        : `Added ${totalAdded} brushes (${fmtText})`
-    );
   };
 
   // --- Search matching ---
@@ -4733,6 +4752,7 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
   const isDownloadedBrush = (libId: string, preset: CustomBrushPreset): boolean => {
     const isCuratedDefault = libId === DEFAULT_BRUSH_LIBRARY_ID;
     return (
+      preset.sourceKind === 'userImported' ||
       preset.id.startsWith('cb-imp') ||
       preset.id.startsWith('cb-orig') ||
       preset.id.startsWith('cb-dl') ||
@@ -5282,7 +5302,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
         ref={fileInputRef}
         type="file"
         multiple
-        accept={BRUSH_FILE_ACCEPT}
         className="hidden"
         onChange={handleImportFile}
       />
@@ -5338,7 +5357,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   type="button"
                   onClick={() => {
                     setPlusMenuOpen(false);
-                    setUploadChoicesOpen(false);
                     setFavoritesOnly((v) => !v);
                   }}
                   aria-label="Favorites"
@@ -5357,7 +5375,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   onClick={() => {
                     setFavoritesOnly(false);
                     setPlusMenuOpen(false);
-                    setUploadChoicesOpen(false);
                     setCollectionTab('downloaded');
                   }}
                   aria-label="Downloaded brushes"
@@ -5376,7 +5393,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   onClick={() => {
                     setFavoritesOnly(false);
                     setPlusMenuOpen(false);
-                    setUploadChoicesOpen(false);
                     setCollectionTab('normal');
                   }}
                   aria-label="Normal brushes"
@@ -5395,7 +5411,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   onClick={() => {
                     setFavoritesOnly(false);
                     setPlusMenuOpen(false);
-                    setUploadChoicesOpen(false);
                     setCollectionTab('other');
                   }}
                   aria-label="Extra brush library"
@@ -5432,7 +5447,6 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                   type="button"
                   onClick={() => {
                     setPlusMenuOpen(false);
-                    setUploadChoicesOpen(false);
                     setSearchOpen(true);
                   }}
                   aria-label="Search brushes"
@@ -5443,15 +5457,9 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPlusMenuOpen((v) => {
-                      const next = !v;
-                      if (!next) setUploadChoicesOpen(false);
-                      return next;
-                    });
-                  }}
+                  onClick={() => setPlusMenuOpen((v) => !v)}
                   aria-label="Add or import brush"
-                  title="Add or import"
+                  title="Add or import brush"
                   aria-expanded={plusMenuOpen}
                   className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
                     plusMenuOpen
@@ -5488,118 +5496,115 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
               }
               className="overflow-hidden border-b border-black/[0.08] shrink-0"
             >
-              {uploadChoicesOpen ? (
-                <div className="h-[46px] px-3 flex items-center justify-around bg-[#F6F7F9]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlusMenuOpen(false);
-                      setUploadChoicesOpen(false);
-                      fileInputRef.current?.click();
-                    }}
-                    aria-label="Import local brush file"
-                    title="Import local file (.abr / .brush / .brushset)"
-                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
-                  >
-                    <Upload className="w-[19px] h-[19px]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlusMenuOpen(false);
-                      setUploadChoicesOpen(false);
-                      if (onOpenCc0Brushes) {
-                        onOpenCc0Brushes();
-                      } else {
-                        onOpenOnlineBrushes?.();
-                      }
-                    }}
-                    aria-label="Download free CC0 open-source brushes"
-                    title="Free CC0 Open-Source Brushes"
-                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#E85D3F] hover:bg-black/[0.07] active:scale-90 transition"
-                  >
-                    <Globe className="w-[19px] h-[19px]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUploadChoicesOpen(false)}
-                    aria-label="Back"
-                    title="Back"
-                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#646472] hover:bg-black/[0.07] active:scale-90 transition"
-                  >
-                    <X className="w-[17px] h-[17px]" />
-                  </button>
-                </div>
-              ) : (
-                <div className="h-[46px] px-3 flex items-center justify-around bg-[#F6F7F9]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlusMenuOpen(false);
-                      if (onCreateNewBrushInStudio) {
-                        onCreateNewBrushInStudio();
-                      } else {
-                        handleCreateNewBrush('', activeBrush);
-                      }
-                    }}
-                    aria-label="Create new brush in Brush Studio"
-                    title="New Brush"
-                    className="relative w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
-                  >
-                    <Brush className="w-[19px] h-[19px]" />
-                    <Plus className="w-3 h-3 text-[#E85D3F] absolute top-1.5 right-1.5 stroke-[2.8]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUploadChoicesOpen(true)}
-                    aria-label="Import file or download CC0 open-source brushes"
-                    title="Import / Free CC0 Brushes"
-                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
-                  >
-                    <Upload className="w-[19px] h-[19px]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlusMenuOpen(false);
-                      if (onOpenPhotoTipCreator) {
-                        onOpenPhotoTipCreator();
-                      } else {
-                        onOpenBrushStudio?.(activeBrush, null);
-                      }
-                    }}
-                    aria-label="Create tip or grain from photo"
-                    title="Tip / Grain from Photo"
-                    className="w-11 h-10 rounded-full flex items-center justify-center text-[#141418] hover:bg-black/[0.07] active:scale-90 transition"
-                  >
-                    <Camera className="w-[19px] h-[19px]" />
-                  </button>
-                </div>
-              )}
+              <div className="px-2.5 py-2 grid grid-cols-4 gap-1.5 bg-[#F6F7F9]">
+                <button
+                  type="button"
+                  disabled={Boolean(importingFileLabel)}
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  aria-label="Import brush file (.bundle, .abr, .brush, .brushset, .kpp, .gbr, .zip)"
+                  title="Import brush file (.bundle, .abr, .brush, .brushset, .kpp, .gbr, .zip)"
+                  className="min-h-[42px] px-1.5 py-1.5 rounded-xl bg-[#E85D3F] text-white hover:bg-[#d85033] disabled:opacity-50 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
+                >
+                  <Upload className="w-[15px] h-[15px]" />
+                  <span className="text-[10.5px] font-semibold leading-tight">Import</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    if (onCreateNewBrushInStudio) {
+                      onCreateNewBrushInStudio();
+                    } else {
+                      handleCreateNewBrush('', activeBrush);
+                    }
+                  }}
+                  aria-label="Create new brush in Brush Studio"
+                  title="New Brush"
+                  className="min-h-[42px] px-1.5 py-1.5 rounded-xl bg-white border border-black/10 text-[#141418] hover:bg-black/[0.04] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
+                >
+                  <Brush className="w-[15px] h-[15px]" />
+                  <span className="text-[10.5px] font-semibold leading-tight">New</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    if (onOpenPhotoTipCreator) {
+                      onOpenPhotoTipCreator();
+                    } else {
+                      onOpenBrushStudio?.(activeBrush, null);
+                    }
+                  }}
+                  aria-label="Create tip or grain from photo"
+                  title="Tip or Grain from Photo"
+                  className="min-h-[42px] px-1.5 py-1.5 rounded-xl bg-white border border-black/10 text-[#141418] hover:bg-black/[0.04] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
+                >
+                  <Camera className="w-[15px] h-[15px]" />
+                  <span className="text-[10.5px] font-semibold leading-tight">Photo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    if (onOpenCc0Brushes) {
+                      onOpenCc0Brushes();
+                    } else {
+                      onOpenOnlineBrushes?.();
+                    }
+                  }}
+                  aria-label="Browse free CC0 open-source brush packs"
+                  title="Free Brush Packs"
+                  className="min-h-[42px] px-1.5 py-1.5 rounded-xl bg-white border border-black/10 text-[#141418] hover:bg-black/[0.04] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition"
+                >
+                  <Globe className="w-[15px] h-[15px] text-[#E85D3F]" />
+                  <span className="text-[10.5px] font-semibold leading-tight">Packs</span>
+                </button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
 
+        {importingFileLabel && (
+          <div className="px-3 py-2 flex items-center gap-2 bg-[#FFF5F2] border-b border-[#E85D3F]/20 text-[11.5px] font-medium text-[#141418] shrink-0">
+            <Loader2 className="w-3.5 h-3.5 text-[#E85D3F] animate-spin shrink-0" />
+            <span className="truncate">Importing {importingFileLabel}…</span>
+          </div>
+        )}
+
         {!favoritesOnly && !trimmedQuery && collectionTab === 'downloaded' && (
-          <div className="h-[42px] px-2.5 flex items-center justify-between gap-2 border-b border-black/[0.08] bg-[#F8F8FA] shrink-0">
-            <button
-              type="button"
-              onClick={handleToggleAutoAssign}
-              aria-pressed={autoAssign}
-              className={`min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 transition active:scale-95 ${
-                autoAssign
-                  ? 'bg-[#E85D3F] text-white'
-                  : 'bg-black/[0.06] text-[#3F3F48] hover:bg-black/[0.1]'
-              }`}
-            >
-              <Sparkles className="w-3 h-3" />
-              <span>Auto-assign</span>
-            </button>
+          <div className="h-[42px] px-2.5 flex items-center justify-between gap-1.5 border-b border-black/[0.08] bg-[#F8F8FA] shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                disabled={Boolean(importingFileLabel)}
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[30px] px-2.5 rounded-full bg-[#E85D3F] hover:bg-[#d85033] disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 transition active:scale-95 shrink-0"
+              >
+                <Upload className="w-3 h-3" />
+                <span>Import</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleAutoAssign}
+                aria-pressed={autoAssign}
+                className={`min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition active:scale-95 shrink-0 ${
+                  autoAssign
+                    ? 'bg-[#141418] text-white'
+                    : 'bg-black/[0.06] text-[#3F3F48] hover:bg-black/[0.1]'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Auto</span>
+              </button>
+            </div>
             {unassignedDownloadedItems.length > 0 && (
               <button
                 type="button"
                 onClick={handleAddAllDownloaded}
-                className="min-h-[30px] px-2.5 rounded-full bg-[#141418] hover:bg-[#272730] text-white text-[11px] font-semibold flex items-center gap-1 transition active:scale-95"
+                className="min-h-[30px] px-2.5 rounded-full bg-[#141418] hover:bg-[#272730] text-white text-[11px] font-semibold flex items-center gap-1 transition active:scale-95 shrink-0"
               >
                 <Plus className="w-3 h-3" />
                 <span>Add All ({unassignedDownloadedItems.length})</span>
@@ -5617,27 +5622,44 @@ export const BrushLibraryPopover: React.FC<BrushLibraryPopoverProps> = ({
             visibleFlatItems.length > 0 ? (
               visibleFlatItems.map(renderSubBrushRow)
             ) : (
-              <div className="h-[120px] flex items-center justify-center gap-3 text-[#9494A3]">
+              <div className="min-h-[140px] px-4 py-5 flex flex-col items-center justify-center gap-2.5 text-center text-[#71717A]">
                 {favoritesOnly ? (
                   <Star className="w-7 h-7 stroke-[1.5]" />
                 ) : trimmedQuery ? (
                   <Search className="w-7 h-7 stroke-[1.5]" />
                 ) : collectionTab === 'downloaded' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenCc0Brushes) {
-                        onOpenCc0Brushes();
-                      } else {
-                        onOpenOnlineBrushes?.();
-                      }
-                    }}
-                    aria-label="Browse free CC0 open-source brushes"
-                    title="Free CC0 Open-Source Brushes"
-                    className="w-12 h-12 rounded-full bg-[#E85D3F]/12 text-[#E85D3F] flex items-center justify-center hover:bg-[#E85D3F]/20 active:scale-95 transition"
-                  >
-                    <Globe className="w-6 h-6" />
-                  </button>
+                  <>
+                    <div className="text-[12px] font-medium text-[#52525E]">
+                      Import .bundle, .abr, .brushset, .kpp, .gbr, or .zip packs
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(importingFileLabel)}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="h-9 px-3.5 rounded-xl bg-[#E85D3F] text-white text-[12px] font-semibold flex items-center gap-1.5 hover:bg-[#d85033] active:scale-95 transition"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Import Brush File</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenCc0Brushes) {
+                            onOpenCc0Brushes();
+                          } else {
+                            onOpenOnlineBrushes?.();
+                          }
+                        }}
+                        aria-label="Browse free CC0 open-source brushes"
+                        title="Free CC0 Open-Source Brushes"
+                        className="h-9 px-3 rounded-xl bg-black/[0.06] text-[#141418] text-[12px] font-semibold flex items-center gap-1.5 hover:bg-black/[0.1] active:scale-95 transition"
+                      >
+                        <Globe className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        <span>Free Packs</span>
+                      </button>
+                    </div>
+                  </>
                 ) : (
                   <Search className="w-7 h-7 stroke-[1.5]" />
                 )}

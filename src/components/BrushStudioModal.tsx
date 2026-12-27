@@ -37,7 +37,7 @@ import {
   renderStrokeSegment,
   stampInitialPoint,
 } from '../utils/brushEngine';
-import { decodeAbrFile, encodeAbrBrushPack } from '../utils/abrCodec';
+import { encodeAbrBrushPack } from '../utils/abrCodec';
 import {
   PROCEDURAL_TIP_CATALOG,
   SEAMLESS_GRAIN_CATALOG,
@@ -724,14 +724,14 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     e.target.value = '';
     if (!file) return;
     try {
-      const buf = await file.arrayBuffer();
-      const decoded = decodeAbrFile(buf, file.name);
+      const { decodeAnyBrushFile } = await import('../utils/brushFileCodec');
+      const decoded = await decodeAnyBrushFile(file);
       onImportAbrPresets(decoded.packName, decoded.brushes);
       if (decoded.brushes[0]?.settings.shaderParams?.tipImageDataUrl) {
         preloadCustomBrushTip(decoded.brushes[0].settings.shaderParams.tipImageDataUrl);
       }
     } catch (err) {
-      onShowToast?.(err instanceof Error ? err.message : 'Unable to parse .ABR brush pack');
+      onShowToast?.(err instanceof Error ? err.message : 'Unable to read brush file');
     }
   };
 
@@ -869,7 +869,6 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         <input
           ref={abrImportRef}
           type="file"
-          accept=".abr,application/octet-stream"
           className="hidden"
           onChange={handleImportAbrFile}
         />

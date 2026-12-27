@@ -1109,6 +1109,7 @@ export interface ToolSettings {
   multiColorOrientation?: MultiColorOrientation; // 'horizontal' (back-to-back) | 'vertical' (side-to-side)
   multiColors: string[]; // ordered palette for rainbow / multi-color painting
   blendModeType?: BlendToolMode; // 'smudge' | 'soften' (Blur) | 'watercolor' (Water Blend)
+  blendSampleAllLayers?: boolean; // sample across all visible layers while depositing on active layer
   blendPressureEnabled?: boolean; // toggle pressure sensitivity modulation on/off for Smudge/Blend
   blendPressure?: number; // 0 - 1 pressure sensitivity response for Blend/Smudge tool
   blendSmoothingCurve?: BlendSmoothingCurve; // cubic Bezier falloff & transition curve for Smudge/Blend
@@ -1704,8 +1705,11 @@ export type AccessibilityTextScale = 'default' | 'large' | 'xlarge';
 export type SPenPalmMode = 'off' | 'palm-reject' | 'finger-pan';
 export type SPenButtonAction =
   | 'hold-eraser'
+  | 'hold-blend'
   | 'toggle-eraser'
+  | 'toggle-blend'
   | 'eyedropper'
+  | 'value-check'
   | 'quickmenu'
   | 'undo'
   | 'color-picker'
@@ -1761,6 +1765,7 @@ export interface InterfacePrefs {
   sidebarYOffset: number;
   modifyAction: ModifyButtonAction;
   rotateWithPinch: boolean;
+  lockZoom: boolean;
   twoFingerUndo: boolean;
   threeFingerRedo: boolean;
   rapidUndoRedoHold: boolean;
@@ -1785,6 +1790,7 @@ export interface InterfacePrefs {
   reduceMotion: boolean; // Reduce UI motion & transitions
   // Samsung S Pen (Procreate Stylus Suite for Galaxy phones & tablets)
   sPenOnlyMode: SPenPalmMode; // 'off' | 'palm-reject' | 'finger-pan'
+  sPenFingerBlend: boolean; // 1-finger drag smoothly blends while S Pen draws
   sPenPressureEnabled: boolean;
   sPenPressureOpacity: number; // 0..1 how strongly light S Pen pressure softens opacity
   sPenPressureCurve: SPenPressureCurve; // interactive cubic Bezier pressure curve
@@ -1794,11 +1800,13 @@ export interface InterfacePrefs {
   sPenHoverPreview: boolean; // Samsung Air View live hover brush outline & tilt reticle
   sPenHoverColorPreview: boolean; // tinted brush footprint preview inside Air View hover ring
   sPenButtonAction: SPenButtonAction; // S Pen side barrel button primary action
-  sPenDoublePressAction: Exclude<SPenButtonAction, 'hold-eraser'>; // double-press barrel shortcut
+  sPenDoublePressAction: Exclude<SPenButtonAction, 'hold-eraser' | 'hold-blend'>; // double-press barrel shortcut
   sPenHaptics: boolean; // subtle Samsung vibration feedback on S Pen button & snap actions
   // Phase 4: Adaptive Workspace Layouts (Android Phone, Tablet & Desktop PWA)
   workspaceLayoutMode?: WorkspaceLayoutMode;
   desktopStudioRail?: boolean;
+  autoDeviceScale?: boolean;
+  overlayScaleOverride?: number;
   uiScales?: UiElementScales;
   themeMode?: 'system' | 'light' | 'dark';
   nightPaper?: boolean;

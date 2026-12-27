@@ -20,6 +20,10 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kutaiba.fox@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -68,6 +72,29 @@ service cloud.firestore {
         swatch.size() >= 4 &&
         swatch.size() <= 9 &&
         swatch.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isAllowedFeedbackCategory(cat) {
+      return cat is string && cat in [
+        'brushes',
+        'spen',
+        'canvas',
+        'layers',
+        'mobile_ui',
+        'performance',
+        'import_export',
+        'feature_idea'
+      ];
+    }
+
+    function isAllowedFeedbackPriority(prio) {
+      return prio is string && prio in [
+        'fix_bug',
+        'drawing_feel',
+        'mobile_menus',
+        'new_tool',
+        'performance'
+      ];
     }
 
     // Pillar 2: Validation Blueprints (Anti-Update-Gap)
@@ -213,6 +240,56 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUserFeedback(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'categories',
+          'rating',
+          'priority',
+          'notes',
+          'appContext',
+          'screenshotDataUrl',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'categories',
+          'rating',
+          'priority',
+          'notes',
+          'appContext',
+          'screenshotDataUrl',
+          'createdAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 100 &&
+        data.categories is list &&
+        data.categories.size() >= 1 &&
+        data.categories.size() <= 6 &&
+        isAllowedFeedbackCategory(data.categories[0]) &&
+        (data.categories.size() < 2 || isAllowedFeedbackCategory(data.categories[1])) &&
+        (data.categories.size() < 3 || isAllowedFeedbackCategory(data.categories[2])) &&
+        (data.categories.size() < 4 || isAllowedFeedbackCategory(data.categories[3])) &&
+        (data.categories.size() < 5 || isAllowedFeedbackCategory(data.categories[4])) &&
+        (data.categories.size() < 6 || isAllowedFeedbackCategory(data.categories[5])) &&
+        data.rating is number &&
+        data.rating >= 1 &&
+        data.rating <= 5 &&
+        isAllowedFeedbackPriority(data.priority) &&
+        data.notes is string &&
+        data.notes.size() <= 1000 &&
+        data.appContext is string &&
+        data.appContext.size() <= 240 &&
+        isValidImageDataUrl(data.screenshotDataUrl, 220000) &&
+        data.createdAt is timestamp;
+    }
+
     // Collection 1: Private User Studio Profile
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -337,6 +414,24 @@ service cloud.firestore {
             parentArtworkExistsAndOwned(userId, artworkId);
         }
       }
+    }
+
+    // Collection 4: Artist In-App Feedback Submissions
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) &&
+        (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(feedbackId) &&
+        isValidUserFeedback(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidId(feedbackId) &&
+        (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
     }
   }
 }

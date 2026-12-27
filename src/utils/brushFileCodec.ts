@@ -152,7 +152,7 @@ function makePresetFromTip(
     baseTool,
     settings,
     createdAt: Date.now() + index,
-    ...(overrides?.sourceKind ? { sourceKind: overrides.sourceKind } : {}),
+    sourceKind: overrides?.sourceKind ?? 'userImported',
   };
 }
 
@@ -984,160 +984,429 @@ function extractEmbeddedPngs(bytes: Uint8Array, maxCount = 8): Uint8Array[] {
   return found;
 }
 
-async function decodeKppPack(buffer: ArrayBuffer, filename: string): Promise<DecodedBrushPack> {
-  const bytes = new Uint8Array(buffer);
-  const packName = cleanBrushPackName(filename);
-  const tipDataUrl = await imageBytesToBrushTipDataUrl(bytes, 'image/png', 224);
+/* ─── PNG Text Chunk Reader (tEXt / iTXt / zTXt) for Krita .KPP & .BUNDLE ─── */
+
+async function inflateZlibBytes(compressed: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === 'undefined') return null;
+  for (const format of ['deflate', 'deflate-raw'] as const) {
+    try {
+      const ds = new DecompressionStream(format);
+      const writer = ds.writable.getWriter();
+      const copy = new Uint8Array(compressed.byteLength);
+      copy.set(compressed);
+      void writer.write(copy);
+      void writer.close();
+      const out = await new Response(ds.readable).arrayBuffer();
+      if (out.byteLength > 0) return new Uint8Array(out);
+    } catch {
+      // Try next deflate format
+    }
+  }
+  return null;
+}
+
+function unescapeXmlEntities(str: string): string {
+  return str
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+async function extractPngTextChunks(bytes: Uint8Array): Promise<Record<string, string>> {
+  const chunks: Record<string, string> = {};
+  if (
+    bytes.length < 16 ||
+    bytes[0] !== 0x89 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x4e ||
+    bytes[3] !== 0x47
+  ) {
+    return chunks;
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const latin1 = new TextDecoder('latin1');
+  const utf8 = new TextDecoder('utf-8');
+  let pos = 8;
+
+  while (pos + 12 <= bytes.length) {
+    const length = view.getUint32(pos, false);
+    const type = latin1.decode(bytes.subarray(pos + 4, pos + 8));
+    const dataStart = pos + 8;
+    const dataEnd = dataStart + length;
+    if (dataEnd > bytes.length) break;
+
+    if (type === 'tEXt' && length > 1 && length < 2 * 1024 * 1024) {
+      const data = bytes.subarray(dataStart, dataEnd);
+      const nul = data.indexOf(0);
+      if (nul > 0) {
+        const key = latin1.decode(data.subarray(0, nul)).toLowerCase();
+        const val = utf8.decode(data.subarray(nul + 1));
+        chunks[key] = val;
+      }
+    } else if (type === 'zTXt' && length > 3 && length < 2 * 1024 * 1024) {
+      const data = bytes.subarray(dataStart, dataEnd);
+      const nul = data.indexOf(0);
+      if (nul > 0 && nul + 2 < data.length) {
+        const key = latin1.decode(data.subarray(0, nul)).toLowerCase();
+        const inflated = await inflateZlibBytes(data.subarray(nul + 2));
+        if (inflated) {
+          chunks[key] = utf8.decode(inflated);
+        }
+      }
+    } else if (type === 'iTXt' && length > 5 && length < 2 * 1024 * 1024) {
+      const data = bytes.subarray(dataStart, dataEnd);
+      const nul1 = data.indexOf(0);
+      if (nul1 > 0 && nul1 + 3 < data.length) {
+        const key = latin1.decode(data.subarray(0, nul1)).toLowerCase();
+        const compressed = data[nul1 + 1] === 1;
+        let cursor = nul1 + 3; // skip compFlag + compMethod
+        const nulLang = data.indexOf(0, cursor);
+        if (nulLang >= 0) {
+          cursor = nulLang + 1;
+          const nulTrans = data.indexOf(0, cursor);
+          if (nulTrans >= 0) {
+            cursor = nulTrans + 1;
+            const payload = data.subarray(cursor);
+            if (compressed) {
+              const inflated = await inflateZlibBytes(payload);
+              if (inflated) chunks[key] = utf8.decode(inflated);
+            } else {
+              chunks[key] = utf8.decode(payload);
+            }
+          }
+        }
+      }
+    } else if (type === 'IEND') {
+      break;
+    }
+
+    pos = dataEnd + 4;
+  }
+
+  return chunks;
+}
+
+interface ParsedKritaPresetMeta {
+  name: string;
+  paintOp: string;
+  brushType: string;
+  tipFilename: string | null;
+  patternFilename: string | null;
+  patternEnabled: boolean;
+  size: number;
+  opacity: number;
+  spacing: number;
+  hardness: number;
+  roundness: number;
+  angle: number;
+  fadeRate: number;
+  grainDepth: number;
+  wetness: number;
+  mixSpeed: number;
+  scatter: number;
+  pressureSize: number;
+  pressureOpacity: number;
+  tiltSize: number;
+  tiltAngle: number;
+  followStrokeAngle: boolean;
+  nibAngleMode: BrushShaderParams['nibAngleMode'];
+  hasPresetXml: boolean;
+}
+
+async function parseKritaKppMetadata(
+  bytes: Uint8Array,
+  fallbackName: string
+): Promise<ParsedKritaPresetMeta> {
+  const chunks = await extractPngTextChunks(bytes);
+  const rawPreset = chunks.preset || Object.values(chunks).join('\n');
+  const fallbackAscii = rawPreset ? '' : new TextDecoder('latin1').decode(bytes);
+  const combined = unescapeXmlEntities(rawPreset || fallbackAscii);
+  const hasPresetXml =
+    Boolean(chunks.preset) ||
+    /<Preset\b|paintopid=|brush_definition|BrushSize/i.test(combined);
+
+  let name = fallbackName;
+  const presetNameMatch = combined.match(/<Preset\b[^>]*\bname=["']([^"']{1,60})["']/i);
+  if (presetNameMatch?.[1]?.trim()) {
+    name = presetNameMatch[1].trim().replace(/[-_]+/g, ' ');
+  }
+
+  const paintOp =
+    combined.match(/paintopid=["']([^"']+)["']/i)?.[1]?.toLowerCase() ?? 'paintbrush';
+  const brushType =
+    combined.match(/<Brush\b[^>]*\btype=["']([^"']+)["']/i)?.[1]?.toLowerCase() ?? '';
+
+  const tipFilenameMatch =
+    combined.match(/<Brush\b[^>]*\bfilename=["']([^"']+)["']/i) ??
+    combined.match(/brush_definition[\s\S]{0,400}?filename=["']([^"']+)["']/i);
+  const tipFilename = tipFilenameMatch?.[1]?.trim() || null;
+
+  const patternFilenameMatch =
+    combined.match(/name=["']Pattern\/PatternFileName["'][^>]*>([^<]+)</i) ??
+    combined.match(/name=["']Texture\/Pattern\/PatternFileName["'][^>]*>([^<]+)</i);
+  const patternFilename = patternFilenameMatch?.[1]?.trim() || null;
+  const patternEnabled =
+    /name=["']Texture\/Pattern\/Enabled["'][^>]*>true</i.test(combined) ||
+    /name=["']Pattern\/Enabled["'][^>]*>true</i.test(combined);
 
   let size = 44;
   let opacity = 0.92;
   let spacing = 0.1;
   let hardness = 0.88;
+  let roundness = 1;
   let angle = 0;
   let fadeRate = 0;
   let grainDepth = 0.08;
   let wetness = 0;
   let mixSpeed = 0;
-  let pressureSize = 0.65;
-  let pressureOpacity = 0.25;
+  let scatter = 0;
+  let pressureSize = 0.72;
+  let pressureOpacity = 0.26;
   let tiltSize = 0;
   let tiltAngle = 0;
   let followStrokeAngle = true;
   let nibAngleMode: BrushShaderParams['nibAngleMode'] = 'followStroke';
 
-  try {
-    const ascii = new TextDecoder('latin1').decode(bytes);
-    const readParam = (patterns: RegExp[]): number | null => {
-      for (const re of patterns) {
-        const m = ascii.match(re);
-        if (m?.[1]) {
-          const v = Number.parseFloat(m[1]);
-          if (Number.isFinite(v)) return v;
-        }
+  const readParam = (patterns: RegExp[]): number | null => {
+    for (const re of patterns) {
+      const m = combined.match(re);
+      if (m?.[1]) {
+        const v = Number.parseFloat(m[1]);
+        if (Number.isFinite(v)) return v;
       }
-      return null;
-    };
-
-    const sz = readParam([
-      /BrushSize[^>]*>([0-9.]+)</i,
-      /diameter["']?\s*[:=]\s*["']?([0-9.]+)/i,
-      /name=["']size["'][^>]*>([0-9.]+)</i,
-    ]);
-    if (sz !== null && sz >= 1 && sz <= 500) size = Math.round(sz);
-
-    const op = readParam([
-      /name=["']OpacityValue["'][^>]*>([0-9.]+)</i,
-      /opacity["']?\s*[:=]\s*["']?([0-9.]+)/i,
-    ]);
-    if (op !== null && op > 0.04 && op <= 1) opacity = op;
-
-    const sp = readParam([
-      /spacing["']?\s*[:=]\s*["']?([0-9.]+)/i,
-      /name=["']Spacing["'][^>]*>([0-9.]+)</i,
-    ]);
-    if (sp !== null && sp >= 0.01 && sp <= 2) spacing = clampCodec(sp, 0.03, 0.85);
-
-    const soft = readParam([
-      /softness["']?\s*[:=]\s*["']?([0-9.]+)/i,
-      /hardness["']?\s*[:=]\s*["']?([0-9.]+)/i,
-    ]);
-    if (soft !== null) {
-      hardness = clampCodec(soft > 1 ? soft / 100 : soft, 0.08, 0.99);
     }
+    return null;
+  };
 
-    const fade = readParam([
-      /fade["']?\s*[:=]\s*["']?([0-9.]+)/i,
-      /name=["']fade["'][^>]*>([0-9.]+)</i,
-    ]);
-    if (fade !== null && fade >= 0 && fade <= 1) {
-      fadeRate = clampCodec(1 - fade, 0, 0.85);
-      if (soft === null) hardness = clampCodec(0.35 + fade * 0.62, 0.15, 0.98);
-    }
+  const sz = readParam([
+    /diameter=["']([0-9.]+)["']/i,
+    /BrushSize[^>]*>([0-9.]+)</i,
+    /name=["']size["'][^>]*>([0-9.]+)</i,
+  ]);
+  if (sz !== null && sz >= 1 && sz <= 800) {
+    size = Math.round(clampCodec(sz, 3, 220));
+  }
 
-    const rot = readParam([
-      /angle["']?\s*[:=]\s*["']?(-?[0-9.]+)/i,
-      /BrushRotation[^>]*>(-?[0-9.]+)</i,
-      /rotation["']?\s*[:=]\s*["']?(-?[0-9.]+)/i,
-    ]);
-    if (rot !== null && Math.abs(rot) <= 360) {
-      angle = rot;
+  const ratio = readParam([
+    /<MaskGenerator\b[^>]*\bratio=["']([0-9.]+)["']/i,
+    /\bratio=["']([0-9.]+)["']/i,
+  ]);
+  if (ratio !== null && ratio >= 0.08 && ratio <= 1) {
+    roundness = clampCodec(ratio, 0.12, 1);
+  }
+
+  const op = readParam([
+    /name=["']OpacityValue["'][^>]*>([0-9.]+)</i,
+    /opacity["']?\s*[:=]\s*["']?([0-9.]+)/i,
+  ]);
+  if (op !== null && op > 0.04 && op <= 1) opacity = op;
+
+  const sp = readParam([
+    /<Brush\b[^>]*\bspacing=["']([0-9.]+)["']/i,
+    /name=["']Spacing["'][^>]*>([0-9.]+)</i,
+    /spacing["']?\s*[:=]\s*["']?([0-9.]+)/i,
+  ]);
+  if (sp !== null && sp >= 0.01 && sp <= 2) spacing = clampCodec(sp, 0.03, 0.85);
+
+  const soft = readParam([
+    /softness["']?\s*[:=]\s*["']?([0-9.]+)/i,
+    /hardness["']?\s*[:=]\s*["']?([0-9.]+)/i,
+  ]);
+  if (soft !== null) {
+    hardness = clampCodec(soft > 1 ? soft / 100 : soft, 0.08, 0.99);
+  }
+
+  const fade = readParam([
+    /\bhfade=["']([0-9.]+)["']/i,
+    /\bfade=["']([0-9.]+)["']/i,
+    /name=["']fade["'][^>]*>([0-9.]+)</i,
+  ]);
+  if (fade !== null && fade >= 0 && fade <= 1) {
+    fadeRate = clampCodec(1 - fade, 0, 0.82);
+    if (soft === null) hardness = clampCodec(0.28 + fade * 0.7, 0.12, 0.98);
+  }
+
+  const rot = readParam([
+    /<Brush\b[^>]*\bangle=["'](-?[0-9.]+)["']/i,
+    /BrushRotation[^>]*>(-?[0-9.]+)</i,
+    /rotation["']?\s*[:=]\s*["']?(-?[0-9.]+)/i,
+  ]);
+  if (rot !== null && Math.abs(rot) <= 360) {
+    // Krita stores Brush angle in radians when small (< 6.3) or degrees
+    angle = Math.abs(rot) <= Math.PI * 2 + 0.01 ? (rot * 180) / Math.PI : rot;
+    if (Math.abs(angle) > 1) {
       nibAngleMode = 'fixedAngle';
       followStrokeAngle = false;
     }
-
-    const texStrength = readParam([
-      /Texture\/Strength["'][^>]*>([0-9.]+)</i,
-      /Pattern\/Strength["'][^>]*>([0-9.]+)</i,
-      /texture[^>]*strength["']?\s*[:=]\s*["']?([0-9.]+)/i,
-    ]);
-    if (texStrength !== null && texStrength >= 0 && texStrength <= 1) {
-      grainDepth = clampCodec(texStrength, 0, 0.92);
-    }
-
-    const smudgeRate = readParam([
-      /SmudgeRate["'][^>]*>([0-9.]+)</i,
-      /smudge_rate["']?\s*[:=]\s*["']?([0-9.]+)/i,
-      /smudge["']?\s*[:=]\s*["']?([0-9.]+)/i,
-    ]);
-    if (smudgeRate !== null && smudgeRate > 0.02 && smudgeRate <= 1) {
-      wetness = clampCodec(smudgeRate, 0.1, 0.95);
-      mixSpeed = clampCodec(0.25 + smudgeRate * 0.7, 0.2, 0.95);
-    }
-
-    const hasPressure = /Pressure|sensor=["']pressure["']|UsePressure[^>]*>true/i.test(ascii);
-    const hasTilt = /TiltElevation|TiltDirection|sensor=["']tilt|UseTilt[^>]*>true/i.test(ascii);
-    if (!hasPressure) {
-      pressureSize = 0.22;
-      pressureOpacity = 0.08;
-    } else {
-      pressureSize = 0.82;
-      pressureOpacity = 0.32;
-    }
-    if (hasTilt) {
-      tiltSize = 0.55;
-      tiltAngle = 0.6;
-    }
-  } catch {
-    // Ignore metadata hints
   }
 
-  const matched = resolveMybTipAndGrain(packName, 'krita', {
-    size,
-    hardness,
-    opacity,
-    smudge: wetness,
-    scatter: 0,
-    ellipticalRatio: 1,
-    hasDirection: followStrokeAngle,
-  });
+  const texStrength = readParam([
+    /Texture\/Pattern\/Strength["'][^>]*>([0-9.]+)</i,
+    /Texture\/Strength["'][^>]*>([0-9.]+)</i,
+    /Pattern\/Strength["'][^>]*>([0-9.]+)</i,
+  ]);
+  if (texStrength !== null && texStrength >= 0 && texStrength <= 1) {
+    grainDepth = clampCodec(texStrength, 0, 0.92);
+  } else if (patternEnabled && patternFilename) {
+    grainDepth = 0.34;
+  }
+
+  const smudgeRate = readParam([
+    /SmudgeRate["'][^>]*>([0-9.]+)</i,
+    /smudge_rate["']?\s*[:=]\s*["']?([0-9.]+)/i,
+  ]);
+  const isColorSmudge = paintOp.includes('smudge');
+  if (smudgeRate !== null && smudgeRate > 0.02 && smudgeRate <= 1) {
+    wetness = clampCodec(smudgeRate, 0.15, 0.95);
+    mixSpeed = clampCodec(0.28 + smudgeRate * 0.68, 0.22, 0.95);
+  } else if (isColorSmudge) {
+    wetness = 0.58;
+    mixSpeed = 0.62;
+  }
+
+  const scatterVal = readParam([
+    /ScatteringValue["'][^>]*>([0-9.]+)</i,
+    /scatter["']?\s*[:=]\s*["']?([0-9.]+)/i,
+  ]);
+  if (scatterVal !== null && scatterVal > 0.01) {
+    scatter = clampCodec(scatterVal > 1 ? scatterVal / 5 : scatterVal, 0.02, 0.75);
+  }
+
+  const hasPressure = /Pressure|sensor=["']pressure["']|UsePressure[^>]*>true/i.test(combined);
+  const hasTilt = /TiltElevation|TiltDirection|sensor=["']tilt|UseTilt[^>]*>true/i.test(combined);
+  if (hasPresetXml && !hasPressure) {
+    pressureSize = 0.28;
+    pressureOpacity = 0.1;
+  } else {
+    pressureSize = 0.8;
+    pressureOpacity = 0.3;
+  }
+  if (hasTilt) {
+    tiltSize = 0.55;
+    tiltAngle = 0.6;
+  }
 
   return {
-    packName,
+    name,
+    paintOp,
+    brushType,
+    tipFilename,
+    patternFilename,
+    patternEnabled: patternEnabled || grainDepth > 0.12,
+    size,
+    opacity,
+    spacing,
+    hardness,
+    roundness,
+    angle,
+    fadeRate,
+    grainDepth,
+    wetness,
+    mixSpeed,
+    scatter,
+    pressureSize,
+    pressureOpacity,
+    tiltSize,
+    tiltAngle,
+    followStrokeAngle,
+    nibAngleMode,
+    hasPresetXml,
+  };
+}
+
+function buildPresetFromKritaMeta(
+  meta: ParsedKritaPresetMeta,
+  index: number,
+  resolvedTipUrl?: string,
+  resolvedGrainUrl?: string,
+  tipSpacingOverride?: number
+): CustomBrushPreset {
+  const hint = `${meta.name} ${meta.paintOp}`.toLowerCase();
+  const matched = resolveMybTipAndGrain(meta.name, meta.paintOp || 'krita', {
+    size: meta.size,
+    hardness: meta.hardness,
+    opacity: meta.opacity,
+    smudge: meta.wetness,
+    scatter: meta.scatter,
+    ellipticalRatio: meta.roundness < 0.95 ? 1 / Math.max(0.15, meta.roundness) : 1,
+    hasDirection: meta.followStrokeAngle,
+  });
+
+  let baseTool: BrushToolType = matched.baseTool;
+  if (meta.wetness >= 0.42 || meta.paintOp.includes('smudge')) {
+    baseTool = 'oil';
+  } else if (/(watercolor|water|wash|aquarelle)/.test(hint)) {
+    baseTool = 'water';
+  } else if (/(charcoal)/.test(hint)) {
+    baseTool = 'charcoal';
+  } else if (/(chalk|pastel)/.test(hint)) {
+    baseTool = 'pastel';
+  } else if (/(pencil|graphite|sketch|crayon)/.test(hint)) {
+    baseTool = 'pencil';
+  } else if (/(ink|pen|liner|callig|gpen|fineliner|comic|manga)/.test(hint)) {
+    baseTool = 'ink';
+  } else if (/(airbrush|soft|glow|cloud|smoke)/.test(hint)) {
+    baseTool = 'airbrush';
+  } else if (/(marker|chisel|highlighter)/.test(hint)) {
+    baseTool = 'marker';
+  }
+
+  const useTipUrl = resolvedTipUrl || '';
+  const useProceduralTip = !useTipUrl ? matched.tipId : undefined;
+
+  return makePresetFromTip(useTipUrl, meta.name, 'kpp', index, {
+    baseTool,
+    proceduralTipId: useProceduralTip,
+    grainImageDataUrl: resolvedGrainUrl,
+    grainTextureId: !resolvedGrainUrl && meta.grainDepth > 0.08 ? matched.grainId : undefined,
+    grainDepth: resolvedGrainUrl ? Math.max(0.24, meta.grainDepth) : meta.grainDepth,
+    size: meta.size,
+    opacity: meta.opacity,
+    spacing: tipSpacingOverride ?? meta.spacing,
+    hardness: meta.hardness,
+    roundness: meta.roundness,
+    angle: meta.angle,
+    nibAngleMode: meta.nibAngleMode,
+    followStrokeAngle: meta.followStrokeAngle,
+    fadeRate: meta.fadeRate,
+    wetness: meta.wetness,
+    mixSpeed: meta.mixSpeed,
+    scatter: meta.scatter,
+    pressureSize: meta.pressureSize,
+    pressureOpacity: meta.pressureOpacity,
+    tiltSize: meta.tiltSize,
+    tiltAngle: meta.tiltAngle,
+    pigmentMixing: true,
+    sourceKind: 'userImported',
+  });
+}
+
+async function decodeKppPack(buffer: ArrayBuffer, filename: string): Promise<DecodedBrushPack> {
+  const bytes = new Uint8Array(buffer);
+  const packName = cleanBrushPackName(filename);
+  const meta = await parseKritaKppMetadata(bytes, packName);
+
+  // Krita .kpp PNGs are colorful 200x200 UI icon thumbnails, NOT brush tip masks.
+  // If we successfully read Krita preset XML, map to a clean procedural brush tip instead of
+  // stamping a square icon graphic; only fall back to the PNG pixels if no preset XML exists.
+  let tipUrl: string | undefined;
+  if (!meta.hasPresetXml) {
+    try {
+      tipUrl = await imageBytesToBrushTipDataUrl(bytes, 'image/png', 224);
+    } catch {
+      tipUrl = undefined;
+    }
+  }
+
+  return {
+    packName: meta.name || packName,
     formatLabel: 'KRITA',
     sourceSubtitle: 'Krita .KPP preset',
-    brushes: [
-      makePresetFromTip(tipDataUrl, packName, 'kpp', 0, {
-        baseTool: wetness >= 0.4 ? 'oil' : matched.baseTool,
-        grainTextureId: grainDepth > 0.08 ? matched.grainId : undefined,
-        grainDepth,
-        size,
-        opacity,
-        spacing,
-        hardness,
-        angle,
-        nibAngleMode,
-        followStrokeAngle,
-        fadeRate,
-        wetness,
-        mixSpeed,
-        pressureSize,
-        pressureOpacity,
-        tiltSize,
-        tiltAngle,
-        pigmentMixing: true,
-        sourceKind: 'userImported',
-      }),
-    ],
+    brushes: [buildPresetFromKritaMeta(meta, 0, tipUrl)],
   };
 }
 
@@ -1274,12 +1543,236 @@ async function decodeProcreateBrushFolder(
   });
 }
 
-const MAX_ZIP_ENTRIES = 500;
-const MAX_ZIP_UNCOMPRESSED_BYTES = 60 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 1500;
+const MAX_ZIP_UNCOMPRESSED_BYTES = 120 * 1024 * 1024;
+const MAX_BRUSHES_PER_PACK = 80;
+
+const yieldToMain = (): Promise<void> =>
+  new Promise((resolve) => window.setTimeout(resolve, 0));
+
+function normalizeLookupKey(pathStr: string): string {
+  return pathStr
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()
+    ?.trim()
+    .toLowerCase() || '';
+}
+
+function stripExtensionKey(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+async function decodeKritaBundle(
+  entries: JSZip.JSZipObject[],
+  filename: string
+): Promise<DecodedBrushPack | null> {
+  let packName = cleanBrushPackName(filename);
+
+  // Extract bundle title from Krita meta.xml (Dublin Core)
+  const metaXml = entries.find((f) => /(^|\/)meta\.xml$/i.test(f.name));
+  if (metaXml) {
+    try {
+      const xml = await metaXml.async('string');
+      const titleMatch =
+        xml.match(/<dc:title[^>]*>([^<]+)<\/dc:title>/i) ??
+        xml.match(/<title[^>]*>([^<]+)<\/title>/i);
+      if (titleMatch?.[1]?.trim()) {
+        packName = unescapeXmlEntities(titleMatch[1].trim()).slice(0, 40);
+      }
+    } catch {
+      // Fall back to filename
+    }
+  }
+
+  const presetEntries = entries.filter((f) => /\.kpp$/i.test(f.name));
+  const tipEntries = entries.filter((f) => {
+    const lower = f.name.toLowerCase();
+    const isInBrushesDir = /(^|\/)brushes\//i.test(lower);
+    const e = getFileExtension(lower);
+    if (isInBrushesDir) {
+      return ['gbr', 'gih', 'vbr', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'abr'].includes(e);
+    }
+    return ['gbr', 'gih', 'vbr', 'abr', 'myb'].includes(e);
+  });
+  const patternEntries = entries.filter((f) => {
+    const lower = f.name.toLowerCase();
+    if (!/(^|\/)patterns\//i.test(lower)) return false;
+    const e = getFileExtension(lower);
+    return ['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(e);
+  });
+
+  if (presetEntries.length === 0 && tipEntries.length === 0) {
+    return null;
+  }
+
+  // Index tips & patterns by normalized basename and stem for instant preset resolution
+  const tipMap = new Map<string, JSZip.JSZipObject>();
+  for (const entry of tipEntries) {
+    const base = normalizeLookupKey(entry.name);
+    if (base) {
+      tipMap.set(base, entry);
+      tipMap.set(stripExtensionKey(base), entry);
+    }
+  }
+  const patternMap = new Map<string, JSZip.JSZipObject>();
+  for (const entry of patternEntries) {
+    const base = normalizeLookupKey(entry.name);
+    if (base) {
+      patternMap.set(base, entry);
+      patternMap.set(stripExtensionKey(base), entry);
+    }
+  }
+
+  const decodedTipCache = new Map<string, { tipUrl: string; spacing?: number } | null>();
+  const decodedPatternCache = new Map<string, string | null>();
+
+  const resolveTipAsset = async (
+    refName: string | null
+  ): Promise<{ tipUrl: string; spacing?: number } | null> => {
+    if (!refName) return null;
+    const base = normalizeLookupKey(refName);
+    const entry = tipMap.get(base) ?? tipMap.get(stripExtensionKey(base));
+    if (!entry) return null;
+    if (decodedTipCache.has(entry.name)) {
+      return decodedTipCache.get(entry.name) ?? null;
+    }
+    try {
+      const buf = await entry.async('arraybuffer');
+      const innerExt = getFileExtension(entry.name);
+      if (innerExt === 'gbr') {
+        const gbr = decodeGbrPack(buf, entry.name);
+        const first = gbr.brushes[0];
+        const res = first?.settings.shaderParams?.tipImageDataUrl
+          ? {
+              tipUrl: first.settings.shaderParams.tipImageDataUrl,
+              spacing: first.settings.shaderParams.spacing,
+            }
+          : null;
+        decodedTipCache.set(entry.name, res);
+        return res;
+      }
+      if (innerExt === 'gih') {
+        const gih = decodeGihPack(buf, entry.name);
+        const first = gih.brushes[0];
+        const res = first?.settings.shaderParams?.tipImageDataUrl
+          ? {
+              tipUrl: first.settings.shaderParams.tipImageDataUrl,
+              spacing: first.settings.shaderParams.spacing,
+            }
+          : null;
+        decodedTipCache.set(entry.name, res);
+        return res;
+      }
+      if (['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(innerExt)) {
+        const mime =
+          innerExt === 'jpg' || innerExt === 'jpeg'
+            ? 'image/jpeg'
+            : innerExt === 'webp'
+            ? 'image/webp'
+            : 'image/png';
+        const tipUrl = await imageBytesToBrushTipDataUrl(new Uint8Array(buf), mime, 224);
+        const res = { tipUrl };
+        decodedTipCache.set(entry.name, res);
+        return res;
+      }
+    } catch {
+      // Ignore unreadable individual tip
+    }
+    decodedTipCache.set(entry.name, null);
+    return null;
+  };
+
+  const resolvePatternAsset = async (refName: string | null): Promise<string | undefined> => {
+    if (!refName) return undefined;
+    const base = normalizeLookupKey(refName);
+    const entry = patternMap.get(base) ?? patternMap.get(stripExtensionKey(base));
+    if (!entry) return undefined;
+    if (decodedPatternCache.has(entry.name)) {
+      return decodedPatternCache.get(entry.name) ?? undefined;
+    }
+    try {
+      const buf = await entry.async('arraybuffer');
+      const innerExt = getFileExtension(entry.name);
+      const mime =
+        innerExt === 'jpg' || innerExt === 'jpeg'
+          ? 'image/jpeg'
+          : innerExt === 'webp'
+          ? 'image/webp'
+          : 'image/png';
+      const url = await imageBytesToBrushTipDataUrl(new Uint8Array(buf), mime, 192);
+      decodedPatternCache.set(entry.name, url);
+      return url;
+    } catch {
+      decodedPatternCache.set(entry.name, null);
+      return undefined;
+    }
+  };
+
+  const brushes: CustomBrushPreset[] = [];
+
+  // 1. Decode every .kpp preset and link its real tip + pattern from the bundle
+  if (presetEntries.length > 0) {
+    for (let i = 0; i < presetEntries.length && brushes.length < MAX_BRUSHES_PER_PACK; i++) {
+      const entry = presetEntries[i];
+      try {
+        const bytes = await entry.async('uint8array');
+        const fallbackName = cleanBrushPackName(entry.name);
+        const meta = await parseKritaKppMetadata(bytes, fallbackName);
+        const resolvedTip = await resolveTipAsset(meta.tipFilename);
+        const resolvedGrain =
+          meta.patternEnabled || meta.patternFilename
+            ? await resolvePatternAsset(meta.patternFilename)
+            : undefined;
+        brushes.push(
+          buildPresetFromKritaMeta(
+            meta,
+            brushes.length,
+            resolvedTip?.tipUrl,
+            resolvedGrain,
+            resolvedTip?.spacing
+          )
+        );
+      } catch {
+        continue;
+      }
+      if (i % 6 === 5) await yieldToMain();
+    }
+  }
+
+  // 2. If bundle has no .kpp presets (tips-only bundle), decode its brushes/* entries cleanly
+  if (brushes.length === 0 && tipEntries.length > 0) {
+    for (let i = 0; i < tipEntries.length && brushes.length < MAX_BRUSHES_PER_PACK; i++) {
+      const entry = tipEntries[i];
+      try {
+        const buf = await entry.async('arraybuffer');
+        const decoded = await decodeAnyBrushBuffer(buf, entry.name);
+        for (const b of decoded.brushes) {
+          if (brushes.length >= MAX_BRUSHES_PER_PACK) break;
+          brushes.push(b);
+        }
+      } catch {
+        continue;
+      }
+      if (i % 6 === 5) await yieldToMain();
+    }
+  }
+
+  if (brushes.length === 0) return null;
+
+  return {
+    packName,
+    formatLabel: 'KRITA',
+    sourceSubtitle: `Krita .BUNDLE (${brushes.length} brush${brushes.length === 1 ? '' : 'es'})`,
+    brushes,
+  };
+}
 
 async function decodeZipOrProcreatePack(
   buffer: ArrayBuffer,
-  filename: string
+  filename: string,
+  depth = 0
 ): Promise<DecodedBrushPack> {
   const zip = await JSZip.loadAsync(buffer);
   const ext = getFileExtension(filename);
@@ -1297,11 +1790,34 @@ async function decodeZipOrProcreatePack(
     if (Number.isFinite(rawSize) && rawSize > 0) {
       declaredBytes += rawSize;
       if (declaredBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
-        throw new Error('Brush archive exceeds the 60 MB uncompressed size limit');
+        throw new Error('Brush archive exceeds the 120 MB uncompressed size limit');
       }
     }
   }
   let cumulativeBytes = 0;
+
+  // 0. Detect Krita .bundle (KoResourceBundle: mimetype, paintoppresets/*.kpp, meta.xml + brushes/)
+  const mimetypeEntry = entries.find((f) => /^mimetype$/i.test(f.name));
+  let isKritaMimetype = false;
+  if (mimetypeEntry) {
+    try {
+      const mimeText = (await mimetypeEntry.async('string')).trim().toLowerCase();
+      isKritaMimetype = mimeText.includes('krita') || mimeText.includes('resourcebundle');
+    } catch {
+      isKritaMimetype = false;
+    }
+  }
+  const hasKritaBundleStructure =
+    ext === 'bundle' ||
+    isKritaMimetype ||
+    entries.some((f) => /(^|\/)paintoppresets\/[^/]+\.kpp$/i.test(f.name)) ||
+    (entries.some((f) => /(^|\/)meta\.xml$/i.test(f.name)) &&
+      entries.some((f) => /(^|\/)brushes\//i.test(f.name)));
+
+  if (hasKritaBundleStructure) {
+    const kritaPack = await decodeKritaBundle(entries, filename);
+    if (kritaPack) return kritaPack;
+  }
 
   // Check for Procreate brushset.plist
   const plistFile = entries.find((f) => /(^|\/)brushset\.plist$/i.test(f.name));
@@ -1329,7 +1845,7 @@ async function decodeZipOrProcreatePack(
   if (brushFolders.size > 0) {
     let idx = 0;
     for (const folder of brushFolders) {
-      if (brushes.length >= 48) break;
+      if (brushes.length >= MAX_BRUSHES_PER_PACK) break;
       const folderLabel = folder
         ? cleanBrushPackName(folder.replace(/\/$/, '').split('/').pop() || `${packName} ${idx + 1}`)
         : packName;
@@ -1338,6 +1854,7 @@ async function decodeZipOrProcreatePack(
       if (preset) {
         brushes.push(preset);
         idx++;
+        if (idx % 6 === 0) await yieldToMain();
       }
     }
     if (brushes.length > 0) {
@@ -1353,29 +1870,65 @@ async function decodeZipOrProcreatePack(
     }
   }
 
-  // 2. Fallback: recursively decode any supported brush files inside the ZIP (e.g. .abr, .gbr, .myb, .kpp, .json, .png)
-  for (const f of entries) {
-    if (brushes.length >= 48) break;
+  // 2. Fallback: recursively decode supported brush files inside the ZIP
+  // Prioritize real brush formats (.bundle/.brushset/.brush/.abr/.kpp/.gbr/.gih/.vbr/.myb/.sut/.json)
+  // over loose images so preview.png / cover.jpg inside downloaded packs aren't imported as bogus stamps!
+  const dedicatedBrushExts = new Set([
+    'abr',
+    'brush',
+    'brushset',
+    'skbrushes',
+    'bundle',
+    'gbr',
+    'gih',
+    'vbr',
+    'myb',
+    'kpp',
+    'sut',
+    'json',
+    'brushlibrary',
+    'atelierbrush',
+    ...(depth < 1 ? ['zip'] : []),
+  ]);
+  const dedicatedEntries = entries.filter((f) => dedicatedBrushExts.has(getFileExtension(f.name)));
+  const imageEntries = entries.filter((f) => {
+    const e = getFileExtension(f.name);
+    if (!['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(e)) return false;
+    // Skip obvious pack cover / preview thumbnails
+    const base = normalizeLookupKey(f.name);
+    return !/^(preview|thumbnail|thumb|cover|banner|icon|readme)\./i.test(base);
+  });
+
+  const orderedEntries = dedicatedEntries.length > 0 ? dedicatedEntries : imageEntries;
+
+  for (let i = 0; i < orderedEntries.length; i++) {
+    const f = orderedEntries[i];
+    if (brushes.length >= MAX_BRUSHES_PER_PACK) break;
     const innerExt = getFileExtension(f.name);
-    if (!innerExt || innerExt === 'zip' || innerExt === 'txt' || innerExt === 'md') continue;
+    if (!innerExt || innerExt === 'txt' || innerExt === 'md') continue;
+    if (innerExt === 'zip' && depth >= 1) continue;
     if (!isSupportedBrushFilename(f.name)) continue;
     try {
       const innerBuf = await f.async('arraybuffer');
       cumulativeBytes += innerBuf.byteLength;
       if (cumulativeBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
-        throw new Error('Brush archive exceeds the 60 MB uncompressed size limit');
+        throw new Error('Brush archive exceeds the 120 MB uncompressed size limit');
       }
-      const innerDecoded = await decodeAnyBrushBuffer(innerBuf, f.name);
+      const innerDecoded =
+        innerExt === 'zip' || innerExt === 'bundle' || innerExt === 'brushset' || innerExt === 'brush'
+          ? await decodeZipOrProcreatePack(innerBuf, f.name, depth + 1)
+          : await decodeAnyBrushBuffer(innerBuf, f.name);
       for (const b of innerDecoded.brushes) {
-        if (brushes.length >= 48) break;
+        if (brushes.length >= MAX_BRUSHES_PER_PACK) break;
         brushes.push(b);
       }
     } catch (err) {
-      if (err instanceof Error && err.message.includes('60 MB uncompressed')) {
+      if (err instanceof Error && err.message.includes('120 MB uncompressed')) {
         throw err;
       }
       continue;
     }
+    if (i % 6 === 5) await yieldToMain();
   }
 
   if (brushes.length === 0) {
@@ -1384,13 +1937,103 @@ async function decodeZipOrProcreatePack(
 
   return {
     packName,
-    formatLabel: ext === 'brushset' ? 'BRUSHSET' : ext === 'brush' ? 'PROCREATE' : 'ZIP',
+    formatLabel:
+      ext === 'bundle'
+        ? 'KRITA'
+        : ext === 'brushset'
+        ? 'BRUSHSET'
+        : ext === 'brush'
+        ? 'PROCREATE'
+        : 'ZIP',
     sourceSubtitle: `Archive (${brushes.length} brush${brushes.length === 1 ? '' : 'es'})`,
     brushes,
   };
 }
 
 /* ─── Universal Entrypoint for ANY Brush File ─── */
+
+function detectMagicFormat(bytes: Uint8Array):
+  | 'zip'
+  | 'png'
+  | 'jpeg'
+  | 'webp'
+  | 'gif'
+  | 'bmp'
+  | 'gbr'
+  | 'sut'
+  | 'abr'
+  | null {
+  if (bytes.length < 4) return null;
+  // PKZIP
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 0x03 || bytes[2] === 0x05)) {
+    return 'zip';
+  }
+  // PNG
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'png';
+  }
+  // JPEG
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
+  // GIF
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'gif';
+  // BMP
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'bmp';
+  // WebP
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  // GIMP .gbr v2 ('GIMP' at offset 20)
+  if (
+    bytes.length >= 28 &&
+    bytes[20] === 0x47 &&
+    bytes[21] === 0x49 &&
+    bytes[22] === 0x4d &&
+    bytes[23] === 0x50
+  ) {
+    return 'gbr';
+  }
+  // Clip Studio .sut (SQLite 3 header)
+  if (
+    bytes.length >= 16 &&
+    bytes[0] === 0x53 &&
+    bytes[1] === 0x51 &&
+    bytes[2] === 0x4c &&
+    bytes[3] === 0x69 &&
+    bytes[4] === 0x74 &&
+    bytes[5] === 0x65
+  ) {
+    return 'sut';
+  }
+  // Photoshop .abr v6+ (version 6/7/10 + '8BIM' at offset 4)
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x00 &&
+    (bytes[1] === 6 || bytes[1] === 7 || bytes[1] === 10) &&
+    bytes[4] === 0x38 &&
+    bytes[5] === 0x42 &&
+    bytes[6] === 0x49 &&
+    bytes[7] === 0x4d
+  ) {
+    return 'abr';
+  }
+  return null;
+}
 
 export async function decodeAnyBrushBuffer(
   buffer: ArrayBuffer,
@@ -1400,15 +2043,10 @@ export async function decodeAnyBrushBuffer(
   const bytes = new Uint8Array(buffer);
   const ext = getFileExtension(filename);
   const packName = cleanBrushPackName(filename);
+  const magic = detectMagicFormat(bytes);
+  const isZipMagic = magic === 'zip';
 
-  // Detect PKZIP magic bytes (`PK\x03\x04`) even if extension is .brush/.brushset/.zip
-  const isZipMagic =
-    bytes.length >= 4 &&
-    bytes[0] === 0x50 &&
-    bytes[1] === 0x4b &&
-    (bytes[2] === 0x03 || bytes[2] === 0x05);
-
-  if (ext === 'abr') {
+  if (ext === 'abr' || magic === 'abr') {
     const abr = decodeAbrFile(buffer, filename);
     return {
       packName: abr.packName,
@@ -1435,7 +2073,7 @@ export async function decodeAnyBrushBuffer(
     if (payload) return convertJsonPayloadToPack(payload, filename);
   }
 
-  if (ext === 'gbr') {
+  if (ext === 'gbr' || magic === 'gbr') {
     return decodeGbrPack(buffer, filename);
   }
 
@@ -1457,29 +2095,43 @@ export async function decodeAnyBrushBuffer(
     return decodeKppPack(buffer, filename);
   }
 
-  if (ext === 'sut') {
+  if (ext === 'sut' || magic === 'sut') {
     return decodeSutPack(buffer, filename);
+  }
+
+  // Detect Krita .kpp even if Android stripped the extension and saved it as .png or no extension
+  if (magic === 'png') {
+    const pngChunks = await extractPngTextChunks(bytes);
+    if (pngChunks.preset || /<Preset\b|paintopid=/i.test(Object.values(pngChunks).join(''))) {
+      return decodeKppPack(buffer, filename);
+    }
   }
 
   // Image stamp / tip files (SVG excluded for security)
   const isImageExt = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(ext);
+  const isImageMagic =
+    magic === 'png' || magic === 'jpeg' || magic === 'webp' || magic === 'gif' || magic === 'bmp';
   const isImageMime = Boolean(
     mimeType && mimeType.startsWith('image/') && !/svg/i.test(mimeType)
   );
-  if (isImageExt || isImageMime) {
+  if (isImageExt || isImageMagic || isImageMime) {
     const mime =
       mimeType && mimeType.startsWith('image/') && !/svg/i.test(mimeType)
         ? mimeType
-        : ext === 'jpg' || ext === 'jpeg'
+        : magic === 'jpeg' || ext === 'jpg' || ext === 'jpeg'
         ? 'image/jpeg'
-        : ext === 'webp'
+        : magic === 'webp' || ext === 'webp'
         ? 'image/webp'
+        : magic === 'gif' || ext === 'gif'
+        ? 'image/gif'
+        : magic === 'bmp' || ext === 'bmp'
+        ? 'image/bmp'
         : 'image/png';
     const tipUrl = await imageBytesToBrushTipDataUrl(bytes, mime, 224);
     return {
       packName,
       formatLabel: getBrushFormatLabel(filename),
-      sourceSubtitle: `Image brush tip (.${ext || 'png'})`,
+      sourceSubtitle: `Image brush tip (.${ext || magic || 'png'})`,
       brushes: [makePresetFromTip(tipUrl, packName, 'img', 0)],
     };
   }
@@ -1503,7 +2155,9 @@ export async function decodeAnyBrushBuffer(
     return decodeVbrPack(trimmed, filename);
   }
 
-  throw new Error(`Unsupported brush file format (${getBrushFormatLabel(filename)})`);
+  throw new Error(
+    `Unsupported brush file format (${ext ? `.${ext}` : getBrushFormatLabel(filename)})`
+  );
 }
 
 function convertJsonPayloadToPack(

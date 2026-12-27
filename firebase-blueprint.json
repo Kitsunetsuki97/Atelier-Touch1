@@ -197,6 +197,74 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserFeedback": {
+      "title": "UserFeedback",
+      "description": "In-app improvement questionnaire submission with optional Atelier Touch canvas capture.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID who submitted this feedback."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Artist display name."
+        },
+        "categories": {
+          "type": "array",
+          "description": "1 to 6 selected improvement area identifiers."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Overall studio feel rating from 1 to 5."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["fix_bug", "drawing_feel", "mobile_menus", "new_tool", "performance"],
+          "description": "Top requested focus area."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000,
+          "description": "Optional artist details describing what to improve."
+        },
+        "appContext": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Compact device tier, viewport, active tool, and scale snapshot."
+        },
+        "screenshotDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 220000,
+          "pattern": "^(|data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Optional in-app Atelier Touch canvas screen capture compressed under 220KB, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the feedback was submitted."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "categories",
+        "rating",
+        "priority",
+        "notes",
+        "appContext",
+        "screenshotDataUrl",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -211,6 +279,10 @@
     "/users/{userId}/artworks/{artworkId}/layers/{layerId}": {
       "schema": { "$ref": "#/entities/CloudArtworkLayer" },
       "description": "Individual compressed layer images belonging to a cloud-synced artwork."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/UserFeedback" },
+      "description": "In-app artist feedback questionnaire submissions with optional Atelier Touch canvas capture."
     }
   }
 }

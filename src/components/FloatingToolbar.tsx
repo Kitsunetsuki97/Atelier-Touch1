@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, ChevronUp, Droplet, Eye, Layers as LayersIcon, Pause, Pipette, Play, Plus } from 'lucide-react';
+import { Check, ChevronUp, Droplet, Eye, Fingerprint, Layers as LayersIcon, Pause, Pipette, Play, Plus } from 'lucide-react';
 import {
   BlendToolMode,
   BrushToolType,
@@ -13,6 +13,7 @@ import {
   TOOL_DESCRIPTIONS,
   ToolType,
 } from '../types/studio';
+import { clamp, hexToHsv, hsvToHex } from '../utils/color';
 import {
   DOCK_ANCHOR_LABELS,
   detectNearestDockAnchor,
@@ -71,6 +72,60 @@ function isLightHexColor(hex: string): boolean {
   return 0.299 * r + 0.587 * g + 0.114 * b > 165;
 }
 
+interface ValueRampStep {
+  id: string;
+  label: string;
+  hex: string;
+  isCurrent?: boolean;
+}
+
+function shiftHueToward(h: number, target: number, amount: number): number {
+  let diff = ((target - h + 540) % 360) - 180;
+  return (h + diff * amount + 360) % 360;
+}
+
+// Painter-tuned 5-step value & temperature ramp (cooler deeper shadows, warmer airy highlights)
+function buildPainterValueRamp(baseHex: string): ValueRampStep[] {
+  const hsv = hexToHsv(baseHex);
+  const isNeutral = hsv.s < 0.08;
+  const coolTarget = 228;
+  const warmTarget = 42;
+
+  const deepV = clamp(hsv.v - 0.34, 0.06, 0.92);
+  const shadeV = clamp(hsv.v - 0.17, 0.1, 0.96);
+  const lightV = clamp(hsv.v + 0.16, 0.22, 0.99);
+  const peakV = clamp(hsv.v + 0.32, 0.38, 1);
+
+  const deepHex = hsvToHex({
+    h: isNeutral ? hsv.h : shiftHueToward(hsv.h, coolTarget, 0.16),
+    s: isNeutral ? hsv.s : clamp(hsv.s + 0.14, 0, 1),
+    v: deepV,
+  });
+  const shadeHex = hsvToHex({
+    h: isNeutral ? hsv.h : shiftHueToward(hsv.h, coolTarget, 0.08),
+    s: isNeutral ? hsv.s : clamp(hsv.s + 0.07, 0, 1),
+    v: shadeV,
+  });
+  const lightHex = hsvToHex({
+    h: isNeutral ? hsv.h : shiftHueToward(hsv.h, warmTarget, 0.08),
+    s: isNeutral ? hsv.s : clamp(hsv.s * 0.78, 0, 1),
+    v: lightV,
+  });
+  const peakHex = hsvToHex({
+    h: isNeutral ? hsv.h : shiftHueToward(hsv.h, warmTarget, 0.15),
+    s: isNeutral ? hsv.s : clamp(hsv.s * 0.52, 0, 1),
+    v: peakV,
+  });
+
+  return [
+    { id: 'deep', label: 'Deep', hex: deepHex },
+    { id: 'shade', label: 'Shade', hex: shadeHex },
+    { id: 'base', label: 'Base', hex: baseHex.toUpperCase(), isCurrent: true },
+    { id: 'light', label: 'Light', hex: lightHex },
+    { id: 'peak', label: 'Peak', hex: peakHex },
+  ];
+}
+
 interface FloatingToolbarProps {
   dockSlots: ToolType[];
   activeSlotIndex: number;
@@ -99,8 +154,11 @@ interface FloatingToolbarProps {
   onTapDockSlot: (slotIndex: number) => void;
   onDoubleTapDockSlot?: (slotIndex: number) => void;
   showDryButton?: boolean;
+  showFlowPause?: boolean;
   hasWetPaint?: boolean;
   wcFlowPaused?: boolean;
+  sPenFingerBlend?: boolean;
+  onToggleSPenFingerBlend?: () => void;
   onDryPaint?: () => void;
   onToggleWcFlowPaused?: () => void;
   onToggleEyedropper: () => void;
@@ -145,8 +203,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onTapDockSlot,
   onDoubleTapDockSlot,
   showDryButton = false,
+  showFlowPause = false,
   hasWetPaint = false,
   wcFlowPaused = false,
+  sPenFingerBlend = true,
+  onToggleSPenFingerBlend,
   onDryPaint,
   onToggleWcFlowPaused,
   onToggleEyedropper,
@@ -161,10 +222,23 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [quickColorsOpen, setQuickColorsOpen] = useState(false);
+  const [valueRampOpen, setValueRampOpen] = useState(false);
+  const [hoveredRampId, setHoveredRampId] = useState<string | null>(null);
   const colorsWidgetRef = useRef<HTMLDivElement | null>(null);
   const quickColorsScrollRef = useRef<HTMLDivElement | null>(null);
+  const valueRampStripRef = useRef<HTMLDivElement | null>(null);
   const lastSlotTapRef = useRef<{ idx: number; time: number } | null>(null);
   const pendingSlotTapTimerRef = useRef<number | null>(null);
+  const swatchGestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    openedRamp: boolean;
+    dragging: boolean;
+    holdTimer: number | null;
+  } | null>(null);
+
+  const valueRampSteps = useMemo(() => buildPainterValueRamp(color), [color]);
 
   const dropperDownRef = useRef<{
     pointerId: number;
@@ -194,6 +268,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   useEffect(() => {
     if (colorOpen || layoutEditMode || panelsHidden) {
       setQuickColorsOpen(false);
+      setValueRampOpen(false);
+      setHoveredRampId(null);
     }
     if (layoutEditMode || panelsHidden) {
       if (pendingSlotTapTimerRef.current !== null) {
@@ -210,19 +286,26 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         window.clearTimeout(pendingSlotTapTimerRef.current);
         pendingSlotTapTimerRef.current = null;
       }
+      if (swatchGestureRef.current?.holdTimer != null) {
+        window.clearTimeout(swatchGestureRef.current.holdTimer);
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (!quickColorsOpen) return;
+    if (!quickColorsOpen && !valueRampOpen) return;
     const handleOutsidePointerDown = (e: PointerEvent) => {
       if (colorsWidgetRef.current && !colorsWidgetRef.current.contains(e.target as Node)) {
         setQuickColorsOpen(false);
+        setValueRampOpen(false);
+        setHoveredRampId(null);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setQuickColorsOpen(false);
+        setValueRampOpen(false);
+        setHoveredRampId(null);
       }
     };
     window.addEventListener('pointerdown', handleOutsidePointerDown, true);
@@ -231,7 +314,44 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [quickColorsOpen]);
+  }, [quickColorsOpen, valueRampOpen]);
+
+  const hitTestValueRampTarget = (clientX: number, clientY: number): string | null => {
+    const strip = valueRampStripRef.current;
+    if (!strip) return null;
+    const items = strip.querySelectorAll<HTMLElement>('[data-value-ramp-id]');
+    let bestId: string | null = null;
+    let bestDist = 36;
+    items.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (
+        clientX >= rect.left - 8 &&
+        clientX <= rect.right + 8 &&
+        clientY >= rect.top - 10 &&
+        clientY <= rect.bottom + 10
+      ) {
+        const cx = (rect.left + rect.right) * 0.5;
+        const cy = (rect.top + rect.bottom) * 0.5;
+        const dist = Math.hypot(clientX - cx, clientY - cy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestId = el.dataset.valueRampId ?? null;
+        }
+      }
+    });
+    return bestId;
+  };
+
+  const commitValueRampTarget = (targetId: string) => {
+    if (targetId === 'finger-blend-toggle') {
+      onToggleSPenFingerBlend?.();
+      return;
+    }
+    const step = valueRampSteps.find((s) => s.id === targetId);
+    if (step) {
+      onSelectColor?.(step.hex);
+    }
+  };
 
   const computeEdgeSlideNorm = (
     anchor: 'top-center' | 'bottom-center' | 'left-center' | 'right-center',
@@ -561,13 +681,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         const quickColorsOpenDownward =
           colorsDock.startsWith('top-') ||
           (colorsDock === 'free' && effectiveColorsLayout.y < 0.36);
+        const rampAlignRight =
+          colorsDock.endsWith('-right') ||
+          (colorsDock === 'free' && effectiveColorsLayout.x > 0.62);
 
         return (
           <div
             ref={colorsWidgetRef}
             data-studio-toolbar=""
             style={colorsStyle}
-            className={`${quickColorsOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none ${
+            className={`${quickColorsOpen || valueRampOpen ? 'z-40' : 'z-30'} flex flex-col items-center gap-0.5 touch-none ${
               liftColorsOnNarrow
                 ? 'max-[349px]:!bottom-[calc(var(--studio-dock-slot-h,82px)+22px+env(safe-area-inset-bottom,0px))]'
                 : ''
@@ -577,8 +700,112 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           >
             {renderEditBadge('colors', 'Colors')}
 
+            {/* Press & Drag Quick Value Ramp + Finger Blend Strip */}
             <AnimatePresence>
-              {quickColorsOpen && !layoutEditMode && (
+              {valueRampOpen && !layoutEditMode && (
+                <motion.div
+                  ref={valueRampStripRef}
+                  role="toolbar"
+                  aria-label="Quick shading values and tools"
+                  initial={{ opacity: 0, y: quickColorsOpenDownward ? -8 : 10, scale: 0.94 }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    scale: 1,
+                    transition: prefersReducedMotion
+                      ? { duration: 0.08 }
+                      : { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
+                  }}
+                  exit={{
+                    opacity: 0,
+                    y: quickColorsOpenDownward ? -6 : 8,
+                    scale: 0.94,
+                    transition: { duration: 0.1 },
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className={`absolute ${
+                    quickColorsOpenDownward ? 'top-full mt-2' : 'bottom-full mb-2'
+                  } ${
+                    rampAlignRight ? 'right-0' : 'left-0'
+                  } flex items-center gap-1 px-1.5 py-1.5 rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-[0_10px_28px_rgba(20,20,24,0.22)] pointer-events-auto`}
+                >
+                  {valueRampSteps.map((step) => {
+                    const isHovered = hoveredRampId === step.id;
+                    const light = isLightHexColor(step.hex);
+                    return (
+                      <button
+                        key={step.id}
+                        type="button"
+                        data-value-ramp-id={step.id}
+                        aria-label={`${step.label} tone (${step.hex})`}
+                        title={`${step.label} (${step.hex})`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectColor?.(step.hex);
+                          setValueRampOpen(false);
+                          setHoveredRampId(null);
+                        }}
+                        style={{ backgroundColor: step.hex }}
+                        className={`relative w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-full border-2 border-white flex items-center justify-center transition-transform touch-manipulation ${
+                          isHovered
+                            ? 'scale-125 -translate-y-1 ring-2 ring-[#E85D3F] shadow-lg z-10'
+                            : step.isCurrent
+                            ? 'ring-2 ring-[#141418]/75 shadow'
+                            : 'ring-1 ring-black/18 shadow-sm hover:scale-110'
+                        }`}
+                      >
+                        {step.isCurrent && (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              light ? 'bg-[#141418]' : 'bg-white'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  {onToggleSPenFingerBlend && (
+                    <>
+                      <div className="w-px h-5 bg-black/12 mx-0.5 shrink-0" />
+                      <button
+                        type="button"
+                        data-value-ramp-id="finger-blend-toggle"
+                        aria-pressed={sPenFingerBlend}
+                        aria-label={
+                          sPenFingerBlend
+                            ? 'Disable finger blend while S Pen paints'
+                            : 'Enable finger blend while S Pen paints'
+                        }
+                        title="Finger Blends (S Pen)"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSPenFingerBlend();
+                          setValueRampOpen(false);
+                          setHoveredRampId(null);
+                        }}
+                        className={`w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-xl border flex items-center justify-center transition-transform touch-manipulation ${
+                          hoveredRampId === 'finger-blend-toggle'
+                            ? 'scale-110 -translate-y-0.5 ring-2 ring-[#E85D3F]'
+                            : ''
+                        } ${
+                          sPenFingerBlend
+                            ? 'bg-[#E85D3F]/15 text-[#C84023] border-[#E85D3F]/50'
+                            : 'bg-[#F3F4F6] text-[#52525E] border-black/10 hover:text-[#141418]'
+                        }`}
+                      >
+                        <Fingerprint className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      </button>
+                    </>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+              {quickColorsOpen && !valueRampOpen && !layoutEditMode && (
                 <motion.div
                   ref={(el) => {
                     quickColorsScrollRef.current = el;
@@ -675,6 +902,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 if (layoutEditMode) return;
+                setValueRampOpen(false);
+                setHoveredRampId(null);
                 setQuickColorsOpen((prev) => !prev);
               }}
               aria-label={
@@ -694,15 +923,105 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             <div className="relative w-12 h-12 sm:w-[52px] sm:h-[52px] flex items-center justify-center">
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  // Keyboard Enter/Space activation; pointer taps are handled cleanly in onPointerUp
+                  if (layoutEditMode || e.detail !== 0) return;
                   setQuickColorsOpen(false);
+                  setValueRampOpen(false);
                   onToggleColor();
                 }}
-                aria-label="Open Color Picker"
-                aria-expanded={colorOpen}
-                title="Colors — Quick Tones, Color Wheel & Swatches"
-                className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center transition-transform active:scale-90 ${
-                  colorOpen ? 'scale-108' : 'hover:scale-105'
+                onPointerDown={(e) => {
+                  if (layoutEditMode) return;
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture errors
+                  }
+                  const holdTimer = window.setTimeout(() => {
+                    const g = swatchGestureRef.current;
+                    if (!g || g.pointerId !== e.pointerId) return;
+                    g.openedRamp = true;
+                    setQuickColorsOpen(false);
+                    setValueRampOpen(true);
+                  }, 210);
+                  swatchGestureRef.current = {
+                    pointerId: e.pointerId,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    openedRamp: false,
+                    dragging: false,
+                    holdTimer,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  if (layoutEditMode) return;
+                  const g = swatchGestureRef.current;
+                  if (!g || g.pointerId !== e.pointerId) return;
+                  e.stopPropagation();
+                  const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
+                  if (!g.openedRamp && dist > 10) {
+                    if (g.holdTimer !== null) {
+                      window.clearTimeout(g.holdTimer);
+                      g.holdTimer = null;
+                    }
+                    g.openedRamp = true;
+                    g.dragging = true;
+                    setQuickColorsOpen(false);
+                    setValueRampOpen(true);
+                  }
+                  if (g.openedRamp) {
+                    if (dist > 10) g.dragging = true;
+                    const hit = hitTestValueRampTarget(e.clientX, e.clientY);
+                    setHoveredRampId((prev) => (prev === hit ? prev : hit));
+                  }
+                }}
+                onPointerUp={(e) => {
+                  if (layoutEditMode) return;
+                  const g = swatchGestureRef.current;
+                  if (!g || g.pointerId !== e.pointerId) return;
+                  swatchGestureRef.current = null;
+                  if (g.holdTimer !== null) {
+                    window.clearTimeout(g.holdTimer);
+                  }
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {
+                    // Ignore
+                  }
+                  e.stopPropagation();
+                  if (!g.openedRamp) {
+                    setQuickColorsOpen(false);
+                    setValueRampOpen(false);
+                    setHoveredRampId(null);
+                    onToggleColor();
+                    return;
+                  }
+                  const hit = hitTestValueRampTarget(e.clientX, e.clientY);
+                  if (hit) {
+                    commitValueRampTarget(hit);
+                    setValueRampOpen(false);
+                    setHoveredRampId(null);
+                  } else if (g.dragging) {
+                    setValueRampOpen(false);
+                    setHoveredRampId(null);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  const g = swatchGestureRef.current;
+                  if (g && g.pointerId === e.pointerId) {
+                    if (g.holdTimer !== null) window.clearTimeout(g.holdTimer);
+                    swatchGestureRef.current = null;
+                    setHoveredRampId(null);
+                  }
+                }}
+                aria-label="Open Color Picker (hold or drag for quick shading values)"
+                aria-expanded={colorOpen || valueRampOpen}
+                title="Tap for Colors · Hold or drag for Quick Shading Values"
+                className={`relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center touch-none transition-transform active:scale-90 ${
+                  colorOpen || valueRampOpen ? 'scale-108' : 'hover:scale-105'
                 }`}
               >
                 <span
@@ -718,6 +1037,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   e.stopPropagation();
                   if (!previousColor || previousColor.toUpperCase() === color.toUpperCase()) return;
                   setQuickColorsOpen(false);
+                  setValueRampOpen(false);
                   onSelectColor?.(previousColor);
                 }}
                 aria-label={`Swap to previous color ${previousColor}`}
@@ -955,67 +1275,94 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             </button>
           </div>
 
-          {showDryButton && onDryPaint && !layoutEditMode && (
-            <div
-              className={`shrink-0 flex ${
-                isDockVertical ? 'flex-col' : 'flex-row'
-              } items-center gap-1.5 ${
-                isDockVertical ? '' : 'max-[430px]:absolute max-[430px]:-top-12 max-[430px]:right-0'
-              }`}
-            >
-              {onToggleWcFlowPaused && (
+          <AnimatePresence>
+            {showDryButton && onDryPaint && !layoutEditMode && (
+              <motion.div
+                key="wet-paper-controls"
+                initial={{ opacity: 0, scale: 0.86, y: isDockVertical ? 0 : 6 }}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  y: 0,
+                  transition: prefersReducedMotion
+                    ? { duration: 0.08 }
+                    : { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: 0.86,
+                  y: isDockVertical ? 0 : 4,
+                  transition: { duration: 0.11 },
+                }}
+                className={`shrink-0 flex ${
+                  isDockVertical ? 'flex-col' : 'flex-row'
+                } items-center gap-1.5 will-change-transform ${
+                  isDockVertical
+                    ? ''
+                    : 'max-[430px]:absolute max-[430px]:-top-12 max-[430px]:right-0'
+                }`}
+              >
+                {showFlowPause && onToggleWcFlowPaused && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleWcFlowPaused();
+                    }}
+                    aria-label={wcFlowPaused ? 'Resume watercolor flow' : 'Pause watercolor flow'}
+                    aria-pressed={wcFlowPaused}
+                    title={
+                      wcFlowPaused
+                        ? 'Flow Paused — tap to resume pigment diffusion'
+                        : 'Pause live watercolor diffusion while painting'
+                    }
+                    className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_20px_rgba(20,20,24,0.16)] active:scale-90 transition-transform duration-150 touch-manipulation focus:outline-none ${
+                      wcFlowPaused
+                        ? 'bg-[#FEF3C7] border-[#D97706]/40 text-[#B45309] hover:bg-[#FDE68A]'
+                        : 'bg-white/98 border-black/12 text-[#52525E] hover:text-[#141418] hover:bg-[#F4F5F7]'
+                    }`}
+                  >
+                    {wcFlowPaused ? (
+                      <Play className="w-[16px] h-[16px] fill-current ml-0.5 pointer-events-none" />
+                    ) : (
+                      <Pause className="w-[16px] h-[16px] pointer-events-none" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onToggleWcFlowPaused();
+                    onDryPaint();
                   }}
-                  aria-label={wcFlowPaused ? 'Resume watercolor flow' : 'Pause watercolor flow'}
-                  aria-pressed={wcFlowPaused}
+                  aria-label={hasWetPaint ? 'Dry wet water on paper' : 'Dry paper'}
                   title={
-                    wcFlowPaused
-                      ? 'Flow Paused — tap to resume pigment diffusion'
-                      : 'Pause live watercolor diffusion while painting'
+                    hasWetPaint
+                      ? 'Dry wet water and watercolor wash on the paper'
+                      : 'Paper is dry — tap to dry after painting with water'
                   }
-                  className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_22px_rgba(20,20,24,0.16)] active:scale-90 transition-all duration-150 touch-manipulation focus:outline-none ${
-                    wcFlowPaused
-                      ? 'bg-[#FEF3C7] border-[#D97706]/40 text-[#B45309] hover:bg-[#FDE68A]'
-                      : 'bg-white/98 border-black/12 text-[#52525E] hover:text-[#141418] hover:bg-[#F4F5F7]'
+                  className={`h-10 ${
+                    hasWetPaint && !isDockVertical ? 'px-3 gap-1.5' : 'w-10'
+                  } shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_20px_rgba(20,20,24,0.16)] active:scale-90 transition-transform duration-150 touch-manipulation focus:outline-none ${
+                    hasWetPaint
+                      ? 'bg-[#EFF6FF] border-[#2563EB]/50 text-[#1D4ED8] hover:bg-[#DBEAFE] ring-1 ring-[#2563EB]/20'
+                      : 'bg-white/98 border-black/12 text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EFF6FF]'
                   }`}
                 >
-                  {wcFlowPaused ? (
-                    <Play className="w-[16px] h-[16px] fill-current ml-0.5 pointer-events-none" />
-                  ) : (
-                    <Pause className="w-[16px] h-[16px] pointer-events-none" />
+                  <Droplet
+                    className={`w-[17px] h-[17px] shrink-0 pointer-events-none ${
+                      hasWetPaint ? 'fill-[#2563EB]/35' : 'fill-[#2563EB]/15'
+                    }`}
+                  />
+                  {hasWetPaint && !isDockVertical && (
+                    <span className="text-[11.5px] font-semibold tracking-tight leading-none pointer-events-none">
+                      Dry
+                    </span>
                   )}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDryPaint();
-                }}
-                aria-label="Dry watercolor paint"
-                title={
-                  hasWetPaint
-                    ? 'Dry wet watercolor wash to lock layer before glazing'
-                    : 'Dry watercolor paper'
-                }
-                className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_22px_rgba(20,20,24,0.16)] active:scale-90 transition-all duration-150 touch-manipulation focus:outline-none ${
-                  hasWetPaint
-                    ? 'bg-[#EFF6FF] border-[#2563EB]/40 text-[#1D4ED8] hover:bg-[#DBEAFE]'
-                    : 'bg-white/98 border-black/12 text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EFF6FF]'
-                }`}
-              >
-                <Droplet
-                  className={`w-[18px] h-[18px] pointer-events-none ${
-                    hasWetPaint ? 'fill-[#2563EB]/30' : 'fill-[#2563EB]/15'
-                  }`}
-                />
-              </button>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </nav>
       )}
     </>

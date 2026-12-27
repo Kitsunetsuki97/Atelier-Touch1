@@ -28,39 +28,16 @@ export const SUPPORTED_BRUSH_EXTENSIONS = [
   'gif',
 ] as const;
 
-export const BRUSH_FILE_ACCEPT = [
-  '.abr',
-  '.brush',
-  '.brushset',
-  '.skbrushes',
-  '.gbr',
-  '.gih',
-  '.vbr',
-  '.myb',
-  '.kpp',
-  '.bundle',
-  '.sut',
-  '.json',
-  '.brushlibrary',
-  '.atelierbrush',
-  '.zip',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.bmp',
-  '.gif',
-  'application/json',
-  'application/zip',
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/bmp',
-  'image/gif',
-].join(',');
+/**
+ * Intentionally empty so mobile OS file pickers (Android SAF / Samsung My Files / iOS Files)
+ * do not grey out custom brush extensions (.bundle, .brush, .brushset, .abr, .kpp, .sut, .gbr)
+ * that lack registered system MIME types. `decodeAnyBrushFile` validates files by magic bytes
+ * and extension after selection.
+ */
+export const BRUSH_FILE_ACCEPT = '';
 
 export const BRUSH_FORMAT_SUMMARY =
-  '.abr · .brush · .brushset · .skbrushes · .bundle · .gbr · .gih · .vbr · .myb · .kpp · .sut · .json · .zip · .png';
+  '.bundle · .abr · .brush · .brushset · .kpp · .gbr · .gih · .vbr · .myb · .sut · .skbrushes · .json · .zip · .png';
 
 export function getFileExtension(filename: string): string {
   const clean = filename.split('?')[0].split('#')[0].toLowerCase();

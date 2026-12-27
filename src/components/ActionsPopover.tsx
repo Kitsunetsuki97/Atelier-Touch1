@@ -7,11 +7,13 @@ import {
   Download,
   Hand,
   Loader2,
+  MessageSquarePlus,
   Monitor,
   Moon,
   PenTool,
   RefreshCw,
   Sliders,
+  Smartphone,
   Sun,
   Wrench,
   X,
@@ -43,6 +45,7 @@ import {
   saveConfiguredGithubRepo,
 } from '../utils/appUpdater';
 import { SPenPressureCurveEditor } from './SPenPressureCurveEditor';
+import { AdaptiveWorkspaceProfile } from '../utils/adaptiveLayout';
 
 interface ActionsPopoverProps {
   open: boolean;
@@ -50,6 +53,7 @@ interface ActionsPopoverProps {
   onClose: () => void;
   artistMode?: ArtistMode;
   modeProfile?: ArtistModeProfile;
+  adaptiveProfile?: AdaptiveWorkspaceProfile;
   cleanMode?: boolean;
   onToggleCleanMode?: () => void;
   onChangeArtistMode?: (mode: ArtistMode) => void;
@@ -59,6 +63,7 @@ interface ActionsPopoverProps {
   onOpenLayoutEditor: () => void;
   onUpdatePrefs: (partial: Partial<InterfacePrefs>) => void;
   onOpenHelpGuide?: () => void;
+  onOpenFeedback?: () => void;
   availableUpdate?: AppUpdateInfo | null;
   updateChecking?: boolean;
   updateStatusMessage?: string;
@@ -81,8 +86,11 @@ const SPEN_PALM_OPTIONS: { id: SPenPalmMode; label: string; sub: string }[] = [
 
 const SPEN_BUTTON_OPTIONS: { id: SPenButtonAction; label: string }[] = [
   { id: 'hold-eraser', label: 'Hold Erase' },
+  { id: 'hold-blend', label: 'Hold Blend' },
   { id: 'toggle-eraser', label: 'Eraser' },
+  { id: 'toggle-blend', label: 'Blend' },
   { id: 'eyedropper', label: 'Dropper' },
+  { id: 'value-check', label: 'B&W' },
   { id: 'quickmenu', label: 'QuickMenu' },
   { id: 'undo', label: 'Undo' },
   { id: 'color-picker', label: 'Colors' },
@@ -90,10 +98,12 @@ const SPEN_BUTTON_OPTIONS: { id: SPenButtonAction; label: string }[] = [
 ];
 
 const SPEN_DOUBLE_PRESS_OPTIONS: {
-  id: Exclude<SPenButtonAction, 'hold-eraser'>;
+  id: Exclude<SPenButtonAction, 'hold-eraser' | 'hold-blend'>;
   label: string;
 }[] = [
   { id: 'quickmenu', label: 'QuickMenu' },
+  { id: 'value-check', label: 'B&W' },
+  { id: 'toggle-blend', label: 'Blend' },
   { id: 'toggle-eraser', label: 'Eraser' },
   { id: 'undo', label: 'Undo' },
   { id: 'eyedropper', label: 'Dropper' },
@@ -102,7 +112,6 @@ const SPEN_DOUBLE_PRESS_OPTIONS: {
 ];
 
 const MULTI_FINGER_SHORTCUTS = [
-  { key: 'rotateWithPinch' as const, label: 'Pinch Rotate' },
   { key: 'quickPinchFit' as const, label: 'Quick-Pinch Fit' },
   { key: 'twoFingerUndo' as const, label: '2-Finger Undo' },
   { key: 'threeFingerRedo' as const, label: '3-Finger Redo' },
@@ -118,6 +127,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   onClose,
   artistMode = 'pro',
   modeProfile,
+  adaptiveProfile,
   cleanMode = false,
   onToggleCleanMode,
   onChangeArtistMode,
@@ -127,6 +137,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   onOpenLayoutEditor,
   onUpdatePrefs,
   onOpenHelpGuide,
+  onOpenFeedback,
   availableUpdate,
   updateChecking = false,
   updateStatusMessage = '',
@@ -178,18 +189,24 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   const effectiveQuickAction: Exclude<ModifyButtonAction, 'clear-layer'> =
     prefs.modifyAction === 'clear-layer' ? 'quickmenu' : prefs.modifyAction;
 
+  const autoDeviceScale = prefs.autoDeviceScale ?? true;
+  const overlayScaleOverride = prefs.overlayScaleOverride ?? 1;
+  const scaleSummaryText =
+    adaptiveProfile?.metrics.scaleSummary ??
+    `${autoDeviceScale ? 'Auto' : 'Manual'} · ${Math.round(overlayScaleOverride * 100)}%`;
+
   const renderToggleChip = (label: string, on: boolean, onClick: () => void, badge?: string) => (
     <button
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-left transition active:scale-[0.98] ${
+      className={`min-h-[46px] px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 text-left transition-transform duration-150 active:scale-[0.98] touch-manipulation ${
         on
           ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
           : 'bg-[#F6F7F9] hover:bg-black/[0.05] border-black/10 text-[#282832]'
       }`}
     >
-      <span className="text-[11.5px] font-medium truncate">{label}</span>
+      <span className="text-[12px] font-medium truncate">{label}</span>
       <span
         className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
           on ? 'bg-[#E85D3F] text-white' : 'bg-black/[0.08] text-[#52525E]'
@@ -203,7 +220,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2 pl-[max(8px,env(safe-area-inset-left,0px))] pr-[max(8px,env(safe-area-inset-right,0px))] pt-[max(8px,env(safe-area-inset-top,0px))] pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:items-start sm:justify-start sm:p-4 sm:pt-16 bg-black/10"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 sm:items-start sm:justify-start sm:p-4 sm:pt-16 bg-black/20 sm:bg-black/10"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -212,21 +229,42 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
         {...getPanelMotionProps('sheet-left')}
         role="dialog"
         aria-label="Studio settings and preferences"
-        className="w-full max-w-[min(var(--studio-panel-max-w,356px),calc(100vw-16px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] sm:w-[332px] max-h-[min(var(--studio-panel-max-h,78dvh),580px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full sm:w-[356px] max-h-[86dvh] sm:max-h-[min(var(--studio-panel-max-h,80dvh),640px)] [@media(max-height:500px)]:max-h-[calc(100dvh-14px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl sm:rounded-3xl bg-white/98 border-t sm:border border-black/12 shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
-          <div className="w-9 h-1 rounded-full bg-black/20" />
+        {/* Mobile bottom-sheet pull handle (tap or swipe down to dismiss) */}
+        <div
+          className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0 cursor-pointer touch-pan-y"
+          onClick={onClose}
+        >
+          <div className="w-10 h-1 rounded-full bg-black/20" />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-3.5 py-2 border-b border-black/10">
-          <div className="flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-[#E85D3F]" />
-            <h2 className="text-sm font-semibold tracking-tight text-[#141418]">Studio Settings</h2>
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-black/10 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Wrench className="w-4 h-4 text-[#E85D3F] shrink-0" />
+            <h2 className="text-[15px] sm:text-sm font-semibold tracking-tight text-[#141418] truncate">
+              Studio Settings
+            </h2>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenFeedback && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenFeedback();
+                }}
+                aria-label="Send app feedback"
+                title="Send feedback & improvement ideas"
+                className="min-h-[38px] px-2.5 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[11.5px] font-semibold text-[#282832] flex items-center gap-1.5 transition active:scale-95 touch-manipulation"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5 text-[#E85D3F]" />
+                <span>Feedback</span>
+              </button>
+            )}
             {onOpenHelpGuide && (
               <button
                 type="button"
@@ -236,7 +274,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                 }}
                 aria-label="Open Studio Help Guide"
                 title="Help Guide — every function explained"
-                className="min-h-[36px] px-2.5 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[11px] font-semibold text-[#282832] flex items-center gap-1.5 transition active:scale-95"
+                className="min-h-[38px] px-2.5 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] border border-black/10 text-[11.5px] font-semibold text-[#282832] flex items-center gap-1.5 transition active:scale-95 touch-manipulation"
               >
                 <CircleHelp className="w-3.5 h-3.5 text-[#E85D3F]" />
                 <span>Help</span>
@@ -246,7 +284,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close studio settings"
-              className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition"
+              className="min-h-[42px] min-w-[42px] -mr-1 flex items-center justify-center rounded-xl text-[#646472] hover:text-[#141418] hover:bg-black/[0.06] transition touch-manipulation"
             >
               <X className="w-4 h-4" />
             </button>
@@ -332,10 +370,98 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
         </div>
 
         {/* Scrollable Active Tab Body */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3" style={{ touchAction: 'pan-y' }}>
+        <div
+          className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3 overscroll-contain"
+          style={{ touchAction: 'pan-y' }}
+        >
           {/* TAB 1: WORKSPACE LAYOUT */}
           {tab === 'layout' && (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
+              {/* Auto Device Overlay Scale Card */}
+              <div className="p-3 rounded-2xl bg-[#F6F7F9] border border-black/10 space-y-2.5">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoDeviceScale}
+                  onClick={() => onUpdatePrefs({ autoDeviceScale: !autoDeviceScale })}
+                  className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left touch-manipulation"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Smartphone className="w-4 h-4 text-[#E85D3F] mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[#141418] leading-tight">
+                        Auto Device Scale
+                      </div>
+                      <div className="text-[11px] text-[#646472] leading-snug mt-0.5 truncate">
+                        {scaleSummaryText}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                      autoDeviceScale ? 'bg-[#E85D3F]' : 'bg-black/15'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                        autoDeviceScale ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {!autoDeviceScale && (
+                  <div className="pt-2 border-t border-black/10 space-y-2">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { label: 'Compact', val: 0.88 },
+                          { label: 'Balanced', val: 1.0 },
+                          { label: 'Large', val: 1.14 },
+                        ] as const
+                      ).map((preset) => {
+                        const active = Math.abs(overlayScaleOverride - preset.val) < 0.03;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onUpdatePrefs({ overlayScaleOverride: preset.val })}
+                            className={`min-h-[38px] rounded-xl border text-[11.5px] font-semibold transition active:scale-95 ${
+                              active
+                                ? 'bg-[#141418] border-[#141418] text-white'
+                                : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="text-[#52525E]">Manual Overlay Scale</span>
+                        <span className="font-mono tabular-nums text-[#C84023]">
+                          {Math.round(overlayScaleOverride * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={80}
+                        max={125}
+                        step={2}
+                        value={Math.round(overlayScaleOverride * 100)}
+                        onChange={(e) =>
+                          onUpdatePrefs({ overlayScaleOverride: Number(e.target.value) / 100 })
+                        }
+                        aria-label="Manual overlay scale percentage"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
               {onToggleCleanMode && (
                 <button
                   type="button"
@@ -645,6 +771,33 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                   )}
                 </div>
               )}
+
+              {/* Direct Feedback Questionnaire Entry */}
+              {onOpenFeedback && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenFeedback();
+                  }}
+                  className="w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#FFF5F2] hover:bg-[#E85D3F]/15 border border-[#E85D3F]/30 flex items-center justify-between gap-3 text-left transition active:scale-[0.98] touch-manipulation"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MessageSquarePlus className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[#141418] leading-tight">
+                        Send Feedback &amp; Ideas
+                      </div>
+                      <div className="text-[10.5px] text-[#52525E] leading-snug mt-0.5 truncate">
+                        Pick what to improve · attach in-app canvas capture
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#C84023] shrink-0">
+                    Open
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -699,6 +852,19 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                     className="w-full studio-slider h-5"
                   />
                 )}
+              </div>
+
+              {/* Canvas Locks */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#52525E]">Canvas Locks</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {renderToggleChip('Lock Rotation', !prefs.rotateWithPinch, () =>
+                    onUpdatePrefs({ rotateWithPinch: !prefs.rotateWithPinch })
+                  )}
+                  {renderToggleChip('Lock Zoom', prefs.lockZoom, () =>
+                    onUpdatePrefs({ lockZoom: !prefs.lockZoom })
+                  )}
+                </div>
               </div>
 
               {/* Multi-Finger Shortcuts Compact 2-Col Grid */}
@@ -768,6 +934,10 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                       );
                     })}
                   </div>
+
+                  {renderToggleChip('Finger Blends While S Pen Draws', prefs.sPenFingerBlend, () =>
+                    onUpdatePrefs({ sPenFingerBlend: !prefs.sPenFingerBlend })
+                  )}
 
                   {renderToggleChip('Pressure Sensitivity (4,096)', prefs.sPenPressureEnabled, () =>
                     onUpdatePrefs({ sPenPressureEnabled: !prefs.sPenPressureEnabled })
@@ -853,7 +1023,7 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
 
               {spenSub === 'buttons' && (
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -863,15 +1033,34 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                         });
                         triggerSPenHaptic(prefs.sPenHaptics, 12);
                       }}
-                      className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-left transition ${
+                      className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-left transition ${
                         prefs.sPenButtonAction === 'hold-eraser' &&
                         prefs.sPenDoublePressAction === 'eyedropper'
                           ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
                           : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
-                      <div className="text-[11px] font-semibold leading-tight">Hold Erase</div>
-                      <div className="text-[9.5px] opacity-75 leading-tight">2× Press Dropper</div>
+                      <div className="text-[10.5px] font-semibold leading-tight">Hold Erase</div>
+                      <div className="text-[9.5px] opacity-75 leading-tight mt-0.5">2× Dropper</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePrefs({
+                          sPenButtonAction: 'hold-blend',
+                          sPenDoublePressAction: 'value-check',
+                        });
+                        triggerSPenHaptic(prefs.sPenHaptics, 12);
+                      }}
+                      className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-left transition ${
+                        prefs.sPenButtonAction === 'hold-blend' &&
+                        prefs.sPenDoublePressAction === 'value-check'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                          : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      <div className="text-[10.5px] font-semibold leading-tight">Hold Blend</div>
+                      <div className="text-[9.5px] opacity-75 leading-tight mt-0.5">2× B&amp;W</div>
                     </button>
                     <button
                       type="button"
@@ -882,28 +1071,28 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
                         });
                         triggerSPenHaptic(prefs.sPenHaptics, 12);
                       }}
-                      className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-left transition ${
+                      className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-left transition ${
                         prefs.sPenButtonAction === 'eyedropper' &&
                         prefs.sPenDoublePressAction === 'toggle-eraser'
                           ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
                           : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
                       }`}
                     >
-                      <div className="text-[11px] font-semibold leading-tight">Hold Dropper</div>
-                      <div className="text-[9.5px] opacity-75 leading-tight">2× Press Eraser</div>
+                      <div className="text-[10.5px] font-semibold leading-tight">Dropper</div>
+                      <div className="text-[9.5px] opacity-75 leading-tight mt-0.5">2× Eraser</div>
                     </button>
                   </div>
 
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-semibold text-[#52525E]">Side Button</div>
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-3 gap-1.5">
                       {SPEN_BUTTON_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           aria-pressed={prefs.sPenButtonAction === opt.id}
                           onClick={() => onUpdatePrefs({ sPenButtonAction: opt.id })}
-                          className={`min-h-[38px] px-1 rounded-lg border text-[10.5px] font-medium transition truncate ${
+                          className={`min-h-[38px] px-2 rounded-lg border text-[11px] font-medium transition whitespace-nowrap ${
                             prefs.sPenButtonAction === opt.id
                               ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
                               : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
@@ -917,14 +1106,14 @@ export const ActionsPopover: React.FC<ActionsPopoverProps> = ({
 
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-semibold text-[#52525E]">Double-Press</div>
-                    <div className="grid grid-cols-3 gap-1">
+                    <div className="grid grid-cols-3 gap-1.5">
                       {SPEN_DOUBLE_PRESS_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           aria-pressed={prefs.sPenDoublePressAction === opt.id}
                           onClick={() => onUpdatePrefs({ sPenDoublePressAction: opt.id })}
-                          className={`min-h-[38px] px-1.5 rounded-lg border text-[10.5px] font-medium transition whitespace-nowrap ${
+                          className={`min-h-[38px] px-2 rounded-lg border text-[11px] font-medium transition whitespace-nowrap ${
                             prefs.sPenDoublePressAction === opt.id
                               ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
                               : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'

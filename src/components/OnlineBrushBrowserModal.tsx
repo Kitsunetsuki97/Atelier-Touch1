@@ -6,6 +6,7 @@ import {
   FolderSearch,
   Globe,
   Layers,
+  Loader2,
   Plus,
   RefreshCw,
   Search,
@@ -16,7 +17,6 @@ import {
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { CC0_TEXTURE_AND_BRUSH_SOURCES } from '../data/cc0Resources';
 import {
-  BRUSH_FILE_ACCEPT,
   BRUSH_FORMAT_SUMMARY,
   DecodedBrushPack,
 } from '../utils/brushFileCodec';
@@ -151,6 +151,7 @@ export const OnlineBrushBrowserModal: React.FC<OnlineBrushBrowserModalProps> = (
   const [tab, setTab] = useState<ModalTab>(initialTab);
   const [query, setQuery] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
@@ -261,12 +262,17 @@ export const OnlineBrushBrowserModal: React.FC<OnlineBrushBrowserModalProps> = (
           ref={fileInputRef}
           type="file"
           multiple
-          accept={BRUSH_FILE_ACCEPT}
           className="hidden"
           onChange={async (e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              await onImportFiles(e.target.files);
-              e.target.value = '';
+            const files = e.target.files ? Array.from(e.target.files) : [];
+            e.target.value = '';
+            if (files.length > 0) {
+              setImporting(true);
+              try {
+                await onImportFiles(files);
+              } finally {
+                setImporting(false);
+              }
             }
           }}
         />
@@ -371,25 +377,38 @@ export const OnlineBrushBrowserModal: React.FC<OnlineBrushBrowserModalProps> = (
               onDrop={async (e) => {
                 e.preventDefault();
                 setDragOver(false);
-                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                  await onImportFiles(e.dataTransfer.files);
+                const files = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+                if (files.length > 0) {
+                  setImporting(true);
+                  try {
+                    await onImportFiles(files);
+                  } finally {
+                    setImporting(false);
+                  }
                 }
               }}
               className={`rounded-2xl border-2 border-dashed p-8 text-center flex flex-col items-center gap-3 transition ${
                 dragOver ? 'border-[#E85D3F] bg-[#FFF5F2]' : 'border-black/15 bg-[#FAFAFC]'
               }`}
             >
-              <Upload className="w-8 h-8 text-[#E85D3F]" />
-              <div className="text-[14px] font-semibold">Import Custom Brush Files</div>
+              {importing ? (
+                <Loader2 className="w-8 h-8 text-[#E85D3F] animate-spin" />
+              ) : (
+                <Upload className="w-8 h-8 text-[#E85D3F]" />
+              )}
+              <div className="text-[14px] font-semibold">
+                {importing ? 'Importing Brush Pack…' : 'Import Custom Brush Files'}
+              </div>
               <div className="text-[12px] text-[#52525E] max-w-sm">
                 Supported formats: {BRUSH_FORMAT_SUMMARY}
               </div>
               <button
                 type="button"
+                disabled={importing}
                 onClick={() => fileInputRef.current?.click()}
-                className="h-10 px-5 rounded-xl bg-[#E85D3F] text-white text-[13px] font-semibold hover:opacity-95 transition"
+                className="h-10 px-5 rounded-xl bg-[#E85D3F] disabled:opacity-55 text-white text-[13px] font-semibold hover:opacity-95 transition"
               >
-                Choose Files
+                {importing ? 'Importing…' : 'Choose Files'}
               </button>
             </div>
           )}

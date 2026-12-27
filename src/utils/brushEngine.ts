@@ -286,6 +286,11 @@ export interface BlendSession {
   carryCtx?: CanvasRenderingContext2D | null;
   sampleCtx?: CanvasRenderingContext2D | null;
   blurCtx?: CanvasRenderingContext2D | null;
+  sampleSourceCanvas?: HTMLCanvasElement | null;
+  sampleSourceCtx?: CanvasRenderingContext2D | null;
+  cachedMaskKey?: string;
+  tiltEnabled?: boolean;
+  tiltStrength?: number;
   hasCarried: boolean;
   minX: number;
   minY: number;
@@ -3212,18 +3217,12 @@ function drawMultiStageBlur(
   const smW = small.width;
   const smH = small.height;
   mctx.imageSmoothingEnabled = true;
-  mctx.imageSmoothingQuality = 'high';
+  mctx.imageSmoothingQuality = 'low';
   mctx.clearRect(0, 0, midW, midH);
   mctx.drawImage(src, 0, 0, srcW, srcH, 0, 0, midW, midH);
 
   bctx.imageSmoothingEnabled = true;
-  bctx.imageSmoothingQuality = 'high';
-  bctx.clearRect(0, 0, smW, smH);
-  bctx.drawImage(mid, 0, 0, midW, midH, 0, 0, smW, smH);
-
-  // Second subtle box pass inside the small mip by offsetting ±0.35px for genuine Gaussian roundness
-  mctx.clearRect(0, 0, midW, midH);
-  mctx.drawImage(small, 0, 0, smW, smH, 0, 0, midW, midH);
+  bctx.imageSmoothingQuality = 'low';
   bctx.clearRect(0, 0, smW, smH);
   bctx.drawImage(mid, 0, 0, midW, midH, 0, 0, smW, smH);
 
@@ -3231,7 +3230,7 @@ function drawMultiStageBlur(
   mctx.drawImage(small, 0, 0, smW, smH, 0, 0, midW, midH);
 
   dstCtx.imageSmoothingEnabled = true;
-  dstCtx.imageSmoothingQuality = 'high';
+  dstCtx.imageSmoothingQuality = 'low';
   if (cropPad > 0) {
     const padFrac = cropPad / Math.max(1, srcW);
     const sx = padFrac * midW;
@@ -3242,6 +3241,83 @@ function drawMultiStageBlur(
   } else {
     dstCtx.drawImage(mid, 0, 0, midW, midH, dstX, dstY, dstW, dstH);
   }
+}
+
+export function repositionStrokeSession(
+  session: ActiveStrokeSession,
+  x: number,
+  y: number,
+  timestamp: number,
+  resetDirty = false
+): void {
+  const dx = x - session.lastPoint.x;
+  const dy = y - session.lastPoint.y;
+  if (dx * dx + dy * dy > 0.25) {
+    session.lastAngle = Math.atan2(dy, dx);
+  }
+  session.lastPoint = {
+    ...session.lastPoint,
+    x,
+    y,
+    timestamp,
+  };
+  session.lastMid = { x, y };
+  session.lastRaw = { x, y };
+  session.ropeX = x;
+  session.ropeY = y;
+  session.ropeRawX = x;
+  session.ropeRawY = y;
+  session.motionWindow = [{ x, y }];
+  session.catmullRing = [
+    {
+      x,
+      y,
+      pressure: session.lastPoint.pressure,
+      tiltMag: session.smoothedTiltMag,
+      velocity: session.smoothedVelocity,
+    },
+  ];
+  if (resetDirty) {
+    session.minX = Infinity;
+    session.minY = Infinity;
+    session.maxX = -Infinity;
+    session.maxY = -Infinity;
+    session.frameMinX = Infinity;
+    session.frameMinY = Infinity;
+    session.frameMaxX = -Infinity;
+    session.frameMaxY = -Infinity;
+    session.recordedPoints = [];
+  }
+}
+
+export function reseedBlendCarry(
+  session: BlendSession,
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number
+): void {
+  const cctx = session.carryCtx ?? get2dCtx(session.carryCanvas);
+  if (!cctx) return;
+  const d = session.size;
+  const r = d * 0.5;
+  const sourceCanvas = session.sampleSourceCanvas ?? ctx.canvas;
+  cctx.globalCompositeOperation = 'source-over';
+  cctx.globalAlpha = 1;
+  cctx.imageSmoothingEnabled = true;
+  cctx.imageSmoothingQuality = 'low';
+  cctx.clearRect(0, 0, d, d);
+  const sx = clamp(Math.floor(x - r), 0, session.canvasWidth);
+  const sy = clamp(Math.floor(y - r), 0, session.canvasHeight);
+  const sx1 = clamp(Math.ceil(x + r), 0, session.canvasWidth);
+  const sy1 = clamp(Math.ceil(y + r), 0, session.canvasHeight);
+  const sw = sx1 - sx;
+  const sh = sy1 - sy;
+  if (sw > 0 && sh > 0) {
+    cctx.drawImage(sourceCanvas, sx, sy, sw, sh, sx - (x - r), sy - (y - r), sw, sh);
+  }
+  session.lastX = x;
+  session.lastY = y;
+  session.hasCarried = true;
 }
 
 function ensureCanvasSize(
@@ -3270,8 +3346,11 @@ export function createBlendSession(
   sPen?: {
     pressureEnabled?: boolean;
     pressureCurve?: SPenPressureCurve;
+    tiltEnabled?: boolean;
+    tiltStrength?: number;
   },
-  timestamp = performance.now()
+  timestamp = performance.now(),
+  sampleSourceCanvas?: HTMLCanvasElement | null
 ): BlendSession {
   const diameter = Math.max(8, Math.ceil(settings.size));
   const r = diameter * 0.5;
@@ -3296,12 +3375,18 @@ export function createBlendSession(
   blendBlur = ensureCanvasSize(blendBlur, blurDim, blurDim);
   blendBlurMid = ensureCanvasSize(blendBlurMid, midDim, midDim);
 
+  const activeSourceCanvas = sampleSourceCanvas ?? ctx.canvas;
+  const activeSourceCtx =
+    sampleSourceCanvas && sampleSourceCanvas !== ctx.canvas
+      ? sampleSourceCanvas.getContext('2d')
+      : null;
+
   const cctx = get2dCtx(blendCarry);
   const sctx = get2dCtx(blendSample);
   const bctx = get2dCtx(blendBlur);
   if (cctx) {
     cctx.imageSmoothingEnabled = true;
-    cctx.imageSmoothingQuality = 'high';
+    cctx.imageSmoothingQuality = 'low';
     cctx.clearRect(0, 0, diameter, diameter);
     const sx = clamp(Math.floor(x - r), 0, canvasWidth);
     const sy = clamp(Math.floor(y - r), 0, canvasHeight);
@@ -3310,17 +3395,17 @@ export function createBlendSession(
     const sw = sx1 - sx;
     const sh = sy1 - sy;
     if (sw > 0 && sh > 0) {
-      cctx.drawImage(ctx.canvas, sx, sy, sw, sh, sx - (x - r), sy - (y - r), sw, sh);
+      cctx.drawImage(activeSourceCanvas, sx, sy, sw, sh, sx - (x - r), sy - (y - r), sw, sh);
     }
   }
   if (sctx) {
     sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'high';
+    sctx.imageSmoothingQuality = 'low';
     sctx.clearRect(0, 0, diameter, diameter);
   }
   if (bctx) {
     bctx.imageSmoothingEnabled = true;
-    bctx.imageSmoothingQuality = 'high';
+    bctx.imageSmoothingQuality = 'medium';
     bctx.clearRect(0, 0, blurDim, blurDim);
   }
 
@@ -3343,12 +3428,17 @@ export function createBlendSession(
     smoothedVelocity: 0,
     sPenPressureEnabled: sPen?.pressureEnabled ?? true,
     sPenPressureCurve: sPen?.pressureCurve ?? { ...DEFAULT_BLEND_SMOOTHING_CURVE },
+    tiltEnabled: sPen?.tiltEnabled ?? false,
+    tiltStrength: clamp(sPen?.tiltStrength ?? 0.65, 0, 1),
     carryCanvas: blendCarry,
     sampleCanvas: blendSample,
     blurCanvas: blendBlur,
     carryCtx: cctx,
     sampleCtx: sctx,
     blurCtx: bctx,
+    sampleSourceCanvas: sampleSourceCanvas && sampleSourceCanvas !== ctx.canvas ? sampleSourceCanvas : null,
+    sampleSourceCtx: activeSourceCtx,
+    cachedMaskKey: '',
     hasCarried: true,
     minX: x - r,
     minY: y - r,
@@ -3365,7 +3455,8 @@ export function applyBlendSegment(
   alphaLock: boolean,
   rawPressure?: number,
   timestamp?: number,
-  wetFactor = 0
+  wetFactor = 0,
+  tiltMag = 0
 ): void {
   const lerp = clamp(1 - session.smoothing * 0.68, 0.22, 1);
   const tx = session.lastX + (x - session.lastX) * lerp;
@@ -3392,19 +3483,19 @@ export function applyBlendSegment(
   const r = d * 0.5;
   const mode = session.mode;
 
-  // Distinct spacing per mode so Stipple dots stay separated, Grain tooth stays crisp, and Smudge stays silky
+  // Distinct spacing per mode — balanced for silky smoothness and 60-120fps mobile responsiveness
   const spacing =
     mode === 'stipple'
-      ? Math.max(2.2, Math.min(r * 0.42, 22))
+      ? Math.max(2.6, Math.min(r * 0.44, 24))
       : mode === 'grain'
-      ? Math.max(1.5, Math.min(r * 0.28, 16))
+      ? Math.max(2.0, Math.min(r * 0.3, 18))
       : mode === 'watercolor'
-      ? Math.max(1.4, Math.min(r * 0.24, 15))
+      ? Math.max(2.0, Math.min(r * 0.28, 18))
       : mode === 'soften'
-      ? Math.max(1.4, Math.min(r * 0.26, 16))
-      : Math.max(0.9, Math.min(r * 0.18, 12));
+      ? Math.max(2.2, Math.min(r * 0.3, 20))
+      : Math.max(2.0, Math.min(r * 0.26, 18));
 
-  const steps = Math.max(1, Math.min(56, Math.ceil(dist / spacing)));
+  const steps = Math.max(1, Math.min(20, Math.ceil(dist / spacing)));
   const cctx = session.carryCtx ?? get2dCtx(session.carryCanvas);
   const sctx = session.sampleCtx ?? get2dCtx(session.sampleCanvas);
   const mctx = blendMask ? get2dCtx(blendMask) : null;
@@ -3416,7 +3507,14 @@ export function applyBlendSegment(
     ? (1 - session.pressureSensitivity) + session.smoothedPressure * session.pressureSensitivity
     : 1;
   const wetBoost = mode === 'watercolor' ? wetFactor * 0.16 : wetFactor * 0.06;
-  const baseStrength = clamp(session.strength * (0.34 + pMix * 0.66) + wetBoost, 0.08, 0.96);
+  const tiltBoost =
+    session.tiltEnabled && session.pointerType === 'pen' && tiltMag > 0.14
+      ? clamp((tiltMag - 0.14) * (session.tiltStrength ?? 0.65) * 0.2, 0, 0.16)
+      : 0;
+  const baseStrength = clamp(session.strength * (0.34 + pMix * 0.66) + wetBoost + tiltBoost, 0.08, 0.96);
+  const sourceCanvas = session.sampleSourceCanvas ?? ctx.canvas;
+  const sourceCtx = session.sampleSourceCtx ?? null;
+  const isMultiLayerSample = Boolean(sourceCtx && session.sampleSourceCanvas && session.sampleSourceCanvas !== ctx.canvas);
 
   // Normalize carry pickup rate so Smudge pulls long silky comet tails while Grain & Stipple refresh crisply
   const stepFrac = clamp(spacing / Math.max(4, r), 0.08, 0.5);
@@ -3453,11 +3551,11 @@ export function applyBlendSegment(
       grainScale = clamp(0.75 + d / 165, 0.75, 2.0);
     }
   } else if (mode === 'watercolor' && dmctx) {
-    // Subtle wet paper tooth so watercolor washes settle organically into cold-press valleys
-    const tile = getBlendGrainTile('coldPressWatercolor', 1.25, 0.42, 0.52, 0.42, true);
+    // High-floor cold-press paper tooth (0.76..1.0) so watercolor grain feels organic without ever punching holes
+    const tile = getBlendGrainTile('coldPressWatercolor', 1.15, 0.38, 0.78, 0.24, true);
     if (tile) {
       grainPat = dmctx.createPattern(tile, 'repeat');
-      grainScale = clamp(0.85 + d / 150, 0.85, 2.1);
+      grainScale = clamp(0.9 + d / 160, 0.9, 2.0);
     }
   }
 
@@ -3474,12 +3572,77 @@ export function applyBlendSegment(
     lctx.clearRect(0, 0, localDim, localDim);
     if (sw > 0 && sh > 0) {
       lctx.imageSmoothingEnabled = true;
-      lctx.imageSmoothingQuality = 'high';
-      lctx.drawImage(ctx.canvas, sx, sy, sw, sh, sx - (px - pr), sy - (py - pr), sw, sh);
+      lctx.imageSmoothingQuality = 'low';
+      lctx.drawImage(sourceCanvas, sx, sy, sw, sh, sx - (px - pr), sy - (py - pr), sw, sh);
       return true;
     }
     return false;
   };
+
+  // Pre-build & cache constant radial masks once per segment instead of rebuilding inside every stamp step
+  const smudgeK = clamp(0.32 + baseStrength * 0.54, 0.22, 0.88);
+  const blurK = clamp(0.28 + baseStrength * 0.56, 0.22, 0.84);
+  const waterK = clamp(0.30 + baseStrength * 0.52, 0.24, 0.84);
+  if (mode === 'smudge') {
+    const kKey = `smudge:${d}:${Math.round(smudgeK * 40)}`;
+    if (session.cachedMaskKey !== kKey) {
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.globalAlpha = 1;
+      mctx.clearRect(0, 0, d, d);
+      const grad = mctx.createRadialGradient(r, r, r * 0.08, r, r, r);
+      grad.addColorStop(0, `rgba(255,255,255,${smudgeK.toFixed(3)})`);
+      grad.addColorStop(0.58, `rgba(255,255,255,${(smudgeK * 0.62).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      mctx.fillStyle = grad;
+      mctx.fillRect(0, 0, d, d);
+      session.cachedMaskKey = kKey;
+    }
+  } else if (mode === 'soften') {
+    const kKey = `soften:${d}:${Math.round(blurK * 40)}`;
+    if (session.cachedMaskKey !== kKey) {
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.globalAlpha = 1;
+      mctx.clearRect(0, 0, d, d);
+      const grad = mctx.createRadialGradient(r, r, r * 0.04, r, r, r);
+      grad.addColorStop(0, `rgba(255,255,255,${blurK.toFixed(3)})`);
+      grad.addColorStop(0.52, `rgba(255,255,255,${(blurK * 0.54).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      mctx.fillStyle = grad;
+      mctx.fillRect(0, 0, d, d);
+      session.cachedMaskKey = kKey;
+    }
+  } else if (mode === 'watercolor' && dmctx) {
+    const kKey = `watercolor:${d}:${Math.round(waterK * 40)}`;
+    if (session.cachedMaskKey !== kKey) {
+      // Soft, full-bodied watercolor wet brush profile (never hollow, never erases holes!)
+      dmctx.globalCompositeOperation = 'source-over';
+      dmctx.globalAlpha = 1;
+      dmctx.clearRect(0, 0, d, d);
+      const grad = dmctx.createRadialGradient(r, r, r * 0.05, r, r, r);
+      grad.addColorStop(0, `rgba(255,255,255,${waterK.toFixed(3)})`);
+      grad.addColorStop(0.56, `rgba(255,255,255,${(waterK * 0.82).toFixed(3)})`);
+      grad.addColorStop(0.84, `rgba(255,255,255,${(waterK * 0.44).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      dmctx.fillStyle = grad;
+      dmctx.fillRect(0, 0, d, d);
+      session.cachedMaskKey = kKey;
+    }
+  } else {
+    session.cachedMaskKey = '';
+  }
+
+  sctx.imageSmoothingEnabled = true;
+  sctx.imageSmoothingQuality = 'low';
+  cctx.imageSmoothingEnabled = true;
+  cctx.imageSmoothingQuality = 'low';
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'low';
+  if (isMultiLayerSample && sourceCtx) {
+    sourceCtx.save();
+    sourceCtx.imageSmoothingEnabled = true;
+    sourceCtx.imageSmoothingQuality = 'low';
+  }
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
@@ -3494,27 +3657,19 @@ export function applyBlendSegment(
 
     sctx.globalCompositeOperation = 'source-over';
     sctx.globalAlpha = 1;
-    sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'high';
     sctx.clearRect(0, 0, d, d);
 
-    mctx.globalCompositeOperation = 'source-over';
-    mctx.globalAlpha = 1;
-    mctx.clearRect(0, 0, d, d);
+    if (mode !== 'smudge' && mode !== 'soften') {
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.globalAlpha = 1;
+      mctx.clearRect(0, 0, d, d);
+    }
 
     let useWaterComposite = false;
 
     if (mode === 'soften') {
       // ─── BLUR: True in-place optical Gaussian blur (zero sideways pigment dragging) ───
-      // Uses exact premultiplied lerp (destination-out + lighter) so hard opaque edges dissolve smoothly on both sides!
-      const blurK = clamp(0.28 + baseStrength * 0.56, 0.22, 0.84);
-      const grad = mctx.createRadialGradient(r, r, r * 0.04, r, r, r);
-      grad.addColorStop(0, `rgba(255,255,255,${blurK.toFixed(3)})`);
-      grad.addColorStop(0.52, `rgba(255,255,255,${(blurK * 0.54).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      mctx.fillStyle = grad;
-      mctx.fillRect(0, 0, d, d);
-
+      // Uses cached radial mask + exact premultiplied lerp so hard opaque edges dissolve smoothly on both sides!
       const blurAtPoint = (px: number, py: number) => {
         sctx.globalCompositeOperation = 'source-over';
         sctx.clearRect(0, 0, d, d);
@@ -3525,11 +3680,11 @@ export function applyBlendSegment(
         sctx.drawImage(blendMask!, 0, 0);
         sctx.globalCompositeOperation = 'source-over';
 
-        ctx.save();
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
         if (alphaLock) {
           ctx.globalCompositeOperation = 'source-atop';
+          ctx.drawImage(session.sampleCanvas, px - r, py - r);
+        } else if (isMultiLayerSample) {
+          ctx.globalCompositeOperation = 'source-over';
           ctx.drawImage(session.sampleCanvas, px - r, py - r);
         } else {
           ctx.globalCompositeOperation = 'destination-out';
@@ -3537,7 +3692,13 @@ export function applyBlendSegment(
           ctx.globalCompositeOperation = 'lighter';
           ctx.drawImage(session.sampleCanvas, px - r, py - r);
         }
-        ctx.restore();
+
+        if (isMultiLayerSample && sourceCtx) {
+          sourceCtx.globalCompositeOperation = 'destination-out';
+          sourceCtx.drawImage(blendMask!, px - r, py - r);
+          sourceCtx.globalCompositeOperation = 'lighter';
+          sourceCtx.drawImage(session.sampleCanvas, px - r, py - r);
+        }
 
         if (px - r < session.minX) session.minX = px - r;
         if (py - r < session.minY) session.minY = py - r;
@@ -3553,61 +3714,56 @@ export function applyBlendSegment(
       }
       continue;
     } else if (mode === 'watercolor' && dmctx && blendDepositMask) {
-      // ─── WATER BLEND: Wet dilution, wide capillary bloom & delicate wet backrun rim ───
+      // ─── WATER BLEND: Soft wet diffusion + smooth carried pigment flow (zero transparent holes!) ───
       useWaterComposite = true;
 
-      // Build soft diffused wet wash: 58% blurred local puddle + 42% blurred carried wet pigment
+      // 1. Single fast optical diffusion pass on local paint around (cx, cy)
       if (sampleLocalPadded(cx, cy) && blendLocal && blendBlurMid) {
         drawMultiStageBlur(blendLocal, localDim, localDim, blendBlurMid, session.blurCanvas, sctx, 0, 0, d, d, pad);
+      } else if (sampleSW > 0 && sampleSH > 0) {
+        sctx.drawImage(
+          sourceCanvas,
+          sampleSX,
+          sampleSY,
+          sampleSW,
+          sampleSH,
+          sampleSX - (cx - r),
+          sampleSY - (cy - r),
+          sampleSW,
+          sampleSH
+        );
       }
-      if (blendBlurMid) {
-        sctx.save();
-        sctx.globalAlpha = 0.44;
-        drawMultiStageBlur(session.carryCanvas, d, d, blendBlurMid, session.blurCanvas, sctx, 0, 0, d, d, 0);
-        sctx.restore();
-      } else {
-        sctx.save();
-        sctx.globalAlpha = 0.44;
-        sctx.drawImage(session.carryCanvas, 0, 0);
-        sctx.restore();
-      }
 
-      // 1. Center water-lift mask (dilutes dense pigment in the wet core so heavy strokes turn translucent)
-      const liftK = clamp(0.14 + baseStrength * 0.34, 0.1, 0.48);
-      const liftGrad = mctx.createRadialGradient(r, r, r * 0.04, r, r, r * 0.86);
-      liftGrad.addColorStop(0, `rgba(255,255,255,${liftK.toFixed(3)})`);
-      liftGrad.addColorStop(0.55, `rgba(255,255,255,${(liftK * 0.46).toFixed(3)})`);
-      liftGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      mctx.fillStyle = liftGrad;
-      mctx.fillRect(0, 0, d, d);
+      // 2. Exact premultiplied mix with carried wet pigment (62% diffused local wash + 38% wet carry)
+      // Preserves full alpha on painted strokes and blooms softly across edges into transparent paper!
+      const carryMix = clamp(0.32 + baseStrength * 0.16, 0.26, 0.48);
+      sctx.save();
+      sctx.globalCompositeOperation = 'destination-out';
+      sctx.globalAlpha = carryMix;
+      sctx.fillStyle = '#000000';
+      sctx.fillRect(0, 0, d, d);
+      sctx.globalCompositeOperation = 'lighter';
+      sctx.globalAlpha = carryMix;
+      sctx.drawImage(session.carryCanvas, 0, 0);
+      sctx.restore();
 
-      // 2. Wide watery bloom deposit mask with subtle capillary rim at 0.72r (diluted center, pigment-gathering edge)
-      dmctx.globalCompositeOperation = 'source-over';
-      dmctx.globalAlpha = 1;
-      dmctx.clearRect(0, 0, d, d);
-      const depK = clamp(0.16 + baseStrength * 0.38, 0.12, 0.56);
-      const depGrad = dmctx.createRadialGradient(r, r, r * 0.02, r, r, r);
-      depGrad.addColorStop(0, `rgba(255,255,255,${(depK * 0.48).toFixed(3)})`);
-      depGrad.addColorStop(0.5, `rgba(255,255,255,${(depK * 0.72).toFixed(3)})`);
-      depGrad.addColorStop(0.76, `rgba(255,255,255,${depK.toFixed(3)})`);
-      depGrad.addColorStop(0.92, `rgba(255,255,255,${(depK * 0.45).toFixed(3)})`);
-      depGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      dmctx.fillStyle = depGrad;
-      dmctx.fillRect(0, 0, d, d);
-
-      // World-locked cold-press watercolor tooth modulation
+      // 3. Build active wet mask in blendMask from cached smooth radial profile + subtle world-locked paper tooth
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.globalAlpha = 1;
+      mctx.drawImage(blendDepositMask, 0, 0);
       if (grainPat) {
-        dmctx.save();
-        dmctx.globalCompositeOperation = 'destination-in';
-        dmctx.translate(-(cx - r), -(cy - r));
-        dmctx.scale(grainScale, grainScale);
-        dmctx.fillStyle = grainPat;
-        dmctx.fillRect((cx - r) / grainScale, (cy - r) / grainScale, d / grainScale, d / grainScale);
-        dmctx.restore();
+        mctx.save();
+        mctx.globalCompositeOperation = 'destination-in';
+        mctx.translate(-(cx - r), -(cy - r));
+        mctx.scale(grainScale, grainScale);
+        mctx.fillStyle = grainPat;
+        mctx.fillRect((cx - r) / grainScale, (cy - r) / grainScale, d / grainScale, d / grainScale);
+        mctx.restore();
       }
 
+      // 4. Mask diffused wet wash by the EXACT SAME mask used for destination-out -> exact alpha-preserving lerp!
       sctx.globalCompositeOperation = 'destination-in';
-      sctx.drawImage(blendDepositMask, 0, 0);
+      sctx.drawImage(blendMask!, 0, 0);
       sctx.globalCompositeOperation = 'source-over';
     } else if (mode === 'grain') {
       // ─── GRAIN RUB: Dry paper-tooth tortillon (world-locked high-contrast cold-press ridges) ───
@@ -3659,7 +3815,7 @@ export function applyBlendSegment(
         sctx.fillRect(0, 0, d, d);
         sctx.globalCompositeOperation = 'lighter';
         sctx.globalAlpha = 0.45;
-        sctx.drawImage(ctx.canvas, osx, osy, osw, osh, osx - (offX - r), osy - (offY - r), osw, osh);
+        sctx.drawImage(sourceCanvas, osx, osy, osw, osh, osx - (offX - r), osy - (offY - r), osw, osh);
         sctx.restore();
       }
 
@@ -3693,16 +3849,7 @@ export function applyBlendSegment(
       sctx.drawImage(blendMask!, 0, 0);
       sctx.globalCompositeOperation = 'source-over';
     } else {
-      // ─── SMUDGE: Silky directional finger/paint push-pull with long comet tail ───
-      // True premultiplied lerp pushes paint cleanly whether dragging from paint->paper OR paper->paint!
-      const smudgeK = clamp(0.32 + baseStrength * 0.54, 0.22, 0.88);
-      const grad = mctx.createRadialGradient(r, r, r * 0.08, r, r, r);
-      grad.addColorStop(0, `rgba(255,255,255,${smudgeK.toFixed(3)})`);
-      grad.addColorStop(0.58, `rgba(255,255,255,${(smudgeK * 0.62).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      mctx.fillStyle = grad;
-      mctx.fillRect(0, 0, d, d);
-
+      // ─── SMUDGE: Silky directional finger/paint push-pull using cached radial falloff mask ───
       sctx.drawImage(session.carryCanvas, 0, 0);
       sctx.globalCompositeOperation = 'destination-in';
       sctx.drawImage(blendMask!, 0, 0);
@@ -3711,21 +3858,30 @@ export function applyBlendSegment(
 
     // Composite onto target layer canvas
     const stampAt = (px: number, py: number) => {
-      ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
       if (alphaLock) {
         ctx.globalCompositeOperation = 'source-atop';
         ctx.drawImage(session.sampleCanvas, px - r, py - r);
       } else if (useWaterComposite) {
-        // Water Blend: lift core gently, then deposit wider capillary watercolor wash via source-over (zero blowout!)
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.drawImage(blendMask!, px - r, py - r);
+        if (isMultiLayerSample) {
+          // Multi-layer wet wash: softly replaces active pixels where already painted and deposits wet bloom cleanly
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.drawImage(blendMask!, px - r, py - r);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(session.sampleCanvas, px - r, py - r);
+        } else {
+          // Exact GPU premultiplied lerp: dst' = (1 - mask) * dst + mask * wetWash (zero holes, silky diffusion!)
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.drawImage(blendMask!, px - r, py - r);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(session.sampleCanvas, px - r, py - r);
+        }
+        if (session.onWaterDeposit && (i === 1 || i % 3 === 0)) {
+          session.onWaterDeposit(px, py, r, clamp(0.24 + baseStrength * 0.36, 0.18, 0.62));
+        }
+      } else if (isMultiLayerSample) {
+        // Multi-layer sample deposit: blends cleanly onto empty or painted active layers without erasing
         ctx.globalCompositeOperation = 'source-over';
         ctx.drawImage(session.sampleCanvas, px - r, py - r);
-        if (session.onWaterDeposit) {
-          session.onWaterDeposit(px, py, r, clamp(0.28 + baseStrength * 0.42, 0.2, 0.72));
-        }
       } else {
         // Exact GPU premultiplied lerp: dst' = (1 - mask) * dst + mask * src
         ctx.globalCompositeOperation = 'destination-out';
@@ -3733,7 +3889,13 @@ export function applyBlendSegment(
         ctx.globalCompositeOperation = 'lighter';
         ctx.drawImage(session.sampleCanvas, px - r, py - r);
       }
-      ctx.restore();
+
+      if (isMultiLayerSample && sourceCtx) {
+        sourceCtx.globalCompositeOperation = 'destination-out';
+        sourceCtx.drawImage(blendMask!, px - r, py - r);
+        sourceCtx.globalCompositeOperation = 'lighter';
+        sourceCtx.drawImage(session.sampleCanvas, px - r, py - r);
+      }
 
       if (px - r < session.minX) session.minX = px - r;
       if (py - r < session.minY) session.minY = py - r;
@@ -3748,13 +3910,12 @@ export function applyBlendSegment(
       for (const pt of pts) stampAt(pt.x, pt.y);
     }
 
-    // Exact premultiplied lerp carry update: carry = (1 - refresh) * carry + refresh * canvasUnderBrush
+    // Exact premultiplied lerp carry update: carry = (1 - refresh) * carry + refresh * sourceUnderBrush
     if (sampleSW > 0 && sampleSH > 0) {
       const dstX = sampleSX - (cx - r);
       const dstY = sampleSY - (cy - r);
-      cctx.save();
-      cctx.imageSmoothingEnabled = true;
-      cctx.imageSmoothingQuality = 'high';
+      cctx.globalCompositeOperation = 'source-over';
+      cctx.globalAlpha = 1;
       if (dstX > 0.01) cctx.clearRect(0, 0, Math.ceil(dstX), d);
       if (dstY > 0.01) cctx.clearRect(0, 0, d, Math.ceil(dstY));
       if (dstX + sampleSW < d - 0.01) cctx.clearRect(Math.floor(dstX + sampleSW), 0, d, d);
@@ -3766,9 +3927,15 @@ export function applyBlendSegment(
       cctx.fillRect(0, 0, d, d);
       cctx.globalCompositeOperation = 'lighter';
       cctx.globalAlpha = carryRefresh;
-      cctx.drawImage(ctx.canvas, sampleSX, sampleSY, sampleSW, sampleSH, dstX, dstY, sampleSW, sampleSH);
-      cctx.restore();
+      cctx.drawImage(sourceCanvas, sampleSX, sampleSY, sampleSW, sampleSH, dstX, dstY, sampleSW, sampleSH);
     }
+  }
+
+  cctx.globalCompositeOperation = 'source-over';
+  cctx.globalAlpha = 1;
+  ctx.restore();
+  if (isMultiLayerSample && sourceCtx) {
+    sourceCtx.restore();
   }
 
   session.lastX = tx;

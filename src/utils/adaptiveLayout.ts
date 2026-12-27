@@ -1,12 +1,11 @@
 import { FloatingLayoutConfig, WorkspaceLayoutMode } from '../types/studio';
 
 /**
- * Phase 4: Adaptive Layouts for Android Phones, Tablets & Desktop/Web PWAs
+ * Adaptive Layouts & Auto Device Scaling for Android Phones, Tablets & Desktop/Web PWAs.
  *
- * Detects the active viewport form-factor and input ergonomics (phone-portrait,
- * phone-landscape, tablet, desktop) and generates tailored thumb-zone or widescreen
- * floating dock layouts while respecting Left/Right-Hand interface preferences and
- * the strict <= 15% mobile sticky surface cap.
+ * Automatically inspects viewport dimensions, device pixel ratio, and touch ergonomics
+ * to compute an optimal overlay scale across compact/standard/large/landscape phones,
+ * tablets, and desktop screens, while allowing optional manual scale overrides.
  */
 
 export type DetectedFormFactor = 'phone-portrait' | 'phone-landscape' | 'tablet' | 'desktop';
@@ -19,12 +18,22 @@ export type DisplayTier =
   | 'tablet'
   | 'desktop';
 
+export interface DisplayScaleOptions {
+  autoDeviceScale?: boolean;
+  overlayScaleOverride?: number;
+  devicePixelRatio?: number;
+  coarsePointer?: boolean;
+}
+
 export interface DisplayMetrics {
   tier: DisplayTier;
   width: number;
   height: number;
   uiScale: number;
   displayScale: number;
+  autoComputedScale: number;
+  appliedMultiplier: number;
+  isAutoScaled: boolean;
   btnSizePx: number;
   iconSizePx: number;
   dockSlotW: number;
@@ -36,6 +45,7 @@ export interface DisplayMetrics {
   panelMaxHDvh: number;
   isLandscapePhone: boolean;
   isCompactPhone: boolean;
+  scaleSummary: string;
 }
 
 export interface AdaptiveWorkspaceProfile {
@@ -54,8 +64,81 @@ function clampNum(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+function getTierDisplayName(tier: DisplayTier): string {
+  switch (tier) {
+    case 'phone-compact':
+      return 'Compact Phone';
+    case 'phone-standard':
+      return 'Standard Phone';
+    case 'phone-large':
+      return 'Large Phone';
+    case 'phone-landscape':
+      return 'Phone Landscape';
+    case 'tablet':
+      return 'Tablet';
+    default:
+      return 'Desktop';
+  }
+}
+
+function computeAutoErgonomicAdjustment(
+  tier: DisplayTier,
+  dpr: number,
+  coarsePointer: boolean
+): number {
+  let factor = 1;
+  // High-DPI phones (3x+ like Galaxy S Ultra / Pixel Pro) benefit from crisp, slightly tighter chrome
+  // while coarse touch tablets get a tiny lift for confident thumb taps.
+  if (tier === 'phone-compact' && dpr >= 3) {
+    factor *= 0.97;
+  } else if (tier === 'phone-large' && coarsePointer) {
+    factor *= 1.02;
+  } else if (tier === 'tablet' && coarsePointer) {
+    factor *= 1.02;
+  } else if (tier === 'desktop' && !coarsePointer && dpr >= 2) {
+    factor *= 0.98;
+  }
+  return factor;
+}
+
+function applyOverlayScaleMultiplier(
+  base: Omit<DisplayMetrics, 'autoComputedScale' | 'appliedMultiplier' | 'isAutoScaled' | 'scaleSummary'>,
+  autoDeviceScale: boolean,
+  overlayScaleOverride: number,
+  dpr: number,
+  coarsePointer: boolean
+): DisplayMetrics {
+  const autoAdjust = computeAutoErgonomicAdjustment(base.tier, dpr, coarsePointer);
+  const autoScale = Number(clampNum(base.displayScale * autoAdjust, 0.82, 1.12).toFixed(3));
+  const multiplier = autoDeviceScale
+    ? autoAdjust
+    : clampNum(overlayScaleOverride || 1, 0.8, 1.25);
+
+  const finalUiScale = Number(clampNum(base.uiScale * multiplier, 0.78, 1.28).toFixed(3));
+  const finalDisplayScale = Number(clampNum(base.displayScale * multiplier, 0.78, 1.28).toFixed(3));
+  const pct = Math.round(finalDisplayScale * 100);
+  const tierName = getTierDisplayName(base.tier);
+
+  return {
+    ...base,
+    uiScale: finalUiScale,
+    displayScale: finalDisplayScale,
+    autoComputedScale: autoScale,
+    appliedMultiplier: Number(multiplier.toFixed(3)),
+    isAutoScaled: autoDeviceScale,
+    btnSizePx: Math.round(clampNum(base.btnSizePx * multiplier, 34, 54)),
+    iconSizePx: Math.round(clampNum(base.iconSizePx * multiplier, 17, 26)),
+    dockSlotW: Math.round(clampNum(base.dockSlotW * multiplier, 30, 52)),
+    dockSlotH: Math.round(clampNum(base.dockSlotH * multiplier, 48, 108)),
+    railSizeH: Math.round(clampNum(base.railSizeH * multiplier, 74, 196)),
+    railOpacityH: Math.round(clampNum(base.railOpacityH * multiplier, 66, 176)),
+    edgeGapPx: Math.round(clampNum(base.edgeGapPx * (0.65 + multiplier * 0.35), 5, 14)),
+    scaleSummary: `${autoDeviceScale ? 'Auto' : 'Manual'} · ${tierName} · ${pct}%`,
+  };
+}
+
 /**
- * Computes responsive display sizing covering modern phones (last 5-6 years):
+ * Computes responsive display sizing covering modern phones, tablets, and desktops:
  * - Compact phones: 360x640-375x812 (Galaxy S base, iPhone SE 2/3, iPhone 12/13 mini)
  * - Standard phones: 384x854-412x915 (iPhone 12-16/Pro, Pixel 6-9, Galaxy S+)
  * - Large phones: 420x915-456x998 (iPhone Pro Max/Plus, Galaxy Ultra, Pixel Pro XL)
@@ -63,147 +146,199 @@ function clampNum(v: number, min: number, max: number): number {
  * - Foldables & tablets: minSide >= 600px
  * - Desktop: wide viewports
  */
-export function computeDisplayMetrics(width: number, height: number): DisplayMetrics {
+export function computeDisplayMetrics(
+  width: number,
+  height: number,
+  options?: DisplayScaleOptions
+): DisplayMetrics {
   const safeW = Math.max(280, Math.round(width || 390));
   const safeH = Math.max(280, Math.round(height || 844));
   const minSide = Math.min(safeW, safeH);
   const maxSide = Math.max(safeW, safeH);
   const isLandscape = safeW > safeH;
+  const autoDeviceScale = options?.autoDeviceScale ?? true;
+  const overlayScaleOverride = options?.overlayScaleOverride ?? 1;
+  const dpr =
+    options?.devicePixelRatio ??
+    (typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+      ? window.devicePixelRatio
+      : 1);
+  const coarsePointer =
+    options?.coarsePointer ??
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
 
   if (safeH <= 500 && isLandscape && safeW < 1080) {
     const hFactor = clampNum(safeH / 380, 0.86, 0.96);
-    return {
-      tier: 'phone-landscape',
-      width: safeW,
-      height: safeH,
-      uiScale: Number(hFactor.toFixed(3)),
-      displayScale: Number(clampNum(hFactor, 0.85, 0.94).toFixed(3)),
-      btnSizePx: Math.round(clampNum(safeH * 0.094, 34, 40)),
-      iconSizePx: Math.round(clampNum(safeH * 0.05, 18, 21)),
-      dockSlotW: Math.round(clampNum(safeH * 0.09, 32, 38)),
-      dockSlotH: Math.round(clampNum(safeH * 0.145, 50, 60)),
-      railSizeH: Math.round(clampNum(safeH * 0.24, 76, 106)),
-      railOpacityH: Math.round(clampNum(safeH * 0.21, 68, 94)),
-      edgeGapPx: 6,
-      panelMaxW: Math.min(368, safeW - 20),
-      panelMaxHDvh: 88,
-      isLandscapePhone: true,
-      isCompactPhone: true,
-    };
+    return applyOverlayScaleMultiplier(
+      {
+        tier: 'phone-landscape',
+        width: safeW,
+        height: safeH,
+        uiScale: Number(hFactor.toFixed(3)),
+        displayScale: Number(clampNum(hFactor, 0.85, 0.94).toFixed(3)),
+        btnSizePx: Math.round(clampNum(safeH * 0.094, 34, 40)),
+        iconSizePx: Math.round(clampNum(safeH * 0.05, 18, 21)),
+        dockSlotW: Math.round(clampNum(safeH * 0.09, 32, 38)),
+        dockSlotH: Math.round(clampNum(safeH * 0.145, 50, 60)),
+        railSizeH: Math.round(clampNum(safeH * 0.24, 76, 106)),
+        railOpacityH: Math.round(clampNum(safeH * 0.21, 68, 94)),
+        edgeGapPx: 6,
+        panelMaxW: Math.min(380, safeW - 20),
+        panelMaxHDvh: 88,
+        isLandscapePhone: true,
+        isCompactPhone: true,
+      },
+      autoDeviceScale,
+      overlayScaleOverride,
+      dpr,
+      coarsePointer
+    );
   }
 
   if (minSide < 600 && maxSide < 1040 && !isLandscape) {
     if (safeW < 385 || safeH <= 700) {
       const s = clampNum(Math.min(safeW / 385, safeH / 740), 0.88, 0.94);
-      return {
-        tier: 'phone-compact',
-        width: safeW,
-        height: safeH,
-        uiScale: Number(s.toFixed(3)),
-        displayScale: Number(clampNum(s, 0.88, 0.92).toFixed(3)),
-        btnSizePx: safeW < 368 ? 38 : 40,
-        iconSizePx: 20,
-        dockSlotW: safeW < 368 ? 33 : 35,
-        dockSlotH: safeH <= 680 ? 58 : 62,
-        railSizeH: safeH <= 680 ? 100 : 108,
-        railOpacityH: safeH <= 680 ? 88 : 96,
-        edgeGapPx: 6,
-        panelMaxW: Math.min(344, safeW - 12),
-        panelMaxHDvh: safeH <= 680 ? 82 : 78,
-        isLandscapePhone: false,
-        isCompactPhone: true,
-      };
+      return applyOverlayScaleMultiplier(
+        {
+          tier: 'phone-compact',
+          width: safeW,
+          height: safeH,
+          uiScale: Number(s.toFixed(3)),
+          displayScale: Number(clampNum(s, 0.88, 0.92).toFixed(3)),
+          btnSizePx: safeW < 368 ? 38 : 40,
+          iconSizePx: 20,
+          dockSlotW: safeW < 368 ? 33 : 35,
+          dockSlotH: safeH <= 680 ? 58 : 62,
+          railSizeH: safeH <= 680 ? 100 : 108,
+          railOpacityH: safeH <= 680 ? 88 : 96,
+          edgeGapPx: 6,
+          panelMaxW: Math.min(352, safeW - 12),
+          panelMaxHDvh: safeH <= 680 ? 84 : 80,
+          isLandscapePhone: false,
+          isCompactPhone: true,
+        },
+        autoDeviceScale,
+        overlayScaleOverride,
+        dpr,
+        coarsePointer
+      );
     }
 
     if (safeW < 420) {
       const s = clampNum(safeW / 412, 0.92, 0.96);
-      return {
-        tier: 'phone-standard',
-        width: safeW,
-        height: safeH,
-        uiScale: Number(s.toFixed(3)),
-        displayScale: Number(clampNum(s, 0.91, 0.95).toFixed(3)),
-        btnSizePx: 40,
-        iconSizePx: 20,
-        dockSlotW: safeW < 400 ? 35 : 37,
-        dockSlotH: safeW < 400 ? 64 : 68,
-        railSizeH: 118,
-        railOpacityH: 104,
-        edgeGapPx: 6,
-        panelMaxW: Math.min(372, safeW - 14),
-        panelMaxHDvh: 78,
-        isLandscapePhone: false,
-        isCompactPhone: false,
-      };
+      return applyOverlayScaleMultiplier(
+        {
+          tier: 'phone-standard',
+          width: safeW,
+          height: safeH,
+          uiScale: Number(s.toFixed(3)),
+          displayScale: Number(clampNum(s, 0.91, 0.95).toFixed(3)),
+          btnSizePx: 40,
+          iconSizePx: 20,
+          dockSlotW: safeW < 400 ? 35 : 37,
+          dockSlotH: safeW < 400 ? 64 : 68,
+          railSizeH: 118,
+          railOpacityH: 104,
+          edgeGapPx: 6,
+          panelMaxW: Math.min(384, safeW - 14),
+          panelMaxHDvh: 80,
+          isLandscapePhone: false,
+          isCompactPhone: false,
+        },
+        autoDeviceScale,
+        overlayScaleOverride,
+        dpr,
+        coarsePointer
+      );
     }
 
     // Large portrait phones: 420–599px (iPhone Pro Max / Plus, Galaxy Ultra, Pixel Pro XL)
     const s = clampNum(safeW / 440, 0.94, 0.99);
-    return {
-      tier: 'phone-large',
-      width: safeW,
-      height: safeH,
-      uiScale: Number(s.toFixed(3)),
-      displayScale: Number(clampNum(s, 0.94, 0.98).toFixed(3)),
-      btnSizePx: 42,
-      iconSizePx: 21,
-      dockSlotW: 38,
-      dockSlotH: 70,
-      railSizeH: 128,
-      railOpacityH: 114,
-      edgeGapPx: 7,
-      panelMaxW: Math.min(404, safeW - 16),
-      panelMaxHDvh: 78,
-      isLandscapePhone: false,
-      isCompactPhone: false,
-    };
+    return applyOverlayScaleMultiplier(
+      {
+        tier: 'phone-large',
+        width: safeW,
+        height: safeH,
+        uiScale: Number(s.toFixed(3)),
+        displayScale: Number(clampNum(s, 0.94, 0.98).toFixed(3)),
+        btnSizePx: 42,
+        iconSizePx: 21,
+        dockSlotW: 38,
+        dockSlotH: 70,
+        railSizeH: 128,
+        railOpacityH: 114,
+        edgeGapPx: 7,
+        panelMaxW: Math.min(416, safeW - 16),
+        panelMaxHDvh: 80,
+        isLandscapePhone: false,
+        isCompactPhone: false,
+      },
+      autoDeviceScale,
+      overlayScaleOverride,
+      dpr,
+      coarsePointer
+    );
   }
 
   const detected = detectDeviceFormFactor(safeW, safeH);
   if (detected === 'tablet') {
-    return {
-      tier: 'tablet',
-      width: safeW,
-      height: safeH,
-      uiScale: 1.06,
-      displayScale: 1.06,
-      btnSizePx: 46,
-      iconSizePx: 22,
-      dockSlotW: 44,
-      dockSlotH: 94,
-      railSizeH: 170,
-      railOpacityH: 150,
-      edgeGapPx: 10,
-      panelMaxW: 368,
-      panelMaxHDvh: 78,
-      isLandscapePhone: false,
-      isCompactPhone: false,
-    };
+    return applyOverlayScaleMultiplier(
+      {
+        tier: 'tablet',
+        width: safeW,
+        height: safeH,
+        uiScale: 1.04,
+        displayScale: 1.04,
+        btnSizePx: 46,
+        iconSizePx: 22,
+        dockSlotW: 44,
+        dockSlotH: 92,
+        railSizeH: 166,
+        railOpacityH: 148,
+        edgeGapPx: 10,
+        panelMaxW: 392,
+        panelMaxHDvh: 80,
+        isLandscapePhone: false,
+        isCompactPhone: false,
+      },
+      autoDeviceScale,
+      overlayScaleOverride,
+      dpr,
+      coarsePointer
+    );
   }
 
-  return {
-    tier: 'desktop',
-    width: safeW,
-    height: safeH,
-    uiScale: 1.02,
-    displayScale: 1.02,
-    btnSizePx: 44,
-    iconSizePx: 21,
-    dockSlotW: 42,
-    dockSlotH: 90,
-    railSizeH: 168,
-    railOpacityH: 148,
-    edgeGapPx: 10,
-    panelMaxW: 368,
-    panelMaxHDvh: 80,
-    isLandscapePhone: false,
-    isCompactPhone: false,
-  };
+  return applyOverlayScaleMultiplier(
+    {
+      tier: 'desktop',
+      width: safeW,
+      height: safeH,
+      uiScale: 1.02,
+      displayScale: 1.02,
+      btnSizePx: 44,
+      iconSizePx: 21,
+      dockSlotW: 42,
+      dockSlotH: 88,
+      railSizeH: 164,
+      railOpacityH: 146,
+      edgeGapPx: 10,
+      panelMaxW: 396,
+      panelMaxHDvh: 82,
+      isLandscapePhone: false,
+      isCompactPhone: false,
+    },
+    autoDeviceScale,
+    overlayScaleOverride,
+    dpr,
+    coarsePointer
+  );
 }
 
 /**
  * Syncs live display sizing tokens onto <html> so all floating chrome, menus,
- * toolbars, sliders, and popovers scale cohesively across phone generations.
+ * toolbars, sliders, and popovers scale cohesively across devices.
  */
 export function applyDisplayMetricsCssVars(metrics: DisplayMetrics): void {
   if (typeof document === 'undefined') return;
@@ -247,9 +382,10 @@ export function resolveAdaptiveWorkspaceProfile(
   width: number,
   height: number,
   mode: WorkspaceLayoutMode = 'auto',
-  desktopRailEnabled = true
+  desktopRailEnabled = true,
+  scaleOptions?: DisplayScaleOptions
 ): AdaptiveWorkspaceProfile {
-  const metrics = computeDisplayMetrics(width, height);
+  const metrics = computeDisplayMetrics(width, height, scaleOptions);
   const detected = detectDeviceFormFactor(width, height);
   const effectiveMode: Exclude<WorkspaceLayoutMode, 'auto'> =
     mode === 'auto'

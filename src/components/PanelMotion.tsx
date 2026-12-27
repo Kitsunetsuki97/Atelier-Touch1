@@ -12,26 +12,26 @@ export type PanelSlideOrigin =
   | 'sheet-bottom-right'
   | 'sheet-bottom-left';
 
-export const PANEL_ENTER_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+export const PANEL_ENTER_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 export const PANEL_EXIT_EASE: [number, number, number, number] = [0.4, 0, 1, 1];
 
 export const PANEL_ENTER_TRANSITION: Transition = {
-  duration: 0.2,
+  duration: 0.18,
   ease: PANEL_ENTER_EASE,
 };
 
 export const PANEL_EXIT_TRANSITION: Transition = {
-  duration: 0.14,
+  duration: 0.12,
   ease: PANEL_EXIT_EASE,
 };
 
 export const BACKDROP_ENTER_TRANSITION: Transition = {
-  duration: 0.16,
+  duration: 0.14,
   ease: 'easeOut',
 };
 
 export const BACKDROP_EXIT_TRANSITION: Transition = {
-  duration: 0.12,
+  duration: 0.1,
   ease: 'easeIn',
 };
 

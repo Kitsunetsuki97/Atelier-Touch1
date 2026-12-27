@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
-import { Compass, Download, ExternalLink, Frame, Sparkles, Upload, X } from 'lucide-react';
+import { Compass, Download, ExternalLink, Frame, Lock, RotateCw, Sparkles, Upload, X, ZoomIn } from 'lucide-react';
 import {
   CANVAS_BG_PRESETS,
   CanvasBgMode,
@@ -50,6 +50,8 @@ interface CanvasSetupPopoverProps {
   useCanvasPaperAsBrushGrain?: boolean;
   activeColor: string;
   mirrorView: boolean;
+  lockRotation?: boolean;
+  lockZoom?: boolean;
   pageAssistEnabled?: boolean;
   hasClipboard: boolean;
   hasSelection: boolean;
@@ -66,6 +68,8 @@ interface CanvasSetupPopoverProps {
   onFlipHorizontal: () => void;
   onFlipVertical: () => void;
   onToggleMirrorView: () => void;
+  onToggleLockRotation?: () => void;
+  onToggleLockZoom?: () => void;
   onTogglePageAssist?: () => void;
   onCut: () => void;
   onCopy: () => void;
@@ -210,6 +214,8 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   useCanvasPaperAsBrushGrain = true,
   activeColor,
   mirrorView,
+  lockRotation = false,
+  lockZoom = false,
   pageAssistEnabled = false,
   hasClipboard,
   hasSelection,
@@ -226,6 +232,8 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   onFlipHorizontal,
   onFlipVertical,
   onToggleMirrorView,
+  onToggleLockRotation,
+  onToggleLockZoom,
   onTogglePageAssist,
   onCut,
   onCopy,
@@ -810,6 +818,67 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
                     </button>
                   )}
                 </div>
+
+                {(onToggleLockRotation || onToggleLockZoom) && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    {onToggleLockRotation && (
+                      <button
+                        type="button"
+                        aria-pressed={lockRotation}
+                        onClick={onToggleLockRotation}
+                        className={`min-h-[40px] px-2.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] font-semibold transition active:scale-[0.98] ${
+                          lockRotation
+                            ? 'bg-[#141418] border-[#141418] text-white'
+                            : 'bg-[#F6F7F9] hover:bg-black/[0.05] border-black/10 text-[#141418]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 truncate">
+                          {lockRotation ? (
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <RotateCw className="w-3.5 h-3.5 shrink-0 text-[#52525E]" />
+                          )}
+                          <span className="truncate">Lock Rotation</span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium shrink-0 ${
+                            lockRotation ? 'text-white/80' : 'text-[#646472]'
+                          }`}
+                        >
+                          {lockRotation ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    )}
+                    {onToggleLockZoom && (
+                      <button
+                        type="button"
+                        aria-pressed={lockZoom}
+                        onClick={onToggleLockZoom}
+                        className={`min-h-[40px] px-2.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] font-semibold transition active:scale-[0.98] ${
+                          lockZoom
+                            ? 'bg-[#141418] border-[#141418] text-white'
+                            : 'bg-[#F6F7F9] hover:bg-black/[0.05] border-black/10 text-[#141418]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 truncate">
+                          {lockZoom ? (
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <ZoomIn className="w-3.5 h-3.5 shrink-0 text-[#52525E]" />
+                          )}
+                          <span className="truncate">Lock Zoom</span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium shrink-0 ${
+                            lockZoom ? 'text-white/80' : 'text-[#646472]'
+                          }`}
+                        >
+                          {lockZoom ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Clipboard */}

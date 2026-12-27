@@ -9,6 +9,7 @@ import {
   Download,
   Layers as LayersIcon,
   LayoutGrid,
+  MessageSquarePlus,
   MoreHorizontal,
   Pause,
   Play,
@@ -61,6 +62,7 @@ interface TopFloatingMenuProps {
   onPasteFromClipboard?: () => void;
   onOpenCollab?: () => void;
   onOpenHelpGuide?: () => void;
+  onOpenFeedback?: () => void;
   onQuickExportPng?: () => void;
   onQuickExportTransparentPng?: () => void;
   onQuickExportJpg?: () => void;
@@ -113,6 +115,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   onPasteFromClipboard,
   onOpenCollab,
   onOpenHelpGuide,
+  onOpenFeedback,
   onQuickExportPng,
   onQuickExportTransparentPng,
   onQuickExportJpg,
@@ -513,6 +516,18 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             },
           });
 
+          if (onOpenFeedback) {
+            arcItems.push({
+              id: 'feedback',
+              label: 'Feedback',
+              icon: <MessageSquarePlus className="w-[18px] h-[18px]" />,
+              onClick: () => {
+                closeMenu();
+                onOpenFeedback();
+              },
+            });
+          }
+
           if (!cleanMode && onOpenHelpGuide) {
             arcItems.push({
               id: 'help',
@@ -555,12 +570,22 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                   { x: 64, y: 82 },
                   { x: 108, y: 28 },
                 ]
-              : [
+              : count === 6
+              ? [
                   { x: -112, y: 26 },
                   { x: -66, y: 80 },
                   { x: -56, y: 134 },
                   { x: 56, y: 134 },
                   { x: 66, y: 80 },
+                  { x: 112, y: 26 },
+                ]
+              : [
+                  { x: -112, y: 26 },
+                  { x: -68, y: 78 },
+                  { x: -58, y: 132 },
+                  { x: 0, y: 178 },
+                  { x: 58, y: 132 },
+                  { x: 68, y: 78 },
                   { x: 112, y: 26 },
                 ];
           const maxArcY = Math.max(...arcCoords.map((p) => p.y));

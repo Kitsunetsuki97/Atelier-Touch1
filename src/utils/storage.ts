@@ -1114,6 +1114,7 @@ export const DEFAULT_TOOL_SETTINGS: Record<ToolType, ToolSettings> = {
     scatterRandomness: 0,
     colorRandomness: 0,
     blendModeType: 'smudge',
+    blendSampleAllLayers: true,
     blendPressureEnabled: true,
     blendPressure: 0.82,
     blendSmoothingCurve: { ...DEFAULT_BLEND_SMOOTHING_CURVE },
@@ -1163,6 +1164,7 @@ export const DEFAULT_INTERFACE_PREFS: InterfacePrefs = {
   sidebarYOffset: 0,
   modifyAction: 'quickmenu',
   rotateWithPinch: true,
+  lockZoom: false,
   twoFingerUndo: true,
   threeFingerRedo: true,
   rapidUndoRedoHold: true,
@@ -1186,6 +1188,7 @@ export const DEFAULT_INTERFACE_PREFS: InterfacePrefs = {
   reduceMotion: false,
   // Samsung S Pen defaults (calibrated for natural paper feel on Galaxy S Ultra / Note / Fold / Tab S)
   sPenOnlyMode: 'off',
+  sPenFingerBlend: true,
   sPenPressureEnabled: true,
   sPenPressureOpacity: 0.14,
   sPenPressureCurve: { x1: 0.36, y1: 0.18, x2: 0.64, y2: 0.82 },
@@ -1199,6 +1202,8 @@ export const DEFAULT_INTERFACE_PREFS: InterfacePrefs = {
   sPenHaptics: true,
   workspaceLayoutMode: 'auto',
   desktopStudioRail: true,
+  autoDeviceScale: true,
+  overlayScaleOverride: 1,
   uiScales: { topbar: 1, sliders: 1, steady: 1 },
 };
 
@@ -2024,6 +2029,11 @@ export function loadInterfacePrefs(): InterfacePrefs {
       ...DEFAULT_INTERFACE_PREFS,
       ...(parsed && typeof parsed === 'object' ? parsed : {}),
     };
+    merged.autoDeviceScale =
+      typeof merged.autoDeviceScale === 'boolean' ? merged.autoDeviceScale : true;
+    merged.overlayScaleOverride = Number.isFinite(merged.overlayScaleOverride)
+      ? Math.min(1.25, Math.max(0.8, Number(merged.overlayScaleOverride)))
+      : 1;
     const rawScales = parsed && typeof parsed === 'object' ? parsed.uiScales : null;
     merged.uiScales = {
       topbar: Number.isFinite(rawScales?.topbar) ? Math.min(1.65, Math.max(0.75, Number(rawScales.topbar))) : 1,
@@ -2358,6 +2368,7 @@ export function isBuiltInBrushModified(brushId: BrushToolType, current: ToolSett
     'patternAngle',
     'eraserStyle',
     'blendModeType',
+    'blendSampleAllLayers',
     'blendPressureEnabled',
     'blendPressure',
     'fillTolerance',

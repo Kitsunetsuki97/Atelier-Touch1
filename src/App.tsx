@@ -1,8 +1,10 @@
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Check, Contrast, Eraser, Eye, FlipHorizontal2, Lasso, MessageCircle, RotateCcw, Users } from 'lucide-react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
+import type { InAppCaptureSource } from './components/FeedbackModal';
+import { AppCaptureSpotlight, captureAtelierInAppCanvas } from './utils/appScreenCapture';
 import { ActionsPopover, ActionsTab } from './components/ActionsPopover';
 import { AdjustmentLayerEditor } from './components/AdjustmentLayerEditor';
 import type {
@@ -175,6 +177,8 @@ import {
   renderPredictedStrokeTip,
   renderStrokeSegment,
   renderVectorStrokeOp,
+  repositionStrokeSession,
+  reseedBlendCarry,
   stampInitialPoint,
 } from './utils/brushEngine';
 import { WatercolorFluidSim } from './utils/watercolorSim';
@@ -389,6 +393,11 @@ const TipGrainCreatorModal = React.lazy(() =>
     default: m.TipGrainCreatorModal,
   }))
 );
+const FeedbackModal = React.lazy(() =>
+  import('./components/FeedbackModal').then((m) => ({
+    default: m.FeedbackModal,
+  }))
+);
 
 const MAX_HISTORY = 40;
 const MIN_HISTORY_STEPS = 4;
@@ -553,6 +562,57 @@ function getHistoryDirtyRect(entry: HistoryEntry): DirtyRect | DirtyRect[] | und
 
 function isBrushTool(tool: ToolType): tool is BrushToolType {
   return tool !== 'blend' && tool !== 'eraser' && tool !== 'fill';
+}
+
+function isPointInsideCanvas(x: number, y: number, width: number, height: number): boolean {
+  return x >= 0 && x <= width && y >= 0 && y <= height;
+}
+
+function clipSegmentToCanvas(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  width: number,
+  height: number
+): { ax: number; ay: number; bx: number; by: number; t0: number; t1: number } | null {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t0 = 0;
+  let t1 = 1;
+
+  const edges: [number, number][] = [
+    [-dx, x0],
+    [dx, width - x0],
+    [-dy, y0],
+    [dy, height - y0],
+  ];
+
+  for (let i = 0; i < 4; i++) {
+    const p = edges[i][0];
+    const q = edges[i][1];
+    if (p === 0) {
+      if (q < 0) return null;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+
+  return {
+    ax: x0 + t0 * dx,
+    ay: y0 + t0 * dy,
+    bx: x0 + t1 * dx,
+    by: y0 + t1 * dy,
+    t0,
+    t1,
+  };
 }
 
 export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?: boolean } = {}) {
@@ -781,6 +841,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const [canvasSetupInitialTab, setCanvasSetupInitialTab] = useState<CanvasSetupTab>('paper');
   const [topBarCollapsed, setTopBarCollapsed] = useState<boolean>(false);
   const [helpGuideOpen, setHelpGuideOpen] = useState<boolean>(false);
+  const [feedbackOpen, setFeedbackOpen] = useState<boolean>(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
   const [updateChecking, setUpdateChecking] = useState<boolean>(false);
@@ -1022,11 +1083,26 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
-  const adaptiveProfile = resolveAdaptiveWorkspaceProfile(
-    viewportDims.w,
-    viewportDims.h,
-    interfacePrefs.workspaceLayoutMode ?? 'auto',
-    interfacePrefs.desktopStudioRail ?? true
+  const adaptiveProfile = useMemo(
+    () =>
+      resolveAdaptiveWorkspaceProfile(
+        viewportDims.w,
+        viewportDims.h,
+        interfacePrefs.workspaceLayoutMode ?? 'auto',
+        interfacePrefs.desktopStudioRail ?? true,
+        {
+          autoDeviceScale: interfacePrefs.autoDeviceScale ?? true,
+          overlayScaleOverride: interfacePrefs.overlayScaleOverride ?? 1,
+        }
+      ),
+    [
+      viewportDims.w,
+      viewportDims.h,
+      interfacePrefs.workspaceLayoutMode,
+      interfacePrefs.desktopStudioRail,
+      interfacePrefs.autoDeviceScale,
+      interfacePrefs.overlayScaleOverride,
+    ]
   );
   const adaptiveProfileRef = useRef(adaptiveProfile);
   adaptiveProfileRef.current = adaptiveProfile;
@@ -1288,6 +1364,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   }, []);
   const mirrorViewRef = useRef<boolean>(mirrorView);
   mirrorViewRef.current = mirrorView;
+  const [valueCheckMode, setValueCheckMode] = useState<boolean>(false);
+  const valueCheckModeRef = useRef<boolean>(false);
+  valueCheckModeRef.current = valueCheckMode;
   const activeToolRef = useRef<ToolType>(activeTool);
   activeToolRef.current = activeTool;
   const activeBrushRef = useRef<BrushToolType>(activeBrush);
@@ -1339,6 +1418,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   );
   const drawingPointerIdRef = useRef<number | null>(null);
   const strokeStartTimeRef = useRef<number>(0);
+  const strokeEnteredCanvasRef = useRef<boolean>(false);
+  const strokeLastRawPosRef = useRef<{ x: number; y: number; inside: boolean } | null>(null);
   const activePointersRef = useRef<Map<number, PointerTrack>>(new Map());
   const pinchStateRef = useRef<{
     active: boolean;
@@ -1481,6 +1562,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const sPenBarrelHeldRef = useRef<boolean>(false);
   const sPenBarrelConsumedOnHoverRef = useRef<boolean>(false);
   const sPenLastBarrelTapRef = useRef<number>(0);
+  const sPenDetectedRef = useRef<boolean>(false);
+  const lastSPenStrokeEndRef = useRef<number>(0);
+  const fingerBlendHintShownRef = useRef<boolean>(false);
+  const blendSampleSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sPenHoverEyedropperRef = useRef<{ active: boolean; latestHex: string }>({
     active: false,
     latestHex: '#000000',
@@ -4189,8 +4274,22 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       }
 
       const nodes = document.querySelectorAll<HTMLElement>('[data-studio-toolbar]');
+      const cached: { el: HTMLElement; rect: DOMRect; lastOpacity: number }[] = [];
+      if (autoHide) {
+        // Fast path: when Auto-Fade is enabled we never need layout geometry, avoiding
+        // any forced synchronous getBoundingClientRect reflow on pen/finger down.
+        const emptyRect = new DOMRect(0, 0, 0, 0);
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          el.dataset.strokeFaded = '1';
+          cached.push({ el, rect: emptyRect, lastOpacity: 0 });
+        }
+        toolbarProximityRef.current = cached;
+        return;
+      }
+
       // Separate read pass (getBoundingClientRect) from write pass (style mutations)
-      // to eliminate forced synchronous layout reflow on every finger/pen down.
+      // when proximity dimming is active.
       const rects: { el: HTMLElement; rect: DOMRect }[] = [];
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
@@ -4199,20 +4298,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           rects.push({ el, rect });
         }
       }
-      const cached: { el: HTMLElement; rect: DOMRect; lastOpacity: number }[] = [];
       for (let i = 0; i < rects.length; i++) {
         const { el, rect } = rects[i];
-        if (autoHide) {
-          el.dataset.strokeFaded = '1';
-        } else {
-          el.style.pointerEvents = 'none';
-        }
-        cached.push({ el, rect, lastOpacity: autoHide ? 0 : 1 });
+        el.style.pointerEvents = 'none';
+        cached.push({ el, rect, lastOpacity: 1 });
       }
       toolbarProximityRef.current = cached;
-      if (!autoHide) {
-        updateToolbarProximity(tipX, tipY, fingerX, fingerY);
-      }
+      updateToolbarProximity(tipX, tipY, fingerX, fingerY);
     },
     [updateToolbarProximity]
   );
@@ -5121,6 +5213,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     setLayoutEditMode(false);
     setSketchSparkOpen(false);
     setHelpGuideOpen(false);
+    setFeedbackOpen(false);
     setCloudSyncOpen(false);
     setCollabOpen(false);
     setEditingAdjustmentLayerId(null);
@@ -6357,6 +6450,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     perspectiveAxisRef.current = null;
     rulerStrokeAxisRef.current = null;
     drawingPointerIdRef.current = null;
+    strokeEnteredCanvasRef.current = false;
+    strokeLastRawPosRef.current = null;
     clearToolbarProximity();
     updatePointerCursor(null);
     scheduleComposite();
@@ -6369,6 +6464,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const activeLayer = layersRef.current.find((l) => l.id === activeId);
       const targetCanvas = layerCanvasesRef.current.get(activeId);
       const { width, height } = canvasSizeRef.current;
+
+      // If the stroke started outside the canvas and never entered canvas bounds,
+      // cancel cleanly without pushing a phantom undo step or modifying layer pixels.
+      if (!strokeEnteredCanvasRef.current) {
+        cancelActiveStroke();
+        return;
+      }
 
       // 0. Commit Phase 3 Pressure-Sensitive Vector Ink Stroke / Vector Stroke Eraser
       const vecActive = activeVectorStrokeRef.current;
@@ -6416,6 +6518,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         activeVectorStrokeRef.current = null;
         rulerStrokeAxisRef.current = null;
         drawingPointerIdRef.current = null;
+        strokeEnteredCanvasRef.current = false;
+        strokeLastRawPosRef.current = null;
         clearToolbarProximity();
         updatePointerCursor(null);
         setThumbnailVersion((v) => v + 1);
@@ -6493,6 +6597,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         }
         blendSessionRef.current = null;
         drawingPointerIdRef.current = null;
+        strokeEnteredCanvasRef.current = false;
+        strokeLastRawPosRef.current = null;
         clearToolbarProximity();
         updatePointerCursor(null);
         setThumbnailVersion((v) => v + 1);
@@ -6560,6 +6666,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         predictedPointsRef.current = [];
         strokeSessionRef.current = null;
         drawingPointerIdRef.current = null;
+        strokeEnteredCanvasRef.current = false;
+        strokeLastRawPosRef.current = null;
         clearToolbarProximity();
         updatePointerCursor(null);
         scheduleComposite();
@@ -6574,6 +6682,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         clearLiveStrokeCanvas();
         strokeSessionRef.current = null;
         drawingPointerIdRef.current = null;
+        strokeEnteredCanvasRef.current = false;
+        strokeLastRawPosRef.current = null;
         clearToolbarProximity();
         updatePointerCursor(null);
         return;
@@ -6720,6 +6830,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           predictedPointsRef.current = [];
           strokeSessionRef.current = null;
           drawingPointerIdRef.current = null;
+          strokeEnteredCanvasRef.current = false;
+          strokeLastRawPosRef.current = null;
           clearToolbarProximity();
           updatePointerCursor(null);
           scheduleComposite();
@@ -6977,6 +7089,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       perspectiveAxisRef.current = null;
       rulerStrokeAxisRef.current = null;
       drawingPointerIdRef.current = null;
+      strokeEnteredCanvasRef.current = false;
+      strokeLastRawPosRef.current = null;
       clearToolbarProximity();
       updatePointerCursor(null);
       setThumbnailVersion((v) => v + 1);
@@ -6984,6 +7098,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       scheduleAutosave();
     },
     [
+      cancelActiveStroke,
       clearLiveStrokeCanvas,
       clearToolbarProximity,
       ensureWetPaintCanvas,
@@ -7505,22 +7620,41 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           return;
         }
 
+        let fingerAutoBlendStroke = false;
         if (e.pointerType === 'touch') {
-          const palmMode = interfacePrefsRef.current.sPenOnlyMode;
-          if (palmMode === 'palm-reject') {
-            return;
-          }
+          const prefsNow = interfacePrefsRef.current;
+          const palmMode = prefsNow.sPenOnlyMode;
           if (palmMode === 'finger-pan') {
             spacePanRef.current.dragging = true;
             spacePanRef.current.lastX = e.clientX;
             spacePanRef.current.lastY = e.clientY;
             return;
           }
+          const allowFingerBlend =
+            prefsNow.sPenFingerBlend &&
+            (sPenDetectedRef.current || palmMode === 'palm-reject');
+          if (allowFingerBlend) {
+            const contactW = e.width || 0;
+            const contactH = e.height || 0;
+            const isLikelyPalm =
+              contactW > 42 ||
+              contactH > 42 ||
+              (e.pressure > 0.85 && (contactW > 30 || contactH > 30));
+            const inPostPenGrace = now - lastSPenStrokeEndRef.current < 240;
+            if (isLikelyPalm || inPostPenGrace) {
+              return;
+            }
+            fingerAutoBlendStroke = true;
+          } else if (palmMode === 'palm-reject') {
+            return;
+          }
         }
 
         // Samsung S Pen Side Barrel Button & Double-Press Shortcuts
         let sPenHoldEraseStroke = false;
+        let sPenHoldBlendStroke = false;
         if (e.pointerType === 'pen') {
+          sPenDetectedRef.current = true;
           const barrelDown = isSPenBarrelButtonDown(e);
           if (barrelDown) {
             const prefsNow = interfacePrefsRef.current;
@@ -7549,6 +7683,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
             if (chosenAction === 'hold-eraser') {
               sPenHoldEraseStroke = true;
+              if (!wasAlreadyHeld) {
+                triggerSPenHaptic(prefsNow.sPenHaptics, 10);
+              }
+            } else if (chosenAction === 'hold-blend') {
+              sPenHoldBlendStroke = true;
               if (!wasAlreadyHeld) {
                 triggerSPenHaptic(prefsNow.sPenHaptics, 10);
               }
@@ -7584,6 +7723,38 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 setActiveTool('eraser');
                 showToast('S Pen · Eraser');
               }
+              return;
+            } else if (chosenAction === 'toggle-blend') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 14);
+              activePointersRef.current.delete(e.pointerId);
+              if (activeToolRef.current === 'blend') {
+                const nextBrush = activeBrushRef.current;
+                const slotIdx = dockSlotsRef.current.indexOf(nextBrush);
+                if (slotIdx !== -1) {
+                  activeSlotIndexRef.current = slotIdx;
+                  setActiveSlotIndex(slotIdx);
+                }
+                activeToolRef.current = nextBrush;
+                setActiveTool(nextBrush);
+                showToast(`S Pen · ${TOOL_DESCRIPTIONS[nextBrush].label}`);
+              } else {
+                const slotIdx = dockSlotsRef.current.indexOf('blend');
+                if (slotIdx !== -1) {
+                  activeSlotIndexRef.current = slotIdx;
+                  setActiveSlotIndex(slotIdx);
+                }
+                activeToolRef.current = 'blend';
+                setActiveTool('blend');
+                showToast('S Pen · Blend');
+              }
+              return;
+            } else if (chosenAction === 'value-check') {
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              activePointersRef.current.delete(e.pointerId);
+              const nextVal = !valueCheckModeRef.current;
+              valueCheckModeRef.current = nextVal;
+              setValueCheckMode(nextVal);
+              showToast(nextVal ? 'Value Check · B&W' : 'Value Check · Color');
               return;
             } else if (chosenAction === 'quickmenu') {
               triggerSPenHaptic(prefsNow.sPenHaptics, 14);
@@ -7621,10 +7792,18 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         ) {
           return;
         }
-        const tool: ToolType = sPenHoldEraseStroke ? 'eraser' : activeToolRef.current;
+        const tool: ToolType = sPenHoldEraseStroke
+          ? 'eraser'
+          : sPenHoldBlendStroke || fingerAutoBlendStroke
+          ? 'blend'
+          : activeToolRef.current;
 
         // Procreate Touch & Hold Eyedropper timer (cancels initial dot if held stationary)
-        if (interfacePrefsRef.current.touchHoldAction === 'eyedropper' && !sPenHoldEraseStroke) {
+        if (
+          interfacePrefsRef.current.touchHoldAction === 'eyedropper' &&
+          !sPenHoldEraseStroke &&
+          !sPenHoldBlendStroke
+        ) {
           const holdPointerId = e.pointerId;
           const holdClientX = e.clientX;
           const holdClientY = e.clientY;
@@ -7749,34 +7928,39 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
         }
 
-        if (pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height) {
-          rulerStrokeAxisRef.current = null;
-          return;
-        }
+        const startsInsideCanvas = isPointInsideCanvas(pos.x, pos.y, width, height);
+        strokeEnteredCanvasRef.current = startsInsideCanvas;
+        strokeLastRawPosRef.current = { x: pos.x, y: pos.y, inside: startsInsideCanvas };
 
         // Phase 3: Pressure-Sensitive Vector Ink Layer live drawing & Vector Stroke Eraser
         if (!editingMaskGroupId && activeLayer?.kind === 'vector') {
           if (tool === 'blend') {
             showToast('Vector Ink layer — use any pen/brush or eraser (or Rasterize)');
+            strokeEnteredCanvasRef.current = false;
+            strokeLastRawPosRef.current = null;
             return;
           }
           const beforeStrokes = activeLayer.vectorStrokes ?? [];
           if (tool === 'eraser') {
             const eraserRadius = Math.max(8, (toolSettingsRef.current.eraser?.size ?? 24) * 0.5);
-            const { remaining, erasedCount } = eraseIntersectingVectorStrokes(
-              beforeStrokes,
-              [{ x: pos.x, y: pos.y }],
-              eraserRadius
-            );
-            if (erasedCount > 0) {
-              const nextLayers = layersRef.current.map((l) =>
-                l.id === activeLayer.id ? { ...l, vectorStrokes: remaining } : l
+            let erasedCount = 0;
+            if (startsInsideCanvas) {
+              const res = eraseIntersectingVectorStrokes(
+                beforeStrokes,
+                [{ x: pos.x, y: pos.y }],
+                eraserRadius
               );
-              layersRef.current = nextLayers;
-              setLayers(nextLayers);
-              const vc = layerCanvasesRef.current.get(activeLayer.id);
-              if (vc) renderVectorLayerToCanvas(remaining, vc);
-              markLayersDirty([activeLayer.id]);
+              erasedCount = res.erasedCount;
+              if (erasedCount > 0) {
+                const nextLayers = layersRef.current.map((l) =>
+                  l.id === activeLayer.id ? { ...l, vectorStrokes: res.remaining } : l
+                );
+                layersRef.current = nextLayers;
+                setLayers(nextLayers);
+                const vc = layerCanvasesRef.current.get(activeLayer.id);
+                if (vc) renderVectorLayerToCanvas(res.remaining, vc);
+                markLayersDirty([activeLayer.id]);
+              }
             }
             activeVectorStrokeRef.current = {
               layerId: activeLayer.id,
@@ -7791,7 +7975,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               },
               isErasing: true,
               beforeStrokes,
-              eraserPts: [{ x: pos.x, y: pos.y }],
+              eraserPts: startsInsideCanvas ? [{ x: pos.x, y: pos.y }] : [],
               eraserRadius,
               erasedAny: erasedCount > 0,
             };
@@ -7816,7 +8000,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 0,
                 1
               ),
-              points: [{ x: pos.x, y: pos.y, pressure: initPressure }],
+              points: startsInsideCanvas ? [{ x: pos.x, y: pos.y, pressure: initPressure }] : [],
             };
             activeVectorStrokeRef.current = {
               layerId: activeLayer.id,
@@ -7827,34 +8011,38 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               eraserRadius: 0,
               erasedAny: false,
             };
-            const live = liveStrokeCanvasRef.current;
-            let liveCtx = liveStrokeCtxRef.current;
-            if (live && (!liveCtx || liveCtx.canvas !== live)) {
-              liveCtx = live.getContext('2d');
-              liveStrokeCtxRef.current = liveCtx;
-            }
-            if (live && liveCtx) {
-              liveCtx.imageSmoothingEnabled = true;
-              liveCtx.imageSmoothingQuality = 'high';
-              if (liveCanvasDirtyRef.current) {
-                liveCtx.clearRect(0, 0, width, height);
+            if (startsInsideCanvas) {
+              const live = liveStrokeCanvasRef.current;
+              let liveCtx = liveStrokeCtxRef.current;
+              if (live && (!liveCtx || liveCtx.canvas !== live)) {
+                liveCtx = live.getContext('2d');
+                liveStrokeCtxRef.current = liveCtx;
               }
-              liveCanvasDirtyRef.current = true;
-              const expanded = expandSymmetryVectorStrokes(
-                newStroke,
-                symmetryRef.current,
-                width,
-                height
-              );
-              for (const s of expanded) {
-                renderVectorInkStroke(liveCtx, s);
+              if (live && liveCtx) {
+                liveCtx.imageSmoothingEnabled = true;
+                liveCtx.imageSmoothingQuality = 'high';
+                if (liveCanvasDirtyRef.current) {
+                  liveCtx.clearRect(0, 0, width, height);
+                }
+                liveCanvasDirtyRef.current = true;
+                const expanded = expandSymmetryVectorStrokes(
+                  newStroke,
+                  symmetryRef.current,
+                  width,
+                  height
+                );
+                for (const s of expanded) {
+                  renderVectorInkStroke(liveCtx, s);
+                }
               }
             }
           }
           drawingPointerIdRef.current = e.pointerId;
           strokeStartTimeRef.current = now;
           beginToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
-          scheduleComposite();
+          if (startsInsideCanvas) {
+            scheduleComposite();
+          }
           return;
         }
 
@@ -7865,7 +8053,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             wcSimBakeFnRef.current(false);
           }
           const activeCanvas = layerCanvasesRef.current.get(activeLayer.id);
-          const actx = activeCanvas?.getContext('2d', { willReadFrequently: true });
+          const actx = activeCanvas?.getContext('2d');
           const backup = backupCanvasRef.current;
           if (!activeCanvas || !actx || !backup) return;
 
@@ -7876,11 +8064,77 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
 
           const prefsNow = interfacePrefsRef.current;
+          const baseBlendSettings = toolSettingsRef.current.blend;
+          const effectiveBlendSettings = fingerAutoBlendStroke
+            ? { ...baseBlendSettings, size: Math.max(20, baseBlendSettings.size) }
+            : baseBlendSettings;
+
+          // Build a GPU-accelerated live composite of visible layers at or below the active layer
+          // when Sample All Layers is enabled (fast direct GPU blit path for standard layers!)
+          let sampleSourceCanvas: HTMLCanvasElement | null = null;
+          if (effectiveBlendSettings.blendSampleAllLayers ?? true) {
+            const currentLayers = layersRef.current;
+            const activeIdx = currentLayers.findIndex((l) => l.id === activeLayer.id);
+            const slice = activeIdx >= 0 ? currentLayers.slice(0, activeIdx + 1) : currentLayers;
+            const hasOtherVisible = slice.some((l) => l.id !== activeLayer.id && l.visible);
+            if (hasOtherVisible) {
+              let pooled = blendSampleSourceCanvasRef.current;
+              if (!pooled || pooled.width !== width || pooled.height !== height) {
+                pooled = document.createElement('canvas');
+                pooled.width = width;
+                pooled.height = height;
+                blendSampleSourceCanvasRef.current = pooled;
+              }
+              const pctx = pooled.getContext('2d');
+              if (pctx) {
+                pctx.setTransform(1, 0, 0, 1, 0, 0);
+                pctx.globalCompositeOperation = 'source-over';
+                pctx.globalAlpha = 1;
+                pctx.clearRect(0, 0, width, height);
+                const needsPhase2 = slice.some(
+                  (l) =>
+                    l.visible &&
+                    (l.kind === 'adjustment' ||
+                      l.clipped ||
+                      (l.groupId && groupMaskCanvasesRef.current.has(l.groupId)))
+                );
+                if (!needsPhase2) {
+                  for (const l of slice) {
+                    if (!l.visible || l.opacity <= 0.002) continue;
+                    const lc = layerCanvasesRef.current.get(l.id);
+                    if (!lc) continue;
+                    pctx.globalCompositeOperation = l.blendMode;
+                    pctx.globalAlpha = l.opacity;
+                    pctx.drawImage(lc, 0, 0, width, height);
+                  }
+                  pctx.globalCompositeOperation = 'source-over';
+                  pctx.globalAlpha = 1;
+                } else {
+                  const composited = compositePhase2LayerStack({
+                    width,
+                    height,
+                    layers: slice,
+                    groups: layerGroupsRef.current,
+                    layerCanvases: layerCanvasesRef.current,
+                    groupMaskCanvases: groupMaskCanvasesRef.current,
+                  });
+                  pctx.drawImage(composited, 0, 0, width, height);
+                }
+                sampleSourceCanvas = pooled;
+              }
+            }
+          }
+
+          if (fingerAutoBlendStroke && !fingerBlendHintShownRef.current) {
+            fingerBlendHintShownRef.current = true;
+            showToast('Finger blends · S Pen paints');
+          }
+
           const blendSession = createBlendSession(
             actx,
             pos.x,
             pos.y,
-            toolSettingsRef.current.blend,
+            effectiveBlendSettings,
             width,
             height,
             symmetryRef.current,
@@ -7889,13 +8143,23 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             {
               pressureEnabled: prefsNow.sPenPressureEnabled,
               pressureCurve: prefsNow.sPenPressureCurve,
+              tiltEnabled: prefsNow.sPenTiltEnabled,
+              tiltStrength: prefsNow.sPenTiltStrength,
             },
-            now
+            now,
+            sampleSourceCanvas
           );
           if (blendSession.mode === 'watercolor') {
             blendSession.onWaterDeposit = (cx, cy, r, a) => {
               depositPaperWaterDab(cx, cy, r, a, width, height, activeLayer.id);
             };
+          }
+          if (!startsInsideCanvas) {
+            blendSession.hasCarried = false;
+            blendSession.minX = Infinity;
+            blendSession.minY = Infinity;
+            blendSession.maxX = -Infinity;
+            blendSession.maxY = -Infinity;
           }
           blendSessionRef.current = blendSession;
           drawingPointerIdRef.current = e.pointerId;
@@ -8026,7 +8290,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         strokeStartTimeRef.current = now;
         beginToolbarProximity(eff.x, eff.y, e.clientX, e.clientY);
         resetQuickShape();
-        quickShapeRef.current.points = [{ x: pos.x, y: pos.y }];
+        quickShapeRef.current.points = startsInsideCanvas ? [{ x: pos.x, y: pos.y }] : [];
 
         const live = liveStrokeCanvasRef.current;
         let liveCtx = liveStrokeCtxRef.current;
@@ -8034,12 +8298,20 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           liveCtx = live.getContext('2d');
           liveStrokeCtxRef.current = liveCtx;
         }
-        if (live && liveCtx) {
-          if (liveCanvasDirtyRef.current) {
-            liveCtx.clearRect(0, 0, width, height);
+        if (startsInsideCanvas) {
+          if (live && liveCtx) {
+            if (liveCanvasDirtyRef.current) {
+              liveCtx.clearRect(0, 0, width, height);
+            }
+            liveCanvasDirtyRef.current = true;
+            stampInitialPoint(liveCtx, session);
           }
-          liveCanvasDirtyRef.current = true;
-          stampInitialPoint(liveCtx, session);
+        } else {
+          if (live && liveCtx && liveCanvasDirtyRef.current) {
+            liveCtx.clearRect(0, 0, width, height);
+            liveCanvasDirtyRef.current = false;
+          }
+          repositionStrokeSession(session, pos.x, pos.y, now, true);
         }
 
         if (session.ropeScreenPx > 1) {
@@ -8064,10 +8336,16 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           });
         }
 
-        if (!rulerStrokeAxisRef.current && interfacePrefsRef.current.touchHoldAction === 'shape-hold') {
+        if (
+          startsInsideCanvas &&
+          !rulerStrokeAxisRef.current &&
+          interfacePrefsRef.current.touchHoldAction === 'shape-hold'
+        ) {
           startHoldMonitor(e.pointerId, eff.x, eff.y, pos.x, pos.y);
         }
-        scheduleComposite();
+        if (startsInsideCanvas) {
+          scheduleComposite();
+        }
       } else if (count >= 2) {
         spacePanRef.current.dragging = false;
         cancelTouchHoldEyedropper();
@@ -8228,6 +8506,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       if (!tracked) {
         // Samsung S Pen Air View hover: detect barrel button press/double-press & live hover eyedropper
         if (e.pointerType === 'pen') {
+          sPenDetectedRef.current = true;
           const barrelNow = isSPenBarrelButtonDown(e);
           if (barrelNow && !sPenBarrelHeldRef.current) {
             sPenBarrelHeldRef.current = true;
@@ -8241,8 +8520,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 ? prefsNow.sPenDoublePressAction
                 : prefsNow.sPenButtonAction;
 
-            if (action === 'hold-eraser') {
-              // Arm instant hold-eraser cleanly without consuming the subsequent pointerdown
+            if (action === 'hold-eraser' || action === 'hold-blend') {
+              // Arm instant hold-eraser / hold-blend cleanly without consuming the subsequent pointerdown
               triggerSPenHaptic(prefsNow.sPenHaptics, 8);
             } else if (action === 'toggle-eraser') {
               sPenBarrelConsumedOnHoverRef.current = true;
@@ -8267,6 +8546,36 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 setActiveTool('eraser');
                 showToast('S Pen · Eraser');
               }
+            } else if (action === 'toggle-blend') {
+              sPenBarrelConsumedOnHoverRef.current = true;
+              triggerSPenHaptic(prefsNow.sPenHaptics, 14);
+              if (activeToolRef.current === 'blend') {
+                const nextBrush = activeBrushRef.current;
+                const slotIdx = dockSlotsRef.current.indexOf(nextBrush);
+                if (slotIdx !== -1) {
+                  activeSlotIndexRef.current = slotIdx;
+                  setActiveSlotIndex(slotIdx);
+                }
+                activeToolRef.current = nextBrush;
+                setActiveTool(nextBrush);
+                showToast(`S Pen · ${TOOL_DESCRIPTIONS[nextBrush].label}`);
+              } else {
+                const slotIdx = dockSlotsRef.current.indexOf('blend');
+                if (slotIdx !== -1) {
+                  activeSlotIndexRef.current = slotIdx;
+                  setActiveSlotIndex(slotIdx);
+                }
+                activeToolRef.current = 'blend';
+                setActiveTool('blend');
+                showToast('S Pen · Blend');
+              }
+            } else if (action === 'value-check') {
+              sPenBarrelConsumedOnHoverRef.current = true;
+              triggerSPenHaptic(prefsNow.sPenHaptics, 12);
+              const nextVal = !valueCheckModeRef.current;
+              valueCheckModeRef.current = nextVal;
+              setValueCheckMode(nextVal);
+              showToast(nextVal ? 'Value Check · B&W' : 'Value Check · Color');
             } else if (action === 'quickmenu') {
               sPenBarrelConsumedOnHoverRef.current = true;
               triggerSPenHaptic(prefsNow.sPenHaptics, 14);
@@ -8444,8 +8753,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const prev = pinchStateRef.current;
         const elapsedPinch = performance.now() - prev.startTime;
 
+        const zoomLocked = Boolean(interfacePrefsRef.current.lockZoom);
+
         // Procreate Quick-Pinch In -> Snap to Fit Screen (and remember previous view for Reverse Quick-Pinch!)
         if (
+          !zoomLocked &&
           interfacePrefsRef.current.quickPinchFit &&
           !prev.snappedFit &&
           elapsedPinch < 270 &&
@@ -8471,6 +8783,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
         // Procreate Reverse Quick-Pinch Out -> Return to Exact Previous Zoom/Pan/Rotation View!
         if (
+          !zoomLocked &&
           interfacePrefsRef.current.quickPinchFit &&
           !prev.snappedFit &&
           preQuickPinchViewportRef.current &&
@@ -8499,34 +8812,39 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             : { left: 0, top: 0 };
 
         const scaleRatio = dist / prev.prevDist;
-        const rawScale = clamp((prev.rawScale || vp.scale) * scaleRatio, MIN_SCALE, MAX_SCALE);
-        let nextScale = rawScale;
+        let rawScale = vp.scale;
+        let nextScale = vp.scale;
         let snappedZoomTarget: '100' | 'fit' | null = null;
 
-        // Gentle magnetic snap for Zoom near 100% or Fit Screen
-        const fitScale = computeFitViewport(
-          canvasSizeRef.current.width,
-          canvasSizeRef.current.height
-        ).scale;
-        const zoomSpeed = Math.abs(scaleRatio - 1);
-        const near100 = Math.abs(rawScale - 1) < 0.038;
-        const nearFit = fitScale > 0 && Math.abs(rawScale - fitScale) / fitScale < 0.038;
-        if (zoomSpeed < 0.045) {
-          if (near100) {
-            nextScale = 1;
-            snappedZoomTarget = '100';
-          } else if (nearFit) {
-            nextScale = fitScale;
-            snappedZoomTarget = 'fit';
+        if (!zoomLocked) {
+          rawScale = clamp((prev.rawScale || vp.scale) * scaleRatio, MIN_SCALE, MAX_SCALE);
+          nextScale = rawScale;
+
+          // Gentle magnetic snap for Zoom near 100% or Fit Screen
+          const fitScale = computeFitViewport(
+            canvasSizeRef.current.width,
+            canvasSizeRef.current.height
+          ).scale;
+          const zoomSpeed = Math.abs(scaleRatio - 1);
+          const near100 = Math.abs(rawScale - 1) < 0.038;
+          const nearFit = fitScale > 0 && Math.abs(rawScale - fitScale) / fitScale < 0.038;
+          if (zoomSpeed < 0.045) {
+            if (near100) {
+              nextScale = 1;
+              snappedZoomTarget = '100';
+            } else if (nearFit) {
+              nextScale = fitScale;
+              snappedZoomTarget = 'fit';
+            }
           }
-        }
-        if (snappedZoomTarget && snappedZoomTarget !== prev.snappedZoomTarget) {
-          try {
-            navigator.vibrate?.(8);
-          } catch {
-            // Ignore unsupported haptic APIs
+          if (snappedZoomTarget && snappedZoomTarget !== prev.snappedZoomTarget) {
+            try {
+              navigator.vibrate?.(8);
+            } catch {
+              // Ignore unsupported haptic APIs
+            }
+            showToast(snappedZoomTarget === '100' ? 'Zoom 100%' : 'Fit View');
           }
-          showToast(snappedZoomTarget === '100' ? 'Zoom 100%' : 'Fit View');
         }
 
         // Pinch-Twist Rotation with small deadzone & gentle magnetic upright 0° snap
@@ -8639,6 +8957,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         let lastEvX = Number.NaN;
         let lastEvY = Number.NaN;
         const newErasePts: { x: number; y: number }[] = [];
+        let addedVectorPts = false;
 
         for (let i = 0; i < eventsToProcess.length; i++) {
           const isLast = i === eventsToProcess.length - 1;
@@ -8657,24 +8976,50 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             pos = { x: rAxis.ox + rAxis.ux * proj, y: rAxis.oy + rAxis.uy * proj };
           }
 
+          const insideNow = isPointInsideCanvas(pos.x, pos.y, width, height);
+          const prevRaw = strokeLastRawPosRef.current ?? { x: pos.x, y: pos.y, inside: insideNow };
+          const clip = clipSegmentToCanvas(prevRaw.x, prevRaw.y, pos.x, pos.y, width, height);
+          strokeLastRawPosRef.current = { x: pos.x, y: pos.y, inside: insideNow };
+          if (!clip) continue;
+
+          strokeEnteredCanvasRef.current = true;
+
           if (vecActive.isErasing) {
-            newErasePts.push(pos);
+            if (!prevRaw.inside) {
+              newErasePts.push({ x: clip.ax, y: clip.ay });
+            }
+            newErasePts.push({ x: clip.bx, y: clip.by });
           } else {
             const pts = vecActive.stroke.points;
+            const rawP =
+              ev.pointerType === 'pen' && ev.pressure > 0
+                ? normalizeSPenHardwarePressure(ev.pressure)
+                : 0.65;
+            const calibratedP = prefsNow.sPenPressureEnabled
+              ? clamp(evaluateSPenPressureCurve(rawP, prefsNow.sPenPressureCurve), 0.08, 1)
+              : 0.65;
+
+            if (!prevRaw.inside) {
+              const prevPt = pts[pts.length - 1];
+              if (
+                !prevPt ||
+                (clip.ax - prevPt.x) * (clip.ax - prevPt.x) +
+                  (clip.ay - prevPt.y) * (clip.ay - prevPt.y) >=
+                  2.25
+              ) {
+                pts.push({ x: clip.ax, y: clip.ay, pressure: calibratedP });
+                addedVectorPts = true;
+              }
+            }
             const prevPt = pts[pts.length - 1];
             if (
               !prevPt ||
-              (pos.x - prevPt.x) * (pos.x - prevPt.x) + (pos.y - prevPt.y) * (pos.y - prevPt.y) >=
+              (clip.bx - prevPt.x) * (clip.bx - prevPt.x) +
+                (clip.by - prevPt.y) * (clip.by - prevPt.y) >=
                 2.25
             ) {
-              const rawP =
-                ev.pointerType === 'pen' && ev.pressure > 0
-                  ? normalizeSPenHardwarePressure(ev.pressure)
-                  : 0.65;
-              const calibratedP = prefsNow.sPenPressureEnabled
-                ? clamp(evaluateSPenPressureCurve(rawP, prefsNow.sPenPressureCurve), 0.08, 1)
-                : 0.65;
-              pts.push({ x: pos.x, y: pos.y, pressure: calibratedP });
+              pts.push({ x: clip.bx, y: clip.by, pressure: calibratedP });
+              addedVectorPts = true;
             }
           }
         }
@@ -8702,7 +9047,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               scheduleComposite();
             }
           }
-        } else {
+        } else if (addedVectorPts && vecActive.stroke.points.length > 0) {
           const live = liveStrokeCanvasRef.current;
           let liveCtx = liveStrokeCtxRef.current;
           if (live && (!liveCtx || liveCtx.canvas !== live)) {
@@ -8745,15 +9090,22 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           const moveBudgetStart = performance.now();
           let lastEvX = Number.NaN;
           let lastEvY = Number.NaN;
+          let dirtyMinX = Infinity;
+          let dirtyMinY = Infinity;
+          let dirtyMaxX = -Infinity;
+          let dirtyMaxY = -Infinity;
+          let didBlendAny = false;
+          const br = Math.ceil(blend.size * 0.85 + 16);
+          const glRef = webglRendererRef.current;
           for (let i = 0; i < list.length; i++) {
             const isLast = i === list.length - 1;
             const ev = list[i];
             if (!isLast && !Number.isNaN(lastEvX)) {
               const edx = ev.clientX - lastEvX;
               const edy = ev.clientY - lastEvY;
-              if (edx * edx + edy * edy < 2.25) continue;
+              if (edx * edx + edy * edy < 9) continue;
             }
-            if (!isLast && performance.now() - moveBudgetStart > 8) {
+            if (!isLast && performance.now() - moveBudgetStart > 5.5) {
               // Budget exceeded — jump straight to final pointer sample so stroke stays locked with zero freeze
               i = list.length - 2;
               continue;
@@ -8762,38 +9114,62 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             lastEvY = ev.clientY;
             const se = getEffectiveClientPoint(ev.clientX, ev.clientY, ev.pointerType);
             const pos = clientToCanvas(se.x, se.y);
+            const { width: cw, height: ch } = canvasSizeRef.current;
+            const insideNow = isPointInsideCanvas(pos.x, pos.y, cw, ch);
+            const prevRaw = strokeLastRawPosRef.current ?? { x: pos.x, y: pos.y, inside: insideNow };
+            const clip = clipSegmentToCanvas(prevRaw.x, prevRaw.y, pos.x, pos.y, cw, ch);
+            strokeLastRawPosRef.current = { x: pos.x, y: pos.y, inside: insideNow };
+
+            if (!clip) {
+              blend.lastX = pos.x;
+              blend.lastY = pos.y;
+              blend.lastTimestamp = ev.timeStamp || performance.now();
+              continue;
+            }
+
+            if (!blend.hasCarried || !prevRaw.inside) {
+              reseedBlendCarry(blend, actx, clip.ax, clip.ay);
+            }
+            strokeEnteredCanvasRef.current = true;
+
             const wetInfo = hasWetPaintRef.current
-              ? sampleWetPaintAtCanvas(pos.x, pos.y)
+              ? sampleWetPaintAtCanvas(clip.bx, clip.by)
               : EMPTY_WET_SAMPLE;
             const prevBlendX = blend.lastX;
             const prevBlendY = blend.lastY;
+            const tiltMag =
+              ev.pointerType === 'pen'
+                ? Math.min(1, Math.hypot(ev.tiltX || 0, ev.tiltY || 0) / 60)
+                : 0;
             applyBlendSegment(
               actx,
               blend,
-              pos.x,
-              pos.y,
+              clip.bx,
+              clip.by,
               activeLayer.alphaLock,
               ev.pressure,
               ev.timeStamp || performance.now(),
-              wetInfo.wetness
+              wetInfo.wetness,
+              tiltMag
             );
-            const br = Math.ceil(blend.size * 0.85 + 16);
-            const glRef = webglRendererRef.current;
+            didBlendAny = true;
+            if (!insideNow) {
+              blend.lastX = pos.x;
+              blend.lastY = pos.y;
+            }
             if (glRef) {
               if (blend.symmetry === 'off') {
-                const x0 = Math.min(prevBlendX, blend.lastX) - br;
-                const y0 = Math.min(prevBlendY, blend.lastY) - br;
-                const x1 = Math.max(prevBlendX, blend.lastX) + br;
-                const y1 = Math.max(prevBlendY, blend.lastY) + br;
-                glRef.markLayerDirtyRect(activeLayer.id, {
-                  x: x0,
-                  y: y0,
-                  w: x1 - x0,
-                  h: y1 - y0,
-                });
+                const x0 = Math.min(prevBlendX, clip.bx) - br;
+                const y0 = Math.min(prevBlendY, clip.by) - br;
+                const x1 = Math.max(prevBlendX, clip.bx) + br;
+                const y1 = Math.max(prevBlendY, clip.by) + br;
+                if (x0 < dirtyMinX) dirtyMinX = x0;
+                if (y0 < dirtyMinY) dirtyMinY = y0;
+                if (x1 > dirtyMaxX) dirtyMaxX = x1;
+                if (y1 > dirtyMaxY) dirtyMaxY = y1;
               } else {
                 const ptsA = getSymmetryPoints(prevBlendX, prevBlendY, blend.canvasWidth, blend.canvasHeight, blend.symmetry);
-                const ptsB = getSymmetryPoints(blend.lastX, blend.lastY, blend.canvasWidth, blend.canvasHeight, blend.symmetry);
+                const ptsB = getSymmetryPoints(clip.bx, clip.by, blend.canvasWidth, blend.canvasHeight, blend.symmetry);
                 const rects = ptsA.map((pa, idx) => {
                   const pb = ptsB[idx] ?? pa;
                   const x0 = Math.min(pa.x, pb.x) - br;
@@ -8806,7 +9182,17 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               }
             }
           }
-          scheduleComposite();
+          if (didBlendAny) {
+            if (glRef && blend.symmetry === 'off' && dirtyMaxX > dirtyMinX && dirtyMaxY > dirtyMinY) {
+              glRef.markLayerDirtyRect(activeLayer.id, {
+                x: dirtyMinX,
+                y: dirtyMinY,
+                w: dirtyMaxX - dirtyMinX,
+                h: dirtyMaxY - dirtyMinY,
+              });
+            }
+            scheduleComposite();
+          }
         }
         return;
       }
@@ -8947,6 +9333,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const moveBudgetMs = e.pointerType === 'pen' ? 6 : 5;
       let lastEvX = Number.NaN;
       let lastEvY = Number.NaN;
+      let didPaintAny = false;
 
       for (let i = 0; i < eventsToProcess.length; i++) {
         const isLast = i === eventsToProcess.length - 1;
@@ -9012,13 +9399,36 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
         }
 
+        const sampleTs = sampleEv.timeStamp || performance.now();
+        const insideNow = isPointInsideCanvas(pos.x, pos.y, width, height);
+        const prevRaw = strokeLastRawPosRef.current ?? { x: pos.x, y: pos.y, inside: insideNow };
+        const clip = clipSegmentToCanvas(prevRaw.x, prevRaw.y, pos.x, pos.y, width, height);
+        strokeLastRawPosRef.current = { x: pos.x, y: pos.y, inside: insideNow };
+
+        if (!clip) {
+          // Pointer is outside the canvas — silently track motion without depositing paint
+          repositionStrokeSession(session, pos.x, pos.y, sampleTs, !strokeEnteredCanvasRef.current);
+          continue;
+        }
+
+        if (!prevRaw.inside) {
+          // Entering the canvas from outside: anchor cleanly at the canvas edge
+          repositionStrokeSession(session, clip.ax, clip.ay, sampleTs, !strokeEnteredCanvasRef.current);
+          if (!strokeEnteredCanvasRef.current) {
+            strokeEnteredCanvasRef.current = true;
+            stampInitialPoint(liveCtx, session);
+            didPaintAny = true;
+          }
+        }
+
+        strokeEnteredCanvasRef.current = true;
         renderStrokeSegment(
           liveCtx,
           session,
-          pos.x,
-          pos.y,
+          clip.bx,
+          clip.by,
           sampleEv.pressure,
-          sampleEv.timeStamp || performance.now(),
+          sampleTs,
           wetSample,
           e.pointerType === 'pen'
             ? {
@@ -9028,12 +9438,18 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               }
             : undefined
         );
+        didPaintAny = true;
+
+        if (!insideNow) {
+          // Pointer exited the canvas — keep tracking silently outside without drawing beyond the edge
+          repositionStrokeSession(session, pos.x, pos.y, sampleTs, false);
+        }
 
         const qsPts = quickShapeRef.current.points;
         if (qsPts.length < MAX_QUICKSHAPE_POINTS) {
           const prevPt = qsPts[qsPts.length - 1];
-          const sx = session.lastPoint.x;
-          const sy = session.lastPoint.y;
+          const sx = clip.bx;
+          const sy = clip.by;
           if (
             !prevPt ||
             (sx - prevPt.x) * (sx - prevPt.x) + (sy - prevPt.y) * (sy - prevPt.y) >= 9
@@ -9042,11 +9458,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
         }
       }
-      liveCanvasDirtyRef.current = true;
+      if (didPaintAny) {
+        liveCanvasDirtyRef.current = true;
+      }
 
       // Capture PointerEvent.getPredictedEvents() for zero-commit sub-10ms predicted ink tip
       const predNative = nativeEv as PointerEvent & { getPredictedEvents?: () => PointerEvent[] };
       if (
+        strokeLastRawPosRef.current?.inside &&
         typeof predNative.getPredictedEvents === 'function' &&
         !rulerStrokeAxisRef.current &&
         !(persp.mode !== 'off' && persp.snapAssist) &&
@@ -9063,6 +9482,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               pe.pointerType || e.pointerType
             );
             const pCanvas = clientToCanvas(pse.x, pse.y);
+            if (!isPointInsideCanvas(pCanvas.x, pCanvas.y, width, height)) break;
             mapped.push({
               x: pCanvas.x,
               y: pCanvas.y,
@@ -9102,8 +9522,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       }
 
       if (
+        didPaintAny &&
         !perspectiveAxisRef.current &&
         !rulerStrokeAxisRef.current &&
+        quickShapeRef.current.points.length >= 2 &&
         quickShapeRef.current.points.length < MAX_QUICKSHAPE_POINTS
       ) {
         scheduleQuickShapeCheck();
@@ -9172,6 +9594,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const handleStagePointerUpOrCancel = useCallback(
     (e: React.PointerEvent<HTMLElement>, canceled: boolean) => {
       if (e.pointerType === 'pen') {
+        lastSPenStrokeEndRef.current = performance.now();
         sPenBarrelHeldRef.current = false;
         sPenBarrelConsumedOnHoverRef.current = false;
         if (sPenHoverEyedropperRef.current.active) {
@@ -9280,6 +9703,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (interfacePrefsRef.current.lockZoom) return;
       const vp = viewportRef.current;
       const cachedRect = stageRectRef.current;
       const rect = cachedRect.width > 0 ? cachedRect : stage.getBoundingClientRect();
@@ -9587,7 +10011,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       }
       const newCustom: Record<string, CustomBrushPreset> = {};
       const ids: string[] = [];
-      for (const preset of pack.brushes) {
+      for (const rawPreset of pack.brushes) {
+        const preset: CustomBrushPreset = {
+          ...rawPreset,
+          sourceKind: rawPreset.sourceKind ?? 'userImported',
+        };
         if (preset.settings.shaderParams?.tipImageDataUrl) {
           preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
         }
@@ -9649,9 +10077,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             added += decoded.brushes.length;
             lastPack = decoded;
           }
-        } catch {
+        } catch (err) {
           if (files.length === 1) {
-            showToast(`Unsupported or unreadable brush file: ${file.name}`);
+            showToast(
+              err instanceof Error && err.message
+                ? err.message
+                : `Unsupported or unreadable brush file: ${file.name}`
+            );
             return;
           }
         }
@@ -13471,6 +13903,15 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     });
   }, [showToast]);
 
+  const handleToggleValueCheck = useCallback(() => {
+    setValueCheckMode((prev) => {
+      const next = !prev;
+      valueCheckModeRef.current = next;
+      showToast(next ? 'Value Check · B&W' : 'Value Check · Color');
+      return next;
+    });
+  }, [showToast]);
+
   // Procreate Multi-Artwork Gallery Handlers
   const refreshGalleryList = useCallback(async () => {
     await flushAutosave(true);
@@ -14187,6 +14628,71 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     ruler.showEdgeRulers ||
     ruler.showProportionBar;
 
+  // Proactive recovery: if the OS interrupts an active touch/pen gesture (notification shade,
+  // app switcher, or window blur), cleanly commit/reset active pointers and restore toolbars.
+  useEffect(() => {
+    const recoverInterruptedPointers = () => {
+      if (drawingPointerIdRef.current !== null) {
+        commitActiveStroke(false);
+      }
+      activePointersRef.current.clear();
+      pinchStateRef.current.active = false;
+      restoreToolbarProximityNow();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) recoverInterruptedPointers();
+    };
+    window.addEventListener('blur', recoverInterruptedPointers);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', recoverInterruptedPointers);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [commitActiveStroke, restoreToolbarProximityNow]);
+
+  const handleCaptureInAppFeedbackScreen = useCallback(
+    (source: InAppCaptureSource, spotlight?: AppCaptureSpotlight | null) => {
+      const darkMode =
+        typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+      const toolLabel =
+        activeTool === 'blend'
+          ? `Blend (${toolSettings.blend.blendModeType ?? 'smudge'})`
+          : TOOL_DESCRIPTIONS[activeTool]?.label ?? activeTool;
+      const meta = {
+        toolLabel,
+        zoomPercent,
+        deviceLabel: adaptiveProfile.metrics.scaleSummary,
+        canvasWidth: canvasSize.width,
+        canvasHeight: canvasSize.height,
+        darkMode,
+      };
+      if (source === 'canvas') {
+        const flat = renderFlattenedCanvas(true);
+        try {
+          return captureAtelierInAppCanvas(flat, meta, spotlight);
+        } finally {
+          releaseCanvas(flat);
+        }
+      }
+      return captureAtelierInAppCanvas(displayCanvasRef.current, meta, spotlight);
+    },
+    [
+      activeTool,
+      toolSettings.blend.blendModeType,
+      zoomPercent,
+      adaptiveProfile.metrics.scaleSummary,
+      canvasSize.width,
+      canvasSize.height,
+      renderFlattenedCanvas,
+    ]
+  );
+
+  const feedbackContextSummary = `${adaptiveProfile.metrics.scaleSummary} · ${viewportDims.w}×${viewportDims.h} · ${
+    activeTool === 'blend'
+      ? `Blend:${toolSettings.blend.blendModeType ?? 'smudge'}`
+      : TOOL_DESCRIPTIONS[activeTool]?.label ?? activeTool
+  } · ${zoomPercent}%`;
+
   return (
     <MotionConfig reducedMotion={interfacePrefs.reduceMotion ? 'always' : 'user'}>
       <div className="relative w-full h-[100dvh] overflow-hidden studio-desk-dots select-none touch-none">
@@ -14288,6 +14794,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           closeAllPopovers();
           setHelpGuideOpen(true);
         }}
+        onOpenFeedback={() => {
+          closeAllPopovers();
+          setFeedbackOpen(true);
+        }}
       />
 
       {/* Full-Screen High-Resolution Pixel Drawing Stage */}
@@ -14329,24 +14839,29 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onContextMenu={(e) => e.preventDefault()}
       >
         <div data-night-paper-surface="" className="absolute inset-0 pointer-events-none">
-          <canvas
-            ref={webglDisplayCanvasRef}
-            className="absolute inset-0 block w-full h-full pointer-events-none"
-            style={{ visibility: 'hidden' }}
-          />
-          <canvas
-            ref={displayCanvasRef}
-            className="absolute inset-0 block w-full h-full pointer-events-none"
-            style={
-              animationPlaybackEffect
-                ? {
-                    opacity: animationPlaybackEffect.opacity,
-                    transform: animationPlaybackEffect.transform,
-                    transformOrigin: 'center center',
-                  }
-                : undefined
-            }
-          />
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={valueCheckMode ? { filter: 'grayscale(100%)' } : undefined}
+          >
+            <canvas
+              ref={webglDisplayCanvasRef}
+              className="absolute inset-0 block w-full h-full pointer-events-none"
+              style={{ visibility: 'hidden' }}
+            />
+            <canvas
+              ref={displayCanvasRef}
+              className="absolute inset-0 block w-full h-full pointer-events-none"
+              style={
+                animationPlaybackEffect
+                  ? {
+                      opacity: animationPlaybackEffect.opacity,
+                      transform: animationPlaybackEffect.transform,
+                      transformOrigin: 'center center',
+                    }
+                  : undefined
+              }
+            />
+          </div>
         </div>
         {animationPlaybackEffect && animationPlaybackEffect.flashOpacity > 0.01 && (
           <div
@@ -14864,11 +15379,32 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         </div>
       )}
 
+      {valueCheckMode && !eyedropperMode && !transformState && !selectionToolActive && (
+        <button
+          type="button"
+          data-studio-toolbar=""
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleToggleValueCheck}
+          aria-label="Exit black and white value check mode"
+          title="Value Check active — tap to return to full color"
+          className={`fixed left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#141418]/92 text-white border border-white/15 text-[11px] font-semibold shadow-lg whitespace-nowrap active:scale-95 transition ${
+            mirrorView ? 'top-[106px]' : 'top-16'
+          }`}
+        >
+          <Contrast className="w-3.5 h-3.5 shrink-0" />
+          <span>B&amp;W Values</span>
+        </button>
+      )}
+
       {soloLayerState && !eyedropperMode && !transformState && !selectionToolActive && (
         <div
           data-studio-toolbar=""
           className={`fixed left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-white/95 border border-amber-500/50 text-xs font-medium text-[#141418] shadow-lg whitespace-nowrap ${
-            mirrorView ? 'top-[106px]' : 'top-16'
+            mirrorView && valueCheckMode
+              ? 'top-[146px]'
+              : mirrorView || valueCheckMode
+              ? 'top-[106px]'
+              : 'top-16'
           }`}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -15329,9 +15865,20 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           hideLayersOrb={phoneUnifiedTopBar}
           compactPhone={adaptiveProfile.effectiveMode === 'phone'}
           phoneColorBottomCorner={phoneUnifiedTopBar ? 'bottom-left' : undefined}
-          showDryButton={activeTool === 'water'}
+          showDryButton={
+            activeTool === 'water' ||
+            (activeTool === 'blend' && toolSettings.blend.blendModeType === 'watercolor') ||
+            hasWetPaint
+          }
+          showFlowPause={activeTool === 'water'}
           hasWetPaint={hasWetPaint}
           wcFlowPaused={wcFlowPaused}
+          sPenFingerBlend={interfacePrefs.sPenFingerBlend}
+          onToggleSPenFingerBlend={() => {
+            const next = !interfacePrefs.sPenFingerBlend;
+            handleUpdateInterfacePrefs({ sPenFingerBlend: next });
+            showToast(next ? 'Finger Blend · On' : 'Finger Blend · Off');
+          }}
           onDryPaint={handleDryPaint}
           onToggleWcFlowPaused={handleToggleWcFlowPaused}
           onTapDockSlot={(slotIdx) => {
@@ -16051,6 +16598,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         useCanvasPaperAsBrushGrain={useCanvasPaperAsBrushGrain}
         activeColor={color}
         mirrorView={mirrorView}
+        lockRotation={!interfacePrefs.rotateWithPinch}
+        lockZoom={interfacePrefs.lockZoom}
         pageAssistEnabled={pageAssistEnabled}
         hasClipboard={hasClipboard}
         hasSelection={Boolean(selectionRegion)}
@@ -16099,6 +16648,16 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onFlipHorizontal={() => flipAllLayers('horizontal')}
         onFlipVertical={() => flipAllLayers('vertical')}
         onToggleMirrorView={handleToggleMirrorView}
+        onToggleLockRotation={() => {
+          const nextLocked = interfacePrefsRef.current.rotateWithPinch;
+          handleUpdateInterfacePrefs({ rotateWithPinch: !nextLocked });
+          showToast(nextLocked ? 'Rotation locked' : 'Rotation unlocked');
+        }}
+        onToggleLockZoom={() => {
+          const nextLocked = !interfacePrefsRef.current.lockZoom;
+          handleUpdateInterfacePrefs({ lockZoom: nextLocked });
+          showToast(nextLocked ? 'Zoom locked' : 'Zoom unlocked');
+        }}
         onTogglePageAssist={handleTogglePageAssist}
         onCut={handleCut}
         onCopy={handleCopy}
@@ -16314,6 +16873,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onClose={() => setActionsOpen(false)}
         artistMode={artistMode}
         modeProfile={artistModeProfile}
+        adaptiveProfile={adaptiveProfile}
         cleanMode={cleanMode}
         onToggleCleanMode={() => {
           setCleanMode((prev) => {
@@ -16333,6 +16893,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           closeAllPopovers();
           setHelpGuideOpen(true);
         }}
+        onOpenFeedback={() => {
+          closeAllPopovers();
+          setFeedbackOpen(true);
+        }}
         availableUpdate={availableUpdate}
         updateChecking={updateChecking}
         updateStatusMessage={updateStatusMessage}
@@ -16345,6 +16909,20 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       {helpGuideOpen && (
         <Suspense fallback={null}>
           <HelpGuideModal open={helpGuideOpen} onClose={() => setHelpGuideOpen(false)} />
+        </Suspense>
+      )}
+
+      {/* In-App Feedback Questionnaire & Strictly In-App Canvas Capture */}
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            open={feedbackOpen}
+            onClose={() => setFeedbackOpen(false)}
+            user={cloudUser}
+            appContextSummary={feedbackContextSummary}
+            onCaptureInAppScreen={handleCaptureInAppFeedbackScreen}
+            onShowToast={showToast}
+          />
         </Suspense>
       )}
 
@@ -16632,6 +17210,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         ropeStabilization={currentToolSetting.ropeStabilization ?? 0}
         selectionActive={selectionToolActive}
         mirrorView={mirrorView}
+        lockRotation={!interfacePrefs.rotateWithPinch}
+        lockZoom={interfacePrefs.lockZoom}
+        valueCheckMode={valueCheckMode}
         referenceVisible={Boolean(reference && reference.visible)}
         pageAssistEnabled={pageAssistEnabled}
         animationAssistEnabled={animationAssistEnabled}
@@ -16664,6 +17245,20 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onToggleMirrorView={() => {
           setQuickMenu({ open: false, anchor: null });
           handleToggleMirrorView();
+        }}
+        onToggleLockRotation={() => {
+          const nextLocked = interfacePrefsRef.current.rotateWithPinch;
+          handleUpdateInterfacePrefs({ rotateWithPinch: !nextLocked });
+          showToast(nextLocked ? 'Rotation locked' : 'Rotation unlocked');
+        }}
+        onToggleLockZoom={() => {
+          const nextLocked = !interfacePrefsRef.current.lockZoom;
+          handleUpdateInterfacePrefs({ lockZoom: nextLocked });
+          showToast(nextLocked ? 'Zoom locked' : 'Zoom unlocked');
+        }}
+        onToggleValueCheck={() => {
+          setQuickMenu({ open: false, anchor: null });
+          handleToggleValueCheck();
         }}
         onTogglePageAssist={handleTogglePageAssist}
         onOpenReference={() => {

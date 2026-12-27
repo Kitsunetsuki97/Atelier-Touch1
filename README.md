@@ -148,3 +148,31 @@ Major architectural expansion across four development phases plus UI motion and 
   - Implemented zero-dependency binary **Photoshop `.ABR` import & export** (`abrCodec`, supporting ABR v1/v2 and v6+ `8BIMsamp` PackBits RLE) wired directly into both the Brush Library and Brush Shader Studio.
   - Added **Adaptive Workspace Layouts** (`adaptiveLayout`) with automatic viewport detection and manual **Auto / Phone / Tablet / Desktop** mode switching inside the Layout Editor, plus a docked **Desktop Quick-Access Studio Rail** (`DesktopStudioRail`) for widescreen desktop PWAs.
 
+---
+
+### v0.5 — Mobile Ergonomics, S Pen Shading Flow, Brush Importer & Studio Polish (December 27, 2026)
+
+Deep quality-of-life, painting feel, performance, and mobile UX pass focused on uninterrupted drawing sessions on phones and tablets:
+
+- **Crisp Fine-Liner & Anti-Aliased Sub-Pixel Ink:**
+  - Upgraded small-radius fine-liner and technical pen rendering (`brushEngine`) to eliminate staircase pixelation at thin line weights while preserving crisp edge contrast.
+- **S Pen Finger-Blend Flow, Sample All Layers & Live Value Check:**
+  - Added **Finger Blends While S Pen Draws**, letting a single finger smoothly smudge paint directly while the S Pen paints without switching tools.
+  - Added **Sample All Layers** blending and a one-tap **Live B&W Value Check** toggle inside the radial QuickMenu (plus quick shading value ramp on press-and-hold of the Color swatch).
+  - Optimized the Blend/Smudge engine to eliminate stroke lag during sustained shading sessions.
+- **Universal Brush Pack Importer (`.bundle`, `.abr`, `.brush`, `.brushset`, `.gbr`, `.sut`, `.kpp`, `.zip`):**
+  - Fixed Android and mobile file-picker greyed-out issues for `.bundle` and non-standard brush archive extensions so Krita bundles, Photoshop `.abr`, Procreate `.brush`/`.brushset`, GIMP `.gbr`, Clip Studio `.sut`, and `.zip` packs select and import smoothly.
+- **Outside-Canvas Stroke Entry, Canvas Locks & Water Blend Drying:**
+  - Allowed strokes to begin naturally in the margin outside the canvas without depositing paint or recording phantom Undo steps until the pointer enters canvas bounds.
+  - Added **Lock Rotation** and **Lock Zoom** toggles in both the radial QuickMenu and Studio Settings → Gestures.
+  - Rewrote **Water Blend** to preserve transparency cleanly without opaque smears, and surfaced the animated **Dry** button whenever **Water Blend**, **Watercolor**, or any wet paper moisture (`hasWetPaint`) is active so wet water can always be dried in one tap.
+- **Mobile-Friendly Studio Settings & Auto Device Overlay Scaling:**
+  - Redesigned Studio Settings (`ActionsPopover`) into a full-width mobile bottom sheet with generous ≥46 px touch rows, thumb-friendly spacing, and safe-area padding.
+  - Added **Auto Device Scale** (`adaptiveLayout`) that automatically inspects screen dimensions, pixel density, and coarse touch ergonomics to scale toolbars, buttons, sliders, and popovers cleanly across compact/standard/large/landscape phones, tablets, and desktops—with an optional manual scale override (`80%–125%`) and Compact / Balanced / Large presets.
+- **In-App Feedback Questionnaire & Strictly In-App Screen Capture:**
+  - Added a dedicated **Feedback** spot in both the top arc menu and Studio Settings (`FeedbackModal`), letting artists check off what they want improved next, rate studio smoothness, pick a top priority, and attach an **in-app-only Atelier Touch canvas capture** (Live View or Full Canvas, with tap-to-circle spotlight highlighting and zero external file/OS screen capture), securely persisted to Firebase Firestore under hardened zero-trust rules.
+- **Smooth Motion, Edge-Case Hardening & Bundle Optimization:**
+  - Eliminated per-render root CSS variable churn by memoizing the adaptive display profile (`useMemo`), removed forced synchronous `getBoundingClientRect()` layout reflows on pen-down when Auto-Fade is enabled, and tuned compositor-only toolbar/panel fade curves (`transform`/`opacity`).
+  - Added `window.blur` and `document.visibilitychange` pointer recovery so notification pulls or app switches mid-stroke never leave faded toolbars or stuck gestures behind.
+  - Added lazy-loading for the Feedback modal and Vite vendor chunk splitting (`vendor-firebase`, `vendor-motion`, `vendor-jszip`, `vendor-icons`) to keep startup lean and responsive.
+

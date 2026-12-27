@@ -1194,6 +1194,34 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 })}
               </div>
 
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.blendSampleAllLayers ?? true}
+                onClick={() =>
+                  onUpdateSettings({
+                    blendSampleAllLayers: !(settings.blendSampleAllLayers ?? true),
+                  })
+                }
+                className="w-full min-h-[42px] px-3 rounded-xl bg-[#F3F4F6] border border-black/10 flex items-center justify-between text-xs font-medium text-[#141418]"
+              >
+                <div className="text-left">
+                  <div>Sample All Layers</div>
+                  <div className="text-[10px] font-normal text-[#646472]">
+                    Blend lower flats cleanly onto active layer
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold shrink-0 ${
+                    (settings.blendSampleAllLayers ?? true)
+                      ? 'bg-[#E85D3F] text-white'
+                      : 'bg-black/10 text-[#52525E]'
+                  }`}
+                >
+                  {(settings.blendSampleAllLayers ?? true) ? 'On' : 'Off'}
+                </span>
+              </button>
+
               {modeProfile.showAdvancedMixPhysics && (
                 <button
                   type="button"

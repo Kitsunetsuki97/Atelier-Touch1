@@ -7,9 +7,9 @@ import {
   getPanelMotionProps,
 } from './PanelMotion';
 import {
-  BookOpen,
   Clipboard,
   ClipboardCopy,
+  Contrast,
   CopyPlus,
   Droplets,
   Eye,
@@ -20,16 +20,18 @@ import {
   ImagePlus,
   Lasso,
   Layers,
+  Lock,
   Maximize2,
   Play,
+  RotateCw,
   Scissors,
-  ScrollText,
   Shapes,
   Sparkles,
   Type,
   Wand2,
   Wind,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { clamp } from '../utils/color';
 import { RopeStabilizerIcon } from './StabilizerPopover';
@@ -47,6 +49,9 @@ interface QuickMenuOverlayProps {
   ropeStabilization: number;
   selectionActive: boolean;
   mirrorView?: boolean;
+  lockRotation?: boolean;
+  lockZoom?: boolean;
+  valueCheckMode?: boolean;
   referenceVisible?: boolean;
   pageAssistEnabled?: boolean;
   animationAssistEnabled?: boolean;
@@ -64,6 +69,9 @@ interface QuickMenuOverlayProps {
   onOpenCanvasSetup?: (tab: CanvasSetupTab) => void;
   onFitScreen?: () => void;
   onToggleMirrorView?: () => void;
+  onToggleLockRotation?: () => void;
+  onToggleLockZoom?: () => void;
+  onToggleValueCheck?: () => void;
   onTogglePageAssist?: () => void;
   onOpenReference?: () => void;
   onOpenTextTool?: () => void;
@@ -102,6 +110,9 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   ropeStabilization,
   selectionActive,
   mirrorView = false,
+  lockRotation = false,
+  lockZoom = false,
+  valueCheckMode = false,
   referenceVisible = false,
   pageAssistEnabled = false,
   animationAssistEnabled = false,
@@ -119,6 +130,9 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
   onOpenCanvasSetup,
   onFitScreen,
   onToggleMirrorView,
+  onToggleLockRotation,
+  onToggleLockZoom,
+  onToggleValueCheck,
   onTogglePageAssist,
   onOpenReference,
   onOpenTextTool,
@@ -156,10 +170,6 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
-  const radius = clamp(Math.round(Math.min(vw, vh) * 0.25), 82, 100);
-  const padY = Math.min(vh / 2, radius + 58);
-  const cx = vw / 2;
-  const cy = clamp(Math.round(vh * 0.46), padY, Math.max(padY, vh - padY - 120));
 
   const ropePct = Math.round((ropeStabilization ?? 0) * 100);
   const ropeActive = ropeStabilization > 0.01;
@@ -179,6 +189,18 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
           },
         ]
       : []),
+    ...(onToggleValueCheck
+      ? [
+          {
+            key: 'value-check',
+            label: valueCheckMode ? 'B&W On' : 'B&W',
+            icon: Contrast,
+            activeTone: valueCheckMode ? ('dark' as const) : ('default' as const),
+            ariaLabel: 'Toggle black and white value check',
+            action: onToggleValueCheck,
+          },
+        ]
+      : []),
     {
       key: 'copy',
       label: 'Copy',
@@ -194,15 +216,14 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       ariaLabel: 'Paste from clipboard',
       action: onPaste,
     },
-    ...(!cleanMode || hasWetPaint
+    ...(hasWetPaint
       ? [
           {
             key: 'dry',
             label: 'Dry Paint',
             icon: Wind,
-            disabled: !hasWetPaint,
-            activeTone: hasWetPaint ? ('sky' as const) : ('default' as const),
-            ariaLabel: hasWetPaint ? 'Dry wet paint on canvas' : 'No wet paint to dry',
+            activeTone: 'sky' as const,
+            ariaLabel: 'Dry wet paint on canvas',
             action: onDryPaint,
           },
         ]
@@ -231,18 +252,11 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
     ...(onOpenCanvasSetup
       ? [
           {
-            key: 'paper',
-            label: 'Paper',
-            icon: ScrollText,
-            ariaLabel: 'Paper texture & background',
-            action: () => onOpenCanvasSetup('paper'),
-          },
-          {
             key: 'canvas',
             label: 'Canvas',
             icon: Frame,
-            ariaLabel: 'Canvas size & flip',
-            action: () => onOpenCanvasSetup('canvas'),
+            ariaLabel: 'Canvas & paper setup',
+            action: () => onOpenCanvasSetup('paper'),
           },
         ]
       : []),
@@ -269,6 +283,30 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
           },
         ]
       : []),
+    ...(onToggleLockRotation
+      ? [
+          {
+            key: 'lock-rot',
+            label: lockRotation ? 'Rot Locked' : 'Lock Rot',
+            icon: lockRotation ? Lock : RotateCw,
+            activeTone: lockRotation ? ('dark' as const) : ('default' as const),
+            ariaLabel: lockRotation ? 'Unlock canvas rotation' : 'Lock canvas rotation',
+            action: onToggleLockRotation,
+          },
+        ]
+      : []),
+    ...(onToggleLockZoom
+      ? [
+          {
+            key: 'lock-zoom',
+            label: lockZoom ? 'Zoom Lock' : 'Lock Zoom',
+            icon: lockZoom ? Lock : ZoomIn,
+            activeTone: lockZoom ? ('dark' as const) : ('default' as const),
+            ariaLabel: lockZoom ? 'Unlock canvas zoom' : 'Lock canvas zoom',
+            action: onToggleLockZoom,
+          },
+        ]
+      : []),
     ...(onAddPhotoLayer
       ? [
           {
@@ -280,18 +318,6 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
             action: () => {
               photoInputRef.current?.click();
             },
-          },
-        ]
-      : []),
-    ...(onTogglePageAssist && modeProfile.showPageAssist
-      ? [
-          {
-            key: 'pages',
-            label: 'Pages',
-            icon: BookOpen,
-            activeTone: pageAssistEnabled ? ('accent' as const) : ('default' as const),
-            ariaLabel: 'Toggle sketchbook pages',
-            action: onTogglePageAssist,
           },
         ]
       : []),
@@ -417,6 +443,13 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
 
   const activeGroup = groups.find((g) => g.id === group) ?? groups[0];
   const slots = activeGroup.slots;
+  const crowdBoost = slots.length >= 7 ? 1.12 : 1;
+  const maxSafeRX = Math.max(88, Math.floor(vw * 0.5 - 54));
+  const radiusX = clamp(Math.round(vw * 0.305 * crowdBoost), 94, Math.min(130, maxSafeRX));
+  const radiusY = clamp(Math.round(Math.min(vw * 0.30, vh * 0.23) * crowdBoost), 94, 132);
+  const padY = Math.min(vh / 2, radiusY + 62);
+  const cx = vw / 2;
+  const cy = clamp(Math.round(vh * 0.44), padY, Math.max(padY, vh - padY - 126));
 
   return (
     <AnimatedPopoverBackdrop
@@ -465,8 +498,8 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
         {slots.map((slot, idx) => {
           const angleDeg = -90 + (idx * 360) / Math.max(1, slots.length);
           const rad = (angleDeg * Math.PI) / 180;
-          const sx = Math.cos(rad) * radius;
-          const sy = Math.sin(rad) * radius;
+          const sx = Math.cos(rad) * radiusX;
+          const sy = Math.sin(rad) * radiusY;
           const Icon = slot.icon;
           const toneClass =
             slot.activeTone === 'accent'
@@ -486,8 +519,8 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
                 slot.action();
                 if (!slot.keepOpen) onClose();
               }}
-              style={{ transform: `translate(calc(-50% + ${sx}px), calc(-50% + ${sy}px))` }}
-              className={`absolute min-w-[92px] sm:min-w-[98px] min-h-[44px] px-3 py-2 rounded-2xl disabled:opacity-35 border shadow-xl flex items-center justify-center gap-1.5 text-xs font-medium transition whitespace-nowrap active:scale-95 ${toneClass}`}
+              style={{ transform: `translate(calc(-50% + ${sx.toFixed(1)}px), calc(-50% + ${sy.toFixed(1)}px))` }}
+              className={`absolute min-w-[82px] sm:min-w-[92px] min-h-[42px] px-2.5 py-2 rounded-2xl disabled:opacity-35 border shadow-xl flex items-center justify-center gap-1.5 text-xs font-medium transition whitespace-nowrap active:scale-95 ${toneClass}`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{slot.label}</span>
@@ -500,7 +533,7 @@ export const QuickMenuOverlay: React.FC<QuickMenuOverlayProps> = ({
       {groups.length > 1 && (
         <div
           className="fixed left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-full bg-white/98 border border-black/12 shadow-lg"
-          style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 110px)' }}
+          style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 96px)' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           {groups.map((g) => {
