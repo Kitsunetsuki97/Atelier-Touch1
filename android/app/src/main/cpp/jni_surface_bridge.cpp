@@ -30,7 +30,8 @@
 namespace {
 
 constexpr int32_t kMotionSampleStrideBytes = 32;
-constexpr int32_t kSnapshotBytes = 64;
+constexpr int32_t kSnapshotBytes = 88;
+constexpr float kPi = 3.14159265358979323846f;
 
 const char* currentAbi() noexcept {
 #if defined(__aarch64__)
@@ -98,6 +99,7 @@ uniform vec2 uCanvasSize;
 uniform vec2 uPan;
 uniform float uZoom;
 uniform float uRotation;
+uniform int uFlipX;
 uniform vec4 uRect; // x, y, w, h in canvas space
 
 out vec2 vUv;
@@ -106,6 +108,7 @@ out vec2 vCanvasPos;
 void main() {
     vec2 canvasPos = uRect.xy + aPos * uRect.zw;
     vec2 centered = canvasPos - uCanvasSize * 0.5;
+    if (uFlipX != 0) centered.x = -centered.x;
     float c = cos(uRotation);
     float s = sin(uRotation);
     vec2 rotated = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
@@ -114,6 +117,17 @@ void main() {
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
     vUv = aUv;
     vCanvasPos = canvasPos;
+}
+)";
+
+constexpr const char* kScreenVertSrc = R"(#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+out vec2 vUv;
+void main() {
+    gl_Position = vec4(aPos * 2.0 - 1.0, 0.0, 1.0);
+    vUv = vec2(aUv.x, 1.0 - aUv.y);
 }
 )";
 
@@ -135,6 +149,9 @@ precision highp float;
 in vec2 vUv;
 in vec2 vCanvasPos;
 uniform int uPaperPreset;
+uniform float uPaperStrength;
+uniform vec3 uBgColor;
+uniform int uIsTransparent;
 out vec4 fragColor;
 
 float hash21(vec2 p) {
@@ -155,33 +172,142 @@ float valueNoise(vec2 p) {
 }
 
 void main() {
-    vec3 baseCol = vec3(0.968, 0.953, 0.922);
-    float grain = 0.0;
-
-    if (uPaperPreset == 0) {
-        // Smooth Bristol
-        baseCol = vec3(0.988, 0.988, 0.980);
-        grain = (valueNoise(vCanvasPos * 0.45) - 0.5) * 0.012;
-    } else if (uPaperPreset == 1) {
-        // Cold Press Watercolor
-        baseCol = vec3(0.968, 0.953, 0.922);
-        float n1 = valueNoise(vCanvasPos * 0.16);
-        float n2 = valueNoise(vCanvasPos * 0.48);
-        grain = ((n1 * 0.65 + n2 * 0.35) - 0.5) * 0.055;
-    } else if (uPaperPreset == 2) {
-        // Hot Press
-        baseCol = vec3(0.980, 0.968, 0.941);
-        float n1 = valueNoise(vCanvasPos * 0.32);
-        grain = (n1 - 0.5) * 0.025;
-    } else {
-        // Charcoal laid tooth
-        baseCol = vec3(0.925, 0.910, 0.878);
-        float laid = sin(vCanvasPos.y * 0.85) * 0.015;
-        float tooth = (valueNoise(vCanvasPos * 0.55) - 0.5) * 0.085;
-        grain = laid + tooth;
+    if (uIsTransparent != 0) {
+        vec2 cell = floor(vCanvasPos / 28.0);
+        float checker = mod(cell.x + cell.y, 2.0);
+        vec3 col = mix(vec3(0.84, 0.84, 0.86), vec3(0.95, 0.95, 0.96), checker);
+        fragColor = vec4(col, 1.0);
+        return;
     }
 
-    fragColor = vec4(clamp(baseCol + grain, 0.0, 1.0), 1.0);
+    float grain = 0.0;
+    if (uPaperPreset == 0) {
+        // Plain Smooth
+        grain = 0.0;
+    } else if (uPaperPreset == 1) {
+        // Fine Grain Sketch
+        float med = valueNoise(vCanvasPos * 0.16);
+        float fine = valueNoise(vCanvasPos * 0.45);
+        float laid = sin(vCanvasPos.y * 0.72) * 0.012;
+        grain = ((med * 0.55 + fine * 0.45) - 0.5) * 0.04 + laid;
+    } else if (uPaperPreset == 2) {
+        // Hot-Press Cotton
+        float rag = valueNoise(vCanvasPos * 0.09);
+        float fine = valueNoise(vCanvasPos * 0.34);
+        grain = ((rag * 0.4 + fine * 0.6) - 0.5) * 0.032;
+    } else if (uPaperPreset == 3) {
+        // Cold-Press Block
+        float n1 = valueNoise(vCanvasPos * 0.08);
+        float n2 = valueNoise(vCanvasPos * 0.22);
+        float n3 = valueNoise(vCanvasPos * 0.52);
+        grain = ((n1 * 0.45 + n2 * 0.35 + n3 * 0.20) - 0.5) * 0.075;
+    } else if (uPaperPreset == 4) {
+        // Rough Torchon
+        float n1 = valueNoise(vCanvasPos * 0.06);
+        float n2 = valueNoise(vCanvasPos * 0.18);
+        float raw = n1 * 0.6 + n2 * 0.4;
+        grain = (raw * raw * (3.0 - 2.0 * raw) - 0.5) * 0.115;
+    } else if (uPaperPreset == 5) {
+        // Linen Canvas Weave
+        vec2 wp = fract(vCanvasPos / 12.0);
+        float warp = sin(wp.x * 3.1415926);
+        float weft = sin(wp.y * 3.1415926);
+        vec2 cell = floor(vCanvasPos / 12.0);
+        float chk = mod(cell.x + cell.y, 2.0);
+        float thread = mix(warp * 0.76 + weft * 0.24, weft * 0.76 + warp * 0.24, chk);
+        grain = (thread - 0.5) * 0.085;
+    } else {
+        // Laid Charcoal
+        float rib = sin(vCanvasPos.y * 0.92) * 0.025;
+        float chain = step(0.95, abs(sin(vCanvasPos.x * 0.075))) * -0.025;
+        float tooth = (valueNoise(vCanvasPos * 0.55) - 0.5) * 0.085;
+        grain = rib + chain + tooth;
+    }
+
+    vec3 outCol = clamp(uBgColor + grain * uPaperStrength, 0.0, 1.0);
+    fragColor = vec4(outCol, 1.0);
+}
+)";
+
+constexpr const char* kBlendFragSrc = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uDstTex;
+uniform sampler2D uSrcTex;
+uniform int uBlendMode;
+out vec4 fragColor;
+
+float blendChannel(int mode, float s, float d) {
+    if (mode == 1) return s * d; // Multiply
+    if (mode == 2) return s <= 0.001 ? 0.0 : clamp(1.0 - (1.0 - d) / s, 0.0, 1.0); // Color Burn
+    if (mode == 3) return 1.0 - (1.0 - s) * (1.0 - d); // Screen
+    if (mode == 4) return d < 0.5 ? (2.0 * s * d) : (1.0 - 2.0 * (1.0 - s) * (1.0 - d)); // Overlay
+    if (mode == 5) { // Soft Light
+        return s <= 0.5
+            ? (d - (1.0 - 2.0 * s) * d * (1.0 - d))
+            : (d + (2.0 * s - 1.0) * (sqrt(max(0.0, d)) - d));
+    }
+    if (mode == 6) return min(s, d); // Darken
+    if (mode == 7) return max(s, d); // Lighten
+    if (mode == 8) return s >= 0.999 ? 1.0 : clamp(d / (1.0 - s), 0.0, 1.0); // Color Dodge
+    if (mode == 9) return abs(d - s); // Difference
+    return s;
+}
+
+void main() {
+    vec4 d = texture(uDstTex, vUv);
+    vec4 s = texture(uSrcTex, vUv);
+    float sA = s.a;
+    float dA = d.a;
+    if (sA <= 0.001) {
+        fragColor = d;
+        return;
+    }
+    if (uBlendMode == 0 || dA <= 0.001) {
+        fragColor = s + d * (1.0 - sA);
+        return;
+    }
+    vec3 sr = clamp(s.rgb / sA, 0.0, 1.0);
+    vec3 dr = clamp(d.rgb / dA, 0.0, 1.0);
+    vec3 br = vec3(
+        blendChannel(uBlendMode, sr.r, dr.r),
+        blendChannel(uBlendMode, sr.g, dr.g),
+        blendChannel(uBlendMode, sr.b, dr.b)
+    );
+    vec3 outRgb = (1.0 - dA) * s.rgb + (1.0 - sA) * d.rgb + sA * dA * br;
+    float outA = sA + dA * (1.0 - sA);
+    fragColor = vec4(outRgb, outA);
+}
+)";
+
+constexpr const char* kGuideVertSrc = R"(#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aCanvasPos;
+uniform vec2 uViewport;
+uniform vec2 uCanvasSize;
+uniform vec2 uPan;
+uniform float uZoom;
+uniform float uRotation;
+uniform int uFlipX;
+
+void main() {
+    vec2 centered = aCanvasPos - uCanvasSize * 0.5;
+    if (uFlipX != 0) centered.x = -centered.x;
+    float c = cos(uRotation);
+    float s = sin(uRotation);
+    vec2 rotated = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
+    vec2 screenPos = rotated * uZoom + uViewport * 0.5 + uPan;
+    vec2 ndc = (screenPos / uViewport) * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+}
+)";
+
+constexpr const char* kGuideFragSrc = R"(#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 fragColor;
+void main() {
+    fragColor = uColor;
 }
 )";
 
@@ -235,9 +361,10 @@ public:
     int32_t activeLayerId = 0;
     int64_t lastFrameTimeUs = 0;
     int32_t lastUploadedTiles = 0;
+    bool viewFlipX = false;
 
     NativeSurfaceHost() {
-        engine.initCanvas(2480, 3508);
+        engine.initCanvas(2400, 3200);
         activeLayerId = engine.createLayer();
     }
 
@@ -251,15 +378,9 @@ public:
         window_ = win;
 
         display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (display_ == EGL_NO_DISPLAY) {
-            LOGE("eglGetDisplay failed");
-            return false;
-        }
+        if (display_ == EGL_NO_DISPLAY) return false;
         EGLint major = 0, minor = 0;
-        if (!eglInitialize(display_, &major, &minor)) {
-            LOGE("eglInitialize failed");
-            return false;
-        }
+        if (!eglInitialize(display_, &major, &minor)) return false;
 
         const EGLint configAttribs[] = {
             EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
@@ -273,43 +394,27 @@ public:
             EGL_NONE
         };
         EGLint numConfigs = 0;
-        if (!eglChooseConfig(display_, configAttribs, &config_, 1, &numConfigs) || numConfigs == 0) {
-            LOGE("eglChooseConfig for ES3 failed");
-            return false;
-        }
+        if (!eglChooseConfig(display_, configAttribs, &config_, 1, &numConfigs) || numConfigs == 0) return false;
 
         EGLint format = 0;
         eglGetConfigAttrib(display_, config_, EGL_NATIVE_VISUAL_ID, &format);
         ANativeWindow_setBuffersGeometry(window_, 0, 0, format);
 
         surface_ = eglCreateWindowSurface(display_, config_, window_, nullptr);
-        if (surface_ == EGL_NO_SURFACE) {
-            LOGE("eglCreateWindowSurface failed: 0x%x", eglGetError());
-            return false;
-        }
+        if (surface_ == EGL_NO_SURFACE) return false;
 
         const EGLint ctxAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
         context_ = eglCreateContext(display_, config_, EGL_NO_CONTEXT, ctxAttribs);
-        if (context_ == EGL_NO_CONTEXT) {
-            LOGE("eglCreateContext (ES3) failed: 0x%x", eglGetError());
-            return false;
-        }
+        if (context_ == EGL_NO_CONTEXT) return false;
 
-        if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
-            LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
-            return false;
-        }
+        if (!eglMakeCurrent(display_, surface_, surface_, context_)) return false;
         eglSwapInterval(display_, 1);
 
-        if (!initGlResources()) {
-            LOGE("Failed initializing GLES 3.x tile renderer resources");
-            return false;
-        }
+        if (!initGlResources()) return false;
 
         surfaceWidth_ = ANativeWindow_getWidth(window_);
         surfaceHeight_ = ANativeWindow_getHeight(window_);
         knownGeneration_ = engine.getStats().canvasGeneration;
-        LOGI("Attached EGL/GLES3 surface %dx%d (ABI=%s)", surfaceWidth_, surfaceHeight_, currentAbi());
         return true;
     }
 
@@ -324,21 +429,20 @@ public:
         if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT && surface_ != EGL_NO_SURFACE) {
             eglMakeCurrent(display_, surface_, surface_, context_);
             clearTileTextures();
+            releaseOffscreenFbos();
             if (tileProgram_) { glDeleteProgram(tileProgram_); tileProgram_ = 0; }
             if (paperProgram_) { glDeleteProgram(paperProgram_); paperProgram_ = 0; }
+            if (blendProgram_) { glDeleteProgram(blendProgram_); blendProgram_ = 0; }
+            if (guideProgram_) { glDeleteProgram(guideProgram_); guideProgram_ = 0; }
             if (quadVbo_) { glDeleteBuffers(1, &quadVbo_); quadVbo_ = 0; }
             if (quadVao_) { glDeleteVertexArrays(1, &quadVao_); quadVao_ = 0; }
+            if (guideVbo_) { glDeleteBuffers(1, &guideVbo_); guideVbo_ = 0; }
+            if (guideVao_) { glDeleteVertexArrays(1, &guideVao_); guideVao_ = 0; }
             eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         }
-        if (surface_ != EGL_NO_SURFACE && display_ != EGL_NO_DISPLAY) {
-            eglDestroySurface(display_, surface_);
-        }
-        if (context_ != EGL_NO_CONTEXT && display_ != EGL_NO_DISPLAY) {
-            eglDestroyContext(display_, context_);
-        }
-        if (display_ != EGL_NO_DISPLAY) {
-            eglTerminate(display_);
-        }
+        if (surface_ != EGL_NO_SURFACE && display_ != EGL_NO_DISPLAY) eglDestroySurface(display_, surface_);
+        if (context_ != EGL_NO_CONTEXT && display_ != EGL_NO_DISPLAY) eglDestroyContext(display_, context_);
+        if (display_ != EGL_NO_DISPLAY) eglTerminate(display_);
         surface_ = EGL_NO_SURFACE;
         context_ = EGL_NO_CONTEXT;
         display_ = EGL_NO_DISPLAY;
@@ -362,9 +466,7 @@ public:
         const auto start = std::chrono::steady_clock::now();
 
         if (eglGetCurrentContext() != context_) {
-            if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
-                return false;
-            }
+            if (!eglMakeCurrent(display_, surface_, surface_, context_)) return false;
         }
 
         const int32_t vpW = viewportWidth > 0 ? viewportWidth : surfaceWidth_;
@@ -377,7 +479,7 @@ public:
             knownGeneration_ = stats.canvasGeneration;
         }
 
-        // Upload ONLY dirty 256x256 tiles — no CPU readbacks on the stroke/frame hot path
+        // Upload ONLY dirty 256x256 tiles — zero CPU readbacks on the stroke/frame hot path
         const auto dirtyUploads = engine.consumeDirtyTileUploads();
         int32_t uploadedCount = 0;
         for (const auto& u : dirtyUploads) {
@@ -400,85 +502,151 @@ public:
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                glTexImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    GL_RGBA8,
-                    atelier::kTileSize,
-                    atelier::kTileSize,
-                    0,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    u.pixels.data()
-                );
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, atelier::kTileSize, atelier::kTileSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, u.pixels.data());
                 tileTextures_.emplace(key, tex);
             } else {
                 glBindTexture(GL_TEXTURE_2D, it->second);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                glTexSubImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    0,
-                    0,
-                    atelier::kTileSize,
-                    atelier::kTileSize,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    u.pixels.data()
-                );
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, atelier::kTileSize, atelier::kTileSize, GL_RGBA, GL_UNSIGNED_BYTE, u.pixels.data());
             }
             ++uploadedCount;
         }
         lastUploadedTiles = uploadedCount;
 
-        glViewport(0, 0, vpW, vpH);
-        glClearColor(0.071f, 0.071f, 0.082f, 1.0f); // #121215 studio desk
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        glBindVertexArray(quadVao_);
-
-        // 1. Paper sheet background
-        glDisable(GL_BLEND);
-        glUseProgram(paperProgram_);
-        glUniform2f(paperLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
-        glUniform2f(paperLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
-        glUniform2f(paperLocPan_, panX, panY);
-        glUniform1f(paperLocZoom_, std::max(0.05f, zoom));
-        glUniform1f(paperLocRotation_, rotationRad);
-        glUniform4f(paperLocRect_, 0.0f, 0.0f, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
-        glUniform1i(paperLocPreset_, stats.paperPreset);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
-        // 2. Visible sparse 256x256 layer tiles (premultiplied alpha)
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glUseProgram(tileProgram_);
-        glUniform2f(tileLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
-        glUniform2f(tileLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
-        glUniform2f(tileLocPan_, panX, panY);
-        glUniform1f(tileLocZoom_, std::max(0.05f, zoom));
-        glUniform1f(tileLocRotation_, rotationRad);
-        glUniform1i(tileLocTex_, 0);
-        glActiveTexture(GL_TEXTURE0);
-
         const auto summaries = engine.getLayerSummaries();
+        bool needsBlendFbo = false;
         for (const auto& layer : summaries) {
-            if (!layer.visible || layer.opacity <= 0.001f) continue;
-            glUniform1f(tileLocOpacity_, layer.opacity);
+            if (layer.visible && layer.blendMode != 0) {
+                needsBlendFbo = true;
+                break;
+            }
+        }
+
+        const float bgR = static_cast<float>((stats.bgArgb >> 16) & 0xFFu) / 255.0f;
+        const float bgG = static_cast<float>((stats.bgArgb >> 8) & 0xFFu) / 255.0f;
+        const float bgB = static_cast<float>(stats.bgArgb & 0xFFu) / 255.0f;
+        const float safeZoom = std::max(0.05f, zoom);
+
+        const auto drawPaperPass = [&]() {
+            glDisable(GL_BLEND);
+            glUseProgram(paperProgram_);
+            glUniform2f(paperLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+            glUniform2f(paperLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            glUniform2f(paperLocPan_, panX, panY);
+            glUniform1f(paperLocZoom_, safeZoom);
+            glUniform1f(paperLocRotation_, rotationRad);
+            glUniform1i(paperLocFlipX_, viewFlipX ? 1 : 0);
+            glUniform4f(paperLocRect_, 0.0f, 0.0f, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            glUniform1i(paperLocPreset_, stats.paperPreset);
+            glUniform1f(paperLocStrength_, stats.paperStrength);
+            glUniform3f(paperLocBgColor_, bgR, bgG, bgB);
+            glUniform1i(paperLocTransparent_, stats.bgTransparent ? 1 : 0);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        };
+
+        const auto drawLayerTiles = [&](const atelier::LayerSummary& layer, float opacityOverride) {
+            glUseProgram(tileProgram_);
+            glUniform2f(tileLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+            glUniform2f(tileLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            glUniform2f(tileLocPan_, panX, panY);
+            glUniform1f(tileLocZoom_, safeZoom);
+            glUniform1f(tileLocRotation_, rotationRad);
+            glUniform1i(tileLocFlipX_, viewFlipX ? 1 : 0);
+            glUniform1i(tileLocTex_, 0);
+            glUniform1f(tileLocOpacity_, opacityOverride);
+            glActiveTexture(GL_TEXTURE0);
             for (const auto& kv : tileTextures_) {
                 if (kv.first.layerId != layer.id) continue;
-                const float ox = static_cast<float>(kv.first.tx * atelier::kTileSize);
-                const float oy = static_cast<float>(kv.first.ty * atelier::kTileSize);
                 glUniform4f(
                     tileLocRect_,
-                    ox,
-                    oy,
+                    static_cast<float>(kv.first.tx * atelier::kTileSize),
+                    static_cast<float>(kv.first.ty * atelier::kTileSize),
                     static_cast<float>(atelier::kTileSize),
                     static_cast<float>(atelier::kTileSize)
                 );
                 glBindTexture(GL_TEXTURE_2D, kv.second);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             }
+        };
+
+        if (!needsBlendFbo) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, vpW, vpH);
+            glClearColor(0.071f, 0.071f, 0.082f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glBindVertexArray(quadVao_);
+            drawPaperPass();
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            for (const auto& layer : summaries) {
+                if (!layer.visible || layer.opacity <= 0.001f) continue;
+                drawLayerTiles(layer, layer.opacity);
+            }
+        } else {
+            ensureOffscreenFbos(vpW, vpH);
+            glBindVertexArray(quadVao_);
+
+            // Start scene in FBO A with paper background
+            glBindFramebuffer(GL_FRAMEBUFFER, sceneFboA_);
+            glViewport(0, 0, vpW, vpH);
+            glClearColor(0.071f, 0.071f, 0.082f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            drawPaperPass();
+
+            GLuint curFbo = sceneFboA_;
+            GLuint curTex = sceneTexA_;
+            GLuint altFbo = sceneFboB_;
+            GLuint altTex = sceneTexB_;
+
+            for (const auto& layer : summaries) {
+                if (!layer.visible || layer.opacity <= 0.001f) continue;
+                if (layer.blendMode == 0) {
+                    glBindFramebuffer(GL_FRAMEBUFFER, curFbo);
+                    glEnable(GL_BLEND);
+                    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                    drawLayerTiles(layer, layer.opacity);
+                } else {
+                    // Render layer alone into layerFbo_
+                    glBindFramebuffer(GL_FRAMEBUFFER, layerFbo_);
+                    glDisable(GL_BLEND);
+                    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                    glEnable(GL_BLEND);
+                    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                    drawLayerTiles(layer, layer.opacity);
+
+                    // Composite curTex + layerTex_ into altFbo using exact W3C blend mode shader
+                    glBindFramebuffer(GL_FRAMEBUFFER, altFbo);
+                    glDisable(GL_BLEND);
+                    glUseProgram(blendProgram_);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, curTex);
+                    glUniform1i(blendLocDst_, 0);
+                    glActiveTexture(GL_TEXTURE1);
+                    glBindTexture(GL_TEXTURE_2D, layerTex_);
+                    glUniform1i(blendLocSrc_, 1);
+                    glUniform1i(blendLocMode_, layer.blendMode);
+                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                    glActiveTexture(GL_TEXTURE0);
+                    std::swap(curFbo, altFbo);
+                    std::swap(curTex, altTex);
+                }
+            }
+
+            // Blit final composed image directly to screen
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, vpW, vpH);
+            glDisable(GL_BLEND);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, curFbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+            glBlitFramebuffer(0, 0, vpW, vpH, 0, 0, vpW, vpH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glActiveTexture(GL_TEXTURE0);
+        }
+
+        // 3. Live Symmetry Guide Overlay
+        if (stats.symmetryMode != 0) {
+            drawSymmetryGuides(vpW, vpH, stats.canvasWidth, stats.canvasHeight, panX, panY, safeZoom, rotationRad, stats.symmetryMode);
         }
 
         glBindVertexArray(0);
@@ -490,30 +658,120 @@ public:
     }
 
 private:
+    void drawSymmetryGuides(int32_t vpW, int32_t vpH, int32_t cW, int32_t cH, float panX, float panY, float zoom, float rot, int32_t mode) {
+        const float w = static_cast<float>(cW);
+        const float h = static_cast<float>(cH);
+        const float cx = w * 0.5f;
+        const float cy = h * 0.5f;
+        std::vector<float> verts;
+        const auto addLine = [&](float x0, float y0, float x1, float y1) {
+            verts.push_back(x0); verts.push_back(y0);
+            verts.push_back(x1); verts.push_back(y1);
+        };
+        if (mode == 1 || mode == 3) addLine(cx, 0.0f, cx, h);
+        if (mode == 2 || mode == 3) addLine(0.0f, cy, w, cy);
+        if (mode == 4) {
+            const float r = std::hypot(cx, cy);
+            for (int32_t k = 0; k < 4; ++k) {
+                const float a = static_cast<float>(k) * (kPi * 0.25f);
+                addLine(cx - std::cos(a) * r, cy - std::sin(a) * r, cx + std::cos(a) * r, cy + std::sin(a) * r);
+            }
+        }
+        if (verts.empty()) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(guideProgram_);
+        glUniform2f(guideLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+        glUniform2f(guideLocCanvas_, w, h);
+        glUniform2f(guideLocPan_, panX, panY);
+        glUniform1f(guideLocZoom_, zoom);
+        glUniform1f(guideLocRotation_, rot);
+        glUniform1i(guideLocFlipX_, viewFlipX ? 1 : 0);
+        glUniform4f(guideLocColor_, 0.91f, 0.36f, 0.25f, 0.65f);
+
+        glBindVertexArray(guideVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, guideVbo_);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
+        glLineWidth(2.0f);
+        glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(verts.size() / 2));
+    }
+
+    void ensureOffscreenFbos(int32_t w, int32_t h) {
+        if (fboW_ == w && fboH_ == h && sceneFboA_ && sceneFboB_ && layerFbo_) return;
+        releaseOffscreenFbos();
+        const auto makeTarget = [&](GLuint& fbo, GLuint& tex) {
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glGenFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        };
+        makeTarget(sceneFboA_, sceneTexA_);
+        makeTarget(sceneFboB_, sceneTexB_);
+        makeTarget(layerFbo_, layerTex_);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        fboW_ = w;
+        fboH_ = h;
+    }
+
+    void releaseOffscreenFbos() {
+        if (sceneFboA_) { glDeleteFramebuffers(1, &sceneFboA_); sceneFboA_ = 0; }
+        if (sceneTexA_) { glDeleteTextures(1, &sceneTexA_); sceneTexA_ = 0; }
+        if (sceneFboB_) { glDeleteFramebuffers(1, &sceneFboB_); sceneFboB_ = 0; }
+        if (sceneTexB_) { glDeleteTextures(1, &sceneTexB_); sceneTexB_ = 0; }
+        if (layerFbo_) { glDeleteFramebuffers(1, &layerFbo_); layerFbo_ = 0; }
+        if (layerTex_) { glDeleteTextures(1, &layerTex_); layerTex_ = 0; }
+        fboW_ = fboH_ = 0;
+    }
+
     bool initGlResources() {
         paperProgram_ = linkProgram(kQuadVertSrc, kPaperFragSrc);
         tileProgram_ = linkProgram(kQuadVertSrc, kTileFragSrc);
-        if (!paperProgram_ || !tileProgram_) return false;
+        blendProgram_ = linkProgram(kScreenVertSrc, kBlendFragSrc);
+        guideProgram_ = linkProgram(kGuideVertSrc, kGuideFragSrc);
+        if (!paperProgram_ || !tileProgram_ || !blendProgram_ || !guideProgram_) return false;
 
         paperLocViewport_ = glGetUniformLocation(paperProgram_, "uViewport");
         paperLocCanvas_ = glGetUniformLocation(paperProgram_, "uCanvasSize");
         paperLocPan_ = glGetUniformLocation(paperProgram_, "uPan");
         paperLocZoom_ = glGetUniformLocation(paperProgram_, "uZoom");
         paperLocRotation_ = glGetUniformLocation(paperProgram_, "uRotation");
+        paperLocFlipX_ = glGetUniformLocation(paperProgram_, "uFlipX");
         paperLocRect_ = glGetUniformLocation(paperProgram_, "uRect");
         paperLocPreset_ = glGetUniformLocation(paperProgram_, "uPaperPreset");
+        paperLocStrength_ = glGetUniformLocation(paperProgram_, "uPaperStrength");
+        paperLocBgColor_ = glGetUniformLocation(paperProgram_, "uBgColor");
+        paperLocTransparent_ = glGetUniformLocation(paperProgram_, "uIsTransparent");
 
         tileLocViewport_ = glGetUniformLocation(tileProgram_, "uViewport");
         tileLocCanvas_ = glGetUniformLocation(tileProgram_, "uCanvasSize");
         tileLocPan_ = glGetUniformLocation(tileProgram_, "uPan");
         tileLocZoom_ = glGetUniformLocation(tileProgram_, "uZoom");
         tileLocRotation_ = glGetUniformLocation(tileProgram_, "uRotation");
+        tileLocFlipX_ = glGetUniformLocation(tileProgram_, "uFlipX");
         tileLocRect_ = glGetUniformLocation(tileProgram_, "uRect");
         tileLocTex_ = glGetUniformLocation(tileProgram_, "uTileTex");
         tileLocOpacity_ = glGetUniformLocation(tileProgram_, "uOpacity");
 
+        blendLocDst_ = glGetUniformLocation(blendProgram_, "uDstTex");
+        blendLocSrc_ = glGetUniformLocation(blendProgram_, "uSrcTex");
+        blendLocMode_ = glGetUniformLocation(blendProgram_, "uBlendMode");
+
+        guideLocViewport_ = glGetUniformLocation(guideProgram_, "uViewport");
+        guideLocCanvas_ = glGetUniformLocation(guideProgram_, "uCanvasSize");
+        guideLocPan_ = glGetUniformLocation(guideProgram_, "uPan");
+        guideLocZoom_ = glGetUniformLocation(guideProgram_, "uZoom");
+        guideLocRotation_ = glGetUniformLocation(guideProgram_, "uRotation");
+        guideLocFlipX_ = glGetUniformLocation(guideProgram_, "uFlipX");
+        guideLocColor_ = glGetUniformLocation(guideProgram_, "uColor");
+
         static constexpr float kQuadVerts[] = {
-            // pos (x,y), uv (u,v)
             0.0f, 0.0f, 0.0f, 0.0f,
             1.0f, 0.0f, 1.0f, 0.0f,
             0.0f, 1.0f, 0.0f, 1.0f,
@@ -528,6 +786,14 @@ private:
         glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(0));
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(2 * sizeof(float)));
+
+        glGenVertexArrays(1, &guideVao_);
+        glGenBuffers(1, &guideVbo_);
+        glBindVertexArray(guideVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, guideVbo_);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), reinterpret_cast<void*>(0));
+
         glBindVertexArray(0);
         return true;
     }
@@ -550,25 +816,23 @@ private:
 
     GLuint paperProgram_ = 0;
     GLuint tileProgram_ = 0;
+    GLuint blendProgram_ = 0;
+    GLuint guideProgram_ = 0;
     GLuint quadVao_ = 0;
     GLuint quadVbo_ = 0;
+    GLuint guideVao_ = 0;
+    GLuint guideVbo_ = 0;
 
-    GLint paperLocViewport_ = -1;
-    GLint paperLocCanvas_ = -1;
-    GLint paperLocPan_ = -1;
-    GLint paperLocZoom_ = -1;
-    GLint paperLocRotation_ = -1;
-    GLint paperLocRect_ = -1;
-    GLint paperLocPreset_ = -1;
+    GLuint sceneFboA_ = 0, sceneTexA_ = 0;
+    GLuint sceneFboB_ = 0, sceneTexB_ = 0;
+    GLuint layerFbo_ = 0, layerTex_ = 0;
+    int32_t fboW_ = 0, fboH_ = 0;
 
-    GLint tileLocViewport_ = -1;
-    GLint tileLocCanvas_ = -1;
-    GLint tileLocPan_ = -1;
-    GLint tileLocZoom_ = -1;
-    GLint tileLocRotation_ = -1;
-    GLint tileLocRect_ = -1;
-    GLint tileLocTex_ = -1;
-    GLint tileLocOpacity_ = -1;
+    GLint paperLocViewport_ = -1, paperLocCanvas_ = -1, paperLocPan_ = -1, paperLocZoom_ = -1, paperLocRotation_ = -1, paperLocFlipX_ = -1, paperLocRect_ = -1;
+    GLint paperLocPreset_ = -1, paperLocStrength_ = -1, paperLocBgColor_ = -1, paperLocTransparent_ = -1;
+    GLint tileLocViewport_ = -1, tileLocCanvas_ = -1, tileLocPan_ = -1, tileLocZoom_ = -1, tileLocRotation_ = -1, tileLocFlipX_ = -1, tileLocRect_ = -1, tileLocTex_ = -1, tileLocOpacity_ = -1;
+    GLint blendLocDst_ = -1, blendLocSrc_ = -1, blendLocMode_ = -1;
+    GLint guideLocViewport_ = -1, guideLocCanvas_ = -1, guideLocPan_ = -1, guideLocZoom_ = -1, guideLocRotation_ = -1, guideLocFlipX_ = -1, guideLocColor_ = -1;
 
     std::unordered_map<GpuTileKey, GLuint, GpuTileKeyHash> tileTextures_;
 };
@@ -582,71 +846,41 @@ NativeSurfaceHost* fromHandle(jlong handle) noexcept {
 extern "C" {
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
-    LOGI("Loaded libatelier_native.so (C++20 GLES3 Surface Host, ABI=%s, tile=%d)", currentAbi(), atelier::kTileSize);
+    LOGI("Loaded libatelier_native.so (C++20 GLES3 Full Studio, ABI=%s, tile=%d)", currentAbi(), atelier::kTileSize);
     return JNI_VERSION_1_6;
 }
 
-JNIEXPORT jlong JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeCreate(JNIEnv*, jclass) {
-    auto* host = new NativeSurfaceHost();
-    return reinterpret_cast<jlong>(host);
+JNIEXPORT jlong JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCreate(JNIEnv*, jclass) {
+    return reinterpret_cast<jlong>(new NativeSurfaceHost());
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeDestroy(JNIEnv*, jclass, jlong handle) {
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDestroy(JNIEnv*, jclass, jlong handle) {
     delete fromHandle(handle);
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSurfaceCreated(
-    JNIEnv* env,
-    jclass,
-    jlong handle,
-    jobject surface
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSurfaceCreated(JNIEnv* env, jclass, jlong handle, jobject surface) {
     auto* host = fromHandle(handle);
     if (!host || !surface) return JNI_FALSE;
     ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
-    if (!win) return JNI_FALSE;
-    return host->attachSurface(win) ? JNI_TRUE : JNI_FALSE;
+    return (win && host->attachSurface(win)) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSurfaceChanged(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint width,
-    jint height
-) {
-    if (auto* host = fromHandle(handle)) {
-        host->resizeSurface(width, height);
-    }
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSurfaceChanged(JNIEnv*, jclass, jlong handle, jint width, jint height) {
+    if (auto* host = fromHandle(handle)) host->resizeSurface(width, height);
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSurfaceDestroyed(JNIEnv*, jclass, jlong handle) {
-    if (auto* host = fromHandle(handle)) {
-        host->releaseSurfaceAndContext();
-    }
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSurfaceDestroyed(JNIEnv*, jclass, jlong handle) {
+    if (auto* host = fromHandle(handle)) host->releaseSurfaceAndContext();
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeInitCanvas(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint width,
-    jint height
-) {
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeInitCanvas(JNIEnv*, jclass, jlong handle, jint width, jint height) {
     if (auto* host = fromHandle(handle)) {
         host->engine.initCanvas(width, height);
         host->activeLayerId = host->engine.createLayer();
     }
 }
 
-JNIEXPORT jint JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeCreateLayer(JNIEnv*, jclass, jlong handle) {
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCreateLayer(JNIEnv*, jclass, jlong handle) {
     if (auto* host = fromHandle(handle)) {
         const int32_t id = host->engine.createLayer();
         host->activeLayerId = id;
@@ -655,13 +889,7 @@ Java_com_ateliertouch_studio_NativeEngineBridge_nativeCreateLayer(JNIEnv*, jclas
     return 0;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeDestroyLayer(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint layerId
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDestroyLayer(JNIEnv*, jclass, jlong handle, jint layerId) {
     auto* host = fromHandle(handle);
     if (!host) return JNI_FALSE;
     const bool ok = host->engine.destroyLayer(layerId);
@@ -672,202 +900,197 @@ Java_com_ateliertouch_studio_NativeEngineBridge_nativeDestroyLayer(
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeClearLayer(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint layerId
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeClearLayer(JNIEnv*, jclass, jlong handle, jint layerId) {
     auto* host = fromHandle(handle);
     return (host && host->engine.clearLayer(layerId)) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetActiveLayer(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint layerId
-) {
-    if (auto* host = fromHandle(handle)) {
-        host->activeLayerId = layerId;
-    }
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDuplicateLayer(JNIEnv*, jclass, jlong handle, jint layerId) {
+    auto* host = fromHandle(handle);
+    if (!host) return 0;
+    const int32_t id = host->engine.duplicateLayer(layerId);
+    if (id > 0) host->activeLayerId = id;
+    return id;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerVisible(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint layerId,
-    jboolean visible
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeMergeLayerDown(JNIEnv*, jclass, jlong handle, jint layerId) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const bool ok = host->engine.mergeLayerDown(layerId);
+    if (ok) {
+        const auto layers = host->engine.getLayerSummaries();
+        host->activeLayerId = layers.empty() ? 0 : layers.back().id;
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeReorderLayer(JNIEnv*, jclass, jlong handle, jint fromIndex, jint toIndex) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.reorderLayer(fromIndex, toIndex)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeFlipLayerHorizontal(JNIEnv*, jclass, jlong handle, jint layerId) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.flipLayerHorizontal(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeFlipLayerVertical(JNIEnv*, jclass, jlong handle, jint layerId) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.flipLayerVertical(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetActiveLayer(JNIEnv*, jclass, jlong handle, jint layerId) {
+    if (auto* host = fromHandle(handle)) host->activeLayerId = layerId;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerVisible(JNIEnv*, jclass, jlong handle, jint layerId, jboolean visible) {
     auto* host = fromHandle(handle);
     return (host && host->engine.setLayerVisible(layerId, visible == JNI_TRUE)) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerOpacity(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint layerId,
-    jfloat opacity
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerOpacity(JNIEnv*, jclass, jlong handle, jint layerId, jfloat opacity) {
     auto* host = fromHandle(handle);
     return (host && host->engine.setLayerOpacity(layerId, opacity)) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetPaperPreset(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint preset
-) {
-    if (auto* host = fromHandle(handle)) {
-        host->engine.setPaperPreset(preset);
-    }
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerBlendMode(JNIEnv*, jclass, jlong handle, jint layerId, jint blendMode) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.setLayerBlendMode(layerId, blendMode)) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeBeginStroke(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint layerId,
-    jint argb,
-    jfloat size,
-    jfloat opacity,
-    jfloat hardness,
-    jfloat spacing,
-    jint brushMode,
-    jfloat x,
-    jfloat y,
-    jfloat pressure,
-    jfloat tilt,
-    jfloat azimuth,
-    jdouble timestampMs
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerAlphaLock(JNIEnv*, jclass, jlong handle, jint layerId, jboolean alphaLock) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.setLayerAlphaLock(layerId, alphaLock == JNI_TRUE)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetLayerClipped(JNIEnv*, jclass, jlong handle, jint layerId, jboolean clipped) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.setLayerClipped(layerId, clipped == JNI_TRUE)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetPaperPreset(JNIEnv*, jclass, jlong handle, jint preset) {
+    if (auto* host = fromHandle(handle)) host->engine.setPaperPreset(preset);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetPaperStrength(JNIEnv*, jclass, jlong handle, jfloat strength) {
+    if (auto* host = fromHandle(handle)) host->engine.setPaperStrength(strength);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetBackground(JNIEnv*, jclass, jlong handle, jint argb, jboolean transparent) {
+    if (auto* host = fromHandle(handle)) host->engine.setBackground(static_cast<uint32_t>(argb), transparent == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetSymmetryMode(JNIEnv*, jclass, jlong handle, jint mode) {
+    if (auto* host = fromHandle(handle)) host->engine.setSymmetryMode(mode);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetStabilizer(JNIEnv*, jclass, jlong handle, jfloat amount) {
+    if (auto* host = fromHandle(handle)) host->engine.setStabilizer(amount);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetPressureGamma(JNIEnv*, jclass, jlong handle, jfloat gamma) {
+    if (auto* host = fromHandle(handle)) host->engine.setPressureGamma(gamma);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetViewFlipX(JNIEnv*, jclass, jlong handle, jboolean flipX) {
+    if (auto* host = fromHandle(handle)) host->viewFlipX = (flipX == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeBeginStroke(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint argb, jfloat size, jfloat opacity,
+    jfloat hardness, jfloat spacing, jint brushMode, jfloat x, jfloat y,
+    jfloat pressure, jfloat tilt, jfloat azimuth, jdouble timestampMs
 ) {
     auto* host = fromHandle(handle);
     if (!host) return JNI_FALSE;
     const int32_t targetLayer = layerId > 0 ? layerId : host->activeLayerId;
-    const auto mode = static_cast<atelier::BrushMode>(std::clamp(brushMode, 0, 3));
+    const auto mode = static_cast<atelier::BrushMode>(std::clamp(brushMode, 0, 14));
     return host->engine.beginStrokeEx(
-               targetLayer,
-               static_cast<uint32_t>(argb),
-               size,
-               opacity,
-               hardness,
-               spacing,
-               mode,
-               x,
-               y,
-               pressure,
-               tilt,
-               azimuth,
-               timestampMs
-           )
-               ? JNI_TRUE
-               : JNI_FALSE;
+               targetLayer, static_cast<uint32_t>(argb), size, opacity, hardness, spacing,
+               mode, x, y, pressure, tilt, azimuth, timestampMs
+           ) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativePushMotionBatch(
-    JNIEnv* env,
-    jclass,
-    jlong handle,
-    jobject directBuffer,
-    jint sampleCount,
-    jdouble baseTimestampMs
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativePushMotionBatch(
+    JNIEnv* env, jclass, jlong handle, jobject directBuffer, jint sampleCount, jdouble baseTimestampMs
 ) {
     auto* host = fromHandle(handle);
     if (!host || !directBuffer || sampleCount <= 0) return 0;
-
     const void* rawPtr = env->GetDirectBufferAddress(directBuffer);
     const jlong capacity = env->GetDirectBufferCapacity(directBuffer);
     if (!rawPtr) return 0;
-
-    const int32_t maxSamples = static_cast<int32_t>(capacity / kMotionSampleStrideBytes);
-    const int32_t count = std::min(sampleCount, maxSamples);
+    const int32_t count = std::min(sampleCount, static_cast<int32_t>(capacity / kMotionSampleStrideBytes));
     const auto* samples = static_cast<const PackedMotionSample*>(rawPtr);
-
     int32_t totalDabs = 0;
     for (int32_t i = 0; i < count; ++i) {
         const PackedMotionSample& s = samples[i];
-        totalDabs += host->engine.moveStroke(
-            s.x,
-            s.y,
-            s.pressure,
-            s.tilt,
-            baseTimestampMs + static_cast<double>(s.dtMs),
-            s.azimuth
-        );
+        totalDabs += host->engine.moveStroke(s.x, s.y, s.pressure, s.tilt, baseTimestampMs + static_cast<double>(s.dtMs), s.azimuth);
     }
     return totalDabs;
 }
 
-JNIEXPORT void JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeEndStroke(JNIEnv*, jclass, jlong handle) {
-    if (auto* host = fromHandle(handle)) {
-        host->engine.endStroke();
-    }
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeEndStroke(JNIEnv*, jclass, jlong handle) {
+    if (auto* host = fromHandle(handle)) host->engine.endStroke();
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeRenderFrame(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint viewportWidth,
-    jint viewportHeight,
-    jfloat panX,
-    jfloat panY,
-    jfloat zoom,
-    jfloat rotationRad
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeFillAt(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint x, jint y, jint argb, jfloat tolerance, jfloat opacity
 ) {
     auto* host = fromHandle(handle);
     if (!host) return JNI_FALSE;
-    return host->renderFrame(viewportWidth, viewportHeight, panX, panY, zoom, rotationRad)
-               ? JNI_TRUE
-               : JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.fillAt(target, x, y, static_cast<uint32_t>(argb), tolerance, opacity) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeUndoTiles(JNIEnv*, jclass, jlong handle) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDrawShape(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint shapeKind, jint argb,
+    jfloat size, jfloat opacity, jfloat hardness, jfloat x0, jfloat y0, jfloat x1, jfloat y1
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.drawShape(
+               target, static_cast<atelier::ShapeKind>(std::clamp(shapeKind, 0, 2)),
+               static_cast<uint32_t>(argb), size, opacity, hardness, x0, y0, x1, y1
+           ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSampleColorAt(JNIEnv*, jclass, jlong handle, jint x, jint y) {
+    auto* host = fromHandle(handle);
+    return host ? static_cast<jint>(host->engine.sampleCompositeColor(x, y)) : static_cast<jint>(0xFFFFFFFFu);
+}
+
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeMixColorsKM(JNIEnv*, jclass, jint argbA, jint argbB, jfloat t) {
+    return static_cast<jint>(atelier::AtelierEngine::mixColorsKubelkaMunk(static_cast<uint32_t>(argbA), static_cast<uint32_t>(argbB), t));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeRenderFrame(
+    JNIEnv*, jclass, jlong handle, jint viewportWidth, jint viewportHeight,
+    jfloat panX, jfloat panY, jfloat zoom, jfloat rotationRad
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->renderFrame(viewportWidth, viewportHeight, panX, panY, zoom, rotationRad)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeUndoTiles(JNIEnv*, jclass, jlong handle) {
     auto* host = fromHandle(handle);
     return host ? host->engine.undoTiles() : 0;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeRedoTiles(JNIEnv*, jclass, jlong handle) {
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeRedoTiles(JNIEnv*, jclass, jlong handle) {
     auto* host = fromHandle(handle);
     return host ? host->engine.redoTiles() : 0;
 }
 
-JNIEXPORT jstring JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeScanBrushFolder(
-    JNIEnv* env,
-    jclass,
-    jstring dirPath
-) {
+JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeScanBrushFolder(JNIEnv* env, jclass, jstring dirPath) {
     const std::string path = jstringToUtf8(env, dirPath);
-    if (path.empty()) {
-        return env->NewStringUTF("[]");
-    }
+    if (path.empty()) return env->NewStringUTF("[]");
     atelier::ensureDirectory(path);
     const std::string json = atelier::listDirectoryJson(path);
     return env->NewStringUTF(json.c_str());
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeWriteSnapshot(
-    JNIEnv* env,
-    jclass,
-    jlong handle,
-    jobject directBuffer
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeWriteSnapshot(JNIEnv* env, jclass, jlong handle, jobject directBuffer) {
     auto* host = fromHandle(handle);
     if (!host || !directBuffer) return JNI_FALSE;
     void* ptr = env->GetDirectBufferAddress(directBuffer);
@@ -875,6 +1098,8 @@ Java_com_ateliertouch_studio_NativeEngineBridge_nativeWriteSnapshot(
     if (!ptr || capacity < kSnapshotBytes) return JNI_FALSE;
 
     const atelier::EngineStats s = host->engine.getStats();
+    const int32_t bgTrans = s.bgTransparent ? 1 : 0;
+    const int32_t bgArgb = static_cast<int32_t>(s.bgArgb);
     uint8_t* out = static_cast<uint8_t*>(ptr);
     std::memcpy(out + 0, &s.canvasWidth, sizeof(int32_t));
     std::memcpy(out + 4, &s.canvasHeight, sizeof(int32_t));
@@ -889,93 +1114,70 @@ Java_com_ateliertouch_studio_NativeEngineBridge_nativeWriteSnapshot(
     std::memcpy(out + 48, &host->lastFrameTimeUs, sizeof(int64_t));
     std::memcpy(out + 56, &host->lastUploadedTiles, sizeof(int32_t));
     std::memcpy(out + 60, &host->activeLayerId, sizeof(int32_t));
+    std::memcpy(out + 64, &s.paperStrength, sizeof(float));
+    std::memcpy(out + 68, &bgArgb, sizeof(int32_t));
+    std::memcpy(out + 72, &bgTrans, sizeof(int32_t));
+    std::memcpy(out + 76, &s.symmetryMode, sizeof(int32_t));
+    std::memcpy(out + 80, &s.stabilizer, sizeof(float));
+    std::memcpy(out + 84, &s.pressureGamma, sizeof(float));
     return JNI_TRUE;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeCopyLayerSummaries(
-    JNIEnv* env,
-    jclass,
-    jlong handle,
-    jintArray outIds,
-    jintArray outVisible,
-    jfloatArray outOpacity,
-    jintArray outTiles
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCopyLayerSummaries(
+    JNIEnv* env, jclass, jlong handle,
+    jintArray outIds, jintArray outVisible, jfloatArray outOpacity,
+    jintArray outBlend, jintArray outFlags, jintArray outTiles
 ) {
     auto* host = fromHandle(handle);
-    if (!host || !outIds || !outVisible || !outOpacity || !outTiles) return 0;
+    if (!host || !outIds || !outVisible || !outOpacity || !outBlend || !outFlags || !outTiles) return 0;
 
     const auto layers = host->engine.getLayerSummaries();
-    const jsize maxLen = env->GetArrayLength(outIds);
-    const int32_t count = std::min<int32_t>(static_cast<int32_t>(layers.size()), static_cast<int32_t>(maxLen));
+    const int32_t count = std::min<int32_t>(static_cast<int32_t>(layers.size()), static_cast<int32_t>(env->GetArrayLength(outIds)));
 
-    std::vector<jint> ids(count);
-    std::vector<jint> vis(count);
+    std::vector<jint> ids(count), vis(count), blend(count), flags(count), tiles(count);
     std::vector<jfloat> ops(count);
-    std::vector<jint> tiles(count);
     for (int32_t i = 0; i < count; ++i) {
         ids[i] = layers[i].id;
         vis[i] = layers[i].visible ? 1 : 0;
         ops[i] = layers[i].opacity;
+        blend[i] = layers[i].blendMode;
+        flags[i] = (layers[i].alphaLock ? 1 : 0) | (layers[i].clipped ? 2 : 0);
         tiles[i] = layers[i].allocatedTiles;
     }
     if (count > 0) {
         env->SetIntArrayRegion(outIds, 0, count, ids.data());
         env->SetIntArrayRegion(outVisible, 0, count, vis.data());
         env->SetFloatArrayRegion(outOpacity, 0, count, ops.data());
+        env->SetIntArrayRegion(outBlend, 0, count, blend.data());
+        env->SetIntArrayRegion(outFlags, 0, count, flags.data());
         env->SetIntArrayRegion(outTiles, 0, count, tiles.data());
     }
     return count;
 }
 
-/**
- * Explicit export path ONLY (Save / Share sheet) — never called on stroke hot path.
- */
-JNIEXPORT jboolean JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeExportToBitmap(
-    JNIEnv* env,
-    jclass,
-    jlong handle,
-    jobject bitmap
-) {
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeExportToBitmap(JNIEnv* env, jclass, jlong handle, jobject bitmap) {
     auto* host = fromHandle(handle);
     if (!host || !bitmap) return JNI_FALSE;
-
     AndroidBitmapInfo info{};
-    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
-        return JNI_FALSE;
-    }
-    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
-        return JNI_FALSE;
-    }
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
 
     std::vector<uint8_t> flat;
     int32_t w = 0, h = 0;
-    if (!host->engine.exportFlattenedRgba(flat, w, h)) {
-        return JNI_FALSE;
-    }
-    if (static_cast<int32_t>(info.width) != w || static_cast<int32_t>(info.height) != h) {
-        return JNI_FALSE;
-    }
+    if (!host->engine.exportFlattenedRgba(flat, w, h)) return JNI_FALSE;
+    if (static_cast<int32_t>(info.width) != w || static_cast<int32_t>(info.height) != h) return JNI_FALSE;
 
     void* dst = nullptr;
-    if (AndroidBitmap_lockPixels(env, bitmap, &dst) != ANDROID_BITMAP_RESULT_SUCCESS || !dst) {
-        return JNI_FALSE;
-    }
+    if (AndroidBitmap_lockPixels(env, bitmap, &dst) != ANDROID_BITMAP_RESULT_SUCCESS || !dst) return JNI_FALSE;
     const uint32_t rowBytes = static_cast<uint32_t>(w) * 4u;
     for (int32_t y = 0; y < h; ++y) {
-        std::memcpy(
-            static_cast<uint8_t*>(dst) + static_cast<std::size_t>(y) * info.stride,
-            flat.data() + static_cast<std::size_t>(y) * rowBytes,
-            rowBytes
-        );
+        std::memcpy(static_cast<uint8_t*>(dst) + static_cast<std::size_t>(y) * info.stride, flat.data() + static_cast<std::size_t>(y) * rowBytes, rowBytes);
     }
     AndroidBitmap_unlockPixels(env, bitmap);
     return JNI_TRUE;
 }
 
-JNIEXPORT jstring JNICALL
-Java_com_ateliertouch_studio_NativeEngineBridge_nativeGetAbi(JNIEnv* env, jclass) {
+JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeGetAbi(JNIEnv* env, jclass) {
     return env->NewStringUTF(currentAbi());
 }
 
