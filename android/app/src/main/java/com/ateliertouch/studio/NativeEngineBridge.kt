@@ -18,7 +18,7 @@ data class EngineSnapshot(
     val dirtyTileCount: Int = 0,
     val undoCount: Int = 0,
     val redoCount: Int = 0,
-    val paperPreset: Int = PAPER_COLD_PRESS,
+    val paperPreset: Int = NativeEngineBridge.PAPER_COLD_PRESS,
     val lastFrameTimeUs: Long = 0L,
     val lastUploadedTiles: Int = 0,
     val activeLayerId: Int = 1,
