@@ -20,6 +20,8 @@
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/studioBackground</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
         <item name="android:windowBackground">@color/studioBackground</item>
         <item name="android:statusBarColor">@color/studioBackground</item>
         <item name="android:navigationBarColor">@color/studioBackground</item>

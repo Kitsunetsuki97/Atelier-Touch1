@@ -5,9 +5,11 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.MimeTypeMap;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -22,14 +24,18 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Locale;
 
 /**
  * Pure Android AppCompatActivity hosting the hardware-accelerated WebView and
  * C++20/NDK AtelierNativeBridge with zero Capacitor runtime dependency.
  */
 public class MainActivity extends AppCompatActivity {
+    private static final String TAG = "AtelierMain";
     private static final String ASSET_HOST = "appassets.androidplatform.net";
-    private static final String START_URL = "https://" + ASSET_HOST + "/assets/public/index.html";
+    private static final String START_URL = "https://" + ASSET_HOST + "/index.html";
 
     private WebView webView;
     private AtelierNativeBridge nativeBridge;
@@ -38,16 +44,24 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        // Guarantee an AppCompat theme before super.onCreate() on every Android version/OEM
+        setTheme(R.style.AppTheme_NoActionBar);
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
+        try {
+            EdgeToEdge.enable(this);
+        } catch (Throwable t) {
+            Log.w(TAG, "EdgeToEdge setup skipped", t);
+        }
         setContentView(R.layout.activity_main);
 
         webView = findViewById(R.id.atelier_webview);
         nativeBridge = new AtelierNativeBridge(this);
 
+        // Serve APK assets/public/ at the origin root (/) so all root-relative Vite URLs
+        // (/assets/*.js, /assets/*.css, /textures/*, /manifest.webmanifest) resolve 1:1.
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
             .setDomain(ASSET_HOST)
-            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/", this::handlePublicAssetRequest)
             .build();
 
         WebSettings settings = webView.getSettings();
@@ -129,6 +143,63 @@ public class MainActivity extends AppCompatActivity {
         webView.loadUrl(START_URL);
     }
 
+    @Nullable
+    private WebResourceResponse handlePublicAssetRequest(@NonNull String rawPath) {
+        String path = rawPath;
+        if (path.startsWith("/")) {
+            path = path.substring(1);
+        }
+        if (path.isEmpty() || path.endsWith("/")) {
+            path = path + "index.html";
+        }
+        if (path.contains("..") || path.contains("\\")) {
+            return null;
+        }
+
+        String assetPath = "public/" + path;
+        try {
+            InputStream stream = getAssets().open(assetPath);
+            String mime = resolveMimeType(path);
+            boolean isText = mime.startsWith("text/") || mime.equals("application/json") || mime.equals("image/svg+xml");
+            return new WebResourceResponse(mime, isText ? "UTF-8" : null, stream);
+        } catch (IOException notFound) {
+            // SPA fallback only for extensionless navigation routes
+            String lastSegment = path.contains("/") ? path.substring(path.lastIndexOf('/') + 1) : path;
+            if (!lastSegment.contains(".")) {
+                try {
+                    InputStream indexStream = getAssets().open("public/index.html");
+                    return new WebResourceResponse("text/html", "UTF-8", indexStream);
+                } catch (IOException ignored) {
+                    return null;
+                }
+            }
+            return null;
+        }
+    }
+
+    private static String resolveMimeType(String path) {
+        String lower = path.toLowerCase(Locale.US);
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "text/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json") || lower.endsWith(".webmanifest")) return "application/json";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".wasm")) return "application/wasm";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        int dot = lower.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < lower.length()) {
+            String ext = lower.substring(dot + 1);
+            String guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (guessed != null) return guessed;
+        }
+        return "application/octet-stream";
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -183,25 +254,29 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyImmersiveFullscreen() {
-        Window window = getWindow();
-        if (window == null) return;
+        try {
+            Window window = getWindow();
+            if (window == null) return;
 
-        WindowCompat.setDecorFitsSystemWindows(window, false);
+            WindowCompat.setDecorFitsSystemWindows(window, false);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            WindowManager.LayoutParams params = window.getAttributes();
-            params.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            window.setAttributes(params);
-        }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WindowManager.LayoutParams params = window.getAttributes();
+                params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(params);
+            }
 
-        WindowInsetsControllerCompat controller =
-            WindowCompat.getInsetsController(window, window.getDecorView());
-        if (controller != null) {
-            controller.setSystemBarsBehavior(
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            );
-            controller.hide(WindowInsetsCompat.Type.systemBars());
+            WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(window, window.getDecorView());
+            if (controller != null) {
+                controller.setSystemBarsBehavior(
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                );
+                controller.hide(WindowInsetsCompat.Type.systemBars());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "applyImmersiveFullscreen failed", t);
         }
     }
 }

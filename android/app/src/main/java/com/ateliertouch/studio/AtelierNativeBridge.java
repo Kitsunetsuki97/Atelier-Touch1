@@ -35,9 +35,9 @@ public class AtelierNativeBridge {
         try {
             System.loadLibrary("atelier_native");
             loaded = true;
-        } catch (UnsatisfiedLinkError e) {
-            err = e.getMessage();
-            Log.e(TAG, "Failed to load libatelier_native.so", e);
+        } catch (Throwable t) {
+            err = t.getMessage();
+            Log.e(TAG, "Failed to load libatelier_native.so", t);
         }
         LIBRARY_LOADED = loaded;
         LOAD_ERROR = err;
@@ -49,7 +49,11 @@ public class AtelierNativeBridge {
     public AtelierNativeBridge(Activity activity) {
         this.activity = activity;
         if (LIBRARY_LOADED) {
-            this.engineHandle = nativeCreateEngine();
+            try {
+                this.engineHandle = nativeCreateEngine();
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed to create native AtelierEngine", t);
+            }
         }
     }
 
@@ -139,17 +143,21 @@ public class AtelierNativeBridge {
     @JavascriptInterface
     public void setSystemBarStyle(final String theme) {
         activity.runOnUiThread(() -> {
-            Window window = activity.getWindow();
-            if (window == null) return;
-            boolean isDark = !"light".equals(theme);
-            int color = Color.parseColor(isDark ? "#121215" : "#ECEEF2");
-            window.setStatusBarColor(color);
-            window.setNavigationBarColor(color);
-            WindowInsetsControllerCompat controller =
-                WindowCompat.getInsetsController(window, window.getDecorView());
-            if (controller != null) {
-                controller.setAppearanceLightStatusBars(!isDark);
-                controller.setAppearanceLightNavigationBars(!isDark);
+            try {
+                Window window = activity.getWindow();
+                if (window == null) return;
+                boolean isDark = !"light".equals(theme);
+                int color = Color.parseColor(isDark ? "#121215" : "#ECEEF2");
+                window.setStatusBarColor(color);
+                window.setNavigationBarColor(color);
+                WindowInsetsControllerCompat controller =
+                    WindowCompat.getInsetsController(window, window.getDecorView());
+                if (controller != null) {
+                    controller.setAppearanceLightStatusBars(!isDark);
+                    controller.setAppearanceLightNavigationBars(!isDark);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "setSystemBarStyle skipped", t);
             }
         });
     }
