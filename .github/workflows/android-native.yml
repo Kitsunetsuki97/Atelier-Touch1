@@ -158,7 +158,7 @@ jobs:
         rm -rf app/build/outputs/apk/debug/app-debug.apk
         if [ "$USE_SECRET" = "true" ]; then
           ACTUAL_KEY_PASS="${KEY_PASS:-$STORE_PASS}"
-          ./gradlew assembleDebug \
+          ./gradlew assembleDebug --stacktrace \
             -PappVersionCode="$VERSION_CODE" \
             -PappVersionName="$VERSION_NAME" \
             -PndkVersion="$NDK_VERSION" \
@@ -168,7 +168,7 @@ jobs:
             -PsigningKeyAlias="$KEY_ALIAS" \
             -PsigningKeyPassword="$ACTUAL_KEY_PASS"
         else
-          ./gradlew assembleDebug \
+          ./gradlew assembleDebug --stacktrace \
             -PappVersionCode="$VERSION_CODE" \
             -PappVersionName="$VERSION_NAME" \
             -PndkVersion="$NDK_VERSION" \
@@ -181,7 +181,7 @@ jobs:
         VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         VERSION_NAME: ${{ steps.meta.outputs.version_name }}
       run: |
-        ./gradlew assembleRelease \
+        ./gradlew assembleRelease --stacktrace \
           -PappVersionCode="$VERSION_CODE" \
           -PappVersionName="$VERSION_NAME" \
           -PndkVersion="$NDK_VERSION" \
