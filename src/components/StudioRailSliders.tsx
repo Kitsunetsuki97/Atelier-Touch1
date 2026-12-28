@@ -553,7 +553,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
           top: `${safeCenterY}px`,
           transform: `translateY(calc(-50% + ${clampedYOffset}px))`,
         }}
-        className={`fixed z-30 w-[28px] h-16 flex items-center justify-center bg-white/95 backdrop-blur-sm border border-black/14 text-[#141418]/75 hover:text-[#141418] hover:w-[32px] shadow-[0_3px_12px_rgba(20,20,24,0.14)] active:scale-95 transition-[width,background-color,color] touch-none select-none ${
+        className={`fixed z-30 w-[28px] h-16 flex items-center justify-center bg-white/[0.97] border border-black/14 text-[#141418]/75 hover:text-[#141418] hover:w-[32px] shadow-[0_3px_12px_rgba(20,20,24,0.14)] active:scale-95 transition-[width,background-color,color] touch-none select-none ${
           side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'
         }`}
       >

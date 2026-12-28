@@ -206,7 +206,7 @@ export const QuickBrushStrip: React.FC<QuickBrushStripProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
-          className={`absolute ${positionClasses} z-40 rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-[0_12px_32px_rgba(20,20,24,0.22)] p-2 pointer-events-auto`}
+          className={`absolute ${positionClasses} z-40 rounded-2xl bg-white/[0.97] border border-black/12 shadow-[0_12px_32px_rgba(20,20,24,0.22)] p-2 pointer-events-auto`}
         >
           {/* Header Row: Segmented Favorites / Recents + Full Library Jump */}
           <div className="flex items-center justify-between gap-2 mb-1.5 px-0.5">

@@ -1168,7 +1168,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
             : phoneSheet.isExpanded
             ? 'h-[min(84dvh,720px)] max-h-[min(84dvh,720px)]'
             : 'max-h-[min(56dvh,460px)]'
-        } sm:h-auto sm:max-h-[min(calc(100dvh-74px),640px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),322px)] rounded-t-[24px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/96 backdrop-blur-md border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-[0_14px_38px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden ${
+        } sm:h-auto sm:max-h-[min(calc(100dvh-74px),640px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full sm:w-[min(calc(100vw-24px-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),322px)] rounded-t-[24px] rounded-b-none sm:rounded-[22px] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 bg-white/[0.97] border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-[0_14px_38px_rgba(20,20,24,0.2)] flex flex-col overflow-hidden ${
           phoneSheet.dragging ? '' : 'transition-[height,max-height] duration-200'
         } ${phoneSheet.peekOpacityClass || fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}

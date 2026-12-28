@@ -476,7 +476,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                 transition: { duration: 0.11 },
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="fixed z-40 left-1/2 -translate-x-1/2 w-[308px] sm:w-[332px] max-w-[calc(100vw-20px)] rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-[0_14px_36px_rgba(20,20,24,0.22)] p-2 pointer-events-auto"
+              className="fixed z-40 left-1/2 -translate-x-1/2 w-[308px] sm:w-[332px] max-w-[calc(100vw-20px)] rounded-2xl bg-white/[0.97] border border-black/12 shadow-[0_14px_36px_rgba(20,20,24,0.22)] p-2 pointer-events-auto"
               style={{
                 top: `calc(env(safe-area-inset-top, 0px) + ${centerTopPx}px)`,
                 ...(insetLeft > 0 || insetRight > 0

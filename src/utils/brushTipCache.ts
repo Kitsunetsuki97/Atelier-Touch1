@@ -83,12 +83,12 @@ export function getGrainMaskPattern(
   tierIdx: number
 ): CanvasPattern | null {
   if (typeof document === 'undefined') return null;
-  const qContrast = Math.round(grainContrast * 20);
-  const qBright = Math.round(grainBrightness * 20);
-  const qSoft = Math.round(toothSoftness * 20);
-  const qWet = Math.round(wetBlend * 10);
-  const qDepth = Math.round(activeDepth * 14);
-  const qThresh = Math.round(dryThreshold * 14);
+  const qContrast = Math.round(grainContrast * 10);
+  const qBright = Math.round(grainBrightness * 10);
+  const qSoft = Math.round(toothSoftness * 10);
+  const qWet = Math.round(wetBlend * 6);
+  const qDepth = Math.round(activeDepth * 8);
+  const qThresh = Math.round(dryThreshold * 8);
   const key = `${grainId}|${qContrast}|${qBright}|${qSoft}|${qWet}|${qDepth}|${qThresh}`;
 
   let entry = grainMaskCache.get(key);
@@ -98,9 +98,22 @@ export function getGrainMaskPattern(
     grainMaskCache.set(key, entry);
   } else {
     const fSize = grainField.size;
-    const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = fSize;
-    maskCanvas.height = fSize;
+    let reusableCanvas: HTMLCanvasElement | null = null;
+    if (grainMaskCache.size >= 256) {
+      const oldestKey = grainMaskCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const evicted = grainMaskCache.get(oldestKey);
+        grainMaskCache.delete(oldestKey);
+        if (evicted && evicted.canvas.width === fSize && evicted.canvas.height === fSize) {
+          reusableCanvas = evicted.canvas;
+        }
+      }
+    }
+    const maskCanvas = reusableCanvas ?? document.createElement('canvas');
+    if (maskCanvas.width !== fSize || maskCanvas.height !== fSize) {
+      maskCanvas.width = fSize;
+      maskCanvas.height = fSize;
+    }
     const mctx = get2dCtx(maskCanvas, false);
     if (!mctx) return null;
 
@@ -114,15 +127,15 @@ export function getGrainMaskPattern(
     const img = grainMaskUploadImg ?? mctx.createImageData(fSize, fSize);
     const out = img.data;
     const field = grainField.data;
-    const cVal = qContrast / 20;
-    const bVal = qBright / 20;
-    const softHalf = Math.max(0.04, (qSoft / 20) * 0.58);
-    const tVal = qThresh / 14;
+    const cVal = qContrast / 10;
+    const bVal = qBright / 10;
+    const softHalf = Math.max(0.04, (qSoft / 10) * 0.58);
+    const tVal = qThresh / 8;
     const lowEdge = tVal - softHalf;
     const invSoftSpan = 1 / Math.max(0.001, 2 * softHalf);
-    const wVal = qWet / 10;
+    const wVal = qWet / 6;
     const dryWeight = 1 - wVal;
-    const dVal = qDepth / 14;
+    const dVal = qDepth / 8;
     const baseDepth = 1 - dVal;
     const len = field.length;
 
@@ -146,10 +159,6 @@ export function getGrainMaskPattern(
     mctx.putImageData(img, 0, 0);
 
     entry = { canvas: maskCanvas, patterns: [null, null, null, null] };
-    if (grainMaskCache.size >= 96) {
-      const oldestKey = grainMaskCache.keys().next().value;
-      if (oldestKey !== undefined) grainMaskCache.delete(oldestKey);
-    }
     grainMaskCache.set(key, entry);
   }
 
@@ -532,3 +541,43 @@ export function drawRadialTip(
   ctx.arc(0, 0, safeR, 0, Math.PI * 2);
   ctx.fill();
 }
+
+const radialTipCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Returns a GPU-cached radial brush tip canvas so high-frequency dab strokes
+ * blit via drawImage instead of allocating a CanvasGradient per dab.
+ */
+export function getCachedRadialTip(
+  radius: number,
+  hardness: number,
+  hex: string,
+  rgb: RGB
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || radius < 6 || radius > 160) return null;
+  const hBucket = Math.round(clamp(hardness, 0, 1) * 20);
+  const tier = radius <= 24 ? 64 : radius <= 64 ? 128 : 256;
+  const key = `rad:${tier}:${hBucket}:${hex}`;
+  const cached = radialTipCache.get(key);
+  if (cached) {
+    radialTipCache.delete(key);
+    radialTipCache.set(key, cached);
+    return cached;
+  }
+  const c = document.createElement('canvas');
+  c.width = tier;
+  c.height = tier;
+  const ctx = get2dCtx(c, false);
+  if (!ctx) return null;
+  ctx.save();
+  ctx.translate(tier * 0.5, tier * 0.5);
+  drawRadialTip(ctx, tier * 0.5 - 1, hBucket / 20, rgb);
+  ctx.restore();
+  if (radialTipCache.size >= 128) {
+    const oldest = radialTipCache.keys().next().value;
+    if (oldest !== undefined) radialTipCache.delete(oldest);
+  }
+  radialTipCache.set(key, c);
+  return c;
+}
+

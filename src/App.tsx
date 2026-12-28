@@ -1006,6 +1006,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const webglRendererRef = useRef<WebGLTiledRenderer | null>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const displayCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const overlayDirtyRef = useRef<boolean>(false);
   const predictedPointsRef = useRef<PredictedCanvasPoint[]>([]);
   const layerCanvasesRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const liveStrokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -2111,12 +2112,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     ensureDisplayBuffer();
     const display = displayCanvasRef.current;
     if (!display) return;
-    // Keep display context GPU hardware-accelerated and low-latency on S-Pen / Android tablets
+    // Keep display overlay GPU-composited without desynchronized:true so WebGL2 + 2D overlay never stall on Android
     let dctx = displayCtxRef.current;
     if (!dctx || dctx.canvas !== display) {
-      dctx =
-        display.getContext('2d', { alpha: true, desynchronized: true }) ??
-        display.getContext('2d');
+      dctx = display.getContext('2d', { alpha: true });
       displayCtxRef.current = dctx;
     }
     if (!dctx) return;
@@ -2135,9 +2134,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     const docW = width * vp.scale;
     const docH = height * vp.scale;
     const rot = vp.rotation || 0;
-
-    dctx.setTransform(1, 0, 0, 1, 0, 0);
-    dctx.clearRect(0, 0, display.width, display.height);
 
     const currentLayers = layersRef.current;
     const activeId = activeLayerIdRef.current;
@@ -2223,13 +2219,39 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         paperReliefEnabled: paperReliefEnabledRef.current,
         paperReliefIntensity: paperReliefIntensityRef.current,
         mirrorView: mirrorViewRef.current,
+        borderColor:
+          document.documentElement.dataset.theme === 'dark'
+            ? [1, 1, 1, 0.14]
+            : [0.08, 0.08, 0.09, 0.14],
       });
 
       if (renderedOnGpu) {
         if (glCanvas.style.visibility !== 'visible') {
           glCanvas.style.visibility = 'visible';
         }
-        // Draw live cellular automata watercolor bloom, subtle damp paper sheen, predicted tip & border on 2D overlay
+        const drawWcFluid = Boolean(hasLiveWcFluid && wcSimNow && activeLayerMeta?.visible);
+        const drawWcWater = Boolean(hasLiveWcWater && wcSimNow);
+        const drawPredicted = Boolean(sessionNow && predictedPointsRef.current.length > 0);
+        const drawCollab = Boolean(
+          compositeOverlayBridgeRef.current.collabPartnerLiveRef.current &&
+            collabLiveCanvasRef.current
+        );
+        const needs2DOverlay = drawWcFluid || drawWcWater || drawPredicted || drawCollab;
+
+        if (!needs2DOverlay) {
+          if (overlayDirtyRef.current) {
+            dctx.setTransform(1, 0, 0, 1, 0, 0);
+            dctx.clearRect(0, 0, display.width, display.height);
+            overlayDirtyRef.current = false;
+          }
+          return;
+        }
+
+        dctx.setTransform(1, 0, 0, 1, 0, 0);
+        dctx.clearRect(0, 0, display.width, display.height);
+        overlayDirtyRef.current = true;
+
+        // Draw live cellular automata watercolor bloom, subtle damp paper sheen, predicted tip & collab stroke on 2D overlay
         dctx.save();
         dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         dctx.translate(vp.x, vp.y);
@@ -2242,32 +2264,32 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         }
 
         // Live 60fps real-time wet-on-wet watercolor diffusion overlay (top active normal layer fast path)
-        if (hasLiveWcFluid && wcSimNow && activeLayerMeta?.visible) {
+        if (drawWcFluid && wcSimNow && activeLayerMeta) {
           dctx.save();
           dctx.beginPath();
           dctx.rect(0, 0, docW, docH);
           dctx.clip();
           dctx.imageSmoothingEnabled = true;
-          dctx.imageSmoothingQuality = 'high';
+          dctx.imageSmoothingQuality = 'medium';
           dctx.globalAlpha = activeLayerMeta.opacity;
           dctx.drawImage(wcSimNow.pigmentCanvas, 0, 0, docW, docH);
           dctx.restore();
         }
 
         // Stage-only damp paper sheen (shows wet zones for Wet-on-Wet painting; never baked into layers/exports)
-        if (hasLiveWcWater && wcSimNow) {
+        if (drawWcWater && wcSimNow) {
           dctx.save();
           dctx.beginPath();
           dctx.rect(0, 0, docW, docH);
           dctx.clip();
           dctx.imageSmoothingEnabled = true;
-          dctx.imageSmoothingQuality = 'high';
+          dctx.imageSmoothingQuality = 'medium';
           dctx.globalAlpha = document.documentElement.dataset.theme === 'dark' ? 0.16 : 0.13;
           dctx.drawImage(wcSimNow.waterCanvas, 0, 0, docW, docH);
           dctx.restore();
         }
 
-        if (sessionNow && predictedPointsRef.current.length > 0) {
+        if (drawPredicted && sessionNow) {
           dctx.save();
           dctx.beginPath();
           dctx.rect(0, 0, docW, docH);
@@ -2276,10 +2298,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           dctx.restore();
         }
 
-        if (
-          compositeOverlayBridgeRef.current.collabPartnerLiveRef.current &&
-          collabLiveCanvasRef.current
-        ) {
+        if (drawCollab && collabLiveCanvasRef.current) {
           dctx.save();
           dctx.beginPath();
           dctx.rect(0, 0, docW, docH);
@@ -2288,13 +2307,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           dctx.restore();
         }
 
-        const docBorderColor =
-          document.documentElement.dataset.theme === 'dark'
-            ? 'rgba(255, 255, 255, 0.14)'
-            : 'rgba(20, 20, 24, 0.14)';
-        dctx.strokeStyle = docBorderColor;
-        dctx.lineWidth = 1;
-        dctx.strokeRect(-0.5, -0.5, docW + 1, docH + 1);
         dctx.restore();
         return;
       }
@@ -2303,6 +2315,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     if (glCanvas && glCanvas.style.visibility !== 'hidden') {
       glCanvas.style.visibility = 'hidden';
     }
+
+    dctx.setTransform(1, 0, 0, 1, 0, 0);
+    dctx.clearRect(0, 0, display.width, display.height);
+    overlayDirtyRef.current = true;
 
     // 1. Document paper backdrop + fast zero-blur elevation shadow (supports pan, zoom, rotation & Mirror View)
     dctx.save();
@@ -2967,9 +2983,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       drawTraceReference();
     }
 
-    dctx.restore();
-
-    // Crisp hairline document border matching WebGL2 overlay
+    // Crisp hairline document border matching WebGL2 backdrop
     const docBorderColor =
       document.documentElement.dataset.theme === 'dark'
         ? 'rgba(255, 255, 255, 0.14)'
@@ -8803,7 +8817,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const persp = perspectiveRef.current;
       const isPen = e.pointerType === 'pen';
       const moveBudgetStart = performance.now();
-      const moveBudgetMs = isPen ? 9 : 5;
+      const moveBudgetMs = isPen ? 6 : 4;
       const minCoalescedDistSq = isPen ? 0.56 : 2.25;
       let lastEvX = Number.NaN;
       let lastEvY = Number.NaN;

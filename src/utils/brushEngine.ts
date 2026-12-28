@@ -58,6 +58,7 @@ import {
   SCRATCH_CAP,
   drawRadialTip,
   ensureTieredDabScratch,
+  getCachedRadialTip,
   getCustomGrainField,
   getGrainField,
   getGrainMaskPattern,
@@ -1197,13 +1198,18 @@ function renderDab(
   // Note: Eraser strokes always accumulate their alpha mask onto a blank live/mask buffer via
   // source-over; the layer compositor applies `destination-out` when subtracting the stroke mask.
   if (!useGrain && !useDual && !useOilImpasto) {
+    const fastTip = tipCanvas ?? getCachedRadialTip(radius, hardness, activeHex, rgb);
     ctx.save();
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = radius <= 16 ? 'high' : 'medium';
+    ctx.imageSmoothingQuality = 'medium';
     ctx.globalAlpha = dabDrawAlpha;
-    const directHalfExtent = tipCanvas
-      ? Math.max(radius, radius * (tipCanvas.height / Math.max(1, tipCanvas.width)))
+    const directHalfExtent = fastTip
+      ? Math.max(radius, radius * (fastTip.height / Math.max(1, fastTip.width)))
       : radius;
+    const useSolidTinyDot = !fastTip && radius <= 4 && hardness >= 0.9;
+    if (useSolidTinyDot) {
+      ctx.fillStyle = activeHex;
+    }
     for (let i = 0; i < symCount; i++) {
       const ptx = symPoints ? symPoints[i].x : dabX;
       const pty = symPoints ? symPoints[i].y : dabY;
@@ -1211,13 +1217,17 @@ function renderDab(
       expandBoundsForPoint(session, ptx, pty, directHalfExtent + 4);
       ctx.save();
       ctx.translate(ptx, pty);
-      ctx.rotate(ang);
+      if (ang !== 0) ctx.rotate(ang);
       if (roundness < 0.995) ctx.scale(1, roundness);
-      if (tipCanvas) {
-        const aspect = tipCanvas.height / Math.max(1, tipCanvas.width);
+      if (fastTip) {
+        const aspect = fastTip.height / Math.max(1, fastTip.width);
         const w = radius * 2;
         const h = w * aspect;
-        ctx.drawImage(tipCanvas, -w * 0.5, -h * 0.5, w, h);
+        ctx.drawImage(fastTip, -w * 0.5, -h * 0.5, w, h);
+      } else if (useSolidTinyDot) {
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(0.45, radius), 0, Math.PI * 2);
+        ctx.fill();
       } else {
         drawRadialTip(ctx, radius, hardness, rgb);
       }
@@ -1466,7 +1476,7 @@ function renderDab(
 function getStepSpacing(session: ActiveStrokeSession): number {
   const sp = session.shaderParams;
   const frac = sp?.enabled && sp.spacing > 0 ? sp.spacing : 0.06;
-  return Math.max(0.28, session.size * clamp(frac, 0.015, 2.0));
+  return Math.max(0.5, session.size * clamp(frac, 0.02, 2.0));
 }
 
 /* ─── Stroke Lifecycle API ─── */
@@ -1609,7 +1619,7 @@ export function renderStrokeSegment(
 
   const segAngle = Math.atan2(dy, dx);
   const spacing = getStepSpacing(session);
-  const maxSteps = spacing < 0.45 ? 160 : 96;
+  const maxSteps = spacing < 0.75 ? 56 : 48;
   const steps = Math.max(1, Math.min(maxSteps, Math.ceil(dist / spacing)));
 
   const startX = session.lastPoint.x;

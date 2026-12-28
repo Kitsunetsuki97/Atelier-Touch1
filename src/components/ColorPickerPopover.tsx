@@ -752,7 +752,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           pickerTab === 'mix' && modeProfile.showPaintMixer
             ? 'pb-0'
             : 'pb-[max(6px,env(safe-area-inset-bottom,0px))] sm:pb-0'
-        } bg-white/96 backdrop-blur-md border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-[0_14px_38px_rgba(15,15,20,0.2)] flex flex-col overflow-hidden ${
+        } bg-white/[0.97] border border-b-0 sm:border-b border-black/12 shadow-[0_-10px_36px_rgba(20,20,24,0.16)] sm:shadow-[0_14px_38px_rgba(15,15,20,0.2)] flex flex-col overflow-hidden ${
           phoneSheet.dragging ? '' : 'transition-[height,max-height] duration-200'
         } ${phoneSheet.peekOpacityClass || fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}

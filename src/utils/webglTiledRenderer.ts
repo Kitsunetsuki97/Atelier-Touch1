@@ -79,6 +79,7 @@ export interface WebGLRenderFrameOptions {
   paperReliefEnabled?: boolean;
   paperReliefIntensity?: number;
   mirrorView: boolean;
+  borderColor?: [number, number, number, number];
 }
 
 const VERTEX_SHADER_SRC = `#version 300 es
@@ -1346,6 +1347,7 @@ export class WebGLTiledRenderer {
       paperReliefEnabled = true,
       paperReliefIntensity,
       mirrorView,
+      borderColor,
     } = opts;
 
     // Document size changed: purge stale tile maps
@@ -1469,6 +1471,19 @@ export class WebGLTiledRenderer {
       shadowOffsetY,
       canvasWidth + shadowPadX * 2,
       canvasHeight + shadowOffsetY
+    );
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // Crisp 1px hairline document border rendered on GPU (eliminates full-screen 2D overlay clears)
+    const borderPad = 1 / safeScale;
+    const bc = borderColor ?? [0.08, 0.08, 0.09, 0.14];
+    gl.uniform4f(this.backdropLocs.uBgColor, bc[0], bc[1], bc[2], bc[3]);
+    gl.uniform4f(
+      this.backdropLocs.uRect,
+      -borderPad,
+      -borderPad,
+      canvasWidth + borderPad * 2,
+      canvasHeight + borderPad * 2
     );
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
@@ -1637,6 +1652,26 @@ export class WebGLTiledRenderer {
           }
         }
       };
+
+      const hasVisibleInEntry = (e: GpuLayerEntry | null | undefined): boolean => {
+        if (!e || e.tiles.size === 0) return false;
+        for (const tile of e.tiles.values()) {
+          if (
+            tile.x + tile.w >= visMinX &&
+            tile.x <= visMaxX &&
+            tile.y + tile.h >= visMinY &&
+            tile.y <= visMaxY
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      if (blendModeId !== 0 && !hasVisibleInEntry(entry) && !hasVisibleInEntry(syncedLive)) {
+        // Layer has zero visible tiles inside the viewport — skip full-screen blend FBO pass
+        continue;
+      }
 
       if (blendModeId === 0 || !useBlendFbos || !this.blendProg || !this.layerTmpFbo || !this.layerTmpTex || !altFbo || !altTex || !curTex) {
         drawIntoCurrentTarget(layer.opacity);

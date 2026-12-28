@@ -1276,7 +1276,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
-        className={`w-full max-w-[368px] sm:w-[336px] max-h-[min(82dvh,640px)] sm:max-h-[min(calc(100dvh-74px),640px)] rounded-t-3xl sm:rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[368px] sm:w-[336px] max-h-[min(82dvh,640px)] sm:max-h-[min(calc(100dvh-74px),640px)] rounded-t-3xl sm:rounded-2xl bg-white/[0.97] border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">

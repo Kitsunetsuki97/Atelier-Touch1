@@ -811,7 +811,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                     quickColorsOpenDownward ? 'top-full mt-2' : 'bottom-full mb-2'
                   } ${
                     rampAlignRight ? 'right-0' : 'left-0'
-                  } flex items-center gap-1 px-1.5 py-1.5 rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-[0_10px_28px_rgba(20,20,24,0.22)] pointer-events-auto`}
+                  } flex items-center gap-1 px-1.5 py-1.5 rounded-2xl bg-white/[0.97] border border-black/12 shadow-[0_10px_28px_rgba(20,20,24,0.22)] pointer-events-auto`}
                 >
                   {valueRampSteps.map((step) => {
                     const isHovered = hoveredRampId === step.id;
@@ -1272,7 +1272,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
           <LayoutGroup id="floating-dock-slots">
             <div
-              className={`relative flex overflow-visible bg-white/95 backdrop-blur-md border border-black/10 shadow-[0_4px_18px_rgba(20,20,24,0.14)] ${
+              className={`relative flex overflow-visible bg-white/[0.97] border border-black/10 shadow-[0_4px_18px_rgba(20,20,24,0.14)] ${
                 isDockVertical
                   ? 'flex-col items-center gap-0.5 px-1.5 py-2 rounded-full'
                   : compactPhone
