@@ -6,9 +6,9 @@ A high-performance, mobile-first and desktop-ready drawing and painting studio b
 
 ## Highlights
 
-- **WebGL2 Tiled Canvas & Low-Latency 120Hz Ink:** Smooth pinch-to-zoom, pan, and rotation on HD canvases with coalesced/predicted stylus sampling, dirty-rect updates, sparse 256×256 tile Undo/Redo history, and GPU-accelerated compositing.
-- **Brush Shader Studio & 61+ Procedural Brushes (`.ABR` Compatible):** Customize tip geometry (procedural or custom PNG bitmaps), spacing, roundness, rotation, paper grain, scatter, jitter, and pressure dynamics on a live pressure-sensitive test pad—plus zero-dependency binary **`.abr`** (Photoshop v1/v2/v6+) and JSON brush pack import/export across multiple Brush Libraries and Sets.
-- **Kubelka-Munk Spectral Pigment Mixing & Wet Paint Physics:** True physical pigment blending (blue + yellow mixes cleanly to green rather than muddy gray), bristle fanning, pressure-sensitive Smudge/Blur/Water Blend with a customizable **Smoothing Curve** editor, and live wet-on-wet paint curing.
+- **WebGL2 Tiled Canvas & Low-Latency 120Hz Ink:** Smooth pinch-to-zoom, pan, and rotation on high-resolution canvases (1440×3120, A4 2480×3508) with GPU-accelerated **Eraser**, **Alpha Lock**, and **12 blend modes** (Multiply, Screen, Overlay, etc.), coalesced/predicted stylus sampling, sparse 256×256 tile Undo/Redo history with zero-readback GPU sync, and lazy scratch buffers.
+- **Brush Shader Studio & 61+ Procedural Brushes (`.ABR` Compatible):** Customize tip geometry (procedural or custom PNG bitmaps), spacing, roundness, rotation, paper grain, scatter, jitter, and pressure dynamics with 1-tap **Stroke Feel Presets** and **Studio Recipes** on a live pressure-sensitive test pad—plus zero-dependency binary **`.abr`** (Photoshop v1/v2/v6+) and JSON brush pack import/export across multiple Brush Libraries and Sets.
+- **Kubelka-Munk Spectral Pigment Mixing & Wet Paint Physics:** True physical pigment blending (blue + yellow mixes cleanly to green rather than muddy gray) across both canvas brushes and the interactive **Porcelain Paint Mixing Dish** (**Paint | Swirl | Pick**), bristle fanning, pressure-sensitive Smudge/Blur/Water Blend with a customizable **Smoothing Curve** editor, and live wet-on-wet paint curing.
 - **Hybrid Raster, Vector Ink & Non-Destructive Layers:** Multi-layer compositing with collapsible **Layer Groups**, **Clipping Masks**, **Alpha Lock**, real-time **Adjustment Layers** (Hue/Saturation/Lightness, Curves, Brightness/Contrast, Color Balance, Vignette), resolution-independent **Vector Ink** layers, non-destructive layer transforms, and real procedural paper textures.
 - **Adaptive Phone, Tablet & Desktop PWA Layouts:** Automatic form-factor detection and manual mode switching (**Auto / Phone / Tablet / Desktop**) with one-handed phone thumb-zone controls, a customizable floating layout editor, an optional docked **Desktop Quick-Access Studio Rail**, and smooth Motion spring animations across popovers and sliders.
 - **Export, Interchange & Offline-First Android:** Local IndexedDB autosave gallery, **PNG / JPEG / Layered `.PSD` / `.atelier` project / WebM Time-Lapse** export, PWA offline caching, and native Android packaging via Capacitor 9 (S Pen pressure/tilt/azimuth/hover/barrel button support, Filesystem save, native share sheet, and linear haptics).
@@ -50,11 +50,21 @@ See [ANDROID_BUILD.md](./ANDROID_BUILD.md) for full Android Studio and Gradle AP
 - **`src/utils/abrCodec.ts` & `src/utils/psdCodec.ts`**: Zero-dependency binary Adobe Photoshop `.abr` (v1/v2/v6+ `8BIMsamp`) brush codec and layered `.psd` reader/writer.
 - **`src/utils/vectorInkEngine.ts` & `src/utils/gpuAdjustmentShader.ts`**: Resolution-independent vector ink engine and real-time non-destructive adjustment shaders.
 - **`src/utils/adaptiveLayout.ts` & `src/components/DesktopStudioRail.tsx`**: Viewport form-factor detection and Phone / Tablet / Desktop workspace presets.
-- **`src/components/BrushStudioModal.tsx` & `src/components/BrushLibraryPopover.tsx`**: Interactive Brush Shader Studio with live test pad and multi-library brush manager.
+- **`src/components/BrushStudioModal.tsx`, `src/components/ToolDynamicsPopover.tsx` & `src/utils/brushDynamicsPresets.ts`**: Interactive Brush Shader Studio, fast dynamics controls, quick size/feel presets, and studio recipes.
+- **`src/components/ColorPickerPopover.tsx` & `src/components/PaintMixingDish.tsx`**: Compact edge-hugging Color Studio with full color names, Shade & Light ramp, Color Harmony workflow, and interactive glazed porcelain Kubelka-Munk mixing dish.
 
 ---
 
 ## Update History
+
+| Version | Date | Focus |
+| --- | --- | --- |
+| **v0.1** | December 6, 2026 | Initial release: HD layered canvas, core brushes, color wheel, drawing assists, S Pen, PWA |
+| **v0.2** | December 7, 2026 | Teardrop eyedropper loupe and zero-lag fast-stroke handling |
+| **v0.3** | December 8, 2026 | Native Android (Capacitor), 61 brushes / 183 variants, paper textures, 5-slot dock, UX & perf overhaul |
+| **v0.4** | December 9–11, 2026 | WebGL2 tiled engine, sparse undo, Kubelka-Munk, `.PSD` / `.ABR`, Vector Ink, Brush Studio, Adaptive layouts |
+| **v0.5** | December 27, 2026 | S Pen finger-blend flow, universal brush pack importer, Water Blend drying, feedback modal, mobile ergonomics |
+| **v0.6** | December 28, 2026 | Color Studio & Porcelain Mixer polish, Brush Dynamics presets, Android GPU & memory performance overhaul |
 
 ### v0.1 — Day 1 (December 6, 2026)
 
@@ -175,4 +185,31 @@ Deep quality-of-life, painting feel, performance, and mobile UX pass focused on 
   - Eliminated per-render root CSS variable churn by memoizing the adaptive display profile (`useMemo`), removed forced synchronous `getBoundingClientRect()` layout reflows on pen-down when Auto-Fade is enabled, and tuned compositor-only toolbar/panel fade curves (`transform`/`opacity`).
   - Added `window.blur` and `document.visibilitychange` pointer recovery so notification pulls or app switches mid-stroke never leave faded toolbars or stuck gestures behind.
   - Added lazy-loading for the Feedback modal and Vite vendor chunk splitting (`vendor-firebase`, `vendor-motion`, `vendor-jszip`, `vendor-icons`) to keep startup lean and responsive.
+
+---
+
+### v0.6 — Color Studio, Brush Dynamics & Android Performance Overhaul (December 28, 2026)
+
+End-to-end color workflow polish, faster brush dynamics controls, full-clearance mixing dish layouts, and major Android WebView GPU/memory optimizations for high-resolution canvases (1440×3120, Letter 2550×3300, A4 2480×3508):
+
+- **Color Picker, Palettes & Harmony Workflow:**
+  - Compact edge-hugging two-tier header displaying **full color names** without truncation (plus matching fixes so long brush names fit cleanly).
+  - Kept the Color Picker open after picking a swatch so you can compare, nudge, and adjust freely until tapping outside or pressing **Done**.
+  - Added an always-reachable **Shade & Light Ramp** (7-step cool-shadow to warm-light strip), one-tap **temperature & value micro-nudges** (cooler, warmer, darker, lighter), **Recent Colors** strip, and a stacked 5-tab bar (**Tones | Wheel | Mix | Multi | Palettes**).
+  - Integrated **Color Harmony** rules with one-tap save to swatches and palette import **From Harmony**.
+  - Fixed the **Palettes** tab rendering condition so saved palettes stay cleanly separated from the Multi/Rainbow view.
+- **Interactive Porcelain Paint Mixing Dish:**
+  - Polished the **Mix** tab with 5×2 studio pigment wells (including **Mine** for your active brush color), **Paint | Swirl | Pick** controls, floating live color loupe, **Save** swatch, **Clear** dish, and dark-mode surface protection (`data-keep-light`).
+  - Rebuilt the vertical flex sizing and short-screen responsive spacing so the wells, undistorted centered porcelain dish, and bottom action buttons fit completely on screen with clean bottom clearance across portrait phones, short landscape phones, tablets, and desktops—no scrolling or sheet expansion required.
+- **Brush Studio & Custom Brush Dynamics Upgrade:**
+  - Added `src/utils/brushDynamicsPresets.ts` powering **Quick Brush Sizes** (`4, 12, 28, 64 px`), 1-tap **Stroke Feel Presets** (**Raw**, **Clean Ink**, **Silky**, **Soft Shade**), and 1-tap **Studio Brush Recipes** (**Crisp Inker**, **Dry Pencil**, **Wet Painter**, **Soft Glow**, **Flat Nib**, **Organic Grain**).
+  - Updated `ToolDynamicsPopover` and `BrushStudioModal` so brush controls stay open while testing strokes until tapping outside or pressing **Done**.
+- **Android & High-Resolution Canvas Performance Overhaul:**
+  - **Removed CPU pinning (`willReadFrequently: true`) from persistent layer canvases** so Chromium/Android WebView keeps full-resolution layers GPU-accelerated instead of permanently pinned in CPU RAM.
+  - **Expanded the WebGL2 Tiled GPU Compositor (`webglTiledRenderer.ts`)** to run **12 layer blend modes** (`source-over`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`) plus **live Eraser (`destination-out`)** and **live Alpha Lock (`source-atop`)** directly in GLSL shaders—stopping everyday painting actions from falling back to Canvas2D.
+  - **Added zero-readback GPU tile sync (`applyLayerTilePatch` in `webglTiledRenderer.ts` + `useHistoryManager.ts`)** to push already-captured `ImageData` undo/redo tiles straight to WebGL2 VRAM on stroke commit, undo, and redo without redundant `getImageData` stalls.
+  - **Switched full-document scratch buffers to lazy allocation** (`layerScratch`, `clipScratch`, `backupCanvas`, `transformPreview`, `collabLiveCanvas`, and Phase 2 clip buffers) with resize cleanup, cutting hundreds of MB of idle memory on A4/high-res canvases.
+  - **Trimmed per-frame shader & per-dab brush overhead:** Skipped sampling `uPaperReliefTex` when paper relief is off/zero, switched `brushEngine.ts` dab blitting to fast bilinear smoothing (`'medium'`), and bypassed redundant per-dab `save/clip/restore` calls when tips fit inside scratch bounds.
+- **Asset Cleanup:**
+  - Removed 3 unused `public/assets/aistudio/2025-01-11_deevad-bundle-2025_*.jpg` reference images.
 
