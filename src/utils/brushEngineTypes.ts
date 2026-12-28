@@ -150,6 +150,7 @@ export interface ActiveStrokeSession {
   symmetry: SymmetryMode;
   canvasWidth: number;
   canvasHeight: number;
+  viewportScale?: number;
   pointerType: string;
   lastPoint: StrokePoint;
   lastMid: { x: number; y: number };

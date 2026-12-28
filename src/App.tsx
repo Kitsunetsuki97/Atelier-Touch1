@@ -1420,6 +1420,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const toolbarProximityRef = useRef<
     { el: HTMLElement; rect: DOMRect; lastOpacity: number }[]
   >([]);
+  const toolbarRectsCacheRef = useRef<{
+    rects: { el: HTMLElement; rect: DOMRect }[];
+    ts: number;
+    winW: number;
+    winH: number;
+  } | null>(null);
   const toolbarRestoreTimerRef = useRef<number | null>(null);
   const sPenBarrelHeldRef = useRef<boolean>(false);
   const sPenBarrelConsumedOnHoverRef = useRef<boolean>(false);
@@ -4322,9 +4328,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return;
       }
 
-      const nodes = document.querySelectorAll<HTMLElement>('[data-studio-toolbar]');
       const cached: { el: HTMLElement; rect: DOMRect; lastOpacity: number }[] = [];
       if (autoHide) {
+        const nodes = document.querySelectorAll<HTMLElement>('[data-studio-toolbar]');
         // Fast path: when Auto-Fade is enabled we never need layout geometry, avoiding
         // any forced synchronous getBoundingClientRect reflow on pen/finger down.
         const emptyRect = new DOMRect(0, 0, 0, 0);
@@ -4337,15 +4343,33 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return;
       }
 
-      // Separate read pass (getBoundingClientRect) from write pass (style mutations)
-      // when proximity dimming is active.
-      const rects: { el: HTMLElement; rect: DOMRect }[] = [];
-      for (let i = 0; i < nodes.length; i++) {
-        const el = nodes[i];
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          rects.push({ el, rect });
+      // Reuse cached toolbar rects across rapid consecutive strokes to avoid forced
+      // synchronous querySelectorAll + getBoundingClientRect reflows on every pen-down.
+      const nowMs = performance.now();
+      const winW = window.innerWidth;
+      const winH = window.innerHeight;
+      const prevCache = toolbarRectsCacheRef.current;
+      let rects: { el: HTMLElement; rect: DOMRect }[];
+      if (
+        prevCache &&
+        nowMs - prevCache.ts < 1500 &&
+        prevCache.winW === winW &&
+        prevCache.winH === winH &&
+        prevCache.rects.length > 0 &&
+        prevCache.rects.every((r) => r.el.isConnected)
+      ) {
+        rects = prevCache.rects;
+      } else {
+        const nodes = document.querySelectorAll<HTMLElement>('[data-studio-toolbar]');
+        rects = [];
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          const rect = el.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            rects.push({ el, rect });
+          }
         }
+        toolbarRectsCacheRef.current = { rects, ts: nowMs, winW, winH };
       }
       for (let i = 0; i < rects.length; i++) {
         const { el, rect } = rects[i];

@@ -314,6 +314,7 @@ export function createStrokeSession(
     symmetry,
     canvasWidth,
     canvasHeight,
+    viewportScale: vpScale,
     pointerType,
     lastPoint: { x, y, pressure: initialPressure, timestamp },
     lastMid: { x, y },
@@ -1476,7 +1477,10 @@ function renderDab(
 function getStepSpacing(session: ActiveStrokeSession): number {
   const sp = session.shaderParams;
   const frac = sp?.enabled && sp.spacing > 0 ? sp.spacing : 0.06;
-  return Math.max(0.5, session.size * clamp(frac, 0.02, 2.0));
+  const vpScale = session.viewportScale && session.viewportScale > 0 ? session.viewportScale : 1;
+  const screenMinCanvasStep =
+    vpScale < 1 ? Math.min(session.size * 0.28, 0.5 / vpScale) : 0.5;
+  return Math.max(screenMinCanvasStep, session.size * clamp(frac, 0.02, 2.0));
 }
 
 /* ─── Stroke Lifecycle API ─── */
@@ -1576,7 +1580,9 @@ export function renderStrokeSegment(
   const dx = sx - session.lastPoint.x;
   const dy = sy - session.lastPoint.y;
   const dist = Math.hypot(dx, dy);
-  if (dist < 0.25) return;
+  const vpScale = session.viewportScale && session.viewportScale > 0 ? session.viewportScale : 1;
+  const minDist = vpScale > 1.5 ? Math.max(0.08, 0.25 / vpScale) : 0.25;
+  if (dist < minDist) return;
 
   const instVel = Math.min(8, dist / dt);
   const velAlpha = 1 - Math.exp(-dt / 28);

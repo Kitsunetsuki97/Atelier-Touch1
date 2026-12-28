@@ -150,9 +150,14 @@ export function useHistoryManager({
       }
       const affected = getHistoryAffectedLayerIds(entry);
       if (affected.length > 0) {
-        markLayersDirty(affected, getHistoryDirtyRect(entry));
-        if (entry.type === 'tile-patch' && syncTilePatchToGpu && entry.patch.tiles.length > 0) {
-          syncTilePatchToGpu(entry.patch.layerId, entry.patch.tiles, 'after');
+        const isSparseGpuPatch =
+          entry.type === 'tile-patch' && Boolean(syncTilePatchToGpu) && entry.patch.tiles.length > 0;
+        const dirtyTarget = isSparseGpuPatch
+          ? entry.patch.tiles.map((t) => ({ x: t.x, y: t.y, w: t.w, h: t.h }))
+          : getHistoryDirtyRect(entry);
+        markLayersDirty(affected, dirtyTarget);
+        if (isSparseGpuPatch) {
+          syncTilePatchToGpu!(entry.patch.layerId, entry.patch.tiles, 'after');
         }
       } else {
         invalidateLayerStackCache();
@@ -316,9 +321,14 @@ export function useHistoryManager({
 
     const affected = getHistoryAffectedLayerIds(entry);
     if (affected.length > 0) {
-      markLayersDirty(affected, getHistoryDirtyRect(entry));
-      if (entry.type === 'tile-patch' && syncTilePatchToGpu && entry.patch.tiles.length > 0) {
-        syncTilePatchToGpu(entry.patch.layerId, entry.patch.tiles, 'before');
+      const isSparseGpuPatch =
+        entry.type === 'tile-patch' && Boolean(syncTilePatchToGpu) && entry.patch.tiles.length > 0;
+      const dirtyTarget = isSparseGpuPatch
+        ? entry.patch.tiles.map((t) => ({ x: t.x, y: t.y, w: t.w, h: t.h }))
+        : getHistoryDirtyRect(entry);
+      markLayersDirty(affected, dirtyTarget);
+      if (isSparseGpuPatch) {
+        syncTilePatchToGpu!(entry.patch.layerId, entry.patch.tiles, 'before');
       }
     } else invalidateLayerStackCache();
 
@@ -487,9 +497,14 @@ export function useHistoryManager({
 
     const affected = getHistoryAffectedLayerIds(entry);
     if (affected.length > 0) {
-      markLayersDirty(affected, getHistoryDirtyRect(entry));
-      if (entry.type === 'tile-patch' && syncTilePatchToGpu && entry.patch.tiles.length > 0) {
-        syncTilePatchToGpu(entry.patch.layerId, entry.patch.tiles, 'after');
+      const isSparseGpuPatch =
+        entry.type === 'tile-patch' && Boolean(syncTilePatchToGpu) && entry.patch.tiles.length > 0;
+      const dirtyTarget = isSparseGpuPatch
+        ? entry.patch.tiles.map((t) => ({ x: t.x, y: t.y, w: t.w, h: t.h }))
+        : getHistoryDirtyRect(entry);
+      markLayersDirty(affected, dirtyTarget);
+      if (isSparseGpuPatch) {
+        syncTilePatchToGpu!(entry.patch.layerId, entry.patch.tiles, 'after');
       }
     } else invalidateLayerStackCache();
 

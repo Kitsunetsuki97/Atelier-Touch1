@@ -824,19 +824,40 @@ export class WebGLTiledRenderer {
 
     for (let i = 0; i < tiles.length; i++) {
       const tile = tiles[i];
-      // Only direct-upload full-tile-aligned patches (partial edge-clipped patches fall back to dirty sync)
+      const imgData = direction === 'before' ? tile.before : tile.after;
+      const key = tileKey(tile.tx, tile.ty);
+      const existing = entry.tiles.get(key);
+
+      // Direct sub-rect upload when patch is partial and the tile texture already exists in VRAM
+      // (avoids re-queuing the tile for synchronous Canvas2D getImageData readback).
       const expectedX = tile.tx * GPU_TILE_SIZE;
       const expectedY = tile.ty * GPU_TILE_SIZE;
       const expectedW = Math.min(GPU_TILE_SIZE, this.docWidth > 0 ? this.docWidth - expectedX : tile.w);
       const expectedH = Math.min(GPU_TILE_SIZE, this.docHeight > 0 ? this.docHeight - expectedY : tile.h);
-      if (tile.x !== expectedX || tile.y !== expectedY || tile.w !== expectedW || tile.h !== expectedH) {
-        entry.dirtyTiles.add(tileKey(tile.tx, tile.ty));
+      const isPartial =
+        tile.x !== expectedX || tile.y !== expectedY || tile.w !== expectedW || tile.h !== expectedH;
+      if (isPartial) {
+        if (existing && existing.w === expectedW && existing.h === expectedH) {
+          entry.dirtyTiles.delete(key);
+          gl.bindTexture(gl.TEXTURE_2D, existing.texture);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            tile.x - expectedX,
+            tile.y - expectedY,
+            tile.w,
+            tile.h,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            imgData.data
+          );
+        } else {
+          entry.dirtyTiles.add(key);
+        }
         continue;
       }
 
-      const imgData = direction === 'before' ? tile.before : tile.after;
-      const key = tileKey(tile.tx, tile.ty);
-      const existing = entry.tiles.get(key);
       entry.dirtyTiles.delete(key);
 
       if (!tileHasVisiblePixels(imgData)) {
