@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(atelier_native SHARED
     atelier_engine.cpp
+    atelier_fx.cpp
+    atelier_studio_ext.cpp
     native_platform.cpp
     jni_surface_bridge.cpp
 )

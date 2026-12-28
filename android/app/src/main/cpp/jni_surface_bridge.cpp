@@ -251,6 +251,8 @@ float blendChannel(int mode, float s, float d) {
     if (mode == 7) return max(s, d); // Lighten
     if (mode == 8) return s >= 0.999 ? 1.0 : clamp(d / (1.0 - s), 0.0, 1.0); // Color Dodge
     if (mode == 9) return abs(d - s); // Difference
+    if (mode == 10) return s < 0.5 ? (2.0 * s * d) : (1.0 - 2.0 * (1.0 - s) * (1.0 - d)); // Hard Light
+    if (mode == 11) return s + d - 2.0 * s * d; // Exclusion
     return s;
 }
 
@@ -277,6 +279,18 @@ void main() {
     vec3 outRgb = (1.0 - dA) * s.rgb + (1.0 - sA) * d.rgb + sA * dA * br;
     float outA = sA + dA * (1.0 - sA);
     fragColor = vec4(outRgb, outA);
+}
+)";
+
+constexpr const char* kDesatFragSrc = R"(#version 300 es
+precision mediump float;
+in vec2 vUv;
+uniform sampler2D uTex;
+out vec4 fragColor;
+void main() {
+    vec4 c = texture(uTex, vUv);
+    float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+    fragColor = vec4(vec3(lum), c.a);
 }
 )";
 
@@ -362,6 +376,8 @@ public:
     int64_t lastFrameTimeUs = 0;
     int32_t lastUploadedTiles = 0;
     bool viewFlipX = false;
+    bool darkBackdrop = false;
+    bool valueCheckBW = false;
 
     NativeSurfaceHost() {
         engine.initCanvas(2400, 3200);
@@ -514,7 +530,7 @@ public:
         lastUploadedTiles = uploadedCount;
 
         const auto summaries = engine.getLayerSummaries();
-        bool needsBlendFbo = false;
+        bool needsBlendFbo = valueCheckBW;
         for (const auto& layer : summaries) {
             if (layer.visible && layer.blendMode != 0) {
                 needsBlendFbo = true;
@@ -569,10 +585,14 @@ public:
             }
         };
 
+        const float clrR = darkBackdrop ? 0.071f : 0.945f;
+        const float clrG = darkBackdrop ? 0.071f : 0.953f;
+        const float clrB = darkBackdrop ? 0.082f : 0.965f;
+
         if (!needsBlendFbo) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glViewport(0, 0, vpW, vpH);
-            glClearColor(0.071f, 0.071f, 0.082f, 1.0f);
+            glClearColor(clrR, clrG, clrB, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             glBindVertexArray(quadVao_);
             drawPaperPass();
@@ -589,7 +609,7 @@ public:
             // Start scene in FBO A with paper background
             glBindFramebuffer(GL_FRAMEBUFFER, sceneFboA_);
             glViewport(0, 0, vpW, vpH);
-            glClearColor(0.071f, 0.071f, 0.082f, 1.0f);
+            glClearColor(clrR, clrG, clrB, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             drawPaperPass();
 
@@ -633,20 +653,35 @@ public:
                 }
             }
 
-            // Blit final composed image directly to screen
+            // Blit final composed image directly to screen (with optional live GPU B&W Value Check)
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glViewport(0, 0, vpW, vpH);
             glDisable(GL_BLEND);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, curFbo);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-            glBlitFramebuffer(0, 0, vpW, vpH, 0, 0, vpW, vpH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            if (valueCheckBW && desatProgram_) {
+                glUseProgram(desatProgram_);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, curTex);
+                glUniform1i(desatLocTex_, 0);
+                glBindVertexArray(quadVao_);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            } else {
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, curFbo);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+                glBlitFramebuffer(0, 0, vpW, vpH, 0, 0, vpW, vpH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glActiveTexture(GL_TEXTURE0);
         }
 
-        // 3. Live Symmetry Guide Overlay
+        // 3. Live Symmetry, Perspective & Selection Guide Overlays
         if (stats.symmetryMode != 0) {
             drawSymmetryGuides(vpW, vpH, stats.canvasWidth, stats.canvasHeight, panX, panY, safeZoom, rotationRad, stats.symmetryMode);
+        }
+        if (stats.perspective.mode != 0) {
+            drawPerspectiveGuides(vpW, vpH, stats.canvasWidth, stats.canvasHeight, panX, panY, safeZoom, rotationRad, stats.perspective);
+        }
+        if (stats.selection.mode != 0) {
+            drawSelectionOverlay(vpW, vpH, stats.canvasWidth, stats.canvasHeight, panX, panY, safeZoom, rotationRad, stats.selection);
         }
 
         glBindVertexArray(0);
@@ -697,6 +732,109 @@ private:
         glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(verts.size() / 2));
     }
 
+    void drawPerspectiveGuides(
+        int32_t vpW, int32_t vpH, int32_t cW, int32_t cH,
+        float panX, float panY, float zoom, float rot,
+        const atelier::PerspectiveState& p
+    ) {
+        const float w = static_cast<float>(cW);
+        const float h = static_cast<float>(cH);
+        std::vector<float> verts;
+        const auto addLine = [&](float x0, float y0, float x1, float y1) {
+            verts.push_back(x0); verts.push_back(y0);
+            verts.push_back(x1); verts.push_back(y1);
+        };
+        if (p.mode == 4) {
+            // Isometric 30-degree grid
+            const float step = std::max(120.0f, w / 10.0f);
+            const float slope = 0.57735026f; // tan(30 deg)
+            for (float x = -h; x <= w + h; x += step) {
+                addLine(x, 0.0f, x, h);
+                addLine(0.0f, x * slope, w, (w + x) * slope);
+                addLine(w, x * slope, 0.0f, (w + x) * slope);
+            }
+        } else {
+            // Horizon line
+            const float hy = p.horizonY * h;
+            addLine(0.0f, hy, w, hy);
+            const auto addVpFan = [&](float vxNorm, float vyNorm) {
+                const float vx = vxNorm * w;
+                const float vy = vyNorm * h;
+                const float r = std::hypot(w, h) * 1.4f;
+                for (int i = 0; i < 12; ++i) {
+                    const float a = static_cast<float>(i) * (2.0f * kPi / 12.0f);
+                    addLine(vx, vy, vx + std::cos(a) * r, vy + std::sin(a) * r);
+                }
+            };
+            addVpFan(p.vp1x, p.vp1y);
+            if (p.mode >= 2) addVpFan(p.vp2x, p.vp2y);
+            if (p.mode >= 3) addVpFan(p.vp3x, p.vp3y);
+        }
+        if (verts.empty()) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(guideProgram_);
+        glUniform2f(guideLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+        glUniform2f(guideLocCanvas_, w, h);
+        glUniform2f(guideLocPan_, panX, panY);
+        glUniform1f(guideLocZoom_, zoom);
+        glUniform1f(guideLocRotation_, rot);
+        glUniform1i(guideLocFlipX_, viewFlipX ? 1 : 0);
+        glUniform4f(guideLocColor_, 0.18f, 0.52f, 0.90f, 0.42f);
+
+        glBindVertexArray(guideVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, guideVbo_);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
+        glLineWidth(1.5f);
+        glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(verts.size() / 2));
+    }
+
+    void drawSelectionOverlay(
+        int32_t vpW, int32_t vpH, int32_t cW, int32_t cH,
+        float panX, float panY, float zoom, float rot,
+        const atelier::SelectionState& s
+    ) {
+        const float minX = std::min(s.x0, s.x1), maxX = std::max(s.x0, s.x1);
+        const float minY = std::min(s.y0, s.y1), maxY = std::max(s.y0, s.y1);
+        std::vector<float> verts;
+        if (s.mode == 1 || s.mode == 4) {
+            verts = {minX, minY, maxX, minY, maxX, maxY, minX, maxY};
+        } else if (s.mode == 2) {
+            const float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f;
+            const float rx = (maxX - minX) * 0.5f, ry = (maxY - minY) * 0.5f;
+            for (int i = 0; i < 48; ++i) {
+                const float a = static_cast<float>(i) * (2.0f * kPi / 48.0f);
+                verts.push_back(cx + std::cos(a) * rx);
+                verts.push_back(cy + std::sin(a) * ry);
+            }
+        } else if (s.mode == 3 && s.polygon.size() >= 3) {
+            verts.reserve(s.polygon.size() * 2);
+            for (const auto& pt : s.polygon) {
+                verts.push_back(pt.x);
+                verts.push_back(pt.y);
+            }
+        }
+        if (verts.empty()) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(guideProgram_);
+        glUniform2f(guideLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+        glUniform2f(guideLocCanvas_, static_cast<float>(cW), static_cast<float>(cH));
+        glUniform2f(guideLocPan_, panX, panY);
+        glUniform1f(guideLocZoom_, zoom);
+        glUniform1f(guideLocRotation_, rot);
+        glUniform1i(guideLocFlipX_, viewFlipX ? 1 : 0);
+        glUniform4f(guideLocColor_, s.inverted ? 0.95f : 0.12f, s.inverted ? 0.35f : 0.72f, 0.96f, 0.85f);
+
+        glBindVertexArray(guideVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, guideVbo_);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
+        glLineWidth(2.5f);
+        glDrawArrays(GL_LINE_LOOP, 0, static_cast<GLsizei>(verts.size() / 2));
+    }
+
     void ensureOffscreenFbos(int32_t w, int32_t h) {
         if (fboW_ == w && fboH_ == h && sceneFboA_ && sceneFboB_ && layerFbo_) return;
         releaseOffscreenFbos();
@@ -735,7 +873,9 @@ private:
         tileProgram_ = linkProgram(kQuadVertSrc, kTileFragSrc);
         blendProgram_ = linkProgram(kScreenVertSrc, kBlendFragSrc);
         guideProgram_ = linkProgram(kGuideVertSrc, kGuideFragSrc);
+        desatProgram_ = linkProgram(kScreenVertSrc, kDesatFragSrc);
         if (!paperProgram_ || !tileProgram_ || !blendProgram_ || !guideProgram_) return false;
+        if (desatProgram_) desatLocTex_ = glGetUniformLocation(desatProgram_, "uTex");
 
         paperLocViewport_ = glGetUniformLocation(paperProgram_, "uViewport");
         paperLocCanvas_ = glGetUniformLocation(paperProgram_, "uCanvasSize");
@@ -830,6 +970,8 @@ private:
 
     GLint paperLocViewport_ = -1, paperLocCanvas_ = -1, paperLocPan_ = -1, paperLocZoom_ = -1, paperLocRotation_ = -1, paperLocFlipX_ = -1, paperLocRect_ = -1;
     GLint paperLocPreset_ = -1, paperLocStrength_ = -1, paperLocBgColor_ = -1, paperLocTransparent_ = -1;
+    GLuint desatProgram_ = 0;
+    GLint desatLocTex_ = -1;
     GLint tileLocViewport_ = -1, tileLocCanvas_ = -1, tileLocPan_ = -1, tileLocZoom_ = -1, tileLocRotation_ = -1, tileLocFlipX_ = -1, tileLocRect_ = -1, tileLocTex_ = -1, tileLocOpacity_ = -1;
     GLint blendLocDst_ = -1, blendLocSrc_ = -1, blendLocMode_ = -1;
     GLint guideLocViewport_ = -1, guideLocCanvas_ = -1, guideLocPan_ = -1, guideLocZoom_ = -1, guideLocRotation_ = -1, guideLocFlipX_ = -1, guideLocColor_ = -1;
@@ -1179,6 +1321,430 @@ JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativ
 
 JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeGetAbi(JNIEnv* env, jclass) {
     return env->NewStringUTF(currentAbi());
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetBrushParams(
+    JNIEnv*, jclass, jlong handle, jint kernelId, jfloat scatter, jfloat taper,
+    jfloat flow, jfloat grainAmount, jfloat wetMix, jboolean kmMix
+) {
+    if (auto* host = fromHandle(handle)) {
+        atelier::BrushParams bp;
+        bp.kernel = static_cast<atelier::StampKernel>(std::clamp(kernelId, 0, 60));
+        bp.scatter = scatter;
+        bp.taper = taper;
+        bp.flow = flow;
+        bp.grainAmount = grainAmount;
+        bp.wetMix = wetMix;
+        bp.kmMix = (kmMix == JNI_TRUE);
+        host->engine.setBrushParams(bp);
+    }
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetPerspectiveGuide(
+    JNIEnv*, jclass, jlong handle, jint mode, jfloat horizonY,
+    jfloat vp1x, jfloat vp1y, jfloat vp2x, jfloat vp2y, jfloat vp3x, jfloat vp3y
+) {
+    if (auto* host = fromHandle(handle)) {
+        atelier::PerspectiveState ps;
+        ps.mode = mode;
+        ps.horizonY = horizonY;
+        ps.vp1x = vp1x; ps.vp1y = vp1y;
+        ps.vp2x = vp2x; ps.vp2y = vp2y;
+        ps.vp3x = vp3x; ps.vp3y = vp3y;
+        host->engine.setPerspectiveGuide(ps);
+    }
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeApplyEffect(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint effectKind,
+    jfloat p0, jfloat p1, jfloat p2, jfloat p3, jint presetId
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.applyEffectToLayer(
+               target, static_cast<atelier::EffectKind>(std::clamp(effectKind, 0, 11)),
+               p0, p1, p2, p3, presetId
+           ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeLiquifyAt(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint mode,
+    jfloat cx, jfloat cy, jfloat dx, jfloat dy, jfloat radius, jfloat strength
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.liquifyAt(
+               target, static_cast<atelier::LiquifyMode>(std::clamp(mode, 0, 4)),
+               cx, cy, dx, dy, radius, strength
+           ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeTransformLayer(
+    JNIEnv*, jclass, jlong handle, jint layerId,
+    jfloat tx, jfloat ty, jfloat scaleX, jfloat scaleY, jfloat rotationRad
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.transformLayer(target, tx, ty, scaleX, scaleY, rotationRad) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetSelectionRect(
+    JNIEnv*, jclass, jlong handle, jfloat x0, jfloat y0, jfloat x1, jfloat y1
+) {
+    if (auto* host = fromHandle(handle)) host->engine.setSelectionRect(x0, y0, x1, y1);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetSelectionEllipse(
+    JNIEnv*, jclass, jlong handle, jfloat x0, jfloat y0, jfloat x1, jfloat y1
+) {
+    if (auto* host = fromHandle(handle)) host->engine.setSelectionEllipse(x0, y0, x1, y1);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeInvertSelection(JNIEnv*, jclass, jlong handle) {
+    if (auto* host = fromHandle(handle)) host->engine.invertSelection();
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeClearSelection(JNIEnv*, jclass, jlong handle) {
+    if (auto* host = fromHandle(handle)) host->engine.clearSelection();
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDeleteInsideSelection(JNIEnv*, jclass, jlong handle, jint layerId) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.deleteInsideSelection(target) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeFillInsideSelection(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint argb, jfloat opacity
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.fillInsideSelection(target, static_cast<uint32_t>(argb), opacity) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDrawPrecisionShape(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint shapeKind, jint strokeArgb, jint fillArgb,
+    jboolean strokeEnabled, jboolean fillEnabled, jfloat strokeWidth, jfloat opacity,
+    jfloat cornerRadius, jint polygonSides, jfloat x0, jfloat y0, jfloat x1, jfloat y1
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.drawPrecisionShape(
+               target, static_cast<atelier::PrecisionShapeKind>(std::clamp(shapeKind, 0, 6)),
+               static_cast<uint32_t>(strokeArgb), static_cast<uint32_t>(fillArgb),
+               strokeEnabled == JNI_TRUE, fillEnabled == JNI_TRUE,
+               strokeWidth, opacity, cornerRadius, polygonSides, x0, y0, x1, y1
+           ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeMergeVisibleLayers(JNIEnv*, jclass, jlong handle) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const bool ok = host->engine.mergeVisibleLayers();
+    if (ok) {
+        const auto layers = host->engine.getLayerSummaries();
+        host->activeLayerId = layers.empty() ? 0 : layers.front().id;
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeFlattenAllLayers(JNIEnv*, jclass, jlong handle) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    const bool ok = host->engine.flattenAllLayers();
+    if (ok) {
+        const auto layers = host->engine.getLayerSummaries();
+        host->activeLayerId = layers.empty() ? 0 : layers.front().id;
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeExportLayerToBitmap(
+    JNIEnv* env, jclass, jlong handle, jint layerId, jobject bitmap
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !bitmap) return JNI_FALSE;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+    std::vector<uint8_t> rgba;
+    int32_t w = 0, h = 0;
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    if (!host->engine.exportLayerRgba(target, rgba, w, h)) return JNI_FALSE;
+    void* dst = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &dst) != ANDROID_BITMAP_RESULT_SUCCESS || !dst) return JNI_FALSE;
+    const int32_t outW = static_cast<int32_t>(info.width);
+    const int32_t outH = static_cast<int32_t>(info.height);
+    for (int32_t y = 0; y < outH; ++y) {
+        const int32_t sy = (y * h) / std::max(1, outH);
+        uint8_t* row = static_cast<uint8_t*>(dst) + static_cast<std::size_t>(y) * info.stride;
+        for (int32_t x = 0; x < outW; ++x) {
+            const int32_t sx = (x * w) / std::max(1, outW);
+            std::memcpy(row + x * 4, rgba.data() + (static_cast<std::size_t>(sy) * w + sx) * 4, 4);
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeImportBitmapToLayer(
+    JNIEnv* env, jclass, jlong handle, jint layerId, jobject bitmap
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !bitmap) return JNI_FALSE;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+    void* src = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &src) != ANDROID_BITMAP_RESULT_SUCCESS || !src) return JNI_FALSE;
+    const int32_t w = static_cast<int32_t>(info.width);
+    const int32_t h = static_cast<int32_t>(info.height);
+    std::vector<uint8_t> tight(static_cast<std::size_t>(w) * h * 4);
+    for (int32_t y = 0; y < h; ++y) {
+        std::memcpy(tight.data() + static_cast<std::size_t>(y) * w * 4,
+                    static_cast<const uint8_t*>(src) + static_cast<std::size_t>(y) * info.stride,
+                    static_cast<std::size_t>(w) * 4);
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    const int32_t target = layerId > 0 ? layerId : host->activeLayerId;
+    return host->engine.importLayerRgba(target, tight.data(), w, h) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeExportCompositePreview(
+    JNIEnv* env, jclass, jlong handle, jobject bitmap
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !bitmap) return JNI_FALSE;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+    std::vector<uint8_t> flat;
+    int32_t w = 0, h = 0;
+    if (!host->engine.exportFlattenedRgba(flat, w, h)) return JNI_FALSE;
+    void* dst = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &dst) != ANDROID_BITMAP_RESULT_SUCCESS || !dst) return JNI_FALSE;
+    const int32_t outW = static_cast<int32_t>(info.width);
+    const int32_t outH = static_cast<int32_t>(info.height);
+    for (int32_t y = 0; y < outH; ++y) {
+        const int32_t sy = (y * h) / std::max(1, outH);
+        uint8_t* row = static_cast<uint8_t*>(dst) + static_cast<std::size_t>(y) * info.stride;
+        for (int32_t x = 0; x < outW; ++x) {
+            const int32_t sx = (x * w) / std::max(1, outW);
+            std::memcpy(row + x * 4, flat.data() + (static_cast<std::size_t>(sy) * w + sx) * 4, 4);
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetBackdropDark(
+    JNIEnv*, jclass, jlong handle, jboolean dark
+) {
+    if (auto* host = fromHandle(handle)) host->darkBackdrop = (dark == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetValueCheckBW(
+    JNIEnv*, jclass, jlong handle, jboolean enabled
+) {
+    if (auto* host = fromHandle(handle)) host->valueCheckBW = (enabled == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetSelectionLasso(
+    JNIEnv* env, jclass, jlong handle, jfloatArray xyArray
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !xyArray) return JNI_FALSE;
+    const jsize n = env->GetArrayLength(xyArray);
+    if (n < 6 || (n % 2) != 0) return JNI_FALSE;
+    std::vector<float> buf(static_cast<std::size_t>(n));
+    env->GetFloatArrayRegion(xyArray, 0, n, buf.data());
+    std::vector<atelier::Point2D> pts;
+    pts.reserve(static_cast<std::size_t>(n / 2));
+    for (jsize i = 0; i < n; i += 2) pts.push_back({buf[i], buf[i + 1]});
+    return host->engine.setSelectionLasso(pts) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetSelectionMagicWand(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint seedX, jint seedY, jfloat tolerance
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.setSelectionMagicWand(layerId, seedX, seedY, tolerance)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCopySelection(
+    JNIEnv*, jclass, jlong handle, jint layerId
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.copySelection(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCutSelection(
+    JNIEnv*, jclass, jlong handle, jint layerId
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.cutSelection(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativePasteClipboard(
+    JNIEnv*, jclass, jlong handle, jint layerId
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.pasteClipboard(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeWarpLayerHomography(
+    JNIEnv* env, jclass, jlong handle, jint layerId, jfloatArray quad8
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !quad8 || env->GetArrayLength(quad8) < 8) return JNI_FALSE;
+    float q[8] = {};
+    env->GetFloatArrayRegion(quad8, 0, 8, q);
+    atelier::Point2D pts[4] = {{q[0], q[1]}, {q[2], q[3]}, {q[4], q[5]}, {q[6], q[7]}};
+    return host->engine.warpLayerHomography(layerId, pts) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeApplyLevels(
+    JNIEnv*, jclass, jlong handle, jint layerId, jfloat bp, jfloat gamma, jfloat wp, jfloat outB, jfloat outW, jfloat op
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.applyLevelsAdjust(layerId, bp, gamma, wp, outB, outW, op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeApplyHsl(
+    JNIEnv*, jclass, jlong handle, jint layerId, jfloat hueDeg, jfloat satDelta, jfloat lightDelta, jfloat op
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.applyHslAdjust(layerId, hueDeg, satDelta, lightDelta, op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeApplyColorBalance(
+    JNIEnv*, jclass, jlong handle, jint layerId, jfloat cr, jfloat mg, jfloat yb, jfloat op
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.applyColorBalanceAdjust(layerId, cr, mg, yb, op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeApplyCurvesPreset(
+    JNIEnv*, jclass, jlong handle, jint layerId, jint presetId, jfloat op
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.applyCurvesPreset(layerId, presetId, op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeWetPaperSpot(
+    JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jfloat radius, jfloat amount
+) {
+    if (auto* host = fromHandle(handle)) host->engine.wetPaperSpot(x, y, radius, amount);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeWetPaperAll(
+    JNIEnv*, jclass, jlong handle, jfloat amount
+) {
+    if (auto* host = fromHandle(handle)) host->engine.wetPaperAll(amount);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDryPaperAll(
+    JNIEnv*, jclass, jlong handle
+) {
+    if (auto* host = fromHandle(handle)) host->engine.dryPaperAll();
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeApplyWatercolorBloom(
+    JNIEnv*, jclass, jlong handle, jint layerId, jfloat wetness
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.applyWatercolorBloom(layerId, wetness)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeAddVectorStroke(
+    JNIEnv* env, jclass, jlong handle, jint argb, jfloat size, jfloat opacity, jfloat taper, jfloat streamline, jfloatArray xypArray
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !xypArray) return -1;
+    const jsize n = env->GetArrayLength(xypArray);
+    if (n < 3 || (n % 3) != 0) return -1;
+    std::vector<float> buf(static_cast<std::size_t>(n));
+    env->GetFloatArrayRegion(xypArray, 0, n, buf.data());
+    std::vector<atelier::VectorInkPoint> pts;
+    pts.reserve(static_cast<std::size_t>(n / 3));
+    for (jsize i = 0; i < n; i += 3) pts.push_back({buf[i], buf[i + 1], buf[i + 2]});
+    return host->engine.addVectorStroke(static_cast<uint32_t>(argb), size, opacity, taper, streamline, pts);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeClearVectorStrokes(
+    JNIEnv*, jclass, jlong handle
+) {
+    if (auto* host = fromHandle(handle)) host->engine.clearVectorStrokes();
+}
+
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeGetVectorStrokeCount(
+    JNIEnv*, jclass, jlong handle
+) {
+    auto* host = fromHandle(handle);
+    return host ? host->engine.getVectorStrokeCount() : 0;
+}
+
+JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeExportVectorSvg(
+    JNIEnv* env, jclass, jlong handle
+) {
+    auto* host = fromHandle(handle);
+    const std::string svg = host ? host->engine.exportVectorSvg() : "";
+    return env->NewStringUTF(svg.c_str());
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeRasterizeVectorStrokes(
+    JNIEnv*, jclass, jlong handle, jint layerId
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.rasterizeVectorStrokesToLayer(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeRecognizeAndDrawQuickShape(
+    JNIEnv* env, jclass, jlong handle, jint layerId, jfloatArray xyArray, jint argb, jfloat strokeWidth, jfloat opacity, jboolean fillShape
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !xyArray) return env->NewStringUTF("");
+    const jsize n = env->GetArrayLength(xyArray);
+    if (n < 12 || (n % 2) != 0) return env->NewStringUTF("");
+    std::vector<float> buf(static_cast<std::size_t>(n));
+    env->GetFloatArrayRegion(xyArray, 0, n, buf.data());
+    std::vector<atelier::Point2D> pts;
+    pts.reserve(static_cast<std::size_t>(n / 2));
+    for (jsize i = 0; i < n; i += 2) pts.push_back({buf[i], buf[i + 1]});
+    const std::string label = host->engine.recognizeAndDrawQuickShape(
+        layerId, pts, static_cast<uint32_t>(argb), strokeWidth, opacity, fillShape == JNI_TRUE
+    );
+    return env->NewStringUTF(label.c_str());
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeExportPsdBytes(
+    JNIEnv* env, jclass, jlong handle
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return nullptr;
+    auto bytes = host->engine.exportPsdBytes();
+    if (bytes.empty()) return nullptr;
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
+    return out;
+}
+
+JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeImportPsdBytes(
+    JNIEnv* env, jclass, jlong handle, jbyteArray data
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !data) return 0;
+    const jsize len = env->GetArrayLength(data);
+    if (len <= 0) return 0;
+    std::vector<uint8_t> buf(static_cast<std::size_t>(len));
+    env->GetByteArrayRegion(data, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+    return host->engine.importPsdBytes(buf.data(), buf.size());
 }
 
 } // extern "C"

@@ -204,6 +204,121 @@ class NativeEngineBridge {
     fun exportToBitmap(bitmap: Bitmap): Boolean = isAvailable && nativeExportToBitmap(handle, bitmap)
     fun getAbi(): String = if (libraryLoaded) nativeGetAbi() else "unknown"
 
+    // --- v1.0.35 Studio Extensions ---
+    fun setBrushParams(
+        kernelId: Int, scatter: Float, taper: Float, flow: Float,
+        grainAmount: Float, wetMix: Float, kmMix: Boolean,
+    ) {
+        if (isAvailable) nativeSetBrushParams(handle, kernelId, scatter, taper, flow, grainAmount, wetMix, kmMix)
+    }
+
+    fun setPerspectiveGuide(
+        mode: Int, horizonY: Float,
+        vp1x: Float, vp1y: Float, vp2x: Float, vp2y: Float, vp3x: Float, vp3y: Float,
+    ) {
+        if (isAvailable) nativeSetPerspectiveGuide(handle, mode, horizonY, vp1x, vp1y, vp2x, vp2y, vp3x, vp3y)
+    }
+
+    fun applyEffect(
+        layerId: Int, effectKind: Int,
+        p0: Float = 0f, p1: Float = 0f, p2: Float = 0f, p3: Float = 0f, presetId: Int = 0,
+    ): Boolean = isAvailable && nativeApplyEffect(handle, layerId, effectKind, p0, p1, p2, p3, presetId)
+
+    fun liquifyAt(
+        layerId: Int, mode: Int, cx: Float, cy: Float,
+        dx: Float, dy: Float, radius: Float, strength: Float,
+    ): Boolean = isAvailable && nativeLiquifyAt(handle, layerId, mode, cx, cy, dx, dy, radius, strength)
+
+    fun transformLayer(
+        layerId: Int, tx: Float, ty: Float, scaleX: Float, scaleY: Float, rotationRad: Float,
+    ): Boolean = isAvailable && nativeTransformLayer(handle, layerId, tx, ty, scaleX, scaleY, rotationRad)
+
+    fun setSelectionRect(x0: Float, y0: Float, x1: Float, y1: Float) {
+        if (isAvailable) nativeSetSelectionRect(handle, x0, y0, x1, y1)
+    }
+
+    fun setSelectionEllipse(x0: Float, y0: Float, x1: Float, y1: Float) {
+        if (isAvailable) nativeSetSelectionEllipse(handle, x0, y0, x1, y1)
+    }
+
+    fun invertSelection() { if (isAvailable) nativeInvertSelection(handle) }
+    fun clearSelection() { if (isAvailable) nativeClearSelection(handle) }
+    fun deleteInsideSelection(layerId: Int): Boolean = isAvailable && nativeDeleteInsideSelection(handle, layerId)
+    fun fillInsideSelection(layerId: Int, argb: Int, opacity: Float): Boolean =
+        isAvailable && nativeFillInsideSelection(handle, layerId, argb, opacity)
+
+    fun drawPrecisionShape(
+        layerId: Int, shapeKind: Int, strokeArgb: Int, fillArgb: Int,
+        strokeEnabled: Boolean, fillEnabled: Boolean, strokeWidth: Float, opacity: Float,
+        cornerRadius: Float, polygonSides: Int, x0: Float, y0: Float, x1: Float, y1: Float,
+    ): Boolean = isAvailable && nativeDrawPrecisionShape(
+        handle, layerId, shapeKind, strokeArgb, fillArgb, strokeEnabled, fillEnabled,
+        strokeWidth, opacity, cornerRadius, polygonSides, x0, y0, x1, y1,
+    )
+
+    fun mergeVisibleLayers(): Boolean = isAvailable && nativeMergeVisibleLayers(handle)
+    fun flattenAllLayers(): Boolean = isAvailable && nativeFlattenAllLayers(handle)
+    fun exportLayerToBitmap(layerId: Int, bitmap: Bitmap): Boolean =
+        isAvailable && nativeExportLayerToBitmap(handle, layerId, bitmap)
+    fun importBitmapToLayer(layerId: Int, bitmap: Bitmap): Boolean =
+        isAvailable && nativeImportBitmapToLayer(handle, layerId, bitmap)
+    fun exportCompositePreview(bitmap: Bitmap): Boolean =
+        isAvailable && nativeExportCompositePreview(handle, bitmap)
+    fun setBackdropDark(dark: Boolean) {
+        if (isAvailable) nativeSetBackdropDark(handle, dark)
+    }
+    fun setValueCheckBW(enabled: Boolean) {
+        if (isAvailable) nativeSetValueCheckBW(handle, enabled)
+    }
+    fun setSelectionLasso(xyPoints: FloatArray): Boolean =
+        isAvailable && nativeSetSelectionLasso(handle, xyPoints)
+    fun setSelectionMagicWand(layerId: Int, seedX: Int, seedY: Int, tolerance: Float): Boolean =
+        isAvailable && nativeSetSelectionMagicWand(handle, layerId, seedX, seedY, tolerance)
+    fun copySelection(layerId: Int): Boolean =
+        isAvailable && nativeCopySelection(handle, layerId)
+    fun cutSelection(layerId: Int): Boolean =
+        isAvailable && nativeCutSelection(handle, layerId)
+    fun pasteClipboard(layerId: Int): Boolean =
+        isAvailable && nativePasteClipboard(handle, layerId)
+    fun warpLayerHomography(layerId: Int, quad8: FloatArray): Boolean =
+        isAvailable && nativeWarpLayerHomography(handle, layerId, quad8)
+    fun applyLevels(layerId: Int, blackPt: Float, gamma: Float, whitePt: Float, outBlack: Float, outWhite: Float, opacity: Float): Boolean =
+        isAvailable && nativeApplyLevels(handle, layerId, blackPt, gamma, whitePt, outBlack, outWhite, opacity)
+    fun applyHsl(layerId: Int, hueDeg: Float, satDelta: Float, lightDelta: Float, opacity: Float): Boolean =
+        isAvailable && nativeApplyHsl(handle, layerId, hueDeg, satDelta, lightDelta, opacity)
+    fun applyColorBalance(layerId: Int, cyanRed: Float, magentaGreen: Float, yellowBlue: Float, opacity: Float): Boolean =
+        isAvailable && nativeApplyColorBalance(handle, layerId, cyanRed, magentaGreen, yellowBlue, opacity)
+    fun applyCurvesPreset(layerId: Int, presetId: Int, opacity: Float): Boolean =
+        isAvailable && nativeApplyCurvesPreset(handle, layerId, presetId, opacity)
+    fun wetPaperSpot(x: Float, y: Float, radius: Float, amount: Float) {
+        if (isAvailable) nativeWetPaperSpot(handle, x, y, radius, amount)
+    }
+    fun wetPaperAll(amount: Float) {
+        if (isAvailable) nativeWetPaperAll(handle, amount)
+    }
+    fun dryPaperAll() {
+        if (isAvailable) nativeDryPaperAll(handle)
+    }
+    fun applyWatercolorBloom(layerId: Int, wetness: Float): Boolean =
+        isAvailable && nativeApplyWatercolorBloom(handle, layerId, wetness)
+    fun addVectorStroke(argb: Int, size: Float, opacity: Float, taper: Float, streamline: Float, xyp: FloatArray): Int =
+        if (isAvailable) nativeAddVectorStroke(handle, argb, size, opacity, taper, streamline, xyp) else -1
+    fun clearVectorStrokes() {
+        if (isAvailable) nativeClearVectorStrokes(handle)
+    }
+    fun getVectorStrokeCount(): Int =
+        if (isAvailable) nativeGetVectorStrokeCount(handle) else 0
+    fun exportVectorSvg(): String =
+        if (isAvailable) nativeExportVectorSvg(handle) else ""
+    fun rasterizeVectorStrokes(layerId: Int): Boolean =
+        isAvailable && nativeRasterizeVectorStrokes(handle, layerId)
+    fun recognizeAndDrawQuickShape(layerId: Int, xy: FloatArray, argb: Int, strokeWidth: Float, opacity: Float, fillShape: Boolean): String =
+        if (isAvailable) nativeRecognizeAndDrawQuickShape(handle, layerId, xy, argb, strokeWidth, opacity, fillShape) else ""
+    fun exportPsdBytes(): ByteArray? =
+        if (isAvailable) nativeExportPsdBytes(handle) else null
+    fun importPsdBytes(data: ByteArray): Int =
+        if (isAvailable) nativeImportPsdBytes(handle, data) else 0
+
     companion object {
         const val TILE_SIZE = 256
         const val MOTION_BATCH_CAPACITY = 512
@@ -237,10 +352,11 @@ class NativeEngineBridge {
         const val PAPER_CANVAS_WEAVE = 5
         const val PAPER_LAID_CHARCOAL = 6
 
-        // 10 Blend Modes matching Atelier Touch
+        // 12 W3C Blend Modes matching v0.6 Atelier Touch
         val BLEND_MODE_NAMES = listOf(
             "Normal", "Multiply", "Burn", "Screen", "Overlay",
             "Soft", "Darken", "Lighten", "Dodge", "Diff",
+            "Hard Light", "Exclusion",
         )
 
         // 5 Symmetry Modes
@@ -250,10 +366,110 @@ class NativeEngineBridge {
         const val SYMMETRY_QUADRANT = 3
         const val SYMMETRY_RADIAL_8 = 4
 
-        // 3 Geometric Shape Modes
+        // 3 Geometric Shape Modes (legacy helper)
         const val SHAPE_LINE = 0
         const val SHAPE_RECT = 1
         const val SHAPE_ELLIPSE = 2
+
+        // 12 Full v1.0.35 Pixel Effects (matches atelier::EffectKind)
+        const val EFFECT_INVERT = 0
+        const val EFFECT_DARKEN = 1
+        const val EFFECT_LIGHTEN = 2
+        const val EFFECT_GRAYSCALE = 3
+        const val EFFECT_SEPIA = 4
+        const val EFFECT_ADJUST = 5
+        const val EFFECT_GRADIENT_MAP = 6
+        const val EFFECT_GAUSSIAN_BLUR = 7
+        const val EFFECT_RELIEF_HQ = 8
+        const val EFFECT_OIL_PAINT = 9
+        const val EFFECT_OIL_VARNISH = 10
+        const val EFFECT_SKETCHBOOK_PAPER = 11
+
+        // 5 Liquify Modes (matches atelier::LiquifyMode)
+        const val LIQUIFY_PUSH = 0
+        const val LIQUIFY_PINCH = 1
+        const val LIQUIFY_BLOAT = 2
+        const val LIQUIFY_TWIRL_CW = 3
+        const val LIQUIFY_TWIRL_CCW = 4
+
+        // 5 Perspective Guide Modes (matches atelier::PerspectiveMode)
+        const val PERSPECTIVE_OFF = 0
+        const val PERSPECTIVE_1PT = 1
+        const val PERSPECTIVE_2PT = 2
+        const val PERSPECTIVE_3PT = 3
+        const val PERSPECTIVE_ISOMETRIC = 4
+
+        // 7 Precision Shape Kinds (matches atelier::PrecisionShapeKind)
+        const val PRECISION_LINE = 0
+        const val PRECISION_RECT = 1
+        const val PRECISION_ELLIPSE = 2
+        const val PRECISION_POLYGON = 3
+        const val PRECISION_STAR = 4
+        const val PRECISION_LINEAR_GRADIENT = 5
+        const val PRECISION_RADIAL_GRADIENT = 6
+
+        // 61 Procedural Stamp Kernels (matches atelier::StampKernel 0..60)
+        const val KERNEL_ROUND = 0
+        const val KERNEL_PENCIL_GRAIN = 1
+        const val KERNEL_TECHNICAL_INK = 2
+        const val KERNEL_CALLIGRAPHY_NIB = 3
+        const val KERNEL_CHISEL_MARKER = 4
+        const val KERNEL_CHARCOAL_DUST = 5
+        const val KERNEL_PASTEL_WAX = 6
+        const val KERNEL_WATERCOLOR_WASH = 7
+        const val KERNEL_OIL_BRISTLE = 8
+        const val KERNEL_ACRYLIC_FLAT = 9
+        const val KERNEL_GOUACHE_MATTE = 10
+        const val KERNEL_PALETTE_KNIFE = 11
+        const val KERNEL_AIRBRUSH_MIST = 12
+        const val KERNEL_SPLATTER_DROPS = 13
+        const val KERNEL_GRASS_BLADE = 14
+        const val KERNEL_LEAF_SPRIG = 15
+        const val KERNEL_FLOWER_BLOSSOM = 16
+        const val KERNEL_CLOUD_PUFF = 17
+        const val KERNEL_BARK_GRAIN = 18
+        const val KERNEL_FOLIAGE_CLUSTER = 19
+        const val KERNEL_SAND_SPECK = 20
+        const val KERNEL_SNOW_CRYSTAL = 21
+        const val KERNEL_RAIN_STREAK = 22
+        const val KERNEL_HAIR_STRAND = 23
+        const val KERNEL_FUR_TUFT = 24
+        const val KERNEL_FISH_SCALE = 25
+        const val KERNEL_FEATHER_PLUME = 26
+        const val KERNEL_SPOTS_ORGANIC = 27
+        const val KERNEL_WOOD_GRAIN = 28
+        const val KERNEL_STONE_NOISE = 29
+        const val KERNEL_FABRIC_WEAVE = 30
+        const val KERNEL_BRICK_WALL = 31
+        const val KERNEL_METAL_BRUSH = 32
+        const val KERNEL_LEATHER_PEBBLE = 33
+        const val KERNEL_TILE_GRID = 34
+        const val KERNEL_QUILT_DIAMOND = 35
+        const val KERNEL_LIGHT_GLOW = 36
+        const val KERNEL_BUBBLE_RING = 37
+        const val KERNEL_SPARKLE_STAR = 38
+        const val KERNEL_FIVE_POINT_STAR = 39
+        const val KERNEL_SMOKE_WISP = 40
+        const val KERNEL_FIRE_FLAME = 41
+        const val KERNEL_BOKEH_DISC = 42
+        const val KERNEL_GEO_POLY = 43
+        const val KERNEL_OUTLINE_RING = 44
+        const val KERNEL_HEART_SHAPE = 45
+        const val KERNEL_ARROW_SHAPE = 46
+        const val KERNEL_RIBBON_STRIP = 47
+        const val KERNEL_SPEECH_BUBBLE = 48
+        const val KERNEL_HALFTONE_DOT = 49
+        const val KERNEL_STRIPE_BAND = 50
+        const val KERNEL_GRID_LINES = 51
+        const val KERNEL_CROSS_HATCH = 52
+        const val KERNEL_CHAIN_LINK = 53
+        const val KERNEL_FENCE_MESH = 54
+        const val KERNEL_ROPE_TWIST = 55
+        const val KERNEL_LACE_SCALLOP = 56
+        const val KERNEL_WATER_RIPPLE = 57
+        const val KERNEL_SKIN_PORE = 58
+        const val KERNEL_CRAYON_ROUGH = 59
+        const val KERNEL_METAL_RIVET = 60
 
         private val libraryLoaded: Boolean = try {
             System.loadLibrary("atelier_native")
@@ -314,5 +530,65 @@ class NativeEngineBridge {
         ): Int
         @JvmStatic external fun nativeExportToBitmap(handle: Long, bitmap: Bitmap): Boolean
         @JvmStatic external fun nativeGetAbi(): String
+        @JvmStatic external fun nativeSetBrushParams(
+            handle: Long, kernelId: Int, scatter: Float, taper: Float,
+            flow: Float, grainAmount: Float, wetMix: Float, kmMix: Boolean,
+        )
+        @JvmStatic external fun nativeSetPerspectiveGuide(
+            handle: Long, mode: Int, horizonY: Float,
+            vp1x: Float, vp1y: Float, vp2x: Float, vp2y: Float, vp3x: Float, vp3y: Float,
+        )
+        @JvmStatic external fun nativeApplyEffect(
+            handle: Long, layerId: Int, effectKind: Int,
+            p0: Float, p1: Float, p2: Float, p3: Float, presetId: Int,
+        ): Boolean
+        @JvmStatic external fun nativeLiquifyAt(
+            handle: Long, layerId: Int, mode: Int, cx: Float, cy: Float,
+            dx: Float, dy: Float, radius: Float, strength: Float,
+        ): Boolean
+        @JvmStatic external fun nativeTransformLayer(
+            handle: Long, layerId: Int, tx: Float, ty: Float,
+            scaleX: Float, scaleY: Float, rotationRad: Float,
+        ): Boolean
+        @JvmStatic external fun nativeSetSelectionRect(handle: Long, x0: Float, y0: Float, x1: Float, y1: Float)
+        @JvmStatic external fun nativeSetSelectionEllipse(handle: Long, x0: Float, y0: Float, x1: Float, y1: Float)
+        @JvmStatic external fun nativeInvertSelection(handle: Long)
+        @JvmStatic external fun nativeClearSelection(handle: Long)
+        @JvmStatic external fun nativeDeleteInsideSelection(handle: Long, layerId: Int): Boolean
+        @JvmStatic external fun nativeFillInsideSelection(handle: Long, layerId: Int, argb: Int, opacity: Float): Boolean
+        @JvmStatic external fun nativeDrawPrecisionShape(
+            handle: Long, layerId: Int, shapeKind: Int, strokeArgb: Int, fillArgb: Int,
+            strokeEnabled: Boolean, fillEnabled: Boolean, strokeWidth: Float, opacity: Float,
+            cornerRadius: Float, polygonSides: Int, x0: Float, y0: Float, x1: Float, y1: Float,
+        ): Boolean
+        @JvmStatic external fun nativeMergeVisibleLayers(handle: Long): Boolean
+        @JvmStatic external fun nativeFlattenAllLayers(handle: Long): Boolean
+        @JvmStatic external fun nativeExportLayerToBitmap(handle: Long, layerId: Int, bitmap: Bitmap): Boolean
+        @JvmStatic external fun nativeImportBitmapToLayer(handle: Long, layerId: Int, bitmap: Bitmap): Boolean
+        @JvmStatic external fun nativeExportCompositePreview(handle: Long, bitmap: Bitmap): Boolean
+        @JvmStatic external fun nativeSetBackdropDark(handle: Long, dark: Boolean)
+        @JvmStatic external fun nativeSetValueCheckBW(handle: Long, enabled: Boolean)
+        @JvmStatic external fun nativeSetSelectionLasso(handle: Long, xyArray: FloatArray): Boolean
+        @JvmStatic external fun nativeSetSelectionMagicWand(handle: Long, layerId: Int, seedX: Int, seedY: Int, tolerance: Float): Boolean
+        @JvmStatic external fun nativeCopySelection(handle: Long, layerId: Int): Boolean
+        @JvmStatic external fun nativeCutSelection(handle: Long, layerId: Int): Boolean
+        @JvmStatic external fun nativePasteClipboard(handle: Long, layerId: Int): Boolean
+        @JvmStatic external fun nativeWarpLayerHomography(handle: Long, layerId: Int, quad8: FloatArray): Boolean
+        @JvmStatic external fun nativeApplyLevels(handle: Long, layerId: Int, bp: Float, gamma: Float, wp: Float, outB: Float, outW: Float, op: Float): Boolean
+        @JvmStatic external fun nativeApplyHsl(handle: Long, layerId: Int, hueDeg: Float, satDelta: Float, lightDelta: Float, op: Float): Boolean
+        @JvmStatic external fun nativeApplyColorBalance(handle: Long, layerId: Int, cr: Float, mg: Float, yb: Float, op: Float): Boolean
+        @JvmStatic external fun nativeApplyCurvesPreset(handle: Long, layerId: Int, presetId: Int, op: Float): Boolean
+        @JvmStatic external fun nativeWetPaperSpot(handle: Long, x: Float, y: Float, radius: Float, amount: Float)
+        @JvmStatic external fun nativeWetPaperAll(handle: Long, amount: Float)
+        @JvmStatic external fun nativeDryPaperAll(handle: Long)
+        @JvmStatic external fun nativeApplyWatercolorBloom(handle: Long, layerId: Int, wetness: Float): Boolean
+        @JvmStatic external fun nativeAddVectorStroke(handle: Long, argb: Int, size: Float, opacity: Float, taper: Float, streamline: Float, xypArray: FloatArray): Int
+        @JvmStatic external fun nativeClearVectorStrokes(handle: Long)
+        @JvmStatic external fun nativeGetVectorStrokeCount(handle: Long): Int
+        @JvmStatic external fun nativeExportVectorSvg(handle: Long): String
+        @JvmStatic external fun nativeRasterizeVectorStrokes(handle: Long, layerId: Int): Boolean
+        @JvmStatic external fun nativeRecognizeAndDrawQuickShape(handle: Long, layerId: Int, xyArray: FloatArray, argb: Int, strokeWidth: Float, opacity: Float, fillShape: Boolean): String
+        @JvmStatic external fun nativeExportPsdBytes(handle: Long): ByteArray?
+        @JvmStatic external fun nativeImportPsdBytes(handle: Long, data: ByteArray): Int
     }
 }

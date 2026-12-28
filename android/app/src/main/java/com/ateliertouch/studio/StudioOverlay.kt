@@ -3,8 +3,6 @@ package com.ateliertouch.studio
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,44 +10,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -60,1930 +35,1547 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-enum class BrushCategory(val label: String) {
-    SKETCH("Sketch"),
-    PAINT("Paint"),
-    FX("FX"),
-    UTILITY("Utility"),
-}
-
-data class StudioBrushPreset(
-    val id: String,
-    val label: String,
-    val fullName: String,
-    val category: BrushCategory,
-    val brushMode: Int,
-    val defaultSize: Float,
-    val defaultOpacity: Float,
-    val defaultHardness: Float,
-    val defaultSpacing: Float,
-)
-
-object BrushCatalog {
-    val ALL: List<StudioBrushPreset> = listOf(
-        // Sketch
-        StudioBrushPreset("pencil", "Pencil", "Graphite Pencil", BrushCategory.SKETCH, NativeEngineBridge.BRUSH_PENCIL, 7f, 0.85f, 0.55f, 0.08f),
-        StudioBrushPreset("rotring", "Rotring", "Rotring Technical", BrushCategory.SKETCH, NativeEngineBridge.BRUSH_ROTRING, 5f, 1.0f, 0.96f, 0.06f),
-        StudioBrushPreset("calligraphy", "Pen", "Pen Brush", BrushCategory.SKETCH, NativeEngineBridge.BRUSH_CALLIGRAPHY, 16f, 0.96f, 0.88f, 0.07f),
-        StudioBrushPreset("marker", "Marker", "Alcohol Marker", BrushCategory.SKETCH, NativeEngineBridge.BRUSH_MARKER, 26f, 0.62f, 0.72f, 0.08f),
-        StudioBrushPreset("charcoal", "Coal", "Willow Charcoal", BrushCategory.SKETCH, NativeEngineBridge.BRUSH_CHARCOAL, 28f, 0.78f, 0.35f, 0.10f),
-        StudioBrushPreset("pastel", "Pastel", "Oil Pastel", BrushCategory.SKETCH, NativeEngineBridge.BRUSH_PASTEL, 24f, 0.88f, 0.45f, 0.09f),
-        // Paint
-        StudioBrushPreset("round", "Brush", "Round Brush", BrushCategory.PAINT, NativeEngineBridge.BRUSH_PAINT, 26f, 0.82f, 0.48f, 0.10f),
-        StudioBrushPreset("watercolor", "Water", "Watercolor Wash", BrushCategory.PAINT, NativeEngineBridge.BRUSH_WATERCOLOR, 42f, 0.46f, 0.22f, 0.12f),
-        StudioBrushPreset("oil", "Oil", "Oil Impasto", BrushCategory.PAINT, NativeEngineBridge.BRUSH_OIL, 34f, 0.92f, 0.58f, 0.09f),
-        StudioBrushPreset("acrylic", "Acrylic", "Acrylic Heavy", BrushCategory.PAINT, NativeEngineBridge.BRUSH_ACRYLIC, 30f, 0.90f, 0.65f, 0.10f),
-        StudioBrushPreset("km", "KM", "Pigment KM Mix", BrushCategory.PAINT, NativeEngineBridge.BRUSH_PIGMENT_KM, 34f, 0.85f, 0.45f, 0.12f),
-        // FX
-        StudioBrushPreset("airbrush", "Air", "Soft Airbrush", BrushCategory.FX, NativeEngineBridge.BRUSH_AIRBRUSH, 58f, 0.28f, 0.08f, 0.08f),
-        StudioBrushPreset("splatter", "Splat", "Ink Splatter", BrushCategory.FX, NativeEngineBridge.BRUSH_SPLATTER, 44f, 0.85f, 0.60f, 0.26f),
-        // Utility
-        StudioBrushPreset("smudge", "Smudge", "Smudge Blender", BrushCategory.UTILITY, NativeEngineBridge.BRUSH_SMUDGE, 36f, 0.72f, 0.28f, 0.09f),
-        StudioBrushPreset("eraser", "Erase", "Clean Eraser", BrushCategory.UTILITY, NativeEngineBridge.BRUSH_ERASER, 32f, 1.0f, 0.84f, 0.08f),
-    )
-
-    val DEFAULT_DOCK: List<StudioBrushPreset> = listOf(
-        ALL[0],  // Pencil
-        ALL[1],  // Rotring
-        ALL[6],  // Round Brush
-        ALL[13], // Smudge
-        ALL[14], // Eraser
-    )
-
-    fun byId(id: String): StudioBrushPreset? = ALL.firstOrNull { it.id == id }
-}
-
-enum class ToolMode {
-    BRUSH,
-    FILL,
-    EYEDROPPER,
-    SHAPE,
-}
-
-enum class DrawerTab(val label: String) {
-    LAYERS("Layers"),
-    PAPER("Paper"),
-    CANVAS("Canvas"),
-    EXPORT("Export"),
-}
-
-data class StudioUiState(
-    val dockSlots: List<StudioBrushPreset> = BrushCatalog.DEFAULT_DOCK,
-    val activeDockIndex: Int = 0,
-    val activeToolMode: ToolMode = ToolMode.BRUSH,
-    val activeShapeKind: Int = NativeEngineBridge.SHAPE_LINE,
-    val activeColorArgb: Int = 0xFF1A1A1E.toInt(),
-    val dishColorB: Int = 0xFF2E5C8A.toInt(),
-    val recentColors: List<Int> = listOf(
-        0xFF1A1A1E.toInt(),
-        0xFFC94A38.toInt(),
-        0xFF2E5C8A.toInt(),
-        0xFFE29D3B.toInt(),
-    ),
-    val brushSize: Float = BrushCatalog.DEFAULT_DOCK[0].defaultSize,
-    val brushOpacity: Float = BrushCatalog.DEFAULT_DOCK[0].defaultOpacity,
-    val brushHardness: Float = BrushCatalog.DEFAULT_DOCK[0].defaultHardness,
-    val brushSpacing: Float = BrushCatalog.DEFAULT_DOCK[0].defaultSpacing,
-    val fillTolerance: Float = 0.22f,
-    val showLayersDrawer: Boolean = false,
-    val showColorPicker: Boolean = false,
-    val showBrushTuning: Boolean = false,
-    val showBrushLibrary: Boolean = false,
-    val showGuidesPopover: Boolean = false,
-    val showShapesPopover: Boolean = false,
-    val showStabilizerPopover: Boolean = false,
-    val drawerTab: DrawerTab = DrawerTab.LAYERS,
-    val flippedViewX: Boolean = false,
-    val eyedropperPreview: Pair<Float, Float>? = null,
-    val eyedropperColor: Int = 0xFF1A1A1E.toInt(),
-    val snapshot: EngineSnapshot = EngineSnapshot(),
-    val layers: List<LayerUiInfo> = emptyList(),
-    val brushFileCount: Int = 0,
-    val brushFileNames: List<String> = emptyList(),
-    val exportStatus: String = "",
-) {
-    val activePreset: StudioBrushPreset
-        get() = dockSlots.getOrElse(activeDockIndex) { BrushCatalog.DEFAULT_DOCK[0] }
-}
-
-private val BgPanel = Color(0xEB1B1B20)
-private val BgPanelSolid = Color(0xFF1A1A20)
-private val BgChip = Color(0xFF282832)
-private val BorderSubtle = Color(0xFF363643)
-private val AccentColor = Color(0xFFE85D3F)
-private val TextPrimary = Color(0xFFF3F3F6)
-private val TextMuted = Color(0xFF9F9FAD)
-
-private val QuickToneSwatches = listOf(
-    0xFF141418.toInt(),
-    0xFF3E3A36.toInt(),
-    0xFF7C4D3B.toInt(),
-    0xFFC94A38.toInt(),
-    0xFFE29D3B.toInt(),
-    0xFF3F7D58.toInt(),
-    0xFF2E5C8A.toInt(),
-    0xFFF4EFE6.toInt(),
-)
-
-private val PaperStocks = listOf(
-    NativeEngineBridge.PAPER_SMOOTH to "Smooth",
-    NativeEngineBridge.PAPER_SKETCH to "Sketch",
-    NativeEngineBridge.PAPER_HOT_PRESS to "Hot Press",
-    NativeEngineBridge.PAPER_COLD_PRESS to "Cold Press",
-    NativeEngineBridge.PAPER_ROUGH_TORCHON to "Torchon",
-    NativeEngineBridge.PAPER_CANVAS_WEAVE to "Canvas",
-    NativeEngineBridge.PAPER_LAID_CHARCOAL to "Charcoal",
-)
-
-private val BackgroundSwatches = listOf(
-    Triple(0xFFFFFFFF.toInt(), false, "White"),
-    Triple(0xFFF7F3EA.toInt(), false, "Cream"),
-    Triple(0xFFF0E6D2.toInt(), false, "Parchment"),
-    Triple(0xFFE7DDD0.toInt(), false, "Warm Gray"),
-    Triple(0xFFDCD6CC.toInt(), false, "Newsprint"),
-    Triple(0xFFE3EAF0.toInt(), false, "Ice Blue"),
-    Triple(0xFFE3ECE5.toInt(), false, "Sage"),
-    Triple(0xFFF1E3E6.toInt(), false, "Blush"),
-    Triple(0xFF3A3C42.toInt(), false, "Slate"),
-    Triple(0xFF232428.toInt(), false, "Graphite"),
-    Triple(0xFF121216.toInt(), false, "Charcoal"),
-    Triple(0x00000000, true, "Clear"),
-)
-
-private val CanvasPresets = listOf(
-    Triple("Portrait", 2400, 3200),
-    Triple("Square", 2400, 2400),
-    Triple("Landscape", 3200, 1800),
-    Triple("Phone", 1440, 3200),
-    Triple("Classic", 3200, 2400),
-    Triple("Ultra HD", 3000, 4000),
-    Triple("A4 300 DPI", 2480, 3508),
-    Triple("Letter 300", 2550, 3300),
-)
-
-private val SymmetryOptions = listOf(
-    NativeEngineBridge.SYMMETRY_OFF to "Off",
-    NativeEngineBridge.SYMMETRY_VERTICAL to "Vertical",
-    NativeEngineBridge.SYMMETRY_HORIZONTAL to "Horizontal",
-    NativeEngineBridge.SYMMETRY_QUADRANT to "Quadrant",
-    NativeEngineBridge.SYMMETRY_RADIAL_8 to "Radial 8x",
-)
-
-private val ShapeOptions = listOf(
-    Pair(null, "Freehand"),
-    Pair(NativeEngineBridge.SHAPE_LINE, "Line"),
-    Pair(NativeEngineBridge.SHAPE_RECT, "Rect"),
-    Pair(NativeEngineBridge.SHAPE_ELLIPSE, "Ellipse"),
-)
-
+/**
+ * Pure Jetpack Compose Atelier Touch studio overlay.
+ * Matches the ultra-clean minimalist light studio screenshot:
+ *   Top edge:    Undo  Redo   |   •••   |   Gallery  Layers(badge)
+ *   Left rail:   < collapse, Size slider, ✦ Brush Studio, Opacity checkerboard slider
+ *   Bottom-left: Color swatch circle with previous-color badge
+ *   Bottom dock: Frosted pill with 5 vertical drawn tools + Eyedropper
+ */
 @Composable
 fun StudioOverlay(
     state: StudioUiState,
-    onSelectDockIndex: (Int) -> Unit,
-    onAssignBrushToActiveSlot: (StudioBrushPreset) -> Unit,
-    onSelectToolMode: (ToolMode) -> Unit,
-    onSelectShapeKind: (Int?) -> Unit,
-    onColorChanged: (Int) -> Unit,
-    onCommitRecentColor: (Int) -> Unit,
-    onDishColorBChanged: (Int) -> Unit,
-    onMixColorsKM: (Int, Int, Float) -> Int,
-    onSizeChanged: (Float) -> Unit,
-    onOpacityChanged: (Float) -> Unit,
-    onHardnessChanged: (Float) -> Unit,
-    onSpacingChanged: (Float) -> Unit,
-    onFillToleranceChanged: (Float) -> Unit,
-    onToggleBrushTuning: () -> Unit,
-    onToggleBrushLibrary: () -> Unit,
-    onToggleColorPicker: () -> Unit,
-    onToggleLayersDrawer: () -> Unit,
-    onSelectDrawerTab: (DrawerTab) -> Unit,
-    onToggleGuidesPopover: () -> Unit,
-    onToggleShapesPopover: () -> Unit,
-    onToggleStabilizerPopover: () -> Unit,
-    onSelectSymmetry: (Int) -> Unit,
-    onStabilizerChanged: (Float) -> Unit,
-    onPressureGammaChanged: (Float) -> Unit,
-    onFlipViewX: () -> Unit,
+    // Undo / Redo / History / View
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onResetView: () -> Unit,
-    onSelectLayer: (Int) -> Unit,
-    onAddLayer: () -> Unit,
+    onFitCanvas: () -> Unit,
+    onToggleViewFlipX: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onToggleRulers: () -> Unit,
+    onToggleSliders: () -> Unit,
+    onToggleDockCollapsed: () -> Unit,
+    onToggleLockRotation: () -> Unit,
+    onToggleLockZoom: () -> Unit,
+    onToggleFingerBlends: () -> Unit,
+    onToggleValueCheckBW: () -> Unit,
+    // Tool & Dock
+    onSelectToolMode: (ToolMode) -> Unit,
+    onSelectDockSlot: (Int) -> Unit,
+    onSelectBrushFromLibrary: (String) -> Unit,
+    onUpdateBrush: (BrushTuningState) -> Unit,
+    onResetBrushDefaults: () -> Unit,
+    onSetStabilizer: (Float) -> Unit,
+    onSetPressureGamma: (Float) -> Unit,
+    onImportAbr: () -> Unit,
+    // Color Studio
+    onSelectColorTab: (ColorTab) -> Unit,
+    onPickColor: (Int) -> Unit,
+    onMixPigmentKM: (Int, Int, Float) -> Int,
+    onSavePalette: (SavedPalette) -> Unit,
+    onUpdateDishColor: (Int) -> Unit,
+    onToggleColorPopover: () -> Unit,
+    // Fill / Shape / Liquify / Selection / Transform
+    onSetFillTolerance: (Float) -> Unit,
+    onUpdatePrecisionShape: (PrecisionShapeState) -> Unit,
+    onSetLiquify: (mode: Int, radius: Float, strength: Float) -> Unit,
+    onInvertSelection: () -> Unit,
+    onClearSelection: () -> Unit,
+    onDeleteSelection: () -> Unit,
+    onFillSelection: () -> Unit,
+    onApplyTransform: (tx: Float, ty: Float, sx: Float, sy: Float, rotDeg: Float) -> Unit,
+    onUpdateTransformDraft: (TransformDraftState) -> Unit,
+    // Layers
+    onToggleRightDrawer: () -> Unit,
+    onSelectDrawerTab: (DrawerTab) -> Unit,
+    onSetActiveLayer: (Int) -> Unit,
+    onCreateLayer: () -> Unit,
     onDuplicateLayer: (Int) -> Unit,
+    onDeleteLayer: (Int) -> Unit,
+    onClearLayer: (Int) -> Unit,
     onMergeLayerDown: (Int) -> Unit,
-    onReorderLayer: (Int, Int) -> Unit,
+    onMergeVisibleLayers: () -> Unit,
+    onFlattenAllLayers: () -> Unit,
+    onReorderLayer: (from: Int, to: Int) -> Unit,
+    onSetLayerVisible: (Int, Boolean) -> Unit,
+    onSetLayerOpacity: (Int, Float) -> Unit,
+    onSetLayerBlendMode: (Int, Int) -> Unit,
+    onSetLayerAlphaLock: (Int, Boolean) -> Unit,
+    onSetLayerClipped: (Int, Boolean) -> Unit,
     onFlipLayerHorizontal: (Int) -> Unit,
     onFlipLayerVertical: (Int) -> Unit,
-    onToggleLayerVisible: (Int, Boolean) -> Unit,
-    onLayerOpacityChanged: (Int, Float) -> Unit,
-    onLayerBlendModeChanged: (Int, Int) -> Unit,
-    onLayerAlphaLockChanged: (Int, Boolean) -> Unit,
-    onLayerClippedChanged: (Int, Boolean) -> Unit,
-    onClearLayer: (Int) -> Unit,
-    onDeleteLayer: (Int) -> Unit,
-    onSelectPaper: (Int) -> Unit,
-    onPaperStrengthChanged: (Float) -> Unit,
-    onSelectBackground: (Int, Boolean) -> Unit,
-    onSelectCanvasSize: (Int, Int) -> Unit,
-    onRescanBrushes: () -> Unit,
-    onSaveToGallery: () -> Unit,
-    onShareArtwork: () -> Unit,
+    // Paper / Canvas / Guides / Effects
+    onSetPaperPreset: (Int) -> Unit,
+    onSetPaperStrength: (Float) -> Unit,
+    onSetBackground: (Int, Boolean) -> Unit,
+    onSetSymmetryMode: (Int) -> Unit,
+    onSetPerspectiveGuide: (Int, Float) -> Unit,
+    onResizeCanvas: (Int, Int) -> Unit,
+    onUpscaleCanvas2x: () -> Unit,
+    onApplyEffect: (kind: Int, p0: Float, p1: Float, p2: Float, p3: Float, presetId: Int) -> Unit,
+    // Modals & Workspace
+    onSetModal: (ActiveModal) -> Unit,
+    onSetArtistMode: (ArtistMode) -> Unit,
+    onToggleCleanMode: () -> Unit,
+    onSaveProject: (String) -> Unit,
+    onOpenProject: (ProjectEntry) -> Unit,
+    onDeleteProject: (ProjectEntry) -> Unit,
+    onNewProject: (CanvasPresetInfo) -> Unit,
+    // Animation Assist
+    onToggleAnimAssist: () -> Unit,
+    onSelectAnimFrame: (Int) -> Unit,
+    onAddAnimFrame: () -> Unit,
+    onDuplicateAnimFrame: () -> Unit,
+    onDeleteAnimFrame: () -> Unit,
+    onToggleAnimPlay: () -> Unit,
+    onSetAnimFps: (Int) -> Unit,
+    onSetAnimOnionSkin: (Float) -> Unit,
+    // Reference Image
+    onPickReference: () -> Unit,
+    onUpdateReference: (ReferenceState) -> Unit,
+    // Export
+    onExport: (ExportFormat, Boolean) -> Unit,
+    // C++20 Pro Studio Extensions
+    onCopySelection: () -> Unit,
+    onCutSelection: () -> Unit,
+    onPasteClipboard: () -> Unit,
+    onApplyLevels: (blackPt: Float, gamma: Float, whitePt: Float, outB: Float, outW: Float) -> Unit,
+    onApplyHsl: (hueDeg: Float, sat: Float, light: Float) -> Unit,
+    onApplyColorBalance: (cr: Float, mg: Float, yb: Float) -> Unit,
+    onApplyCurvesPreset: (presetId: Int) -> Unit,
+    onWetPaperAll: () -> Unit,
+    onDryPaperAll: () -> Unit,
+    onApplyWatercolorBloom: () -> Unit,
+    onApplyPerspectiveWarp: (topInset: Float, bottomInset: Float, leftTilt: Float) -> Unit,
+    onStampText: (text: String, sizePx: Float, bold: Boolean, italic: Boolean, outline: Boolean, newLayer: Boolean, colorArgb: Int) -> Unit,
+    onToggleVectorInk: () -> Unit,
+    onToggleQuickShape: () -> Unit,
+    onRasterizeVectors: () -> Unit,
+    onClearVectors: () -> Unit,
+    onExportSvg: () -> Unit,
+    onImportPsd: () -> Unit,
+    // Splash & Studio Extras
+    onSplashFinished: () -> Unit,
+    onReplaySplash: () -> Unit,
+    onResetRotation: () -> Unit,
+    onSetProportionGrid: (ProportionGridMode) -> Unit,
+    onToggleHaptics: () -> Unit,
+    onScanBrushFolder: () -> Unit,
+    onUpdateSPenCurve: (p1x: Float, p1y: Float, p2x: Float, p2y: Float, presetName: String, gamma: Float) -> Unit,
+    onTogglePoseTimer: () -> Unit,
+    onPoseTimerTogglePause: () -> Unit,
+    onPoseTimerReset: () -> Unit,
+    onPoseTimerSetDuration: (Int) -> Unit,
+    onPoseTimerStop: () -> Unit,
+    // Updates & Feedback
+    onCheckUpdatesNow: () -> Unit,
+    onSaveGithubRepo: (String) -> Unit,
+    onDownloadUpdate: (AppUpdateInfo) -> Unit,
+    onOpenReleasePage: (String) -> Unit,
+    onDismissUpdateBanner: () -> Unit,
+    onCaptureCanvasForFeedback: () -> Unit,
+    onSendFeedbackEmail: (LocalFeedbackEntry) -> Unit,
+    onSendFeedbackGithub: (LocalFeedbackEntry) -> Unit,
+    onSaveFeedbackOnly: (LocalFeedbackEntry) -> Unit,
+    onDeleteFeedbackEntry: (String) -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
-        // Top-left floating tools strip
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 10.dp, top = 10.dp, end = 66.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(BgPanel)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 5.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            IconButtonBox(enabled = state.snapshot.undoCount > 0, onClick = onUndo) {
-                UndoArrowIcon(enabled = state.snapshot.undoCount > 0)
-            }
-            IconButtonBox(enabled = state.snapshot.redoCount > 0, onClick = onRedo) {
-                RedoArrowIcon(enabled = state.snapshot.redoCount > 0)
-            }
-            HairlineDivider()
-            CompactChip("FIT", active = false, onClick = onResetView)
-            CompactChip("FLIP", active = state.flippedViewX, onClick = onFlipViewX)
-            HairlineDivider()
-            IconButtonBox(
-                enabled = true,
-                active = state.activeToolMode == ToolMode.EYEDROPPER,
-                onClick = {
-                    onSelectToolMode(
-                        if (state.activeToolMode == ToolMode.EYEDROPPER) ToolMode.BRUSH else ToolMode.EYEDROPPER
-                    )
-                },
-            ) {
-                EyedropperIcon(tint = if (state.activeToolMode == ToolMode.EYEDROPPER) AccentColor else TextPrimary)
-            }
-            IconButtonBox(
-                enabled = true,
-                active = state.activeToolMode == ToolMode.FILL,
-                onClick = {
-                    onSelectToolMode(
-                        if (state.activeToolMode == ToolMode.FILL) ToolMode.BRUSH else ToolMode.FILL
-                    )
-                },
-            ) {
-                FillBucketIcon(tint = if (state.activeToolMode == ToolMode.FILL) AccentColor else TextPrimary)
-            }
-            IconButtonBox(
-                enabled = true,
-                active = state.showGuidesPopover || state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF,
-                onClick = onToggleGuidesPopover,
-            ) {
-                SymmetryIcon(
-                    tint = if (state.showGuidesPopover || state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF) {
-                        AccentColor
-                    } else {
-                        TextPrimary
-                    }
-                )
-            }
-            IconButtonBox(
-                enabled = true,
-                active = state.showShapesPopover || state.activeToolMode == ToolMode.SHAPE,
-                onClick = onToggleShapesPopover,
-            ) {
-                ShapeIcon(
-                    tint = if (state.showShapesPopover || state.activeToolMode == ToolMode.SHAPE) {
-                        AccentColor
-                    } else {
-                        TextPrimary
-                    }
-                )
-            }
-            CompactChip(
-                text = "CURVE",
-                active = state.showStabilizerPopover,
-                onClick = onToggleStabilizerPopover,
+    val palette = StudioPalette.of(state.themeMode)
+    val profile = remember(state.artistMode, state.cleanMode) {
+        StudioCatalog.getModeProfile(state.artistMode, state.cleanMode)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Optional Reference Image Trace overlay
+        if (state.reference.visible && state.reference.traceMode) {
+            ReferenceWindowOverlay(
+                ref = state.reference,
+                palette = palette,
+                onMove = { _, _ -> },
+                onUpdateOpacity = { onUpdateReference(state.reference.copy(opacity = it)) },
+                onToggleFlip = { onUpdateReference(state.reference.copy(flipX = !state.reference.flipX)) },
+                onToggleGrayscale = { onUpdateReference(state.reference.copy(grayscale = !state.reference.grayscale)) },
+                onToggleTrace = { onUpdateReference(state.reference.copy(traceMode = !state.reference.traceMode)) },
+                onClose = { onUpdateReference(state.reference.copy(visible = false)) },
             )
         }
 
-        // Top-right floating Layers button
-        Box(
+        // Non-blocking Composition / Proportion Grid Overlay
+        ProportionGridOverlay(
+            mode = state.proportionGrid,
+            isDark = palette.isDark,
+        )
+
+        // Optional Edge Rulers
+        if (state.showRulers) {
+            EdgeRulersOverlay(palette)
+        }
+
+        // --- ULTRA-MINIMAL TOP EDGE BAR (matches screenshot exactly) ---
+        Row(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 10.dp, top = 10.dp)
-                .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (state.showLayersDrawer) AccentColor else BgPanel)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                .clickable(onClick = onToggleLayersDrawer),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            LayersStackIcon(tint = TextPrimary)
+            // Left: Undo + Redo bare crisp icons
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = state.snapshot.undoCount > 0, onClick = onUndo),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UndoRedoGlyph(
+                        isRedo = false,
+                        color = if (state.snapshot.undoCount > 0) palette.textPrimary else palette.textSecondary.copy(alpha = 0.35f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = state.snapshot.redoCount > 0, onClick = onRedo),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UndoRedoGlyph(
+                        isRedo = true,
+                        color = if (state.snapshot.redoCount > 0) palette.textPrimary else palette.textSecondary.copy(alpha = 0.35f),
+                    )
+                }
+            }
+
+            // Center: ••• (opens full Actions, Tools, Share, Effects, Guides, Settings)
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(3.dp)
-                    .size(16.dp)
+                    .height(34.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF121215)),
+                    .clickable { onSetModal(ActiveModal.ACTIONS) }
+                    .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = state.snapshot.layerCount.toString(),
-                    color = TextPrimary,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = "•••",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                    color = palette.textPrimary,
                 )
-            }
-        }
-
-        // Symmetry popover
-        AnimatedVisibility(
-            visible = state.showGuidesPopover,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 60.dp),
-        ) {
-            PopoverCard(title = "Symmetry Guides") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SymmetryOptions.forEach { (mode, label) ->
-                        ChoiceChip(
-                            label = label,
-                            selected = state.snapshot.symmetryMode == mode,
-                            onClick = { onSelectSymmetry(mode) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Shapes popover
-        AnimatedVisibility(
-            visible = state.showShapesPopover,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 60.dp),
-        ) {
-            PopoverCard(title = "Shape Assist") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShapeOptions.forEach { (kind, label) ->
-                        val selected = if (kind == null) {
-                            state.activeToolMode != ToolMode.SHAPE
-                        } else {
-                            state.activeToolMode == ToolMode.SHAPE && state.activeShapeKind == kind
-                        }
-                        ChoiceChip(
-                            label = label,
-                            selected = selected,
-                            onClick = { onSelectShapeKind(kind) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Stabilizer & S Pen Pressure Curve popover
-        AnimatedVisibility(
-            visible = state.showStabilizerPopover,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 60.dp),
-        ) {
-            PopoverCard(title = "Stabilizer & S Pen Curve", widthDp = 286) {
-                LabeledSlider(
-                    label = "Stroke Smoothing",
-                    valueText = "${(state.snapshot.stabilizer * 100).roundToInt()}%",
-                    value = state.snapshot.stabilizer,
-                    range = 0f..0.92f,
-                    onValueChange = onStabilizerChanged,
-                )
-                Text("Pressure Response", color = TextMuted, fontSize = 11.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val curves = listOf(
-                        Triple(0.65f, "Soft", kotlin.math.abs(state.snapshot.pressureGamma - 0.65f) < 0.1f),
-                        Triple(1.0f, "Linear", kotlin.math.abs(state.snapshot.pressureGamma - 1.0f) < 0.1f),
-                        Triple(1.6f, "Firm", kotlin.math.abs(state.snapshot.pressureGamma - 1.6f) < 0.1f),
-                    )
-                    curves.forEach { (gamma, label, selected) ->
-                        ChoiceChip(
-                            label = label,
-                            selected = selected,
-                            onClick = { onPressureGammaChanged(gamma) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Bottom-left floating Colors button
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 10.dp, bottom = 16.dp)
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(BgPanel)
-                .border(
-                    width = if (state.showColorPicker) 2.5.dp else 1.5.dp,
-                    color = if (state.showColorPicker) AccentColor else BorderSubtle,
-                    shape = CircleShape,
-                )
-                .clickable(onClick = onToggleColorPicker),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(Color(state.activeColorArgb))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape),
-            )
-        }
-
-        // Bottom-right floating Brush Library button
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 10.dp, bottom = 16.dp)
-                .size(46.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (state.showBrushLibrary) AccentColor else BgPanel)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                .clickable(onClick = onToggleBrushLibrary),
-            contentAlignment = Alignment.Center,
-        ) {
-            LibraryGridIcon(tint = TextPrimary)
-        }
-
-        // Tool Dynamics popover (Size, Opacity, Hardness, Spacing, Fill Tolerance)
-        AnimatedVisibility(
-            visible = state.showBrushTuning && !state.showColorPicker && !state.showBrushLibrary,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 84.dp),
-        ) {
-            PopoverCard(
-                title = if (state.activeToolMode == ToolMode.FILL) "Fill Tool" else state.activePreset.fullName,
-                widthDp = 280,
-            ) {
-                if (state.activeToolMode == ToolMode.FILL) {
-                    LabeledSlider(
-                        label = "Tolerance",
-                        valueText = "${(state.fillTolerance * 100).roundToInt()}%",
-                        value = state.fillTolerance,
-                        range = 0.02f..0.85f,
-                        onValueChange = onFillToleranceChanged,
-                    )
-                    LabeledSlider(
-                        label = "Opacity",
-                        valueText = "${(state.brushOpacity * 100).roundToInt()}%",
-                        value = state.brushOpacity,
-                        range = 0.05f..1.0f,
-                        onValueChange = onOpacityChanged,
-                    )
-                } else {
-                    LabeledSlider(
-                        label = "Size",
-                        valueText = "${state.brushSize.roundToInt()} px",
-                        value = state.brushSize,
-                        range = 1f..180f,
-                        onValueChange = onSizeChanged,
-                    )
-                    LabeledSlider(
-                        label = "Opacity",
-                        valueText = "${(state.brushOpacity * 100).roundToInt()}%",
-                        value = state.brushOpacity,
-                        range = 0.05f..1.0f,
-                        onValueChange = onOpacityChanged,
-                    )
-                    LabeledSlider(
-                        label = "Hardness",
-                        valueText = "${(state.brushHardness * 100).roundToInt()}%",
-                        value = state.brushHardness,
-                        range = 0.05f..1.0f,
-                        onValueChange = onHardnessChanged,
-                    )
-                    LabeledSlider(
-                        label = "Spacing",
-                        valueText = "${(state.brushSpacing * 100).roundToInt()}%",
-                        value = state.brushSpacing,
-                        range = 0.04f..0.55f,
-                        onValueChange = onSpacingChanged,
-                    )
-                }
-            }
-        }
-
-        // 5-slot customizable bottom dock
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(BgPanel)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(22.dp))
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            state.dockSlots.forEachIndexed { idx, preset ->
-                val selected = state.activeToolMode == ToolMode.BRUSH && idx == state.activeDockIndex
-                Column(
-                    modifier = Modifier
-                        .width(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) AccentColor.copy(alpha = 0.22f) else Color.Transparent)
-                        .border(
-                            width = if (selected) 1.dp else 0.dp,
-                            color = if (selected) AccentColor else Color.Transparent,
-                            shape = RoundedCornerShape(14.dp),
-                        )
-                        .clickable {
-                            if (selected) onToggleBrushTuning() else onSelectDockIndex(idx)
-                        }
-                        .padding(vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    BrushModeIcon(
-                        brushMode = preset.brushMode,
-                        tint = if (selected) AccentColor else TextPrimary,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = preset.label,
-                        color = if (selected) AccentColor else TextMuted,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    )
-                }
-            }
-        }
-
-        // Full 15-Brush Library Popover
-        AnimatedVisibility(
-            visible = state.showBrushLibrary,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 10.dp, bottom = 74.dp),
-        ) {
-            BrushLibraryPopover(
-                activeSlotLabel = "Slot ${state.activeDockIndex + 1}",
-                activePresetId = state.activePreset.id,
-                onSelectPreset = onAssignBrushToActiveSlot,
-                onClose = onToggleBrushLibrary,
-            )
-        }
-
-        // Floating Color Studio (Wheel + Harmonies + KM Paint Dish + Quick Tones + Recent)
-        AnimatedVisibility(
-            visible = state.showColorPicker,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 10.dp, bottom = 74.dp),
-        ) {
-            ColorStudioPopover(
-                colorArgb = state.activeColorArgb,
-                dishColorB = state.dishColorB,
-                recentColors = state.recentColors,
-                onColorChanged = onColorChanged,
-                onCommitRecentColor = onCommitRecentColor,
-                onDishColorBChanged = onDishColorBChanged,
-                onMixColorsKM = onMixColorsKM,
-                onClose = onToggleColorPicker,
-            )
-        }
-
-        // Right-side Studio Drawer (Layers / Paper / Canvas / Export)
-        AnimatedVisibility(
-            visible = state.showLayersDrawer,
-            enter = slideInHorizontally { it } + fadeIn(),
-            exit = slideOutHorizontally { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            StudioDrawer(
-                state = state,
-                onClose = onToggleLayersDrawer,
-                onSelectTab = onSelectDrawerTab,
-                onSelectLayer = onSelectLayer,
-                onAddLayer = onAddLayer,
-                onDuplicateLayer = onDuplicateLayer,
-                onMergeLayerDown = onMergeLayerDown,
-                onReorderLayer = onReorderLayer,
-                onFlipLayerHorizontal = onFlipLayerHorizontal,
-                onFlipLayerVertical = onFlipLayerVertical,
-                onToggleLayerVisible = onToggleLayerVisible,
-                onLayerOpacityChanged = onLayerOpacityChanged,
-                onLayerBlendModeChanged = onLayerBlendModeChanged,
-                onLayerAlphaLockChanged = onLayerAlphaLockChanged,
-                onLayerClippedChanged = onLayerClippedChanged,
-                onClearLayer = onClearLayer,
-                onDeleteLayer = onDeleteLayer,
-                onSelectPaper = onSelectPaper,
-                onPaperStrengthChanged = onPaperStrengthChanged,
-                onSelectBackground = onSelectBackground,
-                onSelectCanvasSize = onSelectCanvasSize,
-                onRescanBrushes = onRescanBrushes,
-                onSaveToGallery = onSaveToGallery,
-                onShareArtwork = onShareArtwork,
-            )
-        }
-
-        // Eyedropper Loupe Overlay when dragging to sample color
-        val preview = state.eyedropperPreview
-        if (preview != null) {
-            val density = LocalDensity.current
-            val loupeSizePx = with(density) { 64.dp.toPx() }
-            val offsetY = with(density) { 78.dp.toPx() }
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (preview.first - loupeSizePx * 0.5f).roundToInt(),
-                            (preview.second - loupeSizePx - offsetY).roundToInt(),
-                        )
-                    }
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(Color(state.eyedropperColor))
-                    .border(3.dp, Color.White, CircleShape)
-                    .border(4.dp, Color(0xAA000000), CircleShape),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BrushLibraryPopover(
-    activeSlotLabel: String,
-    activePresetId: String,
-    onSelectPreset: (StudioBrushPreset) -> Unit,
-    onClose: () -> Unit,
-) {
-    var selectedCategory by remember { mutableStateOf<BrushCategory?>(null) }
-    val filtered = if (selectedCategory == null) {
-        BrushCatalog.ALL
-    } else {
-        BrushCatalog.ALL.filter { it.category == selectedCategory }
-    }
-
-    Column(
-        modifier = Modifier
-            .width(296.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(BgPanelSolid)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text("Brush Library (15)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Assigns to $activeSlotLabel", color = TextMuted, fontSize = 10.sp)
-            }
-            Text(
-                text = "✕",
-                color = TextMuted,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onClose)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            ChoiceChip("All", selectedCategory == null, onClick = { selectedCategory = null })
-            BrushCategory.entries.forEach { cat ->
-                ChoiceChip(cat.label, selectedCategory == cat, onClick = { selectedCategory = cat })
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(248.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            items(filtered, key = { it.id }) { preset ->
-                val isCurrent = preset.id == activePresetId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isCurrent) AccentColor.copy(alpha = 0.22f) else BgChip)
-                        .border(1.dp, if (isCurrent) AccentColor else Color.Transparent, RoundedCornerShape(10.dp))
-                        .clickable { onSelectPreset(preset) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    BrushModeIcon(
-                        brushMode = preset.brushMode,
-                        tint = if (isCurrent) AccentColor else TextPrimary,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(preset.fullName, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            "${preset.category.label} • ${preset.defaultSize.roundToInt()}px • ${(preset.defaultOpacity * 100).roundToInt()}%",
-                            color = TextMuted,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    if (isCurrent) {
-                        Text("ACTIVE", color = AccentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ColorStudioPopover(
-    colorArgb: Int,
-    dishColorB: Int,
-    recentColors: List<Int>,
-    onColorChanged: (Int) -> Unit,
-    onCommitRecentColor: (Int) -> Unit,
-    onDishColorBChanged: (Int) -> Unit,
-    onMixColorsKM: (Int, Int, Float) -> Int,
-    onClose: () -> Unit,
-) {
-    var hue by remember { mutableFloatStateOf(0f) }
-    var sat by remember { mutableFloatStateOf(0f) }
-    var value by remember { mutableFloatStateOf(0.12f) }
-    var mixRatio by remember { mutableFloatStateOf(0.5f) }
-
-    LaunchedEffect(colorArgb) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(colorArgb, hsv)
-        hue = hsv[0]
-        sat = hsv[1]
-        value = hsv[2]
-    }
-
-    val mixedColor = remember(colorArgb, dishColorB, mixRatio) {
-        onMixColorsKM(colorArgb, dishColorB, mixRatio)
-    }
-
-    val harmonies = remember(hue, sat, value) {
-        listOf(
-            "Comp" to listOf((hue + 180f) % 360f),
-            "Analog" to listOf((hue + 30f) % 360f, (hue + 330f) % 360f),
-            "Triad" to listOf((hue + 120f) % 360f, (hue + 240f) % 360f),
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .width(268.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(BgPanelSolid)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Color Studio", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = String.format("#%06X", 0xFFFFFF and colorArgb),
-                color = TextMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-        }
-
-        // HSV Wheel + SV Square
-        Box(
-            modifier = Modifier
-                .size(182.dp)
-                .align(Alignment.CenterHorizontally)
-                .pointerInput(Unit) {
-                    detectTapGestures { pos ->
-                        updateHsvFromWheel(pos, size.width.toFloat(), size.height.toFloat(), hue, sat, value) { nh, ns, nv ->
-                            hue = nh; sat = ns; value = nv
-                            val c = android.graphics.Color.HSVToColor(floatArrayOf(nh, ns, nv))
-                            onColorChanged(c)
-                            onCommitRecentColor(c)
-                        }
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragEnd = { onCommitRecentColor(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))) },
-                    ) { change, _ ->
-                        change.consume()
-                        updateHsvFromWheel(change.position, size.width.toFloat(), size.height.toFloat(), hue, sat, value) { nh, ns, nv ->
-                            hue = nh; sat = ns; value = nv
-                            onColorChanged(android.graphics.Color.HSVToColor(floatArrayOf(nh, ns, nv)))
-                        }
-                    }
-                },
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width * 0.5f
-                val cy = size.height * 0.5f
-                val outerR = size.minDimension * 0.47f
-                val strokeW = size.minDimension * 0.11f
-
-                val ringColors = (0..360 step 30).map { deg ->
-                    Color(android.graphics.Color.HSVToColor(floatArrayOf(deg.toFloat(), 1f, 1f)))
-                }
-                drawCircle(
-                    brush = Brush.sweepGradient(ringColors, Offset(cx, cy)),
-                    radius = outerR - strokeW * 0.5f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = strokeW),
-                )
-                val hueRad = hue * (PI / 180.0)
-                val hx = cx + (outerR - strokeW * 0.5f) * cos(hueRad).toFloat()
-                val hy = cy + (outerR - strokeW * 0.5f) * sin(hueRad).toFloat()
-                drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(hx, hy), style = Stroke(2.dp.toPx()))
-
-                val sqHalf = outerR * 0.46f
-                val left = cx - sqHalf
-                val top = cy - sqHalf
-                val side = sqHalf * 2f
-                val pureHue = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f)))
-                drawRect(
-                    brush = Brush.horizontalGradient(listOf(Color.White, pureHue), startX = left, endX = left + side),
-                    topLeft = Offset(left, top),
-                    size = Size(side, side),
-                )
-                drawRect(
-                    brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = top, endY = top + side),
-                    topLeft = Offset(left, top),
-                    size = Size(side, side),
-                )
-                val sx = left + sat * side
-                val sy = top + (1f - value) * side
-                drawCircle(Color.White, radius = 5.5.dp.toPx(), center = Offset(sx, sy), style = Stroke(2.dp.toPx()))
-            }
-        }
-
-        // Harmonies row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            harmonies.forEach { (label, hues) ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(label, color = TextMuted, fontSize = 9.sp)
-                    hues.forEach { h ->
-                        val c = android.graphics.Color.HSVToColor(floatArrayOf(h, sat.coerceAtLeast(0.45f), value.coerceAtLeast(0.55f)))
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(Color(c))
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                .clickable {
-                                    onColorChanged(c)
-                                    onCommitRecentColor(c)
-                                },
-                        )
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider(color = BorderSubtle)
-
-        // Kubelka-Munk Paint Mixing Dish
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("KM Paint Dish", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-            Text(
-                text = "Set B",
-                color = AccentColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(AccentColor.copy(alpha = 0.14f))
-                    .clickable { onDishColorBChanged(colorArgb) }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color(colorArgb))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-            )
-            Slider(
-                value = mixRatio,
-                onValueChange = { mixRatio = it },
-                valueRange = 0f..1f,
-                modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color(mixedColor),
-                    activeTrackColor = AccentColor,
-                    inactiveTrackColor = BgChip,
-                ),
-            )
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color(dishColorB))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(mixedColor))
-                    .border(1.5.dp, AccentColor, RoundedCornerShape(8.dp))
-                    .clickable {
-                        onColorChanged(mixedColor)
-                        onCommitRecentColor(mixedColor)
-                    },
-            )
-        }
-
-        // Quick Tones palette
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            QuickToneSwatches.forEach { swatch ->
-                val active = (swatch and 0x00FFFFFF) == (colorArgb and 0x00FFFFFF)
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(Color(swatch))
-                        .border(
-                            width = if (active) 2.dp else 1.dp,
-                            color = if (active) AccentColor else Color.White.copy(alpha = 0.25f),
-                            shape = CircleShape,
-                        )
-                        .clickable {
-                            onColorChanged(swatch)
-                            onCommitRecentColor(swatch)
-                        },
-                )
-            }
-        }
-
-        // Recent colors
-        if (recentColors.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Recent", color = TextMuted, fontSize = 9.sp)
-                recentColors.take(7).forEach { recent ->
+                if (state.availableUpdate != null) {
                     Box(
                         modifier = Modifier
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color(recent))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(5.dp))
-                            .clickable { onColorChanged(recent) },
+                            .align(Alignment.TopEnd)
+                            .offset(x = (-6).dp, y = 4.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent),
                     )
+                }
+            }
+
+            // Right: Gallery (2x2 grid) + Layers (stack with count badge)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable { onSetModal(ActiveModal.GALLERY) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GridGlyph(palette.textPrimary)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (state.showRightDrawer) palette.accentSoft else Color.Transparent)
+                        .clickable(onClick = onToggleRightDrawer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LayersGlyph(if (state.showRightDrawer) palette.accent else palette.textPrimary)
+                    // Circular layer count badge (top-right corner like screenshot)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = (-1).dp, y = 2.dp)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(palette.textPrimary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "${state.layers.size}",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }
 
-        Text(
-            text = "Done",
-            color = AccentColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+        // --- FLOATING ROTATION RESET BADGE (appears when canvas is rotated >= 1 deg) ---
+        if (kotlin.math.abs(state.canvasRotationDeg) >= 1f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 14.dp)
+                    .shadow(6.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.panelStrong)
+                    .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onResetRotation)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "${state.canvasRotationDeg.roundToInt()}° ↺",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+            }
+        }
+
+        // --- FLOATING POSE STUDY COUNTDOWN BAR ---
+        if (state.poseTimerActive) {
+            PoseTimerFloatingBar(
+                state = state,
+                palette = palette,
+                onTogglePause = onPoseTimerTogglePause,
+                onReset = onPoseTimerReset,
+                onSelectDuration = onPoseTimerSetDuration,
+                onStop = onPoseTimerStop,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = if (state.toolMode != ToolMode.BRUSH || state.hasSelection) 114.dp else 54.dp),
+            )
+        }
+
+        // --- CONTEXTUAL SUB-BAR (only when non-brush tool or selection is active) ---
+        if (state.toolMode != ToolMode.BRUSH || state.hasSelection) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 58.dp, end = 16.dp),
+            ) {
+                ContextToolSubBar(
+                    state = state,
+                    palette = palette,
+                    onSelectToolMode = onSelectToolMode,
+                    onSetFillTolerance = onSetFillTolerance,
+                    onUpdatePrecisionShape = onUpdatePrecisionShape,
+                    onSetLiquify = onSetLiquify,
+                    onInvertSelection = onInvertSelection,
+                    onClearSelection = onClearSelection,
+                    onDeleteSelection = onDeleteSelection,
+                    onFillSelection = onFillSelection,
+                    onCopySelection = onCopySelection,
+                    onCutSelection = onCutSelection,
+                    onPasteClipboard = onPasteClipboard,
+                    onApplyTransform = onApplyTransform,
+                    onFlipLayerHorizontal = { onFlipLayerHorizontal(state.snapshot.activeLayerId) },
+                    onFlipLayerVertical = { onFlipLayerVertical(state.snapshot.activeLayerId) },
+                )
+            }
+        }
+
+        // --- LEFT-EDGE COLLAPSIBLE VERTICAL RAIL (matches screenshot!) ---
+        Column(
             modifier = Modifier
-                .align(Alignment.End)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onClose)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
+                .align(Alignment.CenterStart)
+                .padding(start = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Circular collapse/expand chevron button
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(palette.panelStrong)
+                    .border(1.dp, palette.border, CircleShape)
+                    .clickable(onClick = onToggleSliders),
+                contentAlignment = Alignment.Center,
+            ) {
+                ChevronGlyph(
+                    direction = if (state.showSliders) "left" else "right",
+                    color = palette.textPrimary,
+                )
+            }
+
+            if (state.showSliders) {
+                // Vertical Size Slider (white rounded pill with floating circle thumb)
+                ScreenshotSizeSlider(
+                    value = ((state.activeBrush.size - 2f) / 498f).coerceIn(0f, 1f),
+                    palette = palette,
+                    onChange = { onUpdateBrush(state.activeBrush.copy(size = 2f + it * 498f)) },
+                )
+
+                // Sparkle Brush Studio icon button (✦)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable { onSetModal(ActiveModal.BRUSH_STUDIO) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SparkleGlyph(palette.textPrimary)
+                }
+
+                // Subtle divider dash
+                Box(
+                    modifier = Modifier
+                        .width(18.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(palette.textSecondary.copy(alpha = 0.25f)),
+                )
+
+                // Vertical Opacity Slider with Checkerboard Transparency Track
+                ScreenshotOpacitySlider(
+                    value = ((state.activeBrush.opacity - 0.05f) / 0.95f).coerceIn(0f, 1f),
+                    palette = palette,
+                    onChange = { onUpdateBrush(state.activeBrush.copy(opacity = 0.05f + it * 0.95f)) },
+                )
+            }
+        }
+
+        // --- FLOATING DRAGGABLE REFERENCE WINDOW (Compare mode) ---
+        if (state.reference.visible && !state.reference.traceMode) {
+            ReferenceWindowOverlay(
+                ref = state.reference,
+                palette = palette,
+                onMove = { dx, dy ->
+                    onUpdateReference(
+                        state.reference.copy(
+                            offsetX = (state.reference.offsetX + dx).coerceAtLeast(0f),
+                            offsetY = (state.reference.offsetY + dy).coerceAtLeast(52f),
+                        )
+                    )
+                },
+                onUpdateOpacity = { onUpdateReference(state.reference.copy(opacity = it)) },
+                onToggleFlip = { onUpdateReference(state.reference.copy(flipX = !state.reference.flipX)) },
+                onToggleGrayscale = { onUpdateReference(state.reference.copy(grayscale = !state.reference.grayscale)) },
+                onToggleTrace = { onUpdateReference(state.reference.copy(traceMode = !state.reference.traceMode)) },
+                onClose = { onUpdateReference(state.reference.copy(visible = false)) },
+            )
+        }
+
+        // --- BOTTOM BAR: Color Swatch (left) + Frosted 5-Tool Dock w/ Eyedropper (center) ---
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.animEnabled) {
+                AnimationAssistBar(
+                    state = state,
+                    palette = palette,
+                    onSelectFrame = onSelectAnimFrame,
+                    onAddFrame = onAddAnimFrame,
+                    onDuplicateFrame = onDuplicateAnimFrame,
+                    onDeleteFrame = onDeleteAnimFrame,
+                    onTogglePlay = onToggleAnimPlay,
+                    onSetFps = onSetAnimFps,
+                    onSetOnionSkin = onSetAnimOnionSkin,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                // Bottom-left Color Swatch button with mini ^ chevron & previous-color dot
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ChevronGlyph("up", palette.textSecondary.copy(alpha = 0.7f), Modifier.size(12.dp).padding(bottom = 2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable(onClick = onToggleColorPopover),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .shadow(8.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(Color(state.colorArgb)),
+                        )
+                        // Overlapping mini previous-color swatch badge (matching screenshot)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(17.dp)
+                                .shadow(3.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(2.dp)
+                                .clip(CircleShape)
+                                .background(Color(state.previousColorArgb)),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                // Bottom-center Frosted Pill Dock: 5 vertical tools + Eyedropper
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleDockCollapsed)
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                    ) {
+                        ChevronGlyph(
+                            direction = if (state.dockCollapsed) "up" else "down",
+                            color = palette.textSecondary.copy(alpha = 0.65f),
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    if (!state.dockCollapsed) {
+                        Row(
+                            modifier = Modifier
+                                .shadow(12.dp, RoundedCornerShape(30.dp))
+                                .clip(RoundedCornerShape(30.dp))
+                                .background(palette.panelBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(30.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            state.dockSlots.forEachIndexed { idx, brushId ->
+                                val isActive = state.toolMode == ToolMode.BRUSH && state.activeDockSlot == idx
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 40.dp, height = 46.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isActive) palette.surfaceMuted else Color.Transparent)
+                                        .border(
+                                            if (isActive) 1.5.dp else 0.dp,
+                                            if (isActive) palette.textSecondary.copy(alpha = 0.35f) else Color.Transparent,
+                                            CircleShape,
+                                        )
+                                        .clickable {
+                                            if (isActive) onSetModal(ActiveModal.BRUSH_LIBRARY)
+                                            else onSelectDockSlot(idx)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    VerticalDockToolGlyph(
+                                        brushId = brushId,
+                                        slotIndex = idx,
+                                        color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.78f),
+                                    )
+                                }
+                            }
+                            // Eyedropper right inside the pill (matching screenshot!)
+                            val dropperActive = state.toolMode == ToolMode.EYEDROPPER
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 38.dp, height = 46.dp)
+                                    .clip(CircleShape)
+                                    .background(if (dropperActive) palette.accentSoft else Color.Transparent)
+                                    .clickable { onSelectToolMode(if (dropperActive) ToolMode.BRUSH else ToolMode.EYEDROPPER) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                EyedropperGlyph(if (dropperActive) palette.accent else palette.textPrimary)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+                // Balance spacer to center the dock cleanly
+                Spacer(Modifier.width(44.dp))
+            }
+        }
+
+        // --- v0.6 5-TAB COLOR STUDIO SHEET ---
+        AnimatedVisibility(
+            visible = state.showColorPopover,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 12.dp, bottom = 74.dp),
+        ) {
+            ColorStudioSheet(
+                state = state,
+                palette = palette,
+                onSelectTab = onSelectColorTab,
+                onPickColor = onPickColor,
+                onMixPigmentKM = onMixPigmentKM,
+                onSavePalette = onSavePalette,
+                onUpdateDishColor = onUpdateDishColor,
+                onClose = onToggleColorPopover,
+            )
+        }
+
+        // --- RIGHT-SIDE 4-TAB STUDIO DRAWER ---
+        AnimatedVisibility(
+            visible = state.showRightDrawer,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = 56.dp, bottom = 76.dp, end = 10.dp),
+        ) {
+            RightStudioDrawer(
+                state = state,
+                palette = palette,
+                profile = profile,
+                onSelectTab = onSelectDrawerTab,
+                onSetActiveLayer = onSetActiveLayer,
+                onCreateLayer = onCreateLayer,
+                onDuplicateLayer = onDuplicateLayer,
+                onDeleteLayer = onDeleteLayer,
+                onClearLayer = onClearLayer,
+                onMergeLayerDown = onMergeLayerDown,
+                onMergeVisibleLayers = onMergeVisibleLayers,
+                onFlattenAllLayers = onFlattenAllLayers,
+                onReorderLayer = onReorderLayer,
+                onSetLayerVisible = onSetLayerVisible,
+                onSetLayerOpacity = onSetLayerOpacity,
+                onSetLayerBlendMode = onSetLayerBlendMode,
+                onSetLayerAlphaLock = onSetLayerAlphaLock,
+                onSetLayerClipped = onSetLayerClipped,
+                onFlipLayerHorizontal = onFlipLayerHorizontal,
+                onFlipLayerVertical = onFlipLayerVertical,
+                onSetPaperPreset = onSetPaperPreset,
+                onSetPaperStrength = onSetPaperStrength,
+                onSetBackground = onSetBackground,
+                onSetSymmetryMode = onSetSymmetryMode,
+                onSetPerspectiveGuide = onSetPerspectiveGuide,
+                onResizeCanvas = onResizeCanvas,
+                onFitCanvas = onFitCanvas,
+                onToggleViewFlipX = onToggleViewFlipX,
+                onOpenEffects = { onSetModal(ActiveModal.EFFECTS) },
+                onExport = onExport,
+            )
+        }
+
+        // --- TEARDROP EYEDROPPER LOUPE (⊕ reticle floating clear of finger) ---
+        state.loupeColorArgb?.let { sampled ->
+            val lx = (state.loupeScreenX - 30f).roundToInt()
+            val ly = (state.loupeScreenY - 110f).coerceAtLeast(36f).roundToInt()
+            Column(
+                modifier = Modifier.offset { IntOffset(lx, ly) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .shadow(14.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(sampled))
+                        .border(3.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.size(14.dp)) {
+                        val c = if (android.graphics.Color.luminance(sampled) > 0.5f) Color.Black else Color.White
+                        drawLine(c, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), strokeWidth = 1.5.dp.toPx())
+                        drawLine(c, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 1.5.dp.toPx())
+                    }
+                }
+            }
+        }
+
+        // --- TOAST ---
+        state.toastMessage?.let { msg ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 58.dp)
+                    .shadow(8.dp, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.panelStrong)
+                    .border(1.dp, palette.border, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(msg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+            }
+        }
+
+        // --- MODALS ---
+        when (state.activeModal) {
+            ActiveModal.BRUSH_LIBRARY -> BrushLibraryModal(
+                state = state, palette = palette, profile = profile,
+                onSelectBrush = {
+                    onSelectBrushFromLibrary(it)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onOpenBrushStudio = { onSetModal(ActiveModal.BRUSH_STUDIO) },
+                onImportAbr = onImportAbr,
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.BRUSH_STUDIO -> BrushStudioModal(
+                state = state, palette = palette, profile = profile,
+                onUpdateBrush = onUpdateBrush,
+                onSetStabilizer = onSetStabilizer,
+                onSetPressureGamma = onSetPressureGamma,
+                onResetDefaults = onResetBrushDefaults,
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.EFFECTS -> EffectsSheet(
+                palette = palette,
+                onApplyEffect = { k, p0, p1, p2, p3, preset ->
+                    onApplyEffect(k, p0, p1, p2, p3, preset)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.GUIDES -> GuidesModal(
+                state = state, palette = palette,
+                onSetSymmetry = onSetSymmetryMode,
+                onSetPerspective = onSetPerspectiveGuide,
+                onToggleRulers = onToggleRulers,
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.GALLERY -> GalleryModal(
+                state = state, palette = palette,
+                onSaveCurrent = onSaveProject,
+                onOpenProject = {
+                    onOpenProject(it)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onDeleteProject = onDeleteProject,
+                onNewProject = {
+                    onNewProject(it)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.SKETCH_SPARK -> SketchSparkModal(
+                palette = palette,
+                onPickColor = { onPickColor(it) },
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.QUICK_MENU -> QuickMenuOverlay(
+                palette = palette,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onClearLayer = { onClearLayer(state.snapshot.activeLayerId) },
+                onFlipCanvas = onToggleViewFlipX,
+                onNewLayer = onCreateLayer,
+                onEyedropper = { onSelectToolMode(ToolMode.EYEDROPPER) },
+                onFitCanvas = onFitCanvas,
+                onToggleTheme = onToggleTheme,
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.ACTIONS -> ActionsSettingsSheet(
+                state = state, palette = palette,
+                onSetArtistMode = onSetArtistMode,
+                onToggleCleanMode = onToggleCleanMode,
+                onToggleTheme = onToggleTheme,
+                onToggleRulers = onToggleRulers,
+                onToggleAnimAssist = onToggleAnimAssist,
+                onToggleLockRotation = onToggleLockRotation,
+                onToggleLockZoom = onToggleLockZoom,
+                onToggleFingerBlends = onToggleFingerBlends,
+                onToggleValueCheckBW = onToggleValueCheckBW,
+                onOpenEffects = { onSetModal(ActiveModal.EFFECTS) },
+                onOpenGuides = { onSetModal(ActiveModal.GUIDES) },
+                onOpenQuickMenu = { onSetModal(ActiveModal.QUICK_MENU) },
+                onSelectToolMode = onSelectToolMode,
+                onPickReference = {
+                    onPickReference()
+                    onSetModal(ActiveModal.NONE)
+                },
+                onToggleReferenceTrace = {
+                    onUpdateReference(state.reference.copy(traceMode = !state.reference.traceMode, visible = state.reference.bitmap != null))
+                    onSetModal(ActiveModal.NONE)
+                },
+                onOpenTimelapse = { onSetModal(ActiveModal.TIMELAPSE) },
+                onOpenSketchSpark = { onSetModal(ActiveModal.SKETCH_SPARK) },
+                onOpenGallery = { onSetModal(ActiveModal.GALLERY) },
+                onUpscaleCanvas2x = {
+                    onUpscaleCanvas2x()
+                    onSetModal(ActiveModal.NONE)
+                },
+                onImportAbr = {
+                    onImportAbr()
+                    onSetModal(ActiveModal.NONE)
+                },
+                onImportPsd = {
+                    onImportPsd()
+                    onSetModal(ActiveModal.NONE)
+                },
+                onOpenAdjustments = { onSetModal(ActiveModal.ADJUSTMENTS) },
+                onOpenTextTool = { onSetModal(ActiveModal.TEXT_TOOL) },
+                onToggleVectorInk = onToggleVectorInk,
+                onToggleQuickShape = onToggleQuickShape,
+                onRasterizeVectors = onRasterizeVectors,
+                onClearVectors = onClearVectors,
+                onExportSvg = onExportSvg,
+                onOpenSPenCurve = { onSetModal(ActiveModal.SPEN_CURVE) },
+                onOpenHelpGuide = { onSetModal(ActiveModal.HELP_GUIDE) },
+                onSetProportionGrid = onSetProportionGrid,
+                onTogglePoseTimer = onTogglePoseTimer,
+                onToggleHaptics = onToggleHaptics,
+                onScanBrushFolder = onScanBrushFolder,
+                onReplaySplash = onReplaySplash,
+                onOpenUpdates = { onSetModal(ActiveModal.UPDATE) },
+                onOpenFeedback = { onSetModal(ActiveModal.FEEDBACK) },
+                onExport = { fmt, share ->
+                    onExport(fmt, share)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.TIMELAPSE -> TimelapseModal(
+                state = state, palette = palette,
+                onClose = { onSetModal(ActiveModal.NONE) },
+            )
+            ActiveModal.ADJUSTMENTS -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+                AdjustmentsStudioModal(
+                    state = state,
+                    palette = palette,
+                    onApplyLevels = onApplyLevels,
+                    onApplyHsl = onApplyHsl,
+                    onApplyColorBalance = onApplyColorBalance,
+                    onApplyCurvesPreset = onApplyCurvesPreset,
+                    onWetPaperAll = onWetPaperAll,
+                    onDryPaperAll = onDryPaperAll,
+                    onApplyWatercolorBloom = onApplyWatercolorBloom,
+                    onApplyPerspectiveWarp = onApplyPerspectiveWarp,
+                    onClose = { onSetModal(ActiveModal.NONE) },
+                )
+            }
+            ActiveModal.TEXT_TOOL -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+                TextStampModal(
+                    palette = palette,
+                    defaultColorArgb = state.colorArgb,
+                    onStampText = onStampText,
+                    onClose = { onSetModal(ActiveModal.NONE) },
+                )
+            }
+            ActiveModal.SPEN_CURVE -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+                SPenPressureCurveModal(
+                    state = state,
+                    palette = palette,
+                    onUpdateCurve = onUpdateSPenCurve,
+                    onClose = { onSetModal(ActiveModal.NONE) },
+                )
+            }
+            ActiveModal.HELP_GUIDE -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+                StudioHelpGuideModal(
+                    palette = palette,
+                    onClose = { onSetModal(ActiveModal.NONE) },
+                )
+            }
+            ActiveModal.UPDATE -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+                AppUpdateModal(
+                    state = state,
+                    palette = palette,
+                    onCheckNow = onCheckUpdatesNow,
+                    onSaveRepo = onSaveGithubRepo,
+                    onUpdateNow = onDownloadUpdate,
+                    onOpenReleasePage = onOpenReleasePage,
+                    onClose = { onSetModal(ActiveModal.NONE) },
+                )
+            }
+            ActiveModal.FEEDBACK -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+                val brushName = StudioCatalog.BRUSH_BY_ID[state.activeBrush.brushId]?.name ?: state.activeBrush.brushId
+                val ctxSummary = "v${state.appVersionName} (#${state.appVersionCode}) · ${state.abi} · ${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${state.layers.size} layers · $brushName"
+                StudioFeedbackModal(
+                    state = state,
+                    palette = palette,
+                    appContextSummary = ctxSummary,
+                    onCaptureCanvas = onCaptureCanvasForFeedback,
+                    onSaveAndSendEmail = onSendFeedbackEmail,
+                    onSaveAndOpenGithub = onSendFeedbackGithub,
+                    onSaveOnly = onSaveFeedbackOnly,
+                    onDeleteEntry = onDeleteFeedbackEntry,
+                    onClose = { onSetModal(ActiveModal.NONE) },
+                )
+            }
+            ActiveModal.NONE -> Unit
+        }
+
+        // --- FLOATING UPDATE AVAILABLE BANNER (above studio, below splash) ---
+        val availUpd = state.availableUpdate
+        if (availUpd != null && !state.updateBannerDismissed && !state.showSplash && state.activeModal != ActiveModal.UPDATE) {
+            AppUpdateBanner(
+                update = availUpd,
+                palette = palette,
+                downloading = state.updateDownloading,
+                downloadProgress = state.updateDownloadProgress,
+                onUpdateNow = { onDownloadUpdate(availUpd) },
+                onDismiss = onDismissUpdateBanner,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 54.dp),
+            )
+        }
+
+        // --- ANIMATED OPENING SPLASH SCREEN (overlays full studio on launch) ---
+        if (state.showSplash) {
+            OpeningSplashScreen(onFinished = onSplashFinished)
+        }
     }
 }
 
-private fun updateHsvFromWheel(
-    pos: Offset,
-    w: Float,
-    h: Float,
-    curH: Float,
-    curS: Float,
-    curV: Float,
-    onResult: (Float, Float, Float) -> Unit,
+// ---------- Screenshot-Matched Sliders & Crisp Drawn Glyphs ----------
+
+@Composable
+private fun ScreenshotSizeSlider(
+    value: Float,
+    palette: StudioPalette,
+    onChange: (Float) -> Unit,
 ) {
-    val cx = w * 0.5f
-    val cy = h * 0.5f
-    val outerR = minOf(w, h) * 0.47f
-    val innerR = outerR - minOf(w, h) * 0.13f
-    val dx = pos.x - cx
-    val dy = pos.y - cy
-    val dist = hypot(dx, dy)
-    if (dist >= innerR) {
-        var angle = (atan2(dy, dx) * 180.0 / PI).toFloat()
-        if (angle < 0f) angle += 360f
-        onResult(angle, curS, curV)
-    } else {
-        val sqHalf = outerR * 0.46f
-        val left = cx - sqHalf
-        val top = cy - sqHalf
-        val side = sqHalf * 2f
-        val s = ((pos.x - left) / side).coerceIn(0f, 1f)
-        val v = (1f - (pos.y - top) / side).coerceIn(0f, 1f)
-        onResult(curH, s, v)
+    Box(
+        modifier = Modifier
+            .width(26.dp)
+            .height(118.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { p -> onChange((1f - p.y / size.height).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { ch, _ ->
+                    ch.consume()
+                    onChange((1f - ch.position.y / size.height).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = 10.dp.toPx()
+            val x = (size.width - w) / 2f
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(x, 6.dp.toPx()),
+                size = Size(w, size.height - 12.dp.toPx()),
+                cornerRadius = CornerRadius(w / 2f),
+            )
+            drawRoundRect(
+                color = palette.border,
+                topLeft = Offset(x, 6.dp.toPx()),
+                size = Size(w, size.height - 12.dp.toPx()),
+                cornerRadius = CornerRadius(w / 2f),
+                style = Stroke(1.dp.toPx()),
+            )
+            val usable = size.height - 20.dp.toPx()
+            val ty = 10.dp.toPx() + (1f - value.coerceIn(0f, 1f)) * usable
+            drawCircle(Color.White, 9.dp.toPx(), Offset(size.width / 2f, ty))
+            drawCircle(palette.textPrimary, 9.dp.toPx(), Offset(size.width / 2f, ty), style = Stroke(1.8.dp.toPx()))
+        }
     }
 }
 
 @Composable
-private fun StudioDrawer(
+private fun ScreenshotOpacitySlider(
+    value: Float,
+    palette: StudioPalette,
+    onChange: (Float) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(26.dp)
+            .height(118.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { p -> onChange((1f - p.y / size.height).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { ch, _ ->
+                    ch.consume()
+                    onChange((1f - ch.position.y / size.height).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = 10.dp.toPx()
+            val x = (size.width - w) / 2f
+            val top = 6.dp.toPx()
+            val h = size.height - 12.dp.toPx()
+            // Subtle checkerboard transparency track
+            val cell = 5.dp.toPx()
+            var cy = top
+            var row = 0
+            while (cy < top + h) {
+                val ch = minOf(cell, top + h - cy)
+                drawRect(if (row % 2 == 0) Color(0xFFD5D8DC) else Color(0xFFF2F3F5), Offset(x, cy), Size(w / 2f, ch))
+                drawRect(if (row % 2 == 1) Color(0xFFD5D8DC) else Color(0xFFF2F3F5), Offset(x + w / 2f, cy), Size(w / 2f, ch))
+                cy += cell; row++
+            }
+            // Dark gradient fade over top representing opacity
+            drawRoundRect(
+                brush = Brush.verticalGradient(listOf(palette.textPrimary.copy(alpha = 0.85f), Color.Transparent)),
+                topLeft = Offset(x, top),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(w / 2f),
+            )
+            drawRoundRect(
+                color = palette.border,
+                topLeft = Offset(x, top),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(w / 2f),
+                style = Stroke(1.dp.toPx()),
+            )
+            val usable = size.height - 20.dp.toPx()
+            val ty = 10.dp.toPx() + (1f - value.coerceIn(0f, 1f)) * usable
+            drawCircle(Color.White, 9.dp.toPx(), Offset(size.width / 2f, ty))
+            drawCircle(palette.textPrimary, 9.dp.toPx(), Offset(size.width / 2f, ty), style = Stroke(1.8.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+private fun VerticalDockToolGlyph(brushId: String, slotIndex: Int, color: Color) {
+    Canvas(modifier = Modifier.size(width = 20.dp, height = 34.dp)) {
+        val w = size.width; val h = size.height; val cx = w / 2f
+        val sw = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when {
+            brushId == "pencil" || slotIndex == 0 && brushId == "pencil" -> {
+                val p = Path().apply {
+                    moveTo(cx, h * 0.08f)
+                    lineTo(w * 0.82f, h * 0.34f)
+                    lineTo(w * 0.82f, h * 0.94f)
+                    lineTo(w * 0.18f, h * 0.94f)
+                    lineTo(w * 0.18f, h * 0.34f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+                drawLine(color, Offset(w * 0.18f, h * 0.56f), Offset(w * 0.82f, h * 0.44f), strokeWidth = 1.dp.toPx())
+                drawLine(color, Offset(w * 0.18f, h * 0.72f), Offset(w * 0.82f, h * 0.60f), strokeWidth = 1.dp.toPx())
+            }
+            brushId == "pen" -> {
+                drawLine(color, Offset(cx, h * 0.06f), Offset(cx, h * 0.24f), strokeWidth = 1.3.dp.toPx())
+                drawRect(color, Offset(w * 0.32f, h * 0.24f), Size(w * 0.36f, h * 0.14f), style = sw)
+                drawRect(color, Offset(w * 0.22f, h * 0.38f), Size(w * 0.56f, h * 0.56f), style = sw)
+                drawLine(color, Offset(w * 0.22f, h * 0.60f), Offset(w * 0.78f, h * 0.60f), strokeWidth = 1.dp.toPx())
+            }
+            brushId == "brush" -> {
+                val tip = Path().apply {
+                    moveTo(cx, h * 0.06f)
+                    cubicTo(w * 0.90f, h * 0.26f, w * 0.85f, h * 0.48f, w * 0.68f, h * 0.56f)
+                    lineTo(w * 0.32f, h * 0.56f)
+                    cubicTo(w * 0.15f, h * 0.48f, w * 0.10f, h * 0.26f, cx, h * 0.06f)
+                }
+                drawPath(tip, color, style = sw)
+                drawLine(color, Offset(w * 0.36f, h * 0.56f), Offset(w * 0.32f, h * 0.94f), strokeWidth = 1.3.dp.toPx())
+                drawLine(color, Offset(w * 0.64f, h * 0.56f), Offset(w * 0.68f, h * 0.94f), strokeWidth = 1.3.dp.toPx())
+            }
+            brushId == "eraser" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.22f, h * 0.24f)
+                    lineTo(cx, h * 0.12f)
+                    lineTo(w * 0.78f, h * 0.24f)
+                    lineTo(w * 0.78f, h * 0.94f)
+                    lineTo(w * 0.22f, h * 0.94f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+                drawLine(color, Offset(w * 0.22f, h * 0.44f), Offset(w * 0.78f, h * 0.44f), strokeWidth = 1.2.dp.toPx())
+            }
+            else -> {
+                // Chisel marker / blend body
+                drawRect(color, Offset(w * 0.28f, h * 0.12f), Size(w * 0.44f, h * 0.22f), style = sw)
+                drawRect(color, Offset(w * 0.18f, h * 0.34f), Size(w * 0.64f, h * 0.60f), style = sw)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EyedropperGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(19.dp)) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.22f, h * 0.78f), Offset(w * 0.64f, h * 0.36f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(color, w * 0.16f, Offset(w * 0.74f, h * 0.26f), style = sw)
+        drawLine(color, Offset(w * 0.14f, h * 0.86f), Offset(w * 0.26f, h * 0.74f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SparkleGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round)
+        val star = Path().apply {
+            moveTo(w * 0.56f, h * 0.14f)
+            lineTo(w * 0.65f, h * 0.45f)
+            lineTo(w * 0.94f, h * 0.54f)
+            lineTo(w * 0.65f, h * 0.63f)
+            lineTo(w * 0.56f, h * 0.92f)
+            lineTo(w * 0.47f, h * 0.63f)
+            lineTo(w * 0.18f, h * 0.54f)
+            lineTo(w * 0.47f, h * 0.45f)
+            close()
+        }
+        drawPath(star, color, style = sw)
+        drawCircle(color, 1.8.dp.toPx(), Offset(w * 0.22f, h * 0.24f))
+    }
+}
+
+@Composable
+private fun ChevronGlyph(direction: String, color: Color, modifier: Modifier = Modifier.size(14.dp)) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            when (direction) {
+                "left" -> { moveTo(w * 0.65f, h * 0.22f); lineTo(w * 0.32f, h * 0.50f); lineTo(w * 0.65f, h * 0.78f) }
+                "right" -> { moveTo(w * 0.35f, h * 0.22f); lineTo(w * 0.68f, h * 0.50f); lineTo(w * 0.35f, h * 0.78f) }
+                "up" -> { moveTo(w * 0.22f, h * 0.65f); lineTo(w * 0.50f, h * 0.32f); lineTo(w * 0.78f, h * 0.65f) }
+                else -> { moveTo(w * 0.22f, h * 0.35f); lineTo(w * 0.50f, h * 0.68f); lineTo(w * 0.78f, h * 0.35f) }
+            }
+        }
+        drawPath(p, color, style = sw)
+    }
+}
+
+@Composable
+private fun UndoRedoGlyph(isRedo: Boolean, color: Color) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = Path().apply {
+            if (!isRedo) {
+                moveTo(w * 0.34f, h * 0.22f); lineTo(w * 0.14f, h * 0.42f); lineTo(w * 0.34f, h * 0.62f)
+                moveTo(w * 0.16f, h * 0.42f); lineTo(w * 0.62f, h * 0.42f)
+                cubicTo(w * 0.86f, h * 0.42f, w * 0.86f, h * 0.80f, w * 0.62f, h * 0.80f)
+            } else {
+                moveTo(w * 0.66f, h * 0.22f); lineTo(w * 0.86f, h * 0.42f); lineTo(w * 0.66f, h * 0.62f)
+                moveTo(w * 0.84f, h * 0.42f); lineTo(w * 0.38f, h * 0.42f)
+                cubicTo(w * 0.14f, h * 0.42f, w * 0.14f, h * 0.80f, w * 0.38f, h * 0.80f)
+            }
+        }
+        drawPath(path, color, style = sw)
+    }
+}
+
+@Composable
+private fun LayersGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(width = 1.7.dp.toPx(), join = StrokeJoin.Round)
+        val top = Path().apply {
+            moveTo(w * 0.50f, h * 0.16f); lineTo(w * 0.88f, h * 0.36f)
+            lineTo(w * 0.50f, h * 0.56f); lineTo(w * 0.12f, h * 0.36f); close()
+        }
+        drawPath(top, color, style = sw)
+        val mid = Path().apply {
+            moveTo(w * 0.14f, h * 0.56f); lineTo(w * 0.50f, h * 0.76f); lineTo(w * 0.86f, h * 0.56f)
+        }
+        drawPath(mid, color, style = sw)
+        val bot = Path().apply {
+            moveTo(w * 0.14f, h * 0.72f); lineTo(w * 0.50f, h * 0.90f); lineTo(w * 0.86f, h * 0.72f)
+        }
+        drawPath(bot, color, style = sw)
+    }
+}
+
+@Composable
+private fun GridGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(19.dp)) {
+        val s = size.width * 0.36f; val g = size.width * 0.10f
+        val sw = Stroke(width = 1.7.dp.toPx())
+        drawRoundRect(color, Offset(g, g), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
+        drawRoundRect(color, Offset(size.width - g - s, g), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
+        drawRoundRect(color, Offset(g, size.height - g - s), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
+        drawRoundRect(color, Offset(size.width - g - s, size.height - g - s), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
+    }
+}
+
+@Composable
+private fun ContextToolSubBar(
     state: StudioUiState,
-    onClose: () -> Unit,
+    palette: StudioPalette,
+    onSelectToolMode: (ToolMode) -> Unit,
+    onSetFillTolerance: (Float) -> Unit,
+    onUpdatePrecisionShape: (PrecisionShapeState) -> Unit,
+    onSetLiquify: (Int, Float, Float) -> Unit,
+    onInvertSelection: () -> Unit,
+    onClearSelection: () -> Unit,
+    onDeleteSelection: () -> Unit,
+    onFillSelection: () -> Unit,
+    onCopySelection: () -> Unit,
+    onCutSelection: () -> Unit,
+    onPasteClipboard: () -> Unit,
+    onApplyTransform: (Float, Float, Float, Float, Float) -> Unit,
+    onFlipLayerHorizontal: () -> Unit,
+    onFlipLayerVertical: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .shadow(8.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.panelBg)
+            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when (state.toolMode) {
+            ToolMode.FILL -> {
+                Text("Tol ${(state.fillTolerance * 100).roundToInt()}%", fontSize = 11.sp, color = palette.textPrimary)
+                Slider(
+                    value = state.fillTolerance,
+                    onValueChange = onSetFillTolerance,
+                    valueRange = 0.02f..0.65f,
+                    modifier = Modifier.width(120.dp).height(24.dp),
+                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                )
+                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+            }
+            ToolMode.SHAPE -> {
+                StudioCatalog.PRECISION_SHAPE_LABELS.forEachIndexed { idx, label ->
+                    StudioChip(label, state.precisionShape.kind == idx, palette) {
+                        onUpdatePrecisionShape(state.precisionShape.copy(kind = idx))
+                    }
+                }
+                StudioChip(if (state.precisionShape.fillEnabled) "Fill ON" else "Fill OFF", state.precisionShape.fillEnabled, palette) {
+                    onUpdatePrecisionShape(state.precisionShape.copy(fillEnabled = !state.precisionShape.fillEnabled))
+                }
+                StudioChip(if (state.precisionShape.strokeEnabled) "Stroke ON" else "Stroke OFF", state.precisionShape.strokeEnabled, palette) {
+                    onUpdatePrecisionShape(state.precisionShape.copy(strokeEnabled = !state.precisionShape.strokeEnabled))
+                }
+                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+            }
+            ToolMode.LIQUIFY -> {
+                StudioCatalog.LIQUIFY_LABELS.forEachIndexed { idx, label ->
+                    StudioChip(label, state.liquifyMode == idx, palette) {
+                        onSetLiquify(idx, state.liquifyRadius, state.liquifyStrength)
+                    }
+                }
+                Slider(
+                    value = state.liquifyRadius,
+                    onValueChange = { onSetLiquify(state.liquifyMode, it, state.liquifyStrength) },
+                    valueRange = 40f..360f,
+                    modifier = Modifier.width(86.dp).height(24.dp),
+                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                )
+                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+            }
+            ToolMode.SELECT_RECT, ToolMode.SELECT_ELLIPSE, ToolMode.SELECT_LASSO, ToolMode.SELECT_WAND -> {
+                StudioChip("Rect", state.toolMode == ToolMode.SELECT_RECT, palette) { onSelectToolMode(ToolMode.SELECT_RECT) }
+                StudioChip("Ellipse", state.toolMode == ToolMode.SELECT_ELLIPSE, palette) { onSelectToolMode(ToolMode.SELECT_ELLIPSE) }
+                StudioChip("Lasso", state.toolMode == ToolMode.SELECT_LASSO, palette) { onSelectToolMode(ToolMode.SELECT_LASSO) }
+                StudioChip("Wand", state.toolMode == ToolMode.SELECT_WAND, palette) { onSelectToolMode(ToolMode.SELECT_WAND) }
+                if (state.hasSelection) {
+                    StudioChip("Invert", state.selectionInverted, palette, onInvertSelection)
+                    StudioChip("Copy", false, palette, onCopySelection)
+                    StudioChip("Cut", false, palette, onCutSelection)
+                    StudioChip("Fill", false, palette, onFillSelection)
+                    StudioChip("Delete", false, palette, onDeleteSelection)
+                    StudioChip("Clear", false, palette, onClearSelection)
+                }
+                if (state.hasClipboard) {
+                    StudioChip("Paste", false, palette, onPasteClipboard)
+                }
+                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+            }
+            ToolMode.TRANSFORM -> {
+                StudioChip("Flip H", false, palette, onFlipLayerHorizontal)
+                StudioChip("Flip V", false, palette, onFlipLayerVertical)
+                StudioChip("-90°", false, palette) { onApplyTransform(0f, 0f, 1f, 1f, -90f) }
+                StudioChip("+90°", false, palette) { onApplyTransform(0f, 0f, 1f, 1f, 90f) }
+                StudioChip("110%", false, palette) { onApplyTransform(0f, 0f, 1.1f, 1.1f, 0f) }
+                StudioChip("90%", false, palette) { onApplyTransform(0f, 0f, 0.9f, 0.9f, 0f) }
+                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+            }
+            ToolMode.EYEDROPPER -> {
+                Text("Drag to sample • release to pick", fontSize = 11.sp, color = palette.textPrimary)
+            }
+            ToolMode.BRUSH -> {
+                if (state.hasSelection) {
+                    Text("Selection:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
+                    StudioChip("Invert", state.selectionInverted, palette, onInvertSelection)
+                    StudioChip("Fill", false, palette, onFillSelection)
+                    StudioChip("Delete", false, palette, onDeleteSelection)
+                    StudioChip("Clear", false, palette, onClearSelection)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RightStudioDrawer(
+    state: StudioUiState,
+    palette: StudioPalette,
+    profile: ArtistModeProfile,
     onSelectTab: (DrawerTab) -> Unit,
-    onSelectLayer: (Int) -> Unit,
-    onAddLayer: () -> Unit,
+    onSetActiveLayer: (Int) -> Unit,
+    onCreateLayer: () -> Unit,
     onDuplicateLayer: (Int) -> Unit,
+    onDeleteLayer: (Int) -> Unit,
+    onClearLayer: (Int) -> Unit,
     onMergeLayerDown: (Int) -> Unit,
+    onMergeVisibleLayers: () -> Unit,
+    onFlattenAllLayers: () -> Unit,
     onReorderLayer: (Int, Int) -> Unit,
+    onSetLayerVisible: (Int, Boolean) -> Unit,
+    onSetLayerOpacity: (Int, Float) -> Unit,
+    onSetLayerBlendMode: (Int, Int) -> Unit,
+    onSetLayerAlphaLock: (Int, Boolean) -> Unit,
+    onSetLayerClipped: (Int, Boolean) -> Unit,
     onFlipLayerHorizontal: (Int) -> Unit,
     onFlipLayerVertical: (Int) -> Unit,
-    onToggleLayerVisible: (Int, Boolean) -> Unit,
-    onLayerOpacityChanged: (Int, Float) -> Unit,
-    onLayerBlendModeChanged: (Int, Int) -> Unit,
-    onLayerAlphaLockChanged: (Int, Boolean) -> Unit,
-    onLayerClippedChanged: (Int, Boolean) -> Unit,
-    onClearLayer: (Int) -> Unit,
-    onDeleteLayer: (Int) -> Unit,
-    onSelectPaper: (Int) -> Unit,
-    onPaperStrengthChanged: (Float) -> Unit,
-    onSelectBackground: (Int, Boolean) -> Unit,
-    onSelectCanvasSize: (Int, Int) -> Unit,
-    onRescanBrushes: () -> Unit,
-    onSaveToGallery: () -> Unit,
-    onShareArtwork: () -> Unit,
+    onSetPaperPreset: (Int) -> Unit,
+    onSetPaperStrength: (Float) -> Unit,
+    onSetBackground: (Int, Boolean) -> Unit,
+    onSetSymmetryMode: (Int) -> Unit,
+    onSetPerspectiveGuide: (Int, Float) -> Unit,
+    onResizeCanvas: (Int, Int) -> Unit,
+    onFitCanvas: () -> Unit,
+    onToggleViewFlipX: () -> Unit,
+    onOpenEffects: () -> Unit,
+    onExport: (ExportFormat, Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
-            .width(308.dp)
+            .width(292.dp)
             .fillMaxHeight()
-            .background(BgPanelSolid)
-            .border(1.dp, BorderSubtle)
+            .shadow(18.dp, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.panelStrong)
+            .border(1.dp, palette.border, RoundedCornerShape(22.dp))
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Header
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Atelier Studio", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "✕",
-                color = TextMuted,
-                fontSize = 15.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onClose)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
-
-        // Tabs
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(BgChip)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            DrawerTab.entries.forEach { tab ->
-                val selected = state.drawerTab == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) AccentColor else Color.Transparent)
-                        .clickable { onSelectTab(tab) }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tab.label,
-                        color = if (selected) Color.White else TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    )
-                }
+            DrawerTab.values().forEach { tab ->
+                StudioChip(
+                    label = tab.name.lowercase().replaceFirstChar { it.uppercase() },
+                    selected = state.drawerTab == tab,
+                    palette = palette,
+                    onClick = { onSelectTab(tab) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
         when (state.drawerTab) {
-            DrawerTab.LAYERS -> LayersTabContent(
-                state = state,
-                onSelectLayer = onSelectLayer,
-                onAddLayer = onAddLayer,
-                onDuplicateLayer = onDuplicateLayer,
-                onMergeLayerDown = onMergeLayerDown,
-                onReorderLayer = onReorderLayer,
-                onFlipLayerHorizontal = onFlipLayerHorizontal,
-                onFlipLayerVertical = onFlipLayerVertical,
-                onToggleLayerVisible = onToggleLayerVisible,
-                onLayerOpacityChanged = onLayerOpacityChanged,
-                onLayerBlendModeChanged = onLayerBlendModeChanged,
-                onLayerAlphaLockChanged = onLayerAlphaLockChanged,
-                onLayerClippedChanged = onLayerClippedChanged,
-                onClearLayer = onClearLayer,
-                onDeleteLayer = onDeleteLayer,
-            )
-            DrawerTab.PAPER -> PaperTabContent(
-                state = state,
-                onSelectPaper = onSelectPaper,
-                onPaperStrengthChanged = onPaperStrengthChanged,
-                onSelectBackground = onSelectBackground,
-            )
-            DrawerTab.CANVAS -> CanvasTabContent(
-                state = state,
-                onSelectCanvasSize = onSelectCanvasSize,
-                onRescanBrushes = onRescanBrushes,
-            )
-            DrawerTab.EXPORT -> ExportTabContent(
-                state = state,
-                onSaveToGallery = onSaveToGallery,
-                onShareArtwork = onShareArtwork,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LayersTabContent(
-    state: StudioUiState,
-    onSelectLayer: (Int) -> Unit,
-    onAddLayer: () -> Unit,
-    onDuplicateLayer: (Int) -> Unit,
-    onMergeLayerDown: (Int) -> Unit,
-    onReorderLayer: (Int, Int) -> Unit,
-    onFlipLayerHorizontal: (Int) -> Unit,
-    onFlipLayerVertical: (Int) -> Unit,
-    onToggleLayerVisible: (Int, Boolean) -> Unit,
-    onLayerOpacityChanged: (Int, Float) -> Unit,
-    onLayerBlendModeChanged: (Int, Int) -> Unit,
-    onLayerAlphaLockChanged: (Int, Boolean) -> Unit,
-    onLayerClippedChanged: (Int, Boolean) -> Unit,
-    onClearLayer: (Int) -> Unit,
-    onDeleteLayer: (Int) -> Unit,
-) {
-    val activeLayer = state.layers.firstOrNull { it.id == state.snapshot.activeLayerId }
-    val activeIndex = state.layers.indexOfFirst { it.id == state.snapshot.activeLayerId }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Quick action bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            ChoiceChip("+ Add", false, onClick = onAddLayer, modifier = Modifier.weight(1f))
-            if (activeLayer != null) {
-                ChoiceChip("Dup", false, onClick = { onDuplicateLayer(activeLayer.id) }, modifier = Modifier.weight(1f))
-                ChoiceChip(
-                    label = "Merge",
-                    selected = false,
-                    onClick = { if (activeIndex > 0) onMergeLayerDown(activeLayer.id) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        // Layer stack (topmost first)
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(state.layers.reversed(), key = { it.id }) { layer ->
-                val idx = state.layers.indexOfFirst { it.id == layer.id }
-                val selected = layer.id == state.snapshot.activeLayerId
-                val blendName = NativeEngineBridge.BLEND_MODE_NAMES.getOrElse(layer.blendMode) { "Normal" }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) AccentColor.copy(alpha = 0.2f) else BgChip)
-                        .border(1.dp, if (selected) AccentColor else Color.Transparent, RoundedCornerShape(10.dp))
-                        .clickable { onSelectLayer(layer.id) }
-                        .padding(horizontal = 9.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            DrawerTab.LAYERS -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Layer ${layer.id}" +
-                                    (if (layer.alphaLock) " [LOCK]" else "") +
-                                    (if (layer.clipped) " [CLIP]" else ""),
-                                color = TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "$blendName • ${(layer.opacity * 100).roundToInt()}% • ${layer.allocatedTiles}t",
-                                color = TextMuted,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MiniAction("↑", enabled = idx < state.layers.lastIndex) { onReorderLayer(idx, idx + 1) }
-                            MiniAction("↓", enabled = idx > 0) { onReorderLayer(idx, idx - 1) }
-                            Text(
-                                text = if (layer.visible) "ON" else "OFF",
-                                color = if (layer.visible) TextPrimary else TextMuted,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (layer.visible) AccentColor.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.35f))
-                                    .clickable { onToggleLayerVisible(layer.id, !layer.visible) }
-                                    .padding(horizontal = 5.dp, vertical = 3.dp),
-                            )
-                        }
+                    StudioChip("+ New", true, palette, onCreateLayer, Modifier.weight(1f))
+                    StudioChip("FX", false, palette, onOpenEffects, Modifier.weight(0.8f))
+                    if (profile.showLayerMerge) {
+                        StudioChip("Merge", false, palette, onMergeVisibleLayers, Modifier.weight(1f))
+                        StudioChip("Flat", false, palette, onFlattenAllLayers, Modifier.weight(0.8f))
                     }
                 }
-            }
-        }
-
-        if (activeLayer != null) {
-            HorizontalDivider(color = BorderSubtle)
-            LabeledSlider(
-                label = "Layer ${activeLayer.id} Opacity",
-                valueText = "${(activeLayer.opacity * 100).roundToInt()}%",
-                value = activeLayer.opacity,
-                range = 0f..1f,
-                onValueChange = { onLayerOpacityChanged(activeLayer.id, it) },
-            )
-
-            // 10 Blend modes horizontal selector
-            Text("Blend Mode", color = TextMuted, fontSize = 10.sp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                NativeEngineBridge.BLEND_MODE_NAMES.forEachIndexed { modeIdx, modeName ->
-                    ChoiceChip(
-                        label = modeName,
-                        selected = activeLayer.blendMode == modeIdx,
-                        onClick = { onLayerBlendModeChanged(activeLayer.id, modeIdx) },
-                    )
-                }
-            }
-
-            // Alpha Lock / Clipping Mask / Flip H / Flip V
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ChoiceChip(
-                    label = "Lock",
-                    selected = activeLayer.alphaLock,
-                    onClick = { onLayerAlphaLockChanged(activeLayer.id, !activeLayer.alphaLock) },
+                val displayLayers = state.layers.reversed()
+                LazyColumn(
                     modifier = Modifier.weight(1f),
-                )
-                ChoiceChip(
-                    label = "Clip",
-                    selected = activeLayer.clipped,
-                    onClick = { onLayerClippedChanged(activeLayer.id, !activeLayer.clipped) },
-                    modifier = Modifier.weight(1f),
-                )
-                ChoiceChip("Flip H", false, onClick = { onFlipLayerHorizontal(activeLayer.id) }, modifier = Modifier.weight(1f))
-                ChoiceChip("Flip V", false, onClick = { onFlipLayerVertical(activeLayer.id) }, modifier = Modifier.weight(1f))
-            }
-
-            // Clear / Delete
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ChoiceChip("Clear Layer", false, onClick = { onClearLayer(activeLayer.id) }, modifier = Modifier.weight(1f))
-                if (state.layers.size > 1) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x33FF5E4D))
-                            .border(1.dp, Color(0x66FF5E4D), RoundedCornerShape(8.dp))
-                            .clickable { onDeleteLayer(activeLayer.id) }
-                            .padding(vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Delete", color = Color(0xFFFF8A7A), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PaperTabContent(
-    state: StudioUiState,
-    onSelectPaper: (Int) -> Unit,
-    onPaperStrengthChanged: (Float) -> Unit,
-    onSelectBackground: (Int, Boolean) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("Paper Stock (7)", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-        PaperStocks.chunked(2).forEach { pair ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                pair.forEach { (preset, label) ->
-                    val selected = state.snapshot.paperPreset == preset
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) AccentColor.copy(alpha = 0.25f) else BgChip)
-                            .border(1.dp, if (selected) AccentColor else Color.Transparent, RoundedCornerShape(9.dp))
-                            .clickable { onSelectPaper(preset) }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, color = if (selected) AccentColor else TextPrimary, fontSize = 11.sp)
-                    }
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-
-        LabeledSlider(
-            label = "Grain Strength",
-            valueText = "${(state.snapshot.paperStrength * 100).roundToInt()}%",
-            value = state.snapshot.paperStrength,
-            range = 0f..1.5f,
-            onValueChange = onPaperStrengthChanged,
-        )
-
-        HorizontalDivider(color = BorderSubtle)
-
-        Text("Background Color", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-        BackgroundSwatches.chunked(4).forEach { row ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { (argb, isTransparent, label) ->
-                    val selected = if (isTransparent) {
-                        state.snapshot.bgTransparent
-                    } else {
-                        !state.snapshot.bgTransparent && (state.snapshot.bgArgb and 0x00FFFFFF) == (argb and 0x00FFFFFF)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) AccentColor.copy(alpha = 0.18f) else BgChip)
-                            .border(1.dp, if (selected) AccentColor else Color.Transparent, RoundedCornerShape(8.dp))
-                            .clickable { onSelectBackground(argb, isTransparent) }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Box(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(displayLayers, key = { _, l -> l.id }) { revIdx, layer ->
+                        val engineIdx = state.layers.size - 1 - revIdx
+                        val active = layer.id == state.snapshot.activeLayerId
+                        Column(
                             modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(if (isTransparent) Color(0xFFB8B8C0) else Color(argb))
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                        )
-                        Text(label, color = TextMuted, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) palette.accentSoft else palette.surfaceMuted)
+                                .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(12.dp))
+                                .clickable { onSetActiveLayer(layer.id) }
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Layer ${layer.id}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(if (layer.visible) "Vis" else "Hid", fontSize = 10.sp, color = if (layer.visible) palette.accent else palette.textSecondary, modifier = Modifier.clickable { onSetLayerVisible(layer.id, !layer.visible) })
+                                    Text("Dup", fontSize = 10.sp, color = palette.textSecondary, modifier = Modifier.clickable { onDuplicateLayer(layer.id) })
+                                    Text("Clr", fontSize = 10.sp, color = palette.textSecondary, modifier = Modifier.clickable { onClearLayer(layer.id) })
+                                    if (state.layers.size > 1) {
+                                        Text("Del", fontSize = 10.sp, color = palette.danger, modifier = Modifier.clickable { onDeleteLayer(layer.id) })
+                                    }
+                                }
+                            }
+                            if (active) {
+                                LabeledSlider("Opacity", "${(layer.opacity * 100).roundToInt()}%", layer.opacity, 0f..1f, palette, { onSetLayerOpacity(layer.id, it) })
+                                if (profile.showBlendModes) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        NativeEngineBridge.BLEND_MODE_NAMES.forEachIndexed { bIdx, bName ->
+                                            StudioChip(bName, layer.blendMode == bIdx, palette) {
+                                                onSetLayerBlendMode(layer.id, bIdx)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (profile.showAlphaLockClip) {
+                                        StudioChip("α Lock", layer.alphaLock, palette) { onSetLayerAlphaLock(layer.id, !layer.alphaLock) }
+                                        StudioChip("Clip", layer.clipped, palette) { onSetLayerClipped(layer.id, !layer.clipped) }
+                                    }
+                                    StudioChip("Flip H", false, palette) { onFlipLayerHorizontal(layer.id) }
+                                    StudioChip("Flip V", false, palette) { onFlipLayerVertical(layer.id) }
+                                    if (engineIdx > 0) {
+                                        StudioChip("Down", false, palette) { onReorderLayer(engineIdx, engineIdx - 1) }
+                                        StudioChip("Merge ↓", false, palette) { onMergeLayerDown(layer.id) }
+                                    }
+                                    if (engineIdx < state.layers.size - 1) {
+                                        StudioChip("Up", false, palette) { onReorderLayer(engineIdx, engineIdx + 1) }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CanvasTabContent(
-    state: StudioUiState,
-    onSelectCanvasSize: (Int, Int) -> Unit,
-    onRescanBrushes: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("Canvas Presets (8)", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-        CanvasPresets.chunked(2).forEach { pair ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                pair.forEach { (label, w, h) ->
-                    val selected = state.snapshot.canvasWidth == w && state.snapshot.canvasHeight == h
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) AccentColor.copy(alpha = 0.24f) else BgChip)
-                            .border(1.dp, if (selected) AccentColor else Color.Transparent, RoundedCornerShape(9.dp))
-                            .clickable { onSelectCanvasSize(w, h) }
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(label, color = if (selected) AccentColor else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        Text("${w}×${h}", color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            DrawerTab.PAPER -> {
+                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Paper Stock", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    StudioCatalog.PAPER_STOCKS.forEach { stock ->
+                        val sel = state.snapshot.paperPreset == stock.id
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) palette.accentSoft else palette.surfaceMuted)
+                                .border(1.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(10.dp))
+                                .clickable { onSetPaperPreset(stock.id) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                        ) {
+                            Text(stock.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Text(stock.subtitle, fontSize = 10.sp, color = palette.textSecondary)
+                        }
+                    }
+                    LabeledSlider("Tooth Strength", "${(state.snapshot.paperStrength * 100).roundToInt()}%", state.snapshot.paperStrength, 0f..1.5f, palette, onSetPaperStrength)
+                    Text("Background Tone", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioChip("Transp", state.snapshot.bgTransparent, palette) { onSetBackground(state.snapshot.bgArgb, !state.snapshot.bgTransparent) }
+                        StudioCatalog.BG_SWATCHES.forEach { sw ->
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(sw))
+                                    .border(if (state.snapshot.bgArgb == sw && !state.snapshot.bgTransparent) 2.dp else 1.dp, if (state.snapshot.bgArgb == sw) palette.accent else palette.border, CircleShape)
+                                    .clickable { onSetBackground(sw, false) },
+                            )
+                        }
                     }
                 }
             }
-        }
-
-        HorizontalDivider(color = BorderSubtle)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
-                .background(BgChip)
-                .clickable(onClick = onRescanBrushes)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Brush Folder (${state.brushFileCount})", color = TextPrimary, fontSize = 11.sp)
-            Text("Rescan", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        }
-        if (state.brushFileNames.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF141418))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                state.brushFileNames.take(12).forEach { name ->
-                    Text(name, color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            DrawerTab.CANVAS -> {
+                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${state.snapshot.canvasWidth} × ${state.snapshot.canvasHeight} px", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioChip("Fit View", false, palette, onFitCanvas, Modifier.weight(1f))
+                        StudioChip(if (state.viewFlipX) "Flipped" else "Flip View", state.viewFlipX, palette, onToggleViewFlipX, Modifier.weight(1f))
+                    }
+                    Text("Symmetry", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        StudioCatalog.SYMMETRY_LABELS.forEachIndexed { idx, label ->
+                            StudioChip(label, state.snapshot.symmetryMode == idx, palette) { onSetSymmetryMode(idx) }
+                        }
+                    }
+                    Text("Perspective", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        StudioCatalog.PERSPECTIVE_LABELS.forEachIndexed { idx, label ->
+                            StudioChip(label, state.perspectiveMode == idx, palette) { onSetPerspectiveGuide(idx, state.perspectiveHorizonY) }
+                        }
+                    }
+                    Text("Canvas Presets", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                    StudioCatalog.CANVAS_PRESETS.forEach { preset ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                .clickable { onResizeCanvas(preset.width, preset.height) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                            Text(preset.subtitle, fontSize = 10.sp, color = palette.textSecondary)
+                        }
+                    }
                 }
             }
-        } else {
-            Text(
-                "Drop .brush / .abr / .png files in Documents/AtelierTouch/Brushes.",
-                color = TextMuted,
-                fontSize = 10.sp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExportTabContent(
-    state: StudioUiState,
-    onSaveToGallery: () -> Unit,
-    onShareArtwork: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(BgChip)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text("Artwork Details", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "${state.snapshot.canvasWidth} × ${state.snapshot.canvasHeight} px",
-                color = TextMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                "${state.snapshot.layerCount} layers • ${state.snapshot.allocatedTiles} active tiles",
-                color = TextMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                "${state.snapshot.undoCount} undo • ${state.snapshot.redoCount} redo",
-                color = TextMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-        }
-
-        Button(
-            onClick = onSaveToGallery,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = BgChip),
-            shape = RoundedCornerShape(10.dp),
-        ) {
-            Text("Save PNG to Pictures", color = TextPrimary, fontSize = 12.sp)
-        }
-        Button(
-            onClick = onShareArtwork,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = AccentColor),
-            shape = RoundedCornerShape(10.dp),
-        ) {
-            Text("Share PNG", color = Color.White, fontSize = 12.sp)
-        }
-
-        if (state.exportStatus.isNotEmpty()) {
-            Text(state.exportStatus, color = AccentColor, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun PopoverCard(
-    title: String,
-    widthDp: Int? = null,
-    content: @Composable () -> Unit,
-) {
-    val base = Modifier
-        .clip(RoundedCornerShape(16.dp))
-        .background(BgPanelSolid)
-        .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
-        .padding(12.dp)
-    val mod = if (widthDp != null) base.width(widthDp.dp) else base
-    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        content()
-    }
-}
-
-@Composable
-private fun LabeledSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-) {
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = TextMuted, fontSize = 11.sp)
-            Text(valueText, color = TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = AccentColor,
-                activeTrackColor = AccentColor,
-                inactiveTrackColor = BgChip,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun ChoiceChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) AccentColor.copy(alpha = 0.25f) else BgChip)
-            .border(1.dp, if (selected) AccentColor else Color.Transparent, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) AccentColor else TextPrimary,
-            fontSize = 10.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun CompactChip(
-    text: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = text,
-        color = if (active) AccentColor else TextMuted,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) AccentColor.copy(alpha = 0.2f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-    )
-}
-
-@Composable
-private fun MiniAction(text: String, enabled: Boolean, onClick: () -> Unit) {
-    Text(
-        text = text,
-        color = if (enabled) TextPrimary else TextMuted.copy(alpha = 0.35f),
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-    )
-}
-
-@Composable
-private fun HairlineDivider() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(20.dp)
-            .background(BorderSubtle),
-    )
-}
-
-@Composable
-private fun IconButtonBox(
-    enabled: Boolean,
-    active: Boolean = false,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (active) AccentColor.copy(alpha = 0.22f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
-}
-
-@Composable
-private fun UndoArrowIcon(enabled: Boolean) {
-    val tint = if (enabled) TextPrimary else TextMuted.copy(alpha = 0.38f)
-    Canvas(modifier = Modifier.size(17.dp)) {
-        val path = Path().apply {
-            moveTo(size.width * 0.42f, size.height * 0.25f)
-            lineTo(size.width * 0.16f, size.height * 0.45f)
-            lineTo(size.width * 0.42f, size.height * 0.65f)
-            moveTo(size.width * 0.18f, size.height * 0.45f)
-            lineTo(size.width * 0.66f, size.height * 0.45f)
-            cubicTo(size.width * 0.88f, size.height * 0.45f, size.width * 0.88f, size.height * 0.78f, size.width * 0.60f, size.height * 0.78f)
-        }
-        drawPath(path, tint, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-private fun RedoArrowIcon(enabled: Boolean) {
-    val tint = if (enabled) TextPrimary else TextMuted.copy(alpha = 0.38f)
-    Canvas(modifier = Modifier.size(17.dp)) {
-        val path = Path().apply {
-            moveTo(size.width * 0.58f, size.height * 0.25f)
-            lineTo(size.width * 0.84f, size.height * 0.45f)
-            lineTo(size.width * 0.58f, size.height * 0.65f)
-            moveTo(size.width * 0.82f, size.height * 0.45f)
-            lineTo(size.width * 0.34f, size.height * 0.45f)
-            cubicTo(size.width * 0.12f, size.height * 0.45f, size.width * 0.12f, size.height * 0.78f, size.width * 0.40f, size.height * 0.78f)
-        }
-        drawPath(path, tint, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-private fun LayersStackIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(20.dp)) {
-        val w = size.width; val h = size.height
-        val top = Path().apply {
-            moveTo(w * 0.5f, h * 0.14f); lineTo(w * 0.88f, h * 0.34f)
-            lineTo(w * 0.5f, h * 0.54f); lineTo(w * 0.12f, h * 0.34f); close()
-        }
-        drawPath(top, tint, style = Stroke(1.7.dp.toPx(), join = StrokeJoin.Round))
-        drawPath(
-            Path().apply { moveTo(w * 0.12f, h * 0.52f); lineTo(w * 0.5f, h * 0.72f); lineTo(w * 0.88f, h * 0.52f) },
-            tint,
-            style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawPath(
-            Path().apply { moveTo(w * 0.12f, h * 0.68f); lineTo(w * 0.5f, h * 0.88f); lineTo(w * 0.88f, h * 0.68f) },
-            tint,
-            style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
-}
-
-@Composable
-private fun EyedropperIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(16.dp)) {
-        val w = size.width; val h = size.height
-        val s = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawLine(tint, Offset(w * 0.2f, h * 0.82f), Offset(w * 0.68f, h * 0.34f), 1.8.dp.toPx(), StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.54f, h * 0.2f), Offset(w * 0.82f, h * 0.48f), 1.8.dp.toPx(), StrokeCap.Round)
-        drawCircle(tint, radius = 2.6.dp.toPx(), center = Offset(w * 0.76f, h * 0.24f), style = s)
-    }
-}
-
-@Composable
-private fun FillBucketIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(16.dp)) {
-        val w = size.width; val h = size.height
-        val p = Path().apply {
-            moveTo(w * 0.22f, h * 0.52f); lineTo(w * 0.54f, h * 0.20f)
-            lineTo(w * 0.80f, h * 0.46f); lineTo(w * 0.48f, h * 0.78f); close()
-        }
-        drawPath(p, tint, style = Stroke(1.6.dp.toPx(), join = StrokeJoin.Round))
-        drawCircle(tint, radius = 1.8.dp.toPx(), center = Offset(w * 0.82f, h * 0.76f))
-    }
-}
-
-@Composable
-private fun SymmetryIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(16.dp)) {
-        val w = size.width; val h = size.height
-        drawLine(tint, Offset(w * 0.5f, h * 0.10f), Offset(w * 0.5f, h * 0.90f), 1.4.dp.toPx(), StrokeCap.Round)
-        val s = Stroke(1.4.dp.toPx(), join = StrokeJoin.Round)
-        drawPath(Path().apply { moveTo(w * 0.36f, h * 0.26f); lineTo(w * 0.14f, h * 0.50f); lineTo(w * 0.36f, h * 0.74f); close() }, tint, style = s)
-        drawPath(Path().apply { moveTo(w * 0.64f, h * 0.26f); lineTo(w * 0.86f, h * 0.50f); lineTo(w * 0.64f, h * 0.74f); close() }, tint, style = s)
-    }
-}
-
-@Composable
-private fun ShapeIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(16.dp)) {
-        val w = size.width; val h = size.height
-        val s = Stroke(1.5.dp.toPx(), join = StrokeJoin.Round)
-        drawRect(tint, topLeft = Offset(w * 0.14f, h * 0.16f), size = Size(w * 0.44f, h * 0.44f), style = s)
-        drawCircle(tint, radius = w * 0.22f, center = Offset(w * 0.68f, h * 0.68f), style = s)
-    }
-}
-
-@Composable
-private fun LibraryGridIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(18.dp)) {
-        val w = size.width; val h = size.height
-        val s = Stroke(1.6.dp.toPx(), join = StrokeJoin.Round)
-        val cell = w * 0.34f
-        drawRoundRect(tint, Offset(w * 0.10f, h * 0.10f), Size(cell, cell), CornerRadius(2.dp.toPx()), style = s)
-        drawRoundRect(tint, Offset(w * 0.56f, h * 0.10f), Size(cell, cell), CornerRadius(2.dp.toPx()), style = s)
-        drawRoundRect(tint, Offset(w * 0.10f, h * 0.56f), Size(cell, cell), CornerRadius(2.dp.toPx()), style = s)
-        drawRoundRect(tint, Offset(w * 0.56f, h * 0.56f), Size(cell, cell), CornerRadius(2.dp.toPx()), style = s)
-    }
-}
-
-@Composable
-private fun BrushModeIcon(brushMode: Int, tint: Color) {
-    Canvas(modifier = Modifier.size(19.dp)) {
-        val w = size.width; val h = size.height
-        val stroke = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (brushMode) {
-            NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.BRUSH_CHARCOAL, NativeEngineBridge.BRUSH_PASTEL -> {
-                val p = Path().apply {
-                    moveTo(w * 0.20f, h * 0.80f); lineTo(w * 0.26f, h * 0.58f)
-                    lineTo(w * 0.70f, h * 0.14f); lineTo(w * 0.86f, h * 0.30f)
-                    lineTo(w * 0.42f, h * 0.74f); close()
+            DrawerTab.EXPORT -> {
+                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Export & Interchange", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    ExportFormat.values().forEach { fmt ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.surfaceMuted).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("${fmt.label} (${fmt.ext.uppercase()})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StudioChip("Save", false, palette, { onExport(fmt, false) }, Modifier.weight(1f))
+                                StudioChip("Share", true, palette, { onExport(fmt, true) }, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    Text("C++20/NDK GLES 3.x • ${state.abi}\n12 W3C blend modes • 256px sparse tiles", fontSize = 10.sp, color = palette.textSecondary)
                 }
-                drawPath(p, tint, style = stroke)
             }
-            NativeEngineBridge.BRUSH_ROTRING -> {
-                drawLine(tint, Offset(w * 0.5f, h * 0.10f), Offset(w * 0.5f, h * 0.30f), 1.4.dp.toPx(), StrokeCap.Round)
-                drawRoundRect(tint, Offset(w * 0.34f, h * 0.30f), Size(w * 0.32f, h * 0.58f), CornerRadius(2.dp.toPx()), style = stroke)
-            }
-            NativeEngineBridge.BRUSH_CALLIGRAPHY -> {
-                val p = Path().apply {
-                    moveTo(w * 0.5f, h * 0.12f); lineTo(w * 0.78f, h * 0.54f)
-                    lineTo(w * 0.64f, h * 0.88f); lineTo(w * 0.36f, h * 0.88f)
-                    lineTo(w * 0.22f, h * 0.54f); close()
-                }
-                drawPath(p, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.5f, h * 0.12f), Offset(w * 0.5f, h * 0.50f), 1.3.dp.toPx())
-            }
-            NativeEngineBridge.BRUSH_MARKER -> {
-                drawRoundRect(tint, Offset(w * 0.28f, h * 0.32f), Size(w * 0.44f, h * 0.56f), CornerRadius(2.dp.toPx()), style = stroke)
-                drawPath(Path().apply { moveTo(w * 0.34f, h * 0.32f); lineTo(w * 0.34f, h * 0.16f); lineTo(w * 0.66f, h * 0.10f); lineTo(w * 0.66f, h * 0.32f) }, tint, style = stroke)
-            }
-            NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.BRUSH_PIGMENT_KM -> {
-                val p = Path().apply {
-                    moveTo(w * 0.5f, h * 0.14f)
-                    cubicTo(w * 0.82f, h * 0.48f, w * 0.80f, h * 0.86f, w * 0.5f, h * 0.86f)
-                    cubicTo(w * 0.20f, h * 0.86f, w * 0.18f, h * 0.48f, w * 0.5f, h * 0.14f)
-                }
-                drawPath(p, tint, style = stroke)
-            }
-            NativeEngineBridge.BRUSH_AIRBRUSH -> {
-                drawCircle(tint, radius = 2.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f))
-                drawCircle(tint, radius = 5.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f), style = Stroke(1.2.dp.toPx()))
-                drawCircle(tint.copy(alpha = 0.6f), radius = 7.5.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f), style = Stroke(1.dp.toPx()))
-            }
-            NativeEngineBridge.BRUSH_SPLATTER -> {
-                drawCircle(tint, radius = 2.6.dp.toPx(), center = Offset(w * 0.48f, h * 0.48f))
-                drawCircle(tint, radius = 1.6.dp.toPx(), center = Offset(w * 0.24f, h * 0.30f))
-                drawCircle(tint, radius = 1.3.dp.toPx(), center = Offset(w * 0.78f, h * 0.34f))
-                drawCircle(tint, radius = 1.8.dp.toPx(), center = Offset(w * 0.72f, h * 0.74f))
-                drawCircle(tint, radius = 1.2.dp.toPx(), center = Offset(w * 0.28f, h * 0.72f))
-            }
-            NativeEngineBridge.BRUSH_SMUDGE -> {
-                drawLine(tint, Offset(w * 0.18f, h * 0.72f), Offset(w * 0.82f, h * 0.28f), 2.dp.toPx(), StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.28f, h * 0.84f), Offset(w * 0.84f, h * 0.48f), 1.5.dp.toPx(), StrokeCap.Round)
-                drawCircle(tint, radius = 2.dp.toPx(), center = Offset(w * 0.32f, h * 0.34f), style = stroke)
-            }
-            NativeEngineBridge.BRUSH_ERASER -> {
-                drawRoundRect(tint, Offset(w * 0.22f, h * 0.26f), Size(w * 0.56f, h * 0.48f), CornerRadius(3.dp.toPx()), style = stroke)
-                drawLine(tint, Offset(w * 0.22f, h * 0.54f), Offset(w * 0.78f, h * 0.54f), 1.5.dp.toPx())
-            }
-            else -> {
-                val p = Path().apply {
-                    moveTo(w * 0.5f, h * 0.12f)
-                    cubicTo(w * 0.78f, h * 0.38f, w * 0.74f, h * 0.62f, w * 0.5f, h * 0.68f)
-                    cubicTo(w * 0.26f, h * 0.62f, w * 0.22f, h * 0.38f, w * 0.5f, h * 0.12f)
-                }
-                drawPath(p, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.5f, h * 0.68f), Offset(w * 0.5f, h * 0.90f), 2.2.dp.toPx(), StrokeCap.Round)
-            }
+        }
+    }
+}
+
+@Composable
+private fun EdgeRulersOverlay(palette: StudioPalette) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val bar = 16.dp.toPx()
+        drawRect(palette.panelBg, Offset.Zero, Size(size.width, bar))
+        drawRect(palette.panelBg, Offset.Zero, Size(bar, size.height))
+        val step = 32.dp.toPx()
+        var x = bar; var i = 0
+        while (x < size.width) {
+            val h = if (i % 4 == 0) bar * 0.65f else bar * 0.35f
+            drawLine(palette.textSecondary, Offset(x, bar - h), Offset(x, bar), strokeWidth = 1.dp.toPx())
+            x += step; i++
+        }
+        var y = bar; i = 0
+        while (y < size.height) {
+            val w = if (i % 4 == 0) bar * 0.65f else bar * 0.35f
+            drawLine(palette.textSecondary, Offset(bar - w, y), Offset(bar, y), strokeWidth = 1.dp.toPx())
+            y += step; i++
         }
     }
 }

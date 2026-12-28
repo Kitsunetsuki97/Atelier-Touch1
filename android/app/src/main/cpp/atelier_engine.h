@@ -7,6 +7,9 @@
 #include <unordered_set>
 #include <vector>
 
+#include "atelier_fx.h"
+#include "atelier_studio_ext.h"
+
 namespace atelier {
 
 constexpr int32_t kTileSize = 256;
@@ -43,6 +46,8 @@ enum class BlendMode : int32_t {
     Lighten = 7,
     ColorDodge = 8,
     Difference = 9,
+    HardLight = 10,
+    Exclusion = 11,
 };
 
 enum class PaperPreset : int32_t {
@@ -150,6 +155,37 @@ struct StrokeState {
     float carryA = 0.0f;
 };
 
+struct BrushParams {
+    StampKernel kernel = StampKernel::Round;
+    float scatter = 0.0f;     // 0..1
+    float taper = 0.3f;       // 0..1
+    float flow = 1.0f;        // 0.05..1
+    float grainAmount = 0.5f; // 0..1
+    float wetMix = 0.0f;      // 0..1
+    bool kmMix = false;
+};
+
+struct SelectionState {
+    int32_t mode = 0; // 0=none, 1=rect, 2=ellipse, 3=lasso, 4=mask
+    float x0 = 0.0f;
+    float y0 = 0.0f;
+    float x1 = 0.0f;
+    float y1 = 0.0f;
+    bool inverted = false;
+    std::vector<Point2D> polygon;
+    std::vector<uint8_t> mask; // canvasWidth * canvasHeight (0/1) for Magic Wand
+    int32_t maskW = 0;
+    int32_t maskH = 0;
+};
+
+struct PerspectiveState {
+    int32_t mode = 0; // 0=off, 1=1pt, 2=2pt, 3=3pt, 4=isometric
+    float horizonY = 0.45f;
+    float vp1x = 0.50f, vp1y = 0.45f;
+    float vp2x = 0.12f, vp2y = 0.45f;
+    float vp3x = 0.50f, vp3y = 1.25f;
+};
+
 struct LayerSummary {
     int32_t id = 0;
     bool visible = true;
@@ -178,6 +214,8 @@ struct EngineStats {
     float stabilizer = 0.25f;
     float pressureGamma = 1.0f;
     uint64_t canvasGeneration = 0;
+    SelectionState selection;
+    PerspectiveState perspective;
 };
 
 /**
@@ -212,6 +250,8 @@ public:
     void setSymmetryMode(int32_t mode);
     void setStabilizer(float amount);
     void setPressureGamma(float gamma);
+    void setBrushParams(const BrushParams& params);
+    void setPerspectiveGuide(const PerspectiveState& state);
     int32_t getPaperPreset() const;
 
     bool beginStrokeEx(
@@ -263,6 +303,99 @@ public:
         float y1
     );
 
+    bool drawPrecisionShape(
+        int32_t layerId,
+        PrecisionShapeKind kind,
+        uint32_t strokeArgb,
+        uint32_t fillArgb,
+        bool strokeEnabled,
+        bool fillEnabled,
+        float strokeWidth,
+        float opacity,
+        float cornerRadius,
+        int32_t polygonSides,
+        float x0,
+        float y0,
+        float x1,
+        float y1
+    );
+
+    bool applyEffectToLayer(
+        int32_t layerId,
+        EffectKind kind,
+        float p0,
+        float p1,
+        float p2,
+        float p3,
+        int32_t presetId
+    );
+
+    bool liquifyAt(
+        int32_t layerId,
+        LiquifyMode mode,
+        float cx,
+        float cy,
+        float dx,
+        float dy,
+        float radius,
+        float strength
+    );
+
+    bool transformLayer(
+        int32_t layerId,
+        float tx,
+        float ty,
+        float scaleX,
+        float scaleY,
+        float rotationRad
+    );
+
+    void setSelectionRect(float x0, float y0, float x1, float y1);
+    void setSelectionEllipse(float x0, float y0, float x1, float y1);
+    bool setSelectionLasso(const std::vector<Point2D>& points);
+    bool setSelectionMagicWand(int32_t layerId, int32_t seedX, int32_t seedY, float tolerance);
+    void invertSelection();
+    void clearSelection();
+    bool deleteInsideSelection(int32_t layerId);
+    bool fillInsideSelection(int32_t layerId, uint32_t argb, float opacity);
+    bool copySelection(int32_t layerId);
+    bool cutSelection(int32_t layerId);
+    bool pasteClipboard(int32_t layerId);
+
+    // Non-destructive perspective warp (4-corner projective homography)
+    bool warpLayerHomography(int32_t layerId, const Point2D dstQuad[4]);
+
+    // Live adjustment LUT engines (Curves / Levels / HSL / Color Balance)
+    bool applyLevelsAdjust(int32_t layerId, float blackPt, float gamma, float whitePt, float outBlack, float outWhite, float opacity);
+    bool applyHslAdjust(int32_t layerId, float hueDeg, float satDelta, float lightDelta, float opacity);
+    bool applyColorBalanceAdjust(int32_t layerId, float cyanRed, float magentaGreen, float yellowBlue, float opacity);
+    bool applyCurvesPreset(int32_t layerId, int32_t presetId, float opacity);
+
+    // Wet-on-wet watercolor moisture field
+    void wetPaperSpot(float x, float y, float radius, float amount);
+    void wetPaperAll(float amount);
+    void dryPaperAll();
+    bool applyWatercolorBloom(int32_t layerId, float wetness);
+
+    // Vector ink layer recording & SVG export
+    int32_t addVectorStroke(uint32_t argb, float size, float opacity, float taper, float streamline, const std::vector<VectorInkPoint>& pts);
+    void clearVectorStrokes();
+    int32_t getVectorStrokeCount() const;
+    std::string exportVectorSvg() const;
+    bool rasterizeVectorStrokesToLayer(int32_t layerId);
+
+    // QuickShape auto-recognition + render onto layer
+    std::string recognizeAndDrawQuickShape(int32_t layerId, const std::vector<Point2D>& rawPts, uint32_t argb, float strokeWidth, float opacity, bool fillShape);
+
+    // Multi-layer Adobe Photoshop .PSD (8BPS) PackBits RLE encode/decode
+    std::vector<uint8_t> exportPsdBytes() const;
+    int32_t importPsdBytes(const uint8_t* data, std::size_t size);
+
+    bool mergeVisibleLayers();
+    bool flattenAllLayers();
+    bool exportLayerRgba(int32_t layerId, std::vector<uint8_t>& outRgba, int32_t& outW, int32_t& outH) const;
+    bool importLayerRgba(int32_t layerId, const uint8_t* rgba, int32_t width, int32_t height);
+
     uint32_t sampleCompositeColor(int32_t x, int32_t y) const;
     int32_t undoTiles();
     int32_t redoTiles();
@@ -297,6 +430,9 @@ private:
     void commitUndoEntryLocked(UndoEntry entry);
     void finishPendingDeltasLocked(Layer& layer);
     float nextRandLocked() noexcept;
+    bool isPixelSelectedLocked(int32_t x, int32_t y) const noexcept;
+    bool extractLayerBufferLocked(const Layer& layer, std::vector<uint8_t>& out) const;
+    void writeLayerBufferLocked(Layer& layer, const std::vector<uint8_t>& buf, bool recordUndo);
 
     void stampWithSymmetryLocked(
         Layer& layer,
@@ -346,11 +482,21 @@ private:
 
     std::unordered_map<int32_t, Layer> layers_;
     StrokeState stroke_;
+    BrushParams brushParams_;
+    SelectionState selection_;
+    PerspectiveState perspective_;
 
     std::unordered_map<TileKey, TileDelta, TileKeyHash> pendingStrokeDeltas_;
     std::deque<UndoEntry> undoStack_;
     std::deque<UndoEntry> redoStack_;
     std::size_t undoMemoryBytes_ = 0;
+
+    std::vector<uint8_t> clipboardRgba_;
+    int32_t clipboardW_ = 0;
+    int32_t clipboardH_ = 0;
+    WatercolorField watercolorField_;
+    std::vector<VectorInkStroke> vectorStrokes_;
+    int32_t nextVectorId_ = 1;
 };
 
 } // namespace atelier
