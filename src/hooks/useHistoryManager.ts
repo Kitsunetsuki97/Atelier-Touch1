@@ -57,6 +57,11 @@ export interface UseHistoryManagerOptions {
   setActiveLayerId: React.Dispatch<React.SetStateAction<string>>;
   setThumbnailVersion: React.Dispatch<React.SetStateAction<number>>;
   markLayersDirty: (layerIds: string[], dirtyRect?: DirtyRect | DirtyRect[]) => void;
+  syncTilePatchToGpu?: (
+    layerId: string,
+    tiles: ReadonlyArray<{ tx: number; ty: number; x: number; y: number; w: number; h: number; before: ImageData; after: ImageData }>,
+    direction: 'before' | 'after'
+  ) => void;
   invalidateLayerStackCache: () => void;
   scheduleComposite: () => void;
   scheduleAutosave: () => void;
@@ -87,6 +92,7 @@ export function useHistoryManager({
   setActiveLayerId,
   setThumbnailVersion,
   markLayersDirty,
+  syncTilePatchToGpu,
   invalidateLayerStackCache,
   scheduleComposite,
   scheduleAutosave,
@@ -145,6 +151,9 @@ export function useHistoryManager({
       const affected = getHistoryAffectedLayerIds(entry);
       if (affected.length > 0) {
         markLayersDirty(affected, getHistoryDirtyRect(entry));
+        if (entry.type === 'tile-patch' && syncTilePatchToGpu && entry.patch.tiles.length > 0) {
+          syncTilePatchToGpu(entry.patch.layerId, entry.patch.tiles, 'after');
+        }
       } else {
         invalidateLayerStackCache();
       }
@@ -174,6 +183,7 @@ export function useHistoryManager({
       markLayersDirty,
       saveCacheRef,
       syncHistoryMeta,
+      syncTilePatchToGpu,
       timelapseRecordingRef,
       timelapseTimerRef,
     ]
@@ -305,8 +315,12 @@ export function useHistoryManager({
     }
 
     const affected = getHistoryAffectedLayerIds(entry);
-    if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
-    else invalidateLayerStackCache();
+    if (affected.length > 0) {
+      markLayersDirty(affected, getHistoryDirtyRect(entry));
+      if (entry.type === 'tile-patch' && syncTilePatchToGpu && entry.patch.tiles.length > 0) {
+        syncTilePatchToGpu(entry.patch.layerId, entry.patch.tiles, 'before');
+      }
+    } else invalidateLayerStackCache();
 
     const collab = collabBridgeRef.current;
     const collabOp = collab?.collabHistoryOpsRef.current.get(entry);
@@ -353,6 +367,7 @@ export function useHistoryManager({
     setActiveLayerId,
     setLayers,
     setThumbnailVersion,
+    syncTilePatchToGpu,
     showToast,
     syncHistoryMeta,
     triggerFeedbackCue,
@@ -471,8 +486,12 @@ export function useHistoryManager({
     }
 
     const affected = getHistoryAffectedLayerIds(entry);
-    if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
-    else invalidateLayerStackCache();
+    if (affected.length > 0) {
+      markLayersDirty(affected, getHistoryDirtyRect(entry));
+      if (entry.type === 'tile-patch' && syncTilePatchToGpu && entry.patch.tiles.length > 0) {
+        syncTilePatchToGpu(entry.patch.layerId, entry.patch.tiles, 'after');
+      }
+    } else invalidateLayerStackCache();
 
     const collab = collabBridgeRef.current;
     const collabOp = collab?.collabHistoryOpsRef.current.get(entry);
@@ -523,6 +542,7 @@ export function useHistoryManager({
     setThumbnailVersion,
     showToast,
     syncHistoryMeta,
+    syncTilePatchToGpu,
     triggerFeedbackCue,
   ]);
 

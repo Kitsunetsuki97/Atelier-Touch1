@@ -65,6 +65,7 @@ export interface WebGLRenderFrameOptions {
   liveStrokeTileCols?: number;
   liveStrokeTileRows?: number;
   liveStrokeIsEraser: boolean;
+  liveStrokeAlphaLock?: boolean;
   liveStrokePigmentGlaze: boolean;
   canvasWidth: number;
   canvasHeight: number;
@@ -180,18 +181,102 @@ in vec2 vUv;
 in vec2 vDocPos;
 
 uniform sampler2D uTileTex;
+uniform sampler2D uLiveTex;
 uniform float uOpacity;
+uniform float uHasLiveMask;
+uniform float uLiveMode; // 0=none, 1=eraser(destination-out), 2=alphaLock(source-atop)
+uniform float uLiveOpacity;
 
 out vec4 outColor;
 
 void main() {
   vec4 tex = texture(uTileTex, vUv);
+  if (uHasLiveMask > 0.5) {
+    vec4 live = texture(uLiveTex, vUv) * uLiveOpacity;
+    if (uLiveMode < 1.5) {
+      // Live Eraser (destination-out) directly on GPU
+      tex *= (1.0 - clamp(live.a, 0.0, 1.0));
+    } else {
+      // Live Alpha Lock (source-atop) directly on GPU (premultiplied)
+      tex = vec4(live.rgb * tex.a + tex.rgb * (1.0 - clamp(live.a, 0.0, 1.0)), tex.a);
+    }
+  }
   if (tex.a * uOpacity <= 0.001) {
     discard;
   }
   // Uploaded tile textures use UNPACK_PREMULTIPLY_ALPHA_WEBGL so linear filtering stays halo-free
   // and live/committed strokes composite identically with zero color pop on lift.
   outColor = tex * uOpacity;
+}
+`;
+
+const BLEND_FRAGMENT_SHADER_SRC = `#version 300 es
+precision highp float;
+
+in vec2 vFboUv;
+
+uniform sampler2D uBackdropTex;
+uniform sampler2D uSourceTex;
+uniform int uBlendMode;
+uniform float uSourceOpacity;
+
+${PAPER_GLSL_HELPERS}
+
+vec3 blendHardLight(vec3 Cb, vec3 Cs) {
+  return mix(
+    2.0 * Cb * Cs,
+    vec3(1.0) - 2.0 * (vec3(1.0) - Cb) * (vec3(1.0) - Cs),
+    step(vec3(0.5), Cs)
+  );
+}
+
+vec3 blendColorDodge(vec3 Cb, vec3 Cs) {
+  vec3 res;
+  res.r = Cb.r <= 0.0001 ? 0.0 : (Cs.r >= 0.9999 ? 1.0 : min(1.0, Cb.r / (1.0 - Cs.r)));
+  res.g = Cb.g <= 0.0001 ? 0.0 : (Cs.g >= 0.9999 ? 1.0 : min(1.0, Cb.g / (1.0 - Cs.g)));
+  res.b = Cb.b <= 0.0001 ? 0.0 : (Cs.b >= 0.9999 ? 1.0 : min(1.0, Cb.b / (1.0 - Cs.b)));
+  return res;
+}
+
+vec3 blendColorBurnSafe(vec3 Cb, vec3 Cs) {
+  vec3 res;
+  res.r = Cb.r >= 0.9999 ? 1.0 : (Cs.r <= 0.0001 ? 0.0 : 1.0 - min(1.0, (1.0 - Cb.r) / Cs.r));
+  res.g = Cb.g >= 0.9999 ? 1.0 : (Cs.g <= 0.0001 ? 0.0 : 1.0 - min(1.0, (1.0 - Cb.g) / Cs.g));
+  res.b = Cb.b >= 0.9999 ? 1.0 : (Cs.b <= 0.0001 ? 0.0 : 1.0 - min(1.0, (1.0 - Cb.b) / Cs.b));
+  return res;
+}
+
+out vec4 outColor;
+
+void main() {
+  vec4 b = texture(uBackdropTex, vFboUv);
+  if (uBlendMode < 0) {
+    outColor = b;
+    return;
+  }
+  vec4 s = texture(uSourceTex, vFboUv) * uSourceOpacity;
+  if (s.a <= 0.0005) {
+    outColor = b;
+    return;
+  }
+  vec3 Cb = b.a > 0.0005 ? clamp(b.rgb / b.a, 0.0, 1.0) : vec3(0.0);
+  vec3 Cs = clamp(s.rgb / s.a, 0.0, 1.0);
+  vec3 blended = Cs;
+  if (uBlendMode == 1) blended = Cb * Cs;                                 // multiply
+  else if (uBlendMode == 2) blended = Cb + Cs - Cb * Cs;                  // screen
+  else if (uBlendMode == 3) blended = blendHardLight(Cs, Cb);             // overlay
+  else if (uBlendMode == 4) blended = min(Cb, Cs);                        // darken
+  else if (uBlendMode == 5) blended = max(Cb, Cs);                        // lighten
+  else if (uBlendMode == 6) blended = blendColorDodge(Cb, Cs);            // color-dodge
+  else if (uBlendMode == 7) blended = blendColorBurnSafe(Cb, Cs);         // color-burn
+  else if (uBlendMode == 8) blended = blendHardLight(Cb, Cs);             // hard-light
+  else if (uBlendMode == 9) blended = blendSoftLight(Cb, Cs);             // soft-light
+  else if (uBlendMode == 10) blended = abs(Cb - Cs);                      // difference
+  else if (uBlendMode == 11) blended = Cb + Cs - 2.0 * Cb * Cs;           // exclusion
+
+  vec3 outRgb = (1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + b.a * s.a * clamp(blended, 0.0, 1.0);
+  float outA = s.a + b.a * (1.0 - s.a);
+  outColor = vec4(outRgb, outA);
 }
 `;
 
@@ -260,8 +345,6 @@ void main() {
   vec2 paperUv = docPos / repeatDoc;
 
   vec3 texBase = texture(uPaperBaseTex, paperUv).rgb;
-  vec3 texRelief = texture(uPaperReliefTex, paperUv).rgb;
-
   vec3 rgb = clamp(base.rgb, 0.0, 1.0);
 
   // Pass 1: Multiply (light paper) or Soft-Light (dark paper) into paper valleys
@@ -276,13 +359,14 @@ void main() {
     rgb = mix(rgb, burned, uBurnAlpha);
   }
 
-  // Pass 3: Soft-Light relief tooth peak highlights
+  // Pass 3: Soft-Light relief tooth peak highlights (only sample texture when enabled)
   if (uReliefAlpha > 0.001) {
+    vec3 texRelief = texture(uPaperReliefTex, paperUv).rgb;
     vec3 rel = blendSoftLight(rgb, texRelief);
     rgb = mix(rgb, rel, uReliefAlpha);
   }
 
-  outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+  outColor = vec4(clamp(rgb, 0.0, 1.0), base.a);
 }
 `;
 
@@ -349,16 +433,31 @@ function tileHasVisiblePixels(imgData: ImageData): boolean {
   return false;
 }
 
+const WEBGL_BLEND_MODE_MAP: Record<string, number> = {
+  'source-over': 0,
+  multiply: 1,
+  screen: 2,
+  overlay: 3,
+  darken: 4,
+  lighten: 5,
+  'color-dodge': 6,
+  'color-burn': 7,
+  'hard-light': 8,
+  'soft-light': 9,
+  difference: 10,
+  exclusion: 11,
+};
+
 /**
  * Returns true if the current layer stack can be rendered cleanly by the WebGL2 tiled fast-path
- * (all visible layers use normal/source-over compositing without clipping masks).
+ * (all visible layers use GPU-supported blend modes without clipping masks).
  */
 export function canUseWebGLFastCompositor(layers: LayerMeta[]): boolean {
   for (let i = 0; i < layers.length; i++) {
     const l = layers[i];
     if (!l.visible) continue;
     if (l.clipped) return false;
-    if (l.blendMode !== 'source-over') return false;
+    if (!(l.blendMode in WEBGL_BLEND_MODE_MAP)) return false;
   }
   return true;
 }
@@ -373,6 +472,7 @@ export class WebGLTiledRenderer {
   private gl: WebGL2RenderingContext | null = null;
   private backdropProg: WebGLProgram | null = null;
   private tileProg: WebGLProgram | null = null;
+  private blendProg: WebGLProgram | null = null;
   private paperPostProg: WebGLProgram | null = null;
   private vao: WebGLVertexArrayObject | null = null;
   private vbo: WebGLBuffer | null = null;
@@ -385,6 +485,12 @@ export class WebGLTiledRenderer {
   private paperFboTex: WebGLTexture | null = null;
   private paperFboW = 0;
   private paperFboH = 0;
+  private blendAltFbo: WebGLFramebuffer | null = null;
+  private blendAltTex: WebGLTexture | null = null;
+  private layerTmpFbo: WebGLFramebuffer | null = null;
+  private layerTmpTex: WebGLTexture | null = null;
+  private blendFboW = 0;
+  private blendFboH = 0;
 
   private docWidth = 0;
   private docHeight = 0;
@@ -403,6 +509,7 @@ export class WebGLTiledRenderer {
 
   private backdropLocs: Record<string, WebGLUniformLocation | null> = {};
   private tileLocs: Record<string, WebGLUniformLocation | null> = {};
+  private blendLocs: Record<string, WebGLUniformLocation | null> = {};
   private paperPostLocs: Record<string, WebGLUniformLocation | null> = {};
 
   private onContextLostBound: (e: Event) => void;
@@ -436,8 +543,15 @@ export class WebGLTiledRenderer {
       this.paperFboTex = null;
       this.paperFboW = 0;
       this.paperFboH = 0;
+      this.blendAltFbo = null;
+      this.blendAltTex = null;
+      this.layerTmpFbo = null;
+      this.layerTmpTex = null;
+      this.blendFboW = 0;
+      this.blendFboH = 0;
       this.backdropProg = null;
       this.tileProg = null;
+      this.blendProg = null;
       this.paperPostProg = null;
       this.vao = null;
       this.vbo = null;
@@ -482,14 +596,16 @@ export class WebGLTiledRenderer {
 
     const backdropProg = linkProgram(gl, VERTEX_SHADER_SRC, BACKDROP_FRAGMENT_SHADER_SRC);
     const tileProg = linkProgram(gl, VERTEX_SHADER_SRC, TILE_FRAGMENT_SHADER_SRC);
+    const blendProg = linkProgram(gl, SCREEN_QUAD_VERTEX_SHADER_SRC, BLEND_FRAGMENT_SHADER_SRC);
     const paperPostProg = linkProgram(
       gl,
       SCREEN_QUAD_VERTEX_SHADER_SRC,
       PAPER_TOP_FRAGMENT_SHADER_SRC
     );
-    if (!backdropProg || !tileProg || !paperPostProg) {
+    if (!backdropProg || !tileProg || !blendProg || !paperPostProg) {
       if (backdropProg) gl.deleteProgram(backdropProg);
       if (tileProg) gl.deleteProgram(tileProg);
+      if (blendProg) gl.deleteProgram(blendProg);
       if (paperPostProg) gl.deleteProgram(paperPostProg);
       this.gl = null;
       return;
@@ -500,6 +616,7 @@ export class WebGLTiledRenderer {
     if (!vao || !vbo) {
       gl.deleteProgram(backdropProg);
       gl.deleteProgram(tileProg);
+      gl.deleteProgram(blendProg);
       gl.deleteProgram(paperPostProg);
       this.gl = null;
       return;
@@ -527,6 +644,7 @@ export class WebGLTiledRenderer {
     this.gl = gl;
     this.backdropProg = backdropProg;
     this.tileProg = tileProg;
+    this.blendProg = blendProg;
     this.paperPostProg = paperPostProg;
     this.vao = vao;
     this.vbo = vbo;
@@ -556,7 +674,18 @@ export class WebGLTiledRenderer {
       uMirror: gl.getUniformLocation(tileProg, 'uMirror'),
       uRect: gl.getUniformLocation(tileProg, 'uRect'),
       uTileTex: gl.getUniformLocation(tileProg, 'uTileTex'),
+      uLiveTex: gl.getUniformLocation(tileProg, 'uLiveTex'),
       uOpacity: gl.getUniformLocation(tileProg, 'uOpacity'),
+      uHasLiveMask: gl.getUniformLocation(tileProg, 'uHasLiveMask'),
+      uLiveMode: gl.getUniformLocation(tileProg, 'uLiveMode'),
+      uLiveOpacity: gl.getUniformLocation(tileProg, 'uLiveOpacity'),
+    };
+
+    this.blendLocs = {
+      uBackdropTex: gl.getUniformLocation(blendProg, 'uBackdropTex'),
+      uSourceTex: gl.getUniformLocation(blendProg, 'uSourceTex'),
+      uBlendMode: gl.getUniformLocation(blendProg, 'uBlendMode'),
+      uSourceOpacity: gl.getUniformLocation(blendProg, 'uSourceOpacity'),
     };
 
     this.paperPostLocs = {
@@ -675,6 +804,101 @@ export class WebGLTiledRenderer {
     for (const entry of this.layers.values()) {
       entry.fullDirty = true;
       entry.dirtyTiles.clear();
+    }
+  }
+
+  /**
+   * Directly uploads already-captured tile ImageData (from tiledHistory commits or undo/redo)
+   * straight into WebGL2 VRAM with zero Canvas2D drawImage and zero getImageData readback stalls.
+   */
+  public applyLayerTilePatch(
+    layerId: string,
+    tiles: ReadonlyArray<{ tx: number; ty: number; x: number; y: number; w: number; h: number; before: ImageData; after: ImageData }>,
+    direction: 'before' | 'after'
+  ): void {
+    const gl = this.gl;
+    if (!gl || this.contextLost || gl.isContextLost()) return;
+    const entry = this.getOrCreateLayerEntry(layerId);
+    if (entry.fullDirty) return;
+
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i];
+      // Only direct-upload full-tile-aligned patches (partial edge-clipped patches fall back to dirty sync)
+      const expectedX = tile.tx * GPU_TILE_SIZE;
+      const expectedY = tile.ty * GPU_TILE_SIZE;
+      const expectedW = Math.min(GPU_TILE_SIZE, this.docWidth > 0 ? this.docWidth - expectedX : tile.w);
+      const expectedH = Math.min(GPU_TILE_SIZE, this.docHeight > 0 ? this.docHeight - expectedY : tile.h);
+      if (tile.x !== expectedX || tile.y !== expectedY || tile.w !== expectedW || tile.h !== expectedH) {
+        entry.dirtyTiles.add(tileKey(tile.tx, tile.ty));
+        continue;
+      }
+
+      const imgData = direction === 'before' ? tile.before : tile.after;
+      const key = tileKey(tile.tx, tile.ty);
+      const existing = entry.tiles.get(key);
+      entry.dirtyTiles.delete(key);
+
+      if (!tileHasVisiblePixels(imgData)) {
+        if (existing) {
+          this.releaseTileTexture(gl, existing);
+          entry.tiles.delete(key);
+        }
+        continue;
+      }
+
+      let tex: WebGLTexture;
+      let reuseStorage = Boolean(existing && existing.w === tile.w && existing.h === tile.h);
+      let isNewTex = false;
+      if (existing) {
+        tex = existing.texture;
+        existing.w = tile.w;
+        existing.h = tile.h;
+      } else if (tile.w === GPU_TILE_SIZE && tile.h === GPU_TILE_SIZE) {
+        const acq = this.acquire256Texture(gl);
+        if (!acq) continue;
+        tex = acq.tex;
+        reuseStorage = acq.fromPool;
+        isNewTex = !acq.fromPool;
+        entry.tiles.set(key, {
+          tx: tile.tx,
+          ty: tile.ty,
+          x: tile.x,
+          y: tile.y,
+          w: tile.w,
+          h: tile.h,
+          texture: tex,
+          magFilter: gl.LINEAR,
+        });
+      } else {
+        const created = gl.createTexture();
+        if (!created) continue;
+        tex = created;
+        isNewTex = true;
+        entry.tiles.set(key, {
+          tx: tile.tx,
+          ty: tile.ty,
+          x: tile.x,
+          y: tile.y,
+          w: tile.w,
+          h: tile.h,
+          texture: tex,
+          magFilter: gl.LINEAR,
+        });
+      }
+
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+      if (isNewTex) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      }
+      if (reuseStorage) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tile.w, tile.h, gl.RGBA, gl.UNSIGNED_BYTE, imgData.data);
+      } else {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tile.w, tile.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, imgData.data);
+      }
     }
   }
 
@@ -805,6 +1029,70 @@ export class WebGLTiledRenderer {
     this.paperFboTex = tex;
     this.paperFboW = pxW;
     this.paperFboH = pxH;
+    return true;
+  }
+
+  private ensureBlendFbos(gl: WebGL2RenderingContext, pxW: number, pxH: number): boolean {
+    if (
+      this.blendAltFbo &&
+      this.blendAltTex &&
+      this.layerTmpFbo &&
+      this.layerTmpTex &&
+      this.blendFboW === pxW &&
+      this.blendFboH === pxH
+    ) {
+      return true;
+    }
+    if (this.blendAltTex) gl.deleteTexture(this.blendAltTex);
+    if (this.blendAltFbo) gl.deleteFramebuffer(this.blendAltFbo);
+    if (this.layerTmpTex) gl.deleteTexture(this.layerTmpTex);
+    if (this.layerTmpFbo) gl.deleteFramebuffer(this.layerTmpFbo);
+    this.blendAltFbo = null;
+    this.blendAltTex = null;
+    this.layerTmpFbo = null;
+    this.layerTmpTex = null;
+
+    const makePair = (): { fbo: WebGLFramebuffer; tex: WebGLTexture } | null => {
+      const tex = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      if (!tex || !fbo) {
+        if (tex) gl.deleteTexture(tex);
+        if (fbo) gl.deleteFramebuffer(fbo);
+        return null;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, pxW, pxH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.deleteFramebuffer(fbo);
+        gl.deleteTexture(tex);
+        return null;
+      }
+      return { fbo, tex };
+    };
+
+    const alt = makePair();
+    const tmp = makePair();
+    if (!alt || !tmp) {
+      if (alt) { gl.deleteFramebuffer(alt.fbo); gl.deleteTexture(alt.tex); }
+      if (tmp) { gl.deleteFramebuffer(tmp.fbo); gl.deleteTexture(tmp.tex); }
+      this.blendFboW = 0;
+      this.blendFboH = 0;
+      return false;
+    }
+    this.blendAltFbo = alt.fbo;
+    this.blendAltTex = alt.tex;
+    this.layerTmpFbo = tmp.fbo;
+    this.layerTmpTex = tmp.tex;
+    this.blendFboW = pxW;
+    this.blendFboH = pxH;
     return true;
   }
 
@@ -1045,6 +1333,7 @@ export class WebGLTiledRenderer {
       liveStrokeTileCols,
       liveStrokeTileRows,
       liveStrokeIsEraser,
+      liveStrokeAlphaLock = false,
       canvasWidth,
       canvasHeight,
       viewport,
@@ -1092,16 +1381,32 @@ export class WebGLTiledRenderer {
       paperTextureStrength > 0.005 &&
       this.paperPostProg !== null;
     const paperPair = wantPaperPass ? this.getOrUploadPaperPair(gl, paperTexture) : null;
+
+    let hasNonNormalBlend = false;
+    for (let i = 0; i < layers.length; i++) {
+      if (layers[i].visible && layers[i].blendMode !== 'source-over') {
+        hasNonNormalBlend = true;
+        break;
+      }
+    }
+
     const usePaperFbo = Boolean(
       wantPaperPass && paperPair && this.ensurePaperFbo(gl, pxW, pxH)
     );
+    const useBlendFbos = Boolean(
+      hasNonNormalBlend &&
+        this.blendProg &&
+        this.ensurePaperFbo(gl, pxW, pxH) &&
+        this.ensureBlendFbos(gl, pxW, pxH)
+    );
+    const useOffscreenAccum = usePaperFbo || useBlendFbos;
 
-    if (usePaperFbo) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.paperFbo);
-    } else {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    }
+    let curFbo: WebGLFramebuffer | null = useOffscreenAccum ? this.paperFbo : null;
+    let curTex: WebGLTexture | null = useOffscreenAccum ? this.paperFboTex : null;
+    let altFbo: WebGLFramebuffer | null = useBlendFbos ? this.blendAltFbo : null;
+    let altTex: WebGLTexture | null = useBlendFbos ? this.blendAltTex : null;
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, curFbo);
     gl.viewport(0, 0, pxW, pxH);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1198,22 +1503,42 @@ export class WebGLTiledRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
     // 2. Render visible sparse 256×256 GPU tiles for every visible layer bottom-to-top
-    gl.useProgram(this.tileProg);
-    gl.uniform2f(this.tileLocs.uViewportCss, cssWidth, cssHeight);
-    gl.uniform2f(this.tileLocs.uDocSize, canvasWidth, canvasHeight);
-    gl.uniform2f(this.tileLocs.uPan, viewport.x, viewport.y);
-    gl.uniform1f(this.tileLocs.uScale, viewport.scale);
-    gl.uniform1f(this.tileLocs.uRotation, rot);
-    gl.uniform1f(this.tileLocs.uMirror, mirrorVal);
-    gl.uniform1i(this.tileLocs.uTileTex, 0);
+    const setupTileProgram = () => {
+      gl.useProgram(this.tileProg);
+      gl.uniform2f(this.tileLocs.uViewportCss, cssWidth, cssHeight);
+      gl.uniform2f(this.tileLocs.uDocSize, canvasWidth, canvasHeight);
+      gl.uniform2f(this.tileLocs.uPan, viewport.x, viewport.y);
+      gl.uniform1f(this.tileLocs.uScale, viewport.scale);
+      gl.uniform1f(this.tileLocs.uRotation, rot);
+      gl.uniform1f(this.tileLocs.uMirror, mirrorVal);
+      gl.uniform1i(this.tileLocs.uTileTex, 0);
+      gl.uniform1i(this.tileLocs.uLiveTex, 1);
+      gl.uniform1f(this.tileLocs.uHasLiveMask, 0.0);
+      gl.uniform1f(this.tileLocs.uLiveMode, 0.0);
+      gl.uniform1f(this.tileLocs.uLiveOpacity, 1.0);
+    };
+    setupTileProgram();
 
     const magFilter = gl.LINEAR;
 
     gl.activeTexture(gl.TEXTURE0);
 
-    const drawEntryTiles = (entry: GpuLayerEntry, opacity: number) => {
+    const drawEntryTiles = (
+      entry: GpuLayerEntry,
+      opacity: number,
+      liveMaskEntry?: GpuLayerEntry | null,
+      liveMaskMode?: 1 | 2,
+      liveMaskOpacity?: number
+    ) => {
       if (entry.tiles.size === 0 || opacity <= 0.001) return;
       gl.uniform1f(this.tileLocs.uOpacity, opacity);
+      const useMask = Boolean(liveMaskEntry && liveMaskMode && liveMaskEntry.tiles.size > 0);
+      if (useMask && liveMaskMode) {
+        gl.uniform1f(this.tileLocs.uLiveMode, liveMaskMode);
+        gl.uniform1f(this.tileLocs.uLiveOpacity, liveMaskOpacity ?? 1.0);
+      } else {
+        gl.uniform1f(this.tileLocs.uHasLiveMask, 0.0);
+      }
       for (const tile of entry.tiles.values()) {
         if (
           tile.x + tile.w < visMinX ||
@@ -1223,70 +1548,139 @@ export class WebGLTiledRenderer {
         ) {
           continue;
         }
+        gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, tile.texture);
         if (tile.magFilter !== magFilter) {
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
           tile.magFilter = magFilter;
         }
+        if (useMask && liveMaskEntry) {
+          const liveTile = liveMaskEntry.tiles.get(tileKey(tile.tx, tile.ty));
+          if (liveTile) {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, liveTile.texture);
+            gl.uniform1f(this.tileLocs.uHasLiveMask, 1.0);
+          } else {
+            gl.uniform1f(this.tileLocs.uHasLiveMask, 0.0);
+          }
+          gl.activeTexture(gl.TEXTURE0);
+        }
         gl.uniform4f(this.tileLocs.uRect, tile.x, tile.y, tile.w, tile.h);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
+      if (useMask) {
+        gl.uniform1f(this.tileLocs.uHasLiveMask, 0.0);
+      }
+    };
+
+    const syncLiveStroke = (): GpuLayerEntry | null => {
+      if (!liveStrokeCanvas) return null;
+      const liveEntry = this.getOrCreateLayerEntry(LIVE_LAYER_ID);
+      liveEntry.fullDirty = false;
+      if (liveStrokeDirtyRect) {
+        if (
+          liveStrokeTileMask &&
+          liveStrokeTileCols &&
+          liveStrokeTileRows &&
+          liveStrokeTileMask.length >= liveStrokeTileCols * liveStrokeTileRows
+        ) {
+          const x0 = Math.max(0, Math.floor(liveStrokeDirtyRect.x));
+          const y0 = Math.max(0, Math.floor(liveStrokeDirtyRect.y));
+          const x1 = Math.min(this.docWidth || liveStrokeDirtyRect.x + liveStrokeDirtyRect.w, Math.ceil(liveStrokeDirtyRect.x + liveStrokeDirtyRect.w));
+          const y1 = Math.min(this.docHeight || liveStrokeDirtyRect.y + liveStrokeDirtyRect.h, Math.ceil(liveStrokeDirtyRect.y + liveStrokeDirtyRect.h));
+          if (x1 > x0 && y1 > y0) {
+            const startTx = Math.max(0, Math.floor(x0 / GPU_TILE_SIZE));
+            const endTx = Math.min(liveStrokeTileCols - 1, Math.floor((x1 - 1) / GPU_TILE_SIZE));
+            const startTy = Math.max(0, Math.floor(y0 / GPU_TILE_SIZE));
+            const endTy = Math.min(liveStrokeTileRows - 1, Math.floor((y1 - 1) / GPU_TILE_SIZE));
+            let addedAny = false;
+            for (let ty = startTy; ty <= endTy; ty++) {
+              const rowOff = ty * liveStrokeTileCols;
+              for (let tx = startTx; tx <= endTx; tx++) {
+                if (liveStrokeTileMask[rowOff + tx]) {
+                  liveEntry.dirtyTiles.add(tileKey(tx, ty));
+                  addedAny = true;
+                }
+              }
+            }
+            if (!addedAny) {
+              this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
+            }
+          }
+        } else {
+          this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
+        }
+      }
+      return this.syncLayer(gl, LIVE_LAYER_ID, liveStrokeCanvas);
     };
 
     for (let i = 0; i < layers.length; i++) {
       const layer = layers[i];
-      if (!layer.visible) continue;
+      if (!layer.visible || layer.opacity <= 0.001) continue;
       const src = layerCanvases.get(layer.id);
       if (!src) continue;
 
       const entry = this.syncLayer(gl, layer.id, src);
-      drawEntryTiles(entry, layer.opacity);
+      const isActiveWithLive = Boolean(layer.id === activeLayerId && liveStrokeCanvas);
+      const syncedLive = isActiveWithLive ? syncLiveStroke() : null;
+      const blendModeId = WEBGL_BLEND_MODE_MAP[layer.blendMode] ?? 0;
 
-      // Composite active live stroke right above the active layer on GPU
-      if (layer.id === activeLayerId && liveStrokeCanvas && !liveStrokeIsEraser) {
-        const liveEntry = this.getOrCreateLayerEntry(LIVE_LAYER_ID);
-        liveEntry.fullDirty = false;
-        if (liveStrokeDirtyRect) {
-          if (
-            liveStrokeTileMask &&
-            liveStrokeTileCols &&
-            liveStrokeTileRows &&
-            liveStrokeTileMask.length >= liveStrokeTileCols * liveStrokeTileRows
-          ) {
-            const x0 = Math.max(0, Math.floor(liveStrokeDirtyRect.x));
-            const y0 = Math.max(0, Math.floor(liveStrokeDirtyRect.y));
-            const x1 = Math.min(this.docWidth || liveStrokeDirtyRect.x + liveStrokeDirtyRect.w, Math.ceil(liveStrokeDirtyRect.x + liveStrokeDirtyRect.w));
-            const y1 = Math.min(this.docHeight || liveStrokeDirtyRect.y + liveStrokeDirtyRect.h, Math.ceil(liveStrokeDirtyRect.y + liveStrokeDirtyRect.h));
-            if (x1 > x0 && y1 > y0) {
-              const startTx = Math.max(0, Math.floor(x0 / GPU_TILE_SIZE));
-              const endTx = Math.min(liveStrokeTileCols - 1, Math.floor((x1 - 1) / GPU_TILE_SIZE));
-              const startTy = Math.max(0, Math.floor(y0 / GPU_TILE_SIZE));
-              const endTy = Math.min(liveStrokeTileRows - 1, Math.floor((y1 - 1) / GPU_TILE_SIZE));
-              let addedAny = false;
-              for (let ty = startTy; ty <= endTy; ty++) {
-                const rowOff = ty * liveStrokeTileCols;
-                for (let tx = startTx; tx <= endTx; tx++) {
-                  if (liveStrokeTileMask[rowOff + tx]) {
-                    liveEntry.dirtyTiles.add(tileKey(tx, ty));
-                    addedAny = true;
-                  }
-                }
-              }
-              if (!addedAny) {
-                this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
-              }
-            }
-          } else {
-            this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
+      const drawIntoCurrentTarget = (opacityScale: number) => {
+        if (syncedLive && liveStrokeIsEraser) {
+          drawEntryTiles(entry, opacityScale, syncedLive, 1, liveStrokeOpacity);
+        } else if (syncedLive && liveStrokeAlphaLock) {
+          drawEntryTiles(entry, opacityScale, syncedLive, 2, liveStrokeOpacity);
+        } else {
+          drawEntryTiles(entry, opacityScale);
+          if (syncedLive) {
+            drawEntryTiles(syncedLive, liveStrokeOpacity * opacityScale);
           }
         }
-        const syncedLive = this.syncLayer(gl, LIVE_LAYER_ID, liveStrokeCanvas);
-        drawEntryTiles(syncedLive, liveStrokeOpacity * layer.opacity);
+      };
+
+      if (blendModeId === 0 || !useBlendFbos || !this.blendProg || !this.layerTmpFbo || !this.layerTmpTex || !altFbo || !altTex || !curTex) {
+        drawIntoCurrentTarget(layer.opacity);
+      } else {
+        // Render layer (with optional live stroke/eraser/alpha-lock) into layerTmpFbo at opacity=1
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.layerTmpFbo);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        drawIntoCurrentTarget(1.0);
+
+        // Composite layerTmpTex over curTex using exact W3C blend mode into altFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, altFbo);
+        gl.disable(gl.BLEND);
+        gl.useProgram(this.blendProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, curTex);
+        gl.uniform1i(this.blendLocs.uBackdropTex, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.layerTmpTex);
+        gl.uniform1i(this.blendLocs.uSourceTex, 1);
+        gl.uniform1i(this.blendLocs.uBlendMode, blendModeId);
+        gl.uniform1f(this.blendLocs.uSourceOpacity, layer.opacity);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        // Swap ping-pong accumulation buffers
+        const prevFbo = curFbo;
+        const prevTex = curTex;
+        curFbo = altFbo;
+        curTex = altTex;
+        altFbo = prevFbo;
+        altTex = prevTex;
+
+        // Restore tile shader for remaining normal layers
+        gl.activeTexture(gl.TEXTURE0);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        setupTileProgram();
       }
     }
 
     // 3. Apply Procreate/DrifterStudio dual-pass paper grain (Multiply + Color Burn + Soft Light) on GPU
-    if (usePaperFbo && paperPair && this.paperPostProg && this.paperFboTex) {
+    if (usePaperFbo && paperPair && this.paperPostProg && curTex) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, pxW, pxH);
       gl.disable(gl.BLEND);
@@ -1322,16 +1716,18 @@ export class WebGLTiledRenderer {
           );
 
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.paperFboTex);
+      gl.bindTexture(gl.TEXTURE_2D, curTex);
       gl.uniform1i(this.paperPostLocs.uFboTex, 0);
 
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, paperPair.baseTex);
       gl.uniform1i(this.paperPostLocs.uPaperBaseTex, 1);
 
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, paperPair.reliefTex);
-      gl.uniform1i(this.paperPostLocs.uPaperReliefTex, 2);
+      if (reliefAlpha > 0.001) {
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, paperPair.reliefTex);
+        gl.uniform1i(this.paperPostLocs.uPaperReliefTex, 2);
+      }
 
       gl.uniform2f(this.paperPostLocs.uViewportCss, cssWidth, cssHeight);
       gl.uniform2f(this.paperPostLocs.uDocSize, canvasWidth, canvasHeight);
@@ -1346,6 +1742,18 @@ export class WebGLTiledRenderer {
 
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.activeTexture(gl.TEXTURE0);
+      gl.enable(gl.BLEND);
+    } else if (useBlendFbos && this.blendProg && curTex) {
+      // Blit final blended framebuffer directly to screen (zero paper shader overhead)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, pxW, pxH);
+      gl.disable(gl.BLEND);
+      gl.useProgram(this.blendProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, curTex);
+      gl.uniform1i(this.blendLocs.uBackdropTex, 0);
+      gl.uniform1i(this.blendLocs.uBlendMode, -1);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.enable(gl.BLEND);
     }
 
@@ -1364,14 +1772,25 @@ export class WebGLTiledRenderer {
       this.paperTextures.clear();
       if (this.paperFboTex) gl.deleteTexture(this.paperFboTex);
       if (this.paperFbo) gl.deleteFramebuffer(this.paperFbo);
+      if (this.blendAltTex) gl.deleteTexture(this.blendAltTex);
+      if (this.blendAltFbo) gl.deleteFramebuffer(this.blendAltFbo);
+      if (this.layerTmpTex) gl.deleteTexture(this.layerTmpTex);
+      if (this.layerTmpFbo) gl.deleteFramebuffer(this.layerTmpFbo);
       if (this.backdropProg) gl.deleteProgram(this.backdropProg);
       if (this.tileProg) gl.deleteProgram(this.tileProg);
+      if (this.blendProg) gl.deleteProgram(this.blendProg);
       if (this.paperPostProg) gl.deleteProgram(this.paperPostProg);
       if (this.vao) gl.deleteVertexArray(this.vao);
       if (this.vbo) gl.deleteBuffer(this.vbo);
     }
     this.paperFbo = null;
     this.paperFboTex = null;
+    this.blendAltFbo = null;
+    this.blendAltTex = null;
+    this.layerTmpFbo = null;
+    this.layerTmpTex = null;
+    this.blendFboW = 0;
+    this.blendFboH = 0;
     if (this.unsubscribePaperLoaded) {
       this.unsubscribePaperLoaded();
       this.unsubscribePaperLoaded = null;

@@ -75,10 +75,8 @@ function compositeLayerSlice(
   ctx: CompositeStackContext
 ): void {
   const { width, height, layers, layerCanvases, resolveLayerSource, onBeforeLayerDraw } = ctx;
-  clipScratchCanvas = ensureScratch(clipScratchCanvas, width, height);
-  clipBaseScratchCanvas = ensureScratch(clipBaseScratchCanvas, width, height);
-  const cctx = clipScratchCanvas.getContext('2d');
-  const bctx = clipBaseScratchCanvas.getContext('2d');
+  let cctx: CanvasRenderingContext2D | null = null;
+  let bctx: CanvasRenderingContext2D | null = null;
 
   let i = startIdx;
   while (i < endIdx) {
@@ -129,7 +127,23 @@ function compositeLayerSlice(
       continue;
     }
 
-    if (!hasClippedChildren || !cctx || !bctx) {
+    if (!hasClippedChildren) {
+      destCtx.save();
+      destCtx.globalCompositeOperation = layer.blendMode;
+      destCtx.globalAlpha = layer.opacity;
+      destCtx.drawImage(baseSource, 0, 0, width, height);
+      destCtx.restore();
+      i = clipEnd;
+      continue;
+    }
+
+    if (!cctx || !bctx) {
+      clipScratchCanvas = ensureScratch(clipScratchCanvas, width, height);
+      clipBaseScratchCanvas = ensureScratch(clipBaseScratchCanvas, width, height);
+      cctx = clipScratchCanvas.getContext('2d');
+      bctx = clipBaseScratchCanvas.getContext('2d');
+    }
+    if (!cctx || !bctx || !clipScratchCanvas || !clipBaseScratchCanvas) {
       destCtx.save();
       destCtx.globalCompositeOperation = layer.blendMode;
       destCtx.globalAlpha = layer.opacity;

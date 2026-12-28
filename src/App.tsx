@@ -1716,22 +1716,38 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     invalidateLayerStackCache();
   }, [invalidateLayerStackCache]);
 
-  // Ensure document-sized pixel buffers match canvasSize
-  const ensureDocumentBuffers = useCallback((width: number, height: number) => {
-    const ensure = (ref: React.MutableRefObject<HTMLCanvasElement | null>) => {
+  const ensureLazyBuffer = useCallback(
+    (ref: React.MutableRefObject<HTMLCanvasElement | null>, width: number, height: number): HTMLCanvasElement => {
       if (!ref.current) {
         ref.current = createOffscreenCanvas(width, height);
       } else if (ref.current.width !== width || ref.current.height !== height) {
         ref.current.width = width;
         ref.current.height = height;
       }
+      return ref.current;
+    },
+    []
+  );
+
+  // Ensure primary live stroke buffer matches canvasSize; release unused optional full-doc scratch buffers on resize
+  const ensureDocumentBuffers = useCallback((width: number, height: number) => {
+    if (!liveStrokeCanvasRef.current) {
+      liveStrokeCanvasRef.current = createOffscreenCanvas(width, height);
+    } else if (liveStrokeCanvasRef.current.width !== width || liveStrokeCanvasRef.current.height !== height) {
+      liveStrokeCanvasRef.current.width = width;
+      liveStrokeCanvasRef.current.height = height;
+    }
+    const releaseIfMismatched = (ref: React.MutableRefObject<HTMLCanvasElement | null>) => {
+      if (ref.current && (ref.current.width !== width || ref.current.height !== height)) {
+        releaseCanvas(ref.current);
+        ref.current = null;
+      }
     };
-    ensure(liveStrokeCanvasRef);
-    ensure(collabLiveCanvasRef);
-    ensure(layerScratchRef);
-    ensure(clipScratchRef);
-    ensure(backupCanvasRef);
-    ensure(transformPreviewRef);
+    releaseIfMismatched(collabLiveCanvasRef);
+    releaseIfMismatched(layerScratchRef);
+    releaseIfMismatched(clipScratchRef);
+    releaseIfMismatched(backupCanvasRef);
+    releaseIfMismatched(transformPreviewRef);
     if (
       (wetPaintCanvasRef.current || wcSimRef.current) &&
       (wetPaintDimsRef.current.srcW !== width || wetPaintDimsRef.current.srcH !== height)
@@ -2174,12 +2190,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       ) &&
       !(referenceRef.current && referenceRef.current.visible && referenceRef.current.mode === 'trace') &&
       !selectionRegionRef.current &&
-      !(
-        sessionNow &&
-        (sessionNow.tool === 'eraser' ||
-          sessionNow.tool === 'water' ||
-          Boolean(activeLayerMeta?.alphaLock))
-      );
+      !(sessionNow && sessionNow.tool === 'water');
 
     if (canUseWebGL && glRenderer && glCanvas) {
       const liveDirty = sessionNow ? consumeStrokeFrameDirtyRect(sessionNow, width, height) : null;
@@ -2198,6 +2209,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         liveStrokeTileCols: sessionNow?.tileCols,
         liveStrokeTileRows: sessionNow?.tileRows,
         liveStrokeIsEraser: sessionNow ? sessionNow.tool === 'eraser' : false,
+        liveStrokeAlphaLock: Boolean(activeLayerMeta?.alphaLock),
         liveStrokePigmentGlaze: false,
         canvasWidth: width,
         canvasHeight: height,
@@ -2365,8 +2377,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
     const session = sessionNow;
     const liveCanvas = liveCanvasNow;
-    const scratch = layerScratchRef.current;
-    const clipScratch = clipScratchRef.current;
+    const scratch =
+      (session || hasLiveVectorStroke || hasLiveWcFluid || editingGroupMaskIdRef.current !== null)
+        ? ensureLazyBuffer(layerScratchRef, width, height)
+        : layerScratchRef.current;
+    const needsClipScratch = currentLayers.some((l, idx) => l.visible && l.clipped && idx > 0);
+    const clipScratch = needsClipScratch
+      ? ensureLazyBuffer(clipScratchRef, width, height)
+      : clipScratchRef.current;
     const activeTransform = transformStateRef.current;
     const tfPreview = transformPreviewRef.current;
 
@@ -3472,6 +3490,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     setActiveLayerId,
     setThumbnailVersion,
     markLayersDirty,
+    syncTilePatchToGpu: (layerId, tiles, direction) => {
+      webglRendererRef.current?.applyLayerTilePatch(layerId, tiles, direction);
+    },
     invalidateLayerStackCache,
     scheduleComposite,
     scheduleAutosave,
@@ -3637,7 +3658,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const { width, height } = canvasSizeRef.current;
 
       if (targetCanvas && targetLayer && dirty) {
-        const tctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+        const tctx = targetCanvas.getContext('2d');
         if (tctx) {
           const before = tctx.getImageData(dirty.x, dirty.y, dirty.w, dirty.h);
           tctx.save();
@@ -5281,7 +5302,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return;
       }
       const activeCanvas = layerCanvasesRef.current.get(activeLayer.id);
-      const actx = activeCanvas?.getContext('2d', { willReadFrequently: true });
+      const actx = activeCanvas?.getContext('2d');
       if (!activeCanvas || !actx) return;
 
       const fillSettings = toolSettingsRef.current.fill;
@@ -5502,8 +5523,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const renderTransformPreviewCanvas = useCallback(
     (bounds: LayerBounds, quad: TransformQuad) => {
       const src = transformSourceRef.current;
-      const preview = transformPreviewRef.current;
-      if (!src || !preview) return;
+      if (!src) return;
+      const { width, height } = canvasSizeRef.current;
+      const preview = ensureLazyBuffer(transformPreviewRef, width, height);
       const pctx = preview.getContext('2d');
       if (!pctx) return;
       pctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -5631,7 +5653,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     const src = transformSourceRef.current;
     if (!tf || !src) return;
     const targetCanvas = layerCanvasesRef.current.get(tf.layerId);
-    const tctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+    const tctx = targetCanvas?.getContext('2d');
     if (!targetCanvas || !tctx) return;
 
     const { width, height } = canvasSizeRef.current;
@@ -6269,12 +6291,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const blend = blendSessionRef.current;
       if (blend && targetCanvas && backupCanvasRef.current) {
         const dirty = getBlendDirtyRect(blend, width, height);
-        const tctx = targetCanvas.getContext('2d', { willReadFrequently: true });
-        const bctx = backupCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        const tctx = targetCanvas.getContext('2d');
+        const bctx = backupCanvasRef.current.getContext('2d');
         if (dirty && tctx && bctx) {
           // Respect active Selection Mask on Blend/Smudge commit
-          if (selectionRegionRef.current && layerScratchRef.current) {
-            const sc = layerScratchRef.current;
+          if (selectionRegionRef.current) {
+            const sc = ensureLazyBuffer(layerScratchRef, width, height);
             const sctx = sc.getContext('2d');
             if (sctx) {
               sctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -6352,7 +6374,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const maskCanvas = groupMaskCanvasesRef.current.get(editingMaskGroupId);
         if (session && liveCanvas && maskCanvas) {
           const liveCtx = liveCanvas.getContext('2d');
-          const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+          const mctx = maskCanvas.getContext('2d');
           if (liveCtx && mctx) {
             if (applyTaper) {
               finishStrokeTaper(liveCtx, session);
@@ -6427,7 +6449,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       }
 
       const liveCtx = liveCanvas.getContext('2d');
-      const tctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+      const tctx = targetCanvas.getContext('2d');
       if (!liveCtx || !tctx) return;
 
       const isShape =
@@ -7432,7 +7454,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
           const activeCanvas = layerCanvasesRef.current.get(activeLayer.id);
           const actx = activeCanvas?.getContext('2d');
-          const backup = backupCanvasRef.current;
+          const backup = activeCanvas ? ensureLazyBuffer(backupCanvasRef, width, height) : null;
           if (!activeCanvas || !actx || !backup) return;
 
           const bctx = backup.getContext('2d');
@@ -10167,7 +10189,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     (id: string) => {
       const targetLayer = layersRef.current.find((l) => l.id === id);
       const canvas = layerCanvasesRef.current.get(id);
-      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas?.getContext('2d');
       if (!canvas || !ctx) return;
 
       if (targetLayer?.kind === 'vector') {
@@ -10323,7 +10345,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       for (const layer of layersRef.current) {
         const c = layerCanvasesRef.current.get(layer.id);
-        const ctx = c?.getContext('2d', { willReadFrequently: true });
+        const ctx = c?.getContext('2d');
         if (!c || !ctx) continue;
 
         const before = ctx.getImageData(0, 0, width, height);
@@ -10367,7 +10389,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     (layerId: string, axis: 'horizontal' | 'vertical') => {
       const { width, height } = canvasSizeRef.current;
       const c = layerCanvasesRef.current.get(layerId);
-      const ctx = c?.getContext('2d', { willReadFrequently: true });
+      const ctx = c?.getContext('2d');
       if (!c || !ctx) return;
 
       const temp = createOffscreenCanvas(width, height);
@@ -10647,12 +10669,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const existingCanvas = layerCanvasesRef.current.get(targetLayerId);
         if (!existingCanvas) return;
         beforeImageData =
-          existingCanvas.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
+          existingCanvas.getContext('2d')?.getImageData(0, 0, width, height) ??
           null;
       }
 
       const targetCanvas = layerCanvasesRef.current.get(targetLayerId);
-      const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      const ctx = targetCanvas?.getContext('2d');
       if (!targetCanvas || !ctx) {
         return;
       }
@@ -10792,12 +10814,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         if (!existingCanvas) return;
         beforeImageData =
           existingCanvas
-            .getContext('2d', { willReadFrequently: true })
+            .getContext('2d')
             ?.getImageData(0, 0, width, height) ?? null;
       }
 
       const targetCanvas = layerCanvasesRef.current.get(targetLayerId);
-      const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      const ctx = targetCanvas?.getContext('2d');
       if (!targetCanvas || !ctx) return;
 
       precisionMod.renderPrecisionGeometry(ctx, geometry, style, width, height);
@@ -10859,7 +10881,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     (beforeImageData: ImageData) => {
       const targetLayerId = activeLayerIdRef.current;
       const targetCanvas = layerCanvasesRef.current.get(targetLayerId);
-      const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+      const ctx = targetCanvas?.getContext('2d');
       const { width, height } = canvasSizeRef.current;
       if (ctx) {
         const tilePatch = captureSparseTilePatch(
@@ -10988,7 +11010,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
         const newId = createId('layer');
         const c = createOffscreenCanvas(width, height);
-        const ctx = c.getContext('2d', { willReadFrequently: true });
+        const ctx = c.getContext('2d');
         if (!ctx) return;
 
         ctx.save();
@@ -11218,7 +11240,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     }
     const newId = createId('layer');
     const c = createOffscreenCanvas(width, height);
-    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const ctx = c.getContext('2d');
     if (!ctx) return;
 
     ctx.save();

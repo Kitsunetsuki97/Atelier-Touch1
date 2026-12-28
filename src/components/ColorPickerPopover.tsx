@@ -729,7 +729,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-start sm:justify-end sm:p-0 sm:pt-[58px] sm:pr-3 sm:pb-3 bg-transparent"
+      className="fixed inset-0 z-40 flex items-end justify-center p-0 pt-[max(10px,env(safe-area-inset-top,0px))] sm:items-start sm:justify-end sm:p-0 sm:pt-[58px] sm:pr-3 sm:pb-3 [@media(max-height:500px)]:!pt-[max(8px,env(safe-area-inset-top,0px))] [@media(max-height:500px)]:!pb-[max(8px,env(safe-area-inset-bottom,0px))] bg-transparent"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -746,9 +746,9 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
             : phoneSheet.isExpanded
             ? 'h-[min(84dvh,720px)] max-h-[min(84dvh,720px)]'
             : pickerTab === 'mix'
-            ? 'max-h-[min(74dvh,520px)]'
+            ? 'max-h-[min(82dvh,560px)]'
             : 'max-h-[min(58dvh,480px)]'
-        } sm:h-auto sm:max-h-[min(calc(100dvh-74px),640px)] [@media(max-height:500px)]:max-h-[calc(100dvh-18px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl ${
+        } sm:h-auto sm:max-h-[min(calc(100dvh-74px),640px)] [@media(max-height:500px)]:max-h-[calc(100dvh-16px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] rounded-t-3xl rounded-b-none sm:rounded-2xl ${
           pickerTab === 'mix' && modeProfile.showPaintMixer
             ? 'pb-0'
             : 'pb-[max(6px,env(safe-area-inset-bottom,0px))] sm:pb-0'
@@ -761,7 +761,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         <PhoneSheetHandle sheet={phoneSheet} bgClassName="bg-white/96" />
 
         {/* Clean Two-Tier Header: Actions on Top, Full-Width Color Name Below */}
-        <div className="px-3 pt-2 pb-2 border-b border-black/10 shrink-0 space-y-1.5">
+        <div className="px-3 pt-1.5 pb-1.5 [@media(max-height:500px)]:py-1 border-b border-black/10 shrink-0 space-y-1 [@media(max-height:500px)]:space-y-0.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 shrink-0">
               <div className="flex items-center rounded-xl overflow-hidden border border-black/15 h-8 shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)]">
@@ -848,7 +848,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         </div>
 
         {/* Clean Tab Switcher: Tones | Wheel | [Mix] | [Multi] | Palettes */}
-        <div className="px-3 py-1.5 border-b border-black/10 shrink-0">
+        <div className="px-3 py-1 [@media(max-height:500px)]:py-0.5 border-b border-black/10 shrink-0">
           {(() => {
             const tabCount =
               3 +
@@ -864,7 +864,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                   type="button"
                   onClick={() => selectPickerTab('quick')}
                   aria-pressed={pickerTab === 'quick'}
-                  className={`min-h-[34px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                  className={`min-h-[34px] [@media(max-height:500px)]:min-h-[30px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                     pickerTab === 'quick'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
                       : 'text-[#52525E] hover:text-[#141418]'
@@ -877,7 +877,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                   type="button"
                   onClick={() => selectPickerTab('wheel')}
                   aria-pressed={pickerTab === 'wheel'}
-                  className={`min-h-[34px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                  className={`min-h-[34px] [@media(max-height:500px)]:min-h-[30px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                     pickerTab === 'wheel'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
                       : 'text-[#52525E] hover:text-[#141418]'
@@ -891,7 +891,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                     type="button"
                     onClick={() => selectPickerTab('mix')}
                     aria-pressed={pickerTab === 'mix'}
-                    className={`min-h-[34px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                    className={`min-h-[34px] [@media(max-height:500px)]:min-h-[30px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                       pickerTab === 'mix'
                         ? 'bg-[#E85D3F] text-white shadow-sm'
                         : 'text-[#52525E] hover:text-[#141418]'
@@ -907,7 +907,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                     onClick={() => selectPickerTab('rainbow')}
                     aria-pressed={pickerTab === 'rainbow'}
                     aria-label="Rainbow and multicolor brush"
-                    className={`relative min-h-[34px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                    className={`relative min-h-[34px] [@media(max-height:500px)]:min-h-[30px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                       pickerTab === 'rainbow'
                         ? 'bg-[#E85D3F] text-white shadow-sm'
                         : 'text-[#52525E] hover:text-[#141418]'
@@ -931,7 +931,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                   type="button"
                   onClick={() => selectPickerTab('saved')}
                   aria-pressed={pickerTab === 'saved'}
-                  className={`min-h-[34px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
+                  className={`min-h-[34px] [@media(max-height:500px)]:min-h-[30px] py-0.5 rounded-lg text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                     pickerTab === 'saved'
                       ? 'bg-[#E85D3F] text-white shadow-sm'
                       : 'text-[#52525E] hover:text-[#141418]'

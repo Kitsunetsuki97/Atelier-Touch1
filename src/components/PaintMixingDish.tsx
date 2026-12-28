@@ -448,9 +448,9 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
   const mixedInfo = describeColor(mixedPreviewHex);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className="flex-[0_1_auto] min-h-0 flex flex-col overflow-hidden">
       {/* Upper Workspace: Paint Wells + Flexible Porcelain Mixing Dish */}
-      <div className="flex-1 min-h-0 px-3 pt-2 pb-2 flex flex-col gap-2 overflow-hidden">
+      <div className="flex-[0_1_auto] min-h-0 px-3 pt-2 pb-2 [@media(max-height:500px)]:py-1.5 flex flex-col gap-2 [@media(max-height:500px)]:gap-1.5 overflow-hidden">
         {/* Compact 5×2 Studio Paint Wells */}
         <div className="shrink-0 grid grid-cols-5 gap-1">
           {STUDIO_PIGMENTS.map((pigment) => {
@@ -467,7 +467,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
                 aria-pressed={isSelected}
                 aria-label={`Load ${pigment.name}`}
                 title={pigment.name}
-                className={`h-7 sm:h-8 rounded-lg border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.28)] transition active:scale-95 ${
+                className={`h-7 sm:h-8 [@media(max-height:500px)]:h-6 rounded-lg border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.28)] transition active:scale-95 ${
                   isSelected
                     ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[var(--surface)] border-white scale-[1.03]'
                     : 'border-black/14 hover:border-black/32'
@@ -494,7 +494,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
             aria-pressed={mode === 'paint' && selectedWellId === 'active'}
             aria-label="Load your current color onto mixing dish"
             title="Your Current Color"
-            className={`h-7 sm:h-8 rounded-lg border flex items-center justify-center text-[10px] font-semibold tracking-tight shadow-[inset_0_1px_2px_rgba(255,255,255,0.24)] transition active:scale-95 ${
+            className={`h-7 sm:h-8 [@media(max-height:500px)]:h-6 rounded-lg border flex items-center justify-center text-[10px] font-semibold tracking-tight shadow-[inset_0_1px_2px_rgba(255,255,255,0.24)] transition active:scale-95 ${
               mode === 'paint' && selectedWellId === 'active'
                 ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[var(--surface)] border-white scale-[1.03]'
                 : 'border-black/18 hover:border-black/40'
@@ -512,10 +512,10 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           </button>
         </div>
 
-        {/* Flexible Glazed Porcelain Mixing Dish (compresses smoothly on short screens so bottom buttons never clip) */}
+        {/* Flexible Glazed Porcelain Mixing Dish (keeps natural height when space allows; shrinks cleanly on short screens) */}
         <div
           data-keep-light=""
-          className="relative flex-[1_1_144px] min-h-[82px] max-h-[168px] w-full rounded-2xl overflow-hidden border border-black/14 shadow-[inset_0_2px_8px_rgba(68,56,40,0.08)] bg-[#EFE9DD]"
+          className="relative w-full max-w-[300px] mx-auto h-[144px] [@media(max-height:500px)]:h-[116px] shrink min-h-[76px] rounded-2xl overflow-hidden border border-black/14 shadow-[inset_0_2px_8px_rgba(68,56,40,0.08)] bg-[#EFE9DD]"
         >
           <canvas
             ref={displayCanvasRef}
@@ -581,7 +581,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
       </div>
 
       {/* Pinned Bottom Edge Action Bar: Paint | Swirl | Pick + Save + Clear */}
-      <div className="shrink-0 px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:pb-2 border-t border-black/10 bg-[#F6F7F9] flex items-center gap-1.5">
+      <div className="shrink-0 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom,0px))] sm:pb-2.5 [@media(max-height:500px)]:pt-1.5 [@media(max-height:500px)]:pb-[max(6px,env(safe-area-inset-bottom,0px))] border-t border-black/10 bg-[#F6F7F9] flex items-center gap-1.5">
         <div className="flex-1 min-w-0 h-9 grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-[#EEF0F4] border border-black/10">
           <button
             type="button"

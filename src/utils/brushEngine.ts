@@ -1323,7 +1323,7 @@ function renderDab(
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = radius <= 16 ? 'high' : 'medium';
+  ctx.imageSmoothingQuality = 'medium';
   ctx.globalAlpha = dabDrawAlpha;
 
   for (let i = 0; i < symCount; i++) {
@@ -1340,9 +1340,11 @@ function renderDab(
 
     let drawnMaxRadius = Math.min(localR, Math.max(1, half - 2));
     sctx.save();
-    sctx.beginPath();
-    sctx.rect(0, 0, dim, dim);
-    sctx.clip();
+    if (localR > half - 2) {
+      sctx.beginPath();
+      sctx.rect(0, 0, dim, dim);
+      sctx.clip();
+    }
     sctx.translate(half, half);
     sctx.rotate(ang);
     if (roundness < 0.995) sctx.scale(1, roundness);
@@ -1389,9 +1391,11 @@ function renderDab(
         const dW = rawDW * dFit;
         const dH = rawDH * dFit;
         sctx.save();
-        sctx.beginPath();
-        sctx.rect(0, 0, dim, dim);
-        sctx.clip();
+        if (dFit < 1 || rawDW > dim - 2 || rawDH > dim - 2) {
+          sctx.beginPath();
+          sctx.rect(0, 0, dim, dim);
+          sctx.clip();
+        }
         sctx.globalCompositeOperation = sp.dualCombineMode === 'subtract' ? 'destination-out' : 'destination-in';
         sctx.translate(half, half);
         sctx.rotate(ang);

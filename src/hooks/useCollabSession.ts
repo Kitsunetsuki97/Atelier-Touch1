@@ -361,9 +361,16 @@ export function useCollabSession({
       },
       onLiveStroke: (chunk: CollabLiveStrokeChunk) => {
         if (chunk.clientId === collabSelfIdRef.current) return;
+        const { width, height } = canvasSizeRef.current;
+        if (!collabLiveCanvasRef.current || collabLiveCanvasRef.current.width !== width || collabLiveCanvasRef.current.height !== height) {
+          const fresh = document.createElement('canvas');
+          fresh.width = width;
+          fresh.height = height;
+          collabLiveCanvasRef.current = fresh;
+        }
         const c = collabLiveCanvasRef.current;
-        const ctx = c?.getContext('2d');
-        if (!c || !ctx || !chunk.points || chunk.points.length === 0) return;
+        const ctx = c.getContext('2d');
+        if (!ctx || !chunk.points || chunk.points.length === 0) return;
 
         ctx.save();
         ctx.lineCap = 'round';
