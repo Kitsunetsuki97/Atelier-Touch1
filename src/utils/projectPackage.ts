@@ -47,7 +47,7 @@ export interface FolderSyncStatus {
   lastSyncedAt: number | null;
 }
 
-interface DirectoryHandleLike {
+export interface DirectoryHandleLike {
   name: string;
   queryPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<string>;
   requestPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<string>;

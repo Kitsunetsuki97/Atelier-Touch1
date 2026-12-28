@@ -7,7 +7,11 @@ import {
 } from '../types/studio';
 import { hexToRgb } from './color';
 import { subscribePaperHeightmapLoaded } from '../assets/textures/paperManifest';
-import { getPaperTextureTiles, isDarkPaperHex } from './paperTexture';
+import {
+  PAPER_DOCUMENT_REPEAT_PX,
+  getPaperTextureTiles,
+  isDarkPaperHex,
+} from './paperTexture';
 
 /**
  * WebGL2 (#version 300 es) Sparse 256×256 Tiled Canvas, Paper Tooth & Pigment Compositor
@@ -57,6 +61,9 @@ export interface WebGLRenderFrameOptions {
   liveStrokeCanvas: HTMLCanvasElement | null;
   liveStrokeOpacity: number;
   liveStrokeDirtyRect: DirtyRect | null;
+  liveStrokeTileMask?: Uint8Array | null;
+  liveStrokeTileCols?: number;
+  liveStrokeTileRows?: number;
   liveStrokeIsEraser: boolean;
   liveStrokePigmentGlaze: boolean;
   canvasWidth: number;
@@ -155,8 +162,7 @@ void main() {
     vec3 c2 = vec3(0.8980, 0.9059, 0.9216); // #E5E7EB
     outColor = vec4(mix(c1, c2, checker), 1.0);
   } else if (uHasPaperBase > 0.5) {
-    float tileScale = max(0.25, uScale * 0.85);
-    float repeatDoc = (256.0 * tileScale) / max(0.0001, uScale);
+    const float repeatDoc = ${PAPER_DOCUMENT_REPEAT_PX.toFixed(1)};
     vec3 texRgb = texture(uPaperBaseTex, vDocPos / repeatDoc).rgb;
     vec3 base = uBgColor.rgb;
     vec3 blended = uIsDarkBg > 0.5 ? blendSoftLight(base, texRgb) : (base * texRgb);
@@ -250,8 +256,7 @@ void main() {
     return;
   }
 
-  float tileScale = max(0.25, uScale * 0.85);
-  float repeatDoc = (256.0 * tileScale) / max(0.0001, uScale);
+  const float repeatDoc = ${PAPER_DOCUMENT_REPEAT_PX.toFixed(1)};
   vec2 paperUv = docPos / repeatDoc;
 
   vec3 texBase = texture(uPaperBaseTex, paperUv).rgb;
@@ -1036,6 +1041,9 @@ export class WebGLTiledRenderer {
       liveStrokeCanvas,
       liveStrokeOpacity,
       liveStrokeDirtyRect,
+      liveStrokeTileMask,
+      liveStrokeTileCols,
+      liveStrokeTileRows,
       liveStrokeIsEraser,
       canvasWidth,
       canvasHeight,
@@ -1239,7 +1247,38 @@ export class WebGLTiledRenderer {
         const liveEntry = this.getOrCreateLayerEntry(LIVE_LAYER_ID);
         liveEntry.fullDirty = false;
         if (liveStrokeDirtyRect) {
-          this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
+          if (
+            liveStrokeTileMask &&
+            liveStrokeTileCols &&
+            liveStrokeTileRows &&
+            liveStrokeTileMask.length >= liveStrokeTileCols * liveStrokeTileRows
+          ) {
+            const x0 = Math.max(0, Math.floor(liveStrokeDirtyRect.x));
+            const y0 = Math.max(0, Math.floor(liveStrokeDirtyRect.y));
+            const x1 = Math.min(this.docWidth || liveStrokeDirtyRect.x + liveStrokeDirtyRect.w, Math.ceil(liveStrokeDirtyRect.x + liveStrokeDirtyRect.w));
+            const y1 = Math.min(this.docHeight || liveStrokeDirtyRect.y + liveStrokeDirtyRect.h, Math.ceil(liveStrokeDirtyRect.y + liveStrokeDirtyRect.h));
+            if (x1 > x0 && y1 > y0) {
+              const startTx = Math.max(0, Math.floor(x0 / GPU_TILE_SIZE));
+              const endTx = Math.min(liveStrokeTileCols - 1, Math.floor((x1 - 1) / GPU_TILE_SIZE));
+              const startTy = Math.max(0, Math.floor(y0 / GPU_TILE_SIZE));
+              const endTy = Math.min(liveStrokeTileRows - 1, Math.floor((y1 - 1) / GPU_TILE_SIZE));
+              let addedAny = false;
+              for (let ty = startTy; ty <= endTy; ty++) {
+                const rowOff = ty * liveStrokeTileCols;
+                for (let tx = startTx; tx <= endTx; tx++) {
+                  if (liveStrokeTileMask[rowOff + tx]) {
+                    liveEntry.dirtyTiles.add(tileKey(tx, ty));
+                    addedAny = true;
+                  }
+                }
+              }
+              if (!addedAny) {
+                this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
+              }
+            }
+          } else {
+            this.markLayerDirtyRect(LIVE_LAYER_ID, liveStrokeDirtyRect);
+          }
         }
         const syncedLive = this.syncLayer(gl, LIVE_LAYER_ID, liveStrokeCanvas);
         drawEntryTiles(syncedLive, liveStrokeOpacity * layer.opacity);

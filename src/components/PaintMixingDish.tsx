@@ -12,8 +12,8 @@ interface PaintMixingDishProps {
 }
 
 const DISH_W = 300;
-const DISH_H = 168;
-const KNIFE_RADIUS = 22;
+const DISH_H = 144;
+const KNIFE_RADIUS = 20;
 const DISH_STORAGE_KEY = 'atelier_paint_mixing_dish_rgba_v2';
 
 const STUDIO_PIGMENTS: { id: string; name: string; hex: string }[] = [
@@ -448,138 +448,146 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
   const mixedInfo = describeColor(mixedPreviewHex);
 
   return (
-    <div className="space-y-3">
-      {/* Clean 5×2 Studio Paint Wells */}
-      <div className="grid grid-cols-5 gap-1.5">
-        {STUDIO_PIGMENTS.map((pigment) => {
-          const isSelected = mode === 'paint' && selectedWellId === pigment.id;
-          const info = describeColor(pigment.hex);
-          return (
-            <button
-              key={pigment.id}
-              type="button"
-              onClick={() => {
-                setSelectedWellId(pigment.id);
-                setMode('paint');
-              }}
-              aria-pressed={isSelected}
-              aria-label={`Load ${pigment.name}`}
-              title={pigment.name}
-              className={`h-9 rounded-xl border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.28)] transition active:scale-95 ${
-                isSelected
-                  ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-white scale-[1.03]'
-                  : 'border-black/14 hover:border-black/32'
-              }`}
-              style={{ backgroundColor: pigment.hex }}
-            >
-              {isSelected && (
-                <Check
-                  className="w-4 h-4 stroke-[2.5]"
-                  style={{ color: info.isLight ? '#141418' : '#FFFFFF' }}
-                />
-              )}
-            </button>
-          );
-        })}
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Upper Workspace: Paint Wells + Flexible Porcelain Mixing Dish */}
+      <div className="flex-1 min-h-0 px-3 pt-2 pb-2 flex flex-col gap-2 overflow-hidden">
+        {/* Compact 5×2 Studio Paint Wells */}
+        <div className="shrink-0 grid grid-cols-5 gap-1">
+          {STUDIO_PIGMENTS.map((pigment) => {
+            const isSelected = mode === 'paint' && selectedWellId === pigment.id;
+            const info = describeColor(pigment.hex);
+            return (
+              <button
+                key={pigment.id}
+                type="button"
+                onClick={() => {
+                  setSelectedWellId(pigment.id);
+                  setMode('paint');
+                }}
+                aria-pressed={isSelected}
+                aria-label={`Load ${pigment.name}`}
+                title={pigment.name}
+                className={`h-7 sm:h-8 rounded-lg border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.28)] transition active:scale-95 ${
+                  isSelected
+                    ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[var(--surface)] border-white scale-[1.03]'
+                    : 'border-black/14 hover:border-black/32'
+                }`}
+                style={{ backgroundColor: pigment.hex }}
+              >
+                {isSelected && (
+                  <Check
+                    className="w-3.5 h-3.5 stroke-[2.5]"
+                    style={{ color: info.isLight ? '#141418' : '#FFFFFF' }}
+                  />
+                )}
+              </button>
+            );
+          })}
 
-        {/* 10th Well: Load your current brush color onto the dish */}
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedWellId('active');
-            setMode('paint');
-          }}
-          aria-pressed={mode === 'paint' && selectedWellId === 'active'}
-          aria-label="Load your current color onto mixing dish"
-          title="Your Current Color"
-          className={`h-9 rounded-xl border flex items-center justify-center text-[10.5px] font-semibold tracking-tight shadow-[inset_0_1px_2px_rgba(255,255,255,0.24)] transition active:scale-95 ${
-            mode === 'paint' && selectedWellId === 'active'
-              ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-white border-white scale-[1.03]'
-              : 'border-black/18 hover:border-black/40'
-          }`}
-          style={{
-            backgroundColor: activeColor,
-            color: describeColor(activeColor).isLight ? '#141418' : '#FFFFFF',
-          }}
-        >
-          {mode === 'paint' && selectedWellId === 'active' ? (
-            <Check className="w-4 h-4 stroke-[2.5]" />
-          ) : (
-            <span>Mine</span>
-          )}
-        </button>
-      </div>
-
-      {/* Glazed Porcelain Mixing Dish */}
-      <div className="relative rounded-2xl overflow-hidden border border-black/14 shadow-[inset_0_2px_8px_rgba(68,56,40,0.08)] bg-[#EFE9DD]">
-        <canvas
-          ref={displayCanvasRef}
-          width={DISH_W}
-          height={DISH_H}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          aria-label="Porcelain paint mixing dish — tap a paint above, then dab and swirl with one finger"
-          className={`w-full block select-none ${
-            mode === 'pick' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
-          }`}
-          style={{ aspectRatio: `${DISH_W} / ${DISH_H}`, touchAction: 'none' }}
-        />
-
-        {/* Subtle Empty-Dish Prompt */}
-        {!hasPaintOnDish && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
-            <span className="text-[12px] font-semibold text-[#665C4E]">
-              Tap a paint above, then mix here
-            </span>
-            <span className="text-[10.5px] text-[#8E8271] mt-0.5">
-              One finger to paint, swirl, or pick
-            </span>
-          </div>
-        )}
-
-        {/* Floating Live Color Loupe */}
-        {loupe && (
-          <div
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-[150%] w-11 h-11 rounded-full border-[3px] border-white shadow-[0_8px_22px_rgba(20,20,24,0.28)]"
-            style={{
-              left: `${clamp(loupe.x, 12, 88)}%`,
-              top: `${clamp(loupe.y, 26, 92)}%`,
-              backgroundColor: loupe.hex,
+          {/* 10th Well: Load your current brush color onto the dish */}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedWellId('active');
+              setMode('paint');
             }}
-          />
-        )}
+            aria-pressed={mode === 'paint' && selectedWellId === 'active'}
+            aria-label="Load your current color onto mixing dish"
+            title="Your Current Color"
+            className={`h-7 sm:h-8 rounded-lg border flex items-center justify-center text-[10px] font-semibold tracking-tight shadow-[inset_0_1px_2px_rgba(255,255,255,0.24)] transition active:scale-95 ${
+              mode === 'paint' && selectedWellId === 'active'
+                ? 'ring-2 ring-[#E85D3F] ring-offset-1 ring-offset-[var(--surface)] border-white scale-[1.03]'
+                : 'border-black/18 hover:border-black/40'
+            }`}
+            style={{
+              backgroundColor: activeColor,
+              color: describeColor(activeColor).isLight ? '#141418' : '#FFFFFF',
+            }}
+          >
+            {mode === 'paint' && selectedWellId === 'active' ? (
+              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+            ) : (
+              <span>Mine</span>
+            )}
+          </button>
+        </div>
 
-        {/* Quiet Porcelain Footer Readout */}
-        {hasPaintOnDish && (
-          <div className="pointer-events-none absolute bottom-2 inset-x-3 flex items-center justify-between gap-2 text-[10.5px] text-[#5C5346] font-medium">
-            <span className="truncate">
-              {mode === 'paint'
-                ? selectedWellLabel
-                : mode === 'swirl'
-                ? 'Swirl to blend'
-                : 'Tap to sample'}
-            </span>
-            <span className="flex items-center gap-1.5 shrink-0 max-w-[130px]">
-              <span
-                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
-                style={{ backgroundColor: mixedPreviewHex }}
-              />
-              <span className="truncate font-medium">{mixedInfo.name}</span>
-            </span>
-          </div>
-        )}
+        {/* Flexible Glazed Porcelain Mixing Dish (compresses smoothly on short screens so bottom buttons never clip) */}
+        <div
+          data-keep-light=""
+          className="relative flex-[1_1_144px] min-h-[82px] max-h-[168px] w-full rounded-2xl overflow-hidden border border-black/14 shadow-[inset_0_2px_8px_rgba(68,56,40,0.08)] bg-[#EFE9DD]"
+        >
+          <canvas
+            ref={displayCanvasRef}
+            width={DISH_W}
+            height={DISH_H}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            aria-label="Porcelain paint mixing dish — tap a paint above, then dab and swirl with one finger"
+            className={`w-full h-full block select-none ${
+              mode === 'pick' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+            }`}
+            style={{ touchAction: 'none' }}
+          />
+
+          {/* Subtle Empty-Dish Prompt */}
+          {!hasPaintOnDish && (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
+              <span className="text-[11.5px] font-semibold text-[#665C4E]">
+                Tap a paint above, then mix here
+              </span>
+              <span className="text-[10px] text-[#8E8271] mt-0.5">
+                One finger to paint, swirl, or pick
+              </span>
+            </div>
+          )}
+
+          {/* Floating Live Color Loupe */}
+          {loupe && (
+            <div
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-[150%] w-10 h-10 rounded-full border-[3px] border-white shadow-[0_8px_22px_rgba(20,20,24,0.28)]"
+              style={{
+                left: `${clamp(loupe.x, 12, 88)}%`,
+                top: `${clamp(loupe.y, 26, 92)}%`,
+                backgroundColor: loupe.hex,
+              }}
+            />
+          )}
+
+          {/* Quiet Porcelain Footer Readout */}
+          {hasPaintOnDish && (
+            <div className="pointer-events-none absolute bottom-1.5 inset-x-2.5 flex items-center justify-between gap-2 text-[10px] text-[#5C5346] font-medium">
+              <span className="shrink-0">
+                {mode === 'paint'
+                  ? selectedWellLabel
+                  : mode === 'swirl'
+                  ? 'Swirl to blend'
+                  : 'Tap to sample'}
+              </span>
+              <span className="flex items-center justify-end gap-1 min-w-0 flex-1 text-right">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                  style={{ backgroundColor: mixedPreviewHex }}
+                />
+                <span title={mixedInfo.name} className="leading-tight line-clamp-2 break-words font-medium">
+                  {mixedInfo.name}
+                </span>
+              </span>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Balanced Bottom Action Row: Paint | Swirl | Pick + Save + Clear */}
-      <div className="flex items-center gap-1.5">
-        <div className="flex-1 h-10 grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF0F4] border border-black/10">
+      {/* Pinned Bottom Edge Action Bar: Paint | Swirl | Pick + Save + Clear */}
+      <div className="shrink-0 px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom,0px))] sm:pb-2 border-t border-black/10 bg-[#F6F7F9] flex items-center gap-1.5">
+        <div className="flex-1 min-w-0 h-9 grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-[#EEF0F4] border border-black/10">
           <button
             type="button"
             onClick={() => setMode('paint')}
             aria-pressed={mode === 'paint'}
-            className={`h-full rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            className={`h-full px-1 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition whitespace-nowrap overflow-hidden ${
               mode === 'paint'
                 ? 'bg-[#E85D3F] text-white shadow-sm'
                 : 'text-[#52525E] hover:text-[#141418]'
@@ -592,7 +600,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
             type="button"
             onClick={() => setMode('swirl')}
             aria-pressed={mode === 'swirl'}
-            className={`h-full rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            className={`h-full px-1 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition whitespace-nowrap overflow-hidden ${
               mode === 'swirl'
                 ? 'bg-[#E85D3F] text-white shadow-sm'
                 : 'text-[#52525E] hover:text-[#141418]'
@@ -605,7 +613,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
             type="button"
             onClick={() => setMode('pick')}
             aria-pressed={mode === 'pick'}
-            className={`h-full rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            className={`h-full px-1 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition whitespace-nowrap overflow-hidden ${
               mode === 'pick'
                 ? 'bg-[#E85D3F] text-white shadow-sm'
                 : 'text-[#52525E] hover:text-[#141418]'
@@ -622,10 +630,10 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           disabled={isColorSaved}
           aria-label={isColorSaved ? 'Mixed color already saved' : 'Save mixed color to swatches'}
           title={isColorSaved ? 'Saved to swatches' : 'Save mixed color'}
-          className={`h-10 w-10 rounded-xl border flex items-center justify-center transition active:scale-95 shrink-0 ${
+          className={`h-9 w-9 rounded-xl border flex items-center justify-center transition active:scale-95 shrink-0 ${
             isColorSaved
-              ? 'bg-[#E85D3F]/14 border-[#E85D3F]/45 text-[#C84023]'
-              : 'bg-[#F3F4F6] hover:bg-black/[0.08] border-black/10 text-[#141418]'
+              ? 'bg-[#E85D3F]/16 border-[#E85D3F]/45 text-[#E85D3F]'
+              : 'bg-white hover:bg-[#FAFAFC] border-black/10 text-[#141418]'
           }`}
         >
           {isColorSaved ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
@@ -637,7 +645,7 @@ export const PaintMixingDish: React.FC<PaintMixingDishProps> = ({
           disabled={!hasPaintOnDish}
           aria-label="Clear porcelain mixing dish"
           title="Clear dish"
-          className="h-10 w-10 rounded-xl bg-[#F3F4F6] hover:bg-black/[0.08] disabled:opacity-35 border border-black/10 text-[#52525E] hover:text-[#141418] flex items-center justify-center transition active:scale-95 shrink-0"
+          className="h-9 w-9 rounded-xl bg-white hover:bg-[#FAFAFC] disabled:opacity-35 border border-black/10 text-[#52525E] hover:text-[#141418] flex items-center justify-center transition active:scale-95 shrink-0"
         >
           <RotateCcw className="w-4 h-4" />
         </button>

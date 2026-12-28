@@ -10,10 +10,10 @@ interface StudioArtIconProps {
  * High-contrast ink-black (#141418) + crisp white (#FFFFFF) dual-tone artwork.
  */
 
-const INK = '#141418';
-const WHITE = '#FFFFFF';
-const SILVER = '#D4D4DA';
-const SLATE = '#52525E';
+const INK = 'var(--ink)';
+const WHITE = 'var(--surface)';
+const SILVER = 'var(--studio-glyph-ferrule)';
+const SLATE = 'var(--studio-glyph-stroke-muted)';
 
 export const MirrorViewArt: React.FC<StudioArtIconProps> = ({
   className = 'w-7 h-7',

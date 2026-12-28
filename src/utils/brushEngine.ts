@@ -10,32 +10,21 @@
  *  - Clean Smudge/Bloom/Grain blend engine, scanline flood fill, shapes & predicted tip
  */
 
+
 import {
-  AirbrushNozzleMode,
-  BlendSmoothingCurve,
-  BlendToolMode,
-  BrushFlavor,
   BrushShaderParams,
   BrushStampStyle,
-  BrushToolType,
-  DEFAULT_BLEND_SMOOTHING_CURVE,
   DEFAULT_BRUSH_SHADER_PARAMS,
   DirtyRect,
-  EraserStyle,
-  MultiColorMode,
-  MultiColorOrientation,
-  PaperTextureMode,
-  PatternPlacementMode,
   SPenInputSample,
   SPenPressureCurve,
-  StabilizerMode,
   SymmetryMode,
   ToolSettings,
-  ToolType,
   VectorPoint,
   VectorStrokeOp,
 } from '../types/studio';
-import { clamp, hexToRgb, rgbToHex, RGB } from './color';
+import type { SeamlessGrainId } from './brushes';
+import { clamp, hexToRgb, rgbToHex } from './color';
 import {
   mixKubelkaMunkHex,
   mixKubelkaMunkRgb,
@@ -47,302 +36,70 @@ import {
   normalizeSPenHardwarePressure,
 } from './sPenUtils';
 import { HISTORY_TILE_SIZE } from './tiledHistory';
-import {
-  ProceduralTipId,
-  SeamlessGrainId,
-  getProceduralTipCanvas,
-  getSeamlessGrainCanvas,
-} from './brushes';
-import { getExternalBrushTipCanvas } from '../assets/textures/brushTipManifest';
 import { getGlobalCanvasPaperState } from './paperTexture';
+import {
+  ActiveStrokeSession,
+  BristleReservoir,
+  CanvasPigmentSample,
+  PredictedCanvasPoint,
+  StrokeAssistOptions,
+  StrokePoint,
+  VectorToolType,
+  computeRopeScreenPx,
+  get2dCtx,
+  getSymmetryAngles,
+  getSymmetryPoints,
+  mapCanvasPaperToGrain,
+  mixHexColors,
+  smoothstep01,
+  smoothstepRange,
+} from './brushEngineTypes';
+import {
+  SCRATCH_CAP,
+  drawRadialTip,
+  ensureTieredDabScratch,
+  getCustomGrainField,
+  getGrainField,
+  getGrainMaskPattern,
+  getMultiColorCustomTip,
+  getMultiColorProceduralTip,
+  getMultiColorRadialTip,
+  getTintedCustomTip,
+  getTintedProceduralTip,
+  preloadCustomBrushTip,
+} from './brushTipCache';
 
-function mapCanvasPaperToGrain(mode: PaperTextureMode): SeamlessGrainId | null {
-  switch (mode) {
-    case 'sketch':
-      return 'fluffySketchTooth';
-    case 'hot-press':
-      return 'fineToothSketchbook';
-    case 'cold-press':
-      return 'coldPressWatercolor';
-    case 'rough-watercolor':
-      return 'roughCottonRag';
-    case 'laid-charcoal':
-      return 'laidCharcoalPaper';
-    case 'canvas-weave':
-      return 'stretchedCanvasWeave';
-    default:
-      return null;
-  }
-}
-
-/* ─── Public Types ─── */
-
-export type VectorToolType = Exclude<ToolType, 'fill' | 'blend'>;
-
-export interface StrokePoint {
-  x: number;
-  y: number;
-  pressure: number;
-  timestamp: number;
-}
-
-export interface CatmullRomNode {
-  x: number;
-  y: number;
-  pressure: number;
-  tiltMag: number;
-  velocity: number;
-}
-
-export interface PredictedCanvasPoint {
-  x: number;
-  y: number;
-  pressure: number;
-}
-
-export interface CanvasPigmentSample {
-  r: number;
-  g: number;
-  b: number;
-  wetness: number;
-}
-
-export type CanvasPigmentSampler = (
-  canvasX: number,
-  canvasY: number,
-  out: CanvasPigmentSample
-) => boolean;
-
-export interface BristleReservoir {
-  slots: number;
-  offsets: Float32Array;
-  widthMul: Float32Array;
-  staggers: Float32Array;
-  loads: Float32Array;
-  ridgeBias: Float32Array;
-  r: Float32Array;
-  g: Float32Array;
-  b: Float32Array;
-  dirty: Uint8Array;
-  lastMixDist: number;
-  initializedFromHex: string;
-}
-
-export interface StrokeAssistOptions {
-  globalStabilization?: number;
-  globalMotionFiltering?: number;
-  viewportScale?: number;
-  rightHanded?: boolean;
-  sPen?: {
-    pressureEnabled?: boolean;
-    pressureOpacity?: number;
-    pressureCurve?: SPenPressureCurve;
-    tiltEnabled?: boolean;
-    tiltStrength?: number;
-    azimuthEnabled?: boolean;
-    initialSample?: SPenInputSample;
-  };
-}
-
-export interface ActiveStrokeSession {
-  tool: VectorToolType;
-  stampStyle: BrushStampStyle;
-  brushFlavor?: BrushFlavor;
-  eraserStyle: EraserStyle;
-  color: string;
-  activeColor: string;
-  size: number;
-  opacity: number;
-  taper: number;
-  thinness: number;
-  streamline: number;
-  ropeStabilization: number;
-  stabilizerMode: StabilizerMode;
-  ropeScreenPx: number;
-  ropeRadius: number;
-  ropeX: number;
-  ropeY: number;
-  ropeRawX: number;
-  ropeRawY: number;
-  ropePulled: boolean;
-  smoothing: number;
-  motionFiltering: number;
-  motionWindow: { x: number; y: number }[];
-  nozzleSpread: number;
-  nozzleMode: AirbrushNozzleMode;
-  scatterRandomness: number;
-  colorRandomness: number;
-  bristleSpread: number;
-  wetness: number;
-  mixSpeed: number;
-  mixDryPaint: boolean;
-  pigmentMixing: boolean;
-  multiColorEnabled: boolean;
-  multiColorMode: MultiColorMode;
-  multiColorOrientation: MultiColorOrientation;
-  multiColors: string[];
-  stampIndex: number;
-  symmetry: SymmetryMode;
-  canvasWidth: number;
-  canvasHeight: number;
-  pointerType: string;
-  lastPoint: StrokePoint;
-  lastMid: { x: number; y: number };
-  lastRaw: { x: number; y: number };
-  lastVelocity: { vx: number; vy: number };
-  lastAngle: number;
-  smoothedVelocity: number;
-  smoothedPressure: number;
-  totalDistance: number;
-  catmullRing: CatmullRomNode[];
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  frameMinX: number;
-  frameMinY: number;
-  frameMaxX: number;
-  frameMaxY: number;
-  tileCols: number;
-  tileRows: number;
-  dirtyTileMask: Uint8Array;
-  initialSeed: number;
-  rngState: number;
-  recordedPoints: VectorPoint[];
-  sPenPressureEnabled: boolean;
-  sPenPressureOpacity: number;
-  sPenPressureCurve: SPenPressureCurve;
-  sPenTiltEnabled: boolean;
-  sPenTiltStrength: number;
-  sPenAzimuthEnabled: boolean;
-  rightHanded: boolean;
-  smoothedTiltMag: number;
-  tiltAzimuthRad: number;
-  barrelTwistRad: number;
-  nextGeoDist: number;
-  geoNodeCount: number;
-  lastGeoAnchors: { x: number; y: number }[] | null;
-  nextStampDist: number;
-  strokeStampCount: number;
-  patternPlacement: PatternPlacementMode;
-  patternScale: number;
-  patternAngleRad: number;
-  shaderParams?: BrushShaderParams;
-  grainOffsetX: number;
-  grainOffsetY: number;
-  nextDualDist: number;
-  patternOrigin: { x: number; y: number };
-  patternAngleLocked: boolean;
-  /** True for clean, crisp round ink/fineliner strokes rendered with analytical sub-pixel AA paths. */
-  smoothInkActive?: boolean;
-  smoothInkLast?: { x: number; y: number; r: number; a: number };
-  smoothInkMid?: { x: number; y: number; r: number; a: number };
-  patternLockedAngleRad: number;
-  geoPatternHasPainted: boolean;
-  flowSmoothedAngle: number | null;
-  lastFlowEdges:
-    | { lx: number; ly: number; rx: number; ry: number; nx: number; ny: number }[]
-    | null;
-  bristleReservoir?: BristleReservoir;
-  sampleCanvasPigment?: CanvasPigmentSampler;
-  clearWaterMode?: boolean;
-  waterLiftMode?: boolean;
-  whiteAsWaterMode?: boolean;
-  samplePaperMoisture?: (cx: number, cy: number) => number;
-  onLiveWetPigment?: (
-    cx: number,
-    cy: number,
-    radius: number,
-    hex: string,
-    alpha: number,
-    wetness: number
-  ) => void;
-  onLiveClearWater?: (cx: number, cy: number, radius: number, alpha: number) => void;
-  hasLiveWetInjected?: boolean;
-}
-
-export interface BlendSession {
-  size: number;
-  strength: number;
-  mode: BlendToolMode;
-  symmetry: SymmetryMode;
-  canvasWidth: number;
-  canvasHeight: number;
-  lastX: number;
-  lastY: number;
-  lastTimestamp: number;
-  pointerType: string;
-  pressureEnabled: boolean;
-  pressureSensitivity: number;
-  smoothing: number;
-  smoothingCurve: BlendSmoothingCurve;
-  smoothedPressure: number;
-  smoothedVelocity: number;
-  sPenPressureEnabled: boolean;
-  sPenPressureCurve: SPenPressureCurve;
-  carryCanvas: HTMLCanvasElement;
-  sampleCanvas: HTMLCanvasElement;
-  blurCanvas: HTMLCanvasElement;
-  carryCtx?: CanvasRenderingContext2D | null;
-  sampleCtx?: CanvasRenderingContext2D | null;
-  blurCtx?: CanvasRenderingContext2D | null;
-  sampleSourceCanvas?: HTMLCanvasElement | null;
-  sampleSourceCtx?: CanvasRenderingContext2D | null;
-  cachedMaskKey?: string;
-  tiltEnabled?: boolean;
-  tiltStrength?: number;
-  hasCarried: boolean;
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  onWaterDeposit?: (cx: number, cy: number, radius: number, alpha: number) => void;
-}
-
-/* ─── Internal Helpers & Caches ─── */
-
-const MANDALA_SLICES = 8;
-const MANDALA_ANGLES = new Float64Array(MANDALA_SLICES);
-const MANDALA_COS = new Float64Array(MANDALA_SLICES);
-const MANDALA_SIN = new Float64Array(MANDALA_SLICES);
-for (let i = 0; i < MANDALA_SLICES; i++) {
-  const a = (i * Math.PI * 2) / MANDALA_SLICES;
-  MANDALA_ANGLES[i] = a;
-  MANDALA_COS[i] = Math.cos(a);
-  MANDALA_SIN[i] = Math.sin(a);
-}
-
-const SCRATCH_CAP = 512;
-const SCRATCH_TIERS = [64, 128, 256, 512] as const;
-interface GpuScratchEntry {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  tierSize: number;
-  tierIdx: number;
-  dirtyDim: number;
-}
-const gpuDabScratchPool: (GpuScratchEntry | null)[] = [null, null, null, null];
-
-interface GrainMaskCacheEntry {
-  canvas: HTMLCanvasElement;
-  patterns: (CanvasPattern | null)[];
-}
-const grainMaskCache = new Map<string, GrainMaskCacheEntry>();
-let grainMaskUploadCanvas: HTMLCanvasElement | null = null;
-let grainMaskUploadCtx: CanvasRenderingContext2D | null = null;
-let grainMaskUploadImg: ImageData | null = null;
-
-const customTipImageCache = new Map<string, HTMLImageElement>();
-const customTipFailedSet = new Set<string>();
-const tintedTipCache = new Map<string, HTMLCanvasElement>();
-const grainFieldCache = new Map<
-  SeamlessGrainId,
-  { size: number; data: Float32Array; isPow2: boolean; mask: number }
->();
-const customGrainFieldCache = new Map<
-  string,
-  { size: number; data: Float32Array; isPow2: boolean; mask: number }
->();
+// Re-export submodules for full backwards compatibility
+export {
+  computeRopeScreenPx,
+  getSymmetryPoints,
+  mixHexColors,
+} from './brushEngineTypes';
+export type {
+  ActiveStrokeSession,
+  BlendSession,
+  BristleReservoir,
+  CanvasPigmentSample,
+  CanvasPigmentSampler,
+  CatmullRomNode,
+  PredictedCanvasPoint,
+  StrokeAssistOptions,
+  StrokePoint,
+  VectorToolType,
+} from './brushEngineTypes';
+export { isCustomBrushAssetsReady, preloadCustomBrushTip } from './brushTipCache';
+export {
+  applyClearWaterReactivation,
+  applyWatercolorDiffusion,
+} from './watercolorPostProcess';
+export {
+  applyBlendSegment,
+  createBlendSession,
+  floodFillLayer,
+  getBlendDirtyRect,
+  renderBrushFootprint,
+  reseedBlendCarry,
+} from './blendAndFillEngine';
 
 const tempPigmentSample: CanvasPigmentSample = { r: 0, g: 0, b: 0, wetness: 0 };
 
@@ -353,560 +110,6 @@ function nextRand(session: ActiveStrokeSession): number {
   x ^= x << 5;
   session.rngState = x;
   return (x >>> 0) / 4294967296;
-}
-
-function smoothstep01(t: number): number {
-  const c = clamp(t, 0, 1);
-  return c * c * (3 - 2 * c);
-}
-
-function smoothstepRange(edge0: number, edge1: number, x: number): number {
-  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
-  return smoothstep01((x - edge0) / (edge1 - edge0));
-}
-
-function get2dCtx(
-  canvas: HTMLCanvasElement,
-  willReadFrequently = false
-): CanvasRenderingContext2D | null {
-  const ctx = canvas.getContext('2d', willReadFrequently ? { willReadFrequently: true } : undefined);
-  if (ctx) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = willReadFrequently ? 'high' : 'low';
-  }
-  return ctx;
-}
-
-function ensureTieredDabScratch(dim: number): GpuScratchEntry | null {
-  if (typeof document === 'undefined') return null;
-  let tierIdx = SCRATCH_TIERS.length - 1;
-  for (let i = 0; i < SCRATCH_TIERS.length; i++) {
-    if (dim <= SCRATCH_TIERS[i]) {
-      tierIdx = i;
-      break;
-    }
-  }
-  let entry = gpuDabScratchPool[tierIdx];
-  if (!entry) {
-    const tierSize = SCRATCH_TIERS[tierIdx];
-    const canvas = document.createElement('canvas');
-    canvas.width = tierSize;
-    canvas.height = tierSize;
-    // Keep strictly GPU-accelerated (no willReadFrequently) to avoid CPU→GPU texture upload stalls.
-    const ctx = get2dCtx(canvas, false);
-    if (!ctx) return null;
-    entry = { canvas, ctx, tierSize, tierIdx, dirtyDim: 0 };
-    gpuDabScratchPool[tierIdx] = entry;
-  }
-  return entry;
-}
-
-function getGrainMaskPattern(
-  grainId: string,
-  grainField: { size: number; data: Float32Array },
-  grainContrast: number,
-  grainBrightness: number,
-  toothSoftness: number,
-  wetBlend: number,
-  activeDepth: number,
-  dryThreshold: number,
-  targetCtx: CanvasRenderingContext2D,
-  tierIdx: number
-): CanvasPattern | null {
-  if (typeof document === 'undefined') return null;
-  const qContrast = Math.round(grainContrast * 20);
-  const qBright = Math.round(grainBrightness * 20);
-  const qSoft = Math.round(toothSoftness * 20);
-  const qWet = Math.round(wetBlend * 10);
-  const qDepth = Math.round(activeDepth * 14);
-  const qThresh = Math.round(dryThreshold * 14);
-  const key = `${grainId}|${qContrast}|${qBright}|${qSoft}|${qWet}|${qDepth}|${qThresh}`;
-
-  let entry = grainMaskCache.get(key);
-  if (entry) {
-    // Refresh LRU order
-    grainMaskCache.delete(key);
-    grainMaskCache.set(key, entry);
-  } else {
-    const fSize = grainField.size;
-    const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = fSize;
-    maskCanvas.height = fSize;
-    const mctx = get2dCtx(maskCanvas, false);
-    if (!mctx) return null;
-
-    if (!grainMaskUploadCanvas || grainMaskUploadCanvas.width !== fSize) {
-      grainMaskUploadCanvas = document.createElement('canvas');
-      grainMaskUploadCanvas.width = fSize;
-      grainMaskUploadCanvas.height = fSize;
-      grainMaskUploadCtx = grainMaskUploadCanvas.getContext('2d');
-      grainMaskUploadImg = grainMaskUploadCtx ? grainMaskUploadCtx.createImageData(fSize, fSize) : null;
-    }
-    const img = grainMaskUploadImg ?? mctx.createImageData(fSize, fSize);
-    const out = img.data;
-    const field = grainField.data;
-    const cVal = qContrast / 20;
-    const bVal = qBright / 20;
-    const softHalf = Math.max(0.04, (qSoft / 20) * 0.58);
-    const tVal = qThresh / 14;
-    const lowEdge = tVal - softHalf;
-    const invSoftSpan = 1 / Math.max(0.001, 2 * softHalf);
-    const wVal = qWet / 10;
-    const dryWeight = 1 - wVal;
-    const dVal = qDepth / 14;
-    const baseDepth = 1 - dVal;
-    const len = field.length;
-
-    for (let i = 0; i < len; i++) {
-      let g = (field[i] - 0.5) * cVal + 0.5 + bVal;
-      g = g < 0 ? 0 : g > 1 ? 1 : g;
-      let t = (g - lowEdge) * invSoftSpan;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const dryDeposit = t * t * (3 - 2 * t);
-      let valleyPool = 0.45 + (1 - g) * 0.55;
-      if (valleyPool > 1) valleyPool = 1;
-      const deposit = dryDeposit * dryWeight + valleyPool * wVal;
-      let mult = baseDepth + dVal * deposit;
-      mult = mult < 0 ? 0 : mult > 1 ? 1 : mult;
-      const off = i * 4;
-      out[off] = 255;
-      out[off + 1] = 255;
-      out[off + 2] = 255;
-      out[off + 3] = (mult * 255 + 0.5) | 0;
-    }
-    mctx.putImageData(img, 0, 0);
-
-    entry = { canvas: maskCanvas, patterns: [null, null, null, null] };
-    if (grainMaskCache.size >= 96) {
-      const oldestKey = grainMaskCache.keys().next().value;
-      if (oldestKey !== undefined) grainMaskCache.delete(oldestKey);
-    }
-    grainMaskCache.set(key, entry);
-  }
-
-  let pat = entry.patterns[tierIdx];
-  if (!pat) {
-    pat = targetCtx.createPattern(entry.canvas, 'repeat');
-    entry.patterns[tierIdx] = pat;
-  }
-  return pat;
-}
-
-function setCachedTintedTip(key: string, canvas: HTMLCanvasElement): void {
-  if (tintedTipCache.has(key)) {
-    tintedTipCache.delete(key);
-  } else if (tintedTipCache.size >= 128) {
-    const firstKey = tintedTipCache.keys().next().value;
-    if (firstKey !== undefined) tintedTipCache.delete(firstKey);
-  }
-  tintedTipCache.set(key, canvas);
-}
-
-function getCachedTintedTip(key: string): HTMLCanvasElement | undefined {
-  const cached = tintedTipCache.get(key);
-  if (cached) {
-    // Refresh recency for true LRU eviction
-    tintedTipCache.delete(key);
-    tintedTipCache.set(key, cached);
-  }
-  return cached;
-}
-
-function downsampleProgressively(
-  source: HTMLCanvasElement,
-  targetW: number,
-  targetH: number
-): HTMLCanvasElement {
-  if (source.width <= targetW * 2 && source.height <= targetH * 2) {
-    return source;
-  }
-  let cur: HTMLCanvasElement = source;
-  while (cur.width > targetW * 2 || cur.height > targetH * 2) {
-    const nextW = Math.max(targetW, Math.round(cur.width * 0.5));
-    const nextH = Math.max(targetH, Math.round(cur.height * 0.5));
-    const step = document.createElement('canvas');
-    step.width = nextW;
-    step.height = nextH;
-    const sctx = get2dCtx(step, true);
-    if (!sctx) break;
-    sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(cur, 0, 0, nextW, nextH);
-    cur = step;
-  }
-  return cur;
-}
-
-function tintCanvasToHex(source: CanvasImageSource, w: number, h: number, hex: string): HTMLCanvasElement | null {
-  if (typeof document === 'undefined' || w <= 0 || h <= 0) return null;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = get2dCtx(c, true);
-  if (!ctx) return null;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(source, 0, 0, w, h);
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = hex;
-  ctx.fillRect(0, 0, w, h);
-  ctx.globalCompositeOperation = 'source-over';
-  return c;
-}
-
-function getTintedProceduralTip(
-  id: ProceduralTipId,
-  hex: string,
-  smallMip: boolean | number = false
-): HTMLCanvasElement | null {
-  const ext = getExternalBrushTipCanvas(id);
-  const src = ext ?? getProceduralTipCanvas(id, 256);
-  if (!src || src.width <= 0 || src.height <= 0) return null;
-  const requestedMip =
-    typeof smallMip === 'number' ? smallMip : smallMip ? 96 : 0;
-  const mipSize =
-    requestedMip > 0 && Math.max(src.width, src.height) > requestedMip ? requestedMip : 0;
-  const key = `proc:${ext ? 'ext' : 'gen'}:${mipSize}:${id}:${hex}`;
-  const cached = getCachedTintedTip(key);
-  if (cached) return cached;
-  let targetW = src.width;
-  let targetH = src.height;
-  let mipSrc: HTMLCanvasElement = src;
-  if (mipSize > 0) {
-    const scale = mipSize / Math.max(src.width, src.height);
-    targetW = Math.max(8, Math.round(src.width * scale));
-    targetH = Math.max(8, Math.round(src.height * scale));
-    mipSrc = downsampleProgressively(src, targetW, targetH);
-  }
-  const tinted = tintCanvasToHex(mipSrc, targetW, targetH, hex);
-  if (tinted) setCachedTintedTip(key, tinted);
-  return tinted;
-}
-
-function buildMultiColorGradient(
-  ctx: CanvasRenderingContext2D,
-  h: number,
-  colors: string[],
-  banded: boolean
-): CanvasGradient {
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  const n = colors.length;
-  if (banded) {
-    for (let i = 0; i < n; i++) {
-      const start = i / n;
-      const end = (i + 1) / n;
-      const pad = Math.min(0.015, 0.25 / n);
-      grad.addColorStop(clamp(start + (i === 0 ? 0 : pad), 0, 1), colors[i]);
-      grad.addColorStop(clamp(end - (i === n - 1 ? 0 : pad), 0, 1), colors[i]);
-    }
-  } else {
-    for (let i = 0; i < n; i++) {
-      grad.addColorStop(n === 1 ? 0 : i / (n - 1), colors[i]);
-    }
-  }
-  return grad;
-}
-
-function tintCanvasToMultiColor(
-  source: CanvasImageSource,
-  w: number,
-  h: number,
-  colors: string[],
-  banded: boolean
-): HTMLCanvasElement | null {
-  if (typeof document === 'undefined' || w <= 0 || h <= 0 || colors.length < 2) return null;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = get2dCtx(c);
-  if (!ctx) return null;
-  ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(source, 0, 0, w, h);
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = buildMultiColorGradient(ctx, h, colors, banded);
-  ctx.fillRect(0, 0, w, h);
-  ctx.globalCompositeOperation = 'source-over';
-  return c;
-}
-
-function getMultiColorProceduralTip(
-  id: ProceduralTipId,
-  colors: string[],
-  banded: boolean
-): HTMLCanvasElement | null {
-  const ext = getExternalBrushTipCanvas(id);
-  const src = ext ?? getProceduralTipCanvas(id, 256);
-  if (!src || src.width <= 0 || src.height <= 0) return null;
-  const key = `mc-proc:${ext ? 'ext' : 'gen'}:${id}:${banded ? 'b' : 'g'}:${colors.join(',')}`;
-  const cached = getCachedTintedTip(key);
-  if (cached) return cached;
-  const tinted = tintCanvasToMultiColor(src, src.width, src.height, colors, banded);
-  if (tinted) setCachedTintedTip(key, tinted);
-  return tinted;
-}
-
-function getMultiColorCustomTip(
-  dataUrl: string,
-  colors: string[],
-  banded: boolean
-): HTMLCanvasElement | null {
-  const key = `mc-custom:${dataUrl.length}:${dataUrl.slice(-24)}:${banded ? 'b' : 'g'}:${colors.join(',')}`;
-  const cached = getCachedTintedTip(key);
-  if (cached) return cached;
-  const img = customTipImageCache.get(dataUrl) ?? preloadCustomBrushTip(dataUrl);
-  if (!img || !img.complete || img.naturalWidth <= 0) return null;
-  const maxDim = 512;
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(8, Math.round(img.naturalWidth * scale));
-  const h = Math.max(8, Math.round(img.naturalHeight * scale));
-  const tinted = tintCanvasToMultiColor(img, w, h, colors, banded);
-  if (tinted) setCachedTintedTip(key, tinted);
-  return tinted;
-}
-
-function getMultiColorRadialTip(
-  hardness: number,
-  colors: string[],
-  banded: boolean
-): HTMLCanvasElement | null {
-  if (typeof document === 'undefined' || colors.length < 2) return null;
-  const hBucket = Math.round(clamp(hardness, 0, 1) * 20);
-  const key = `mc-rad:${hBucket}:${banded ? 'b' : 'g'}:${colors.join(',')}`;
-  const cached = getCachedTintedTip(key);
-  if (cached) return cached;
-  const size = 128;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = get2dCtx(c);
-  if (!ctx) return null;
-  ctx.save();
-  ctx.translate(size * 0.5, size * 0.5);
-  drawRadialTip(ctx, size * 0.48, hBucket / 20, { r: 255, g: 255, b: 255 });
-  ctx.restore();
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = buildMultiColorGradient(ctx, size, colors, banded);
-  ctx.fillRect(0, 0, size, size);
-  ctx.globalCompositeOperation = 'source-over';
-  setCachedTintedTip(key, c);
-  return c;
-}
-
-function getTintedCustomTip(dataUrl: string, hex: string): HTMLCanvasElement | null {
-  const key = `custom:${dataUrl.length}:${dataUrl.slice(-24)}:${hex}`;
-  const cached = getCachedTintedTip(key);
-  if (cached) return cached;
-  const img = customTipImageCache.get(dataUrl) ?? preloadCustomBrushTip(dataUrl);
-  if (!img || !img.complete || img.naturalWidth <= 0) return null;
-  const maxDim = 512;
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(8, Math.round(img.naturalWidth * scale));
-  const h = Math.max(8, Math.round(img.naturalHeight * scale));
-  const tinted = tintCanvasToHex(img, w, h, hex);
-  if (tinted) setCachedTintedTip(key, tinted);
-  return tinted;
-}
-
-function getGrainField(
-  id: SeamlessGrainId
-): { size: number; data: Float32Array; isPow2: boolean; mask: number } | null {
-  const cached = grainFieldCache.get(id);
-  if (cached) return cached;
-  const c = getSeamlessGrainCanvas(id, 256);
-  if (!c || c.width <= 0 || c.height <= 0) return null;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  const size = c.width;
-  const img = ctx.getImageData(0, 0, size, size).data;
-  const data = new Float32Array(size * size);
-  for (let i = 0; i < data.length; i++) {
-    const off = i * 4;
-    // Grayscale heightfield: 0 = deep valley, 1 = raised tooth peak
-    data[i] = (0.299 * img[off] + 0.587 * img[off + 1] + 0.114 * img[off + 2]) / 255;
-  }
-  const isPow2 = (size & (size - 1)) === 0;
-  const entry = { size, data, isPow2, mask: isPow2 ? size - 1 : 0 };
-  grainFieldCache.set(id, entry);
-  return entry;
-}
-
-function getCustomGrainField(
-  dataUrl: string
-): { size: number; data: Float32Array; isPow2: boolean; mask: number } | null {
-  if (!dataUrl || typeof document === 'undefined') return null;
-  const cached = customGrainFieldCache.get(dataUrl);
-  if (cached) return cached;
-  const img = customTipImageCache.get(dataUrl) ?? preloadCustomBrushTip(dataUrl);
-  if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
-
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, size, size);
-  const pixels = ctx.getImageData(0, 0, size, size).data;
-  c.width = 0;
-  c.height = 0;
-
-  // Detect legacy alpha-only grain textures (white RGB + alpha mask) vs proper grayscale luminance patterns
-  let hasNonWhiteRgb = false;
-  let hasAlphaVariance = false;
-  for (let i = 0; i < pixels.length; i += 16) {
-    if (pixels[i] < 245 || pixels[i + 1] < 245 || pixels[i + 2] < 245) {
-      hasNonWhiteRgb = true;
-      break;
-    }
-    if (pixels[i + 3] < 245) hasAlphaVariance = true;
-  }
-
-  const data = new Float32Array(size * size);
-  for (let i = 0; i < data.length; i++) {
-    const off = i * 4;
-    if (!hasNonWhiteRgb && hasAlphaVariance) {
-      data[i] = pixels[off + 3] / 255;
-    } else {
-      const lum = (0.299 * pixels[off] + 0.587 * pixels[off + 1] + 0.114 * pixels[off + 2]) / 255;
-      const a = pixels[off + 3] / 255;
-      data[i] = lum * a + (1 - a);
-    }
-  }
-
-  // Cap cache to avoid unbounded memory growth across huge brush libraries
-  if (customGrainFieldCache.size >= 64) {
-    const oldestKey = customGrainFieldCache.keys().next().value;
-    if (oldestKey) customGrainFieldCache.delete(oldestKey);
-  }
-  const entry = { size, data, isPow2: true, mask: size - 1 };
-  customGrainFieldCache.set(dataUrl, entry);
-  return entry;
-}
-
-/* ─── Public Utility Exports ─── */
-
-export function mixHexColors(hexA: string, hexB: string, t: number): string {
-  const k = clamp(t, 0, 1);
-  const a = hexToRgb(hexA);
-  const b = hexToRgb(hexB);
-  return rgbToHex({
-    r: Math.round(a.r + (b.r - a.r) * k),
-    g: Math.round(a.g + (b.g - a.g) * k),
-    b: Math.round(a.b + (b.b - a.b) * k),
-  });
-}
-
-export function getSymmetryPoints(
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  mode: SymmetryMode
-): { x: number; y: number }[] {
-  if (mode === 'off') return [{ x, y }];
-  if (mode === 'vertical') {
-    return [
-      { x, y },
-      { x: width - x, y },
-    ];
-  }
-  if (mode === 'horizontal') {
-    return [
-      { x, y },
-      { x, y: height - y },
-    ];
-  }
-  if (mode === 'quadrant') {
-    return [
-      { x, y },
-      { x: width - x, y },
-      { x, y: height - y },
-      { x: width - x, y: height - y },
-    ];
-  }
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-  const dx = x - cx;
-  const dy = y - cy;
-  const pts: { x: number; y: number }[] = new Array(MANDALA_SLICES);
-  for (let i = 0; i < MANDALA_SLICES; i++) {
-    pts[i] = {
-      x: cx + dx * MANDALA_COS[i] - dy * MANDALA_SIN[i],
-      y: cy + dx * MANDALA_SIN[i] + dy * MANDALA_COS[i],
-    };
-  }
-  return pts;
-}
-
-function getSymmetryAngles(angle: number, mode: SymmetryMode): number[] {
-  if (mode === 'off') return [angle];
-  if (mode === 'vertical') return [angle, Math.PI - angle];
-  if (mode === 'horizontal') return [angle, -angle];
-  if (mode === 'quadrant') return [angle, Math.PI - angle, -angle, Math.PI + angle];
-  const out: number[] = new Array(MANDALA_SLICES);
-  for (let i = 0; i < MANDALA_SLICES; i++) {
-    out[i] = angle + MANDALA_ANGLES[i];
-  }
-  return out;
-}
-
-export function computeRopeScreenPx(ropeStabilization: number): number {
-  const r = clamp(ropeStabilization, 0, 1);
-  if (r <= 0.01) return 0;
-  return Math.round(6 + Math.pow(r, 1.35) * 66);
-}
-
-export function preloadCustomBrushTip(
-  dataUrl: string,
-  onReady?: () => void
-): HTMLImageElement | null {
-  if (!dataUrl || typeof Image === 'undefined') return null;
-  if (customTipFailedSet.has(dataUrl)) {
-    onReady?.();
-    return null;
-  }
-  const cached = customTipImageCache.get(dataUrl);
-  if (cached) {
-    if (onReady) {
-      if (cached.complete && cached.naturalWidth > 0) onReady();
-      else {
-        cached.addEventListener('load', onReady, { once: true });
-        cached.addEventListener('error', onReady, { once: true });
-      }
-    }
-    return cached;
-  }
-  const img = new Image();
-  img.addEventListener(
-    'error',
-    () => {
-      customTipFailedSet.add(dataUrl);
-      customTipImageCache.delete(dataUrl);
-      onReady?.();
-    },
-    { once: true }
-  );
-  if (onReady) img.addEventListener('load', onReady, { once: true });
-  img.src = dataUrl;
-  customTipImageCache.set(dataUrl, img);
-  return img;
-}
-
-export function isCustomBrushAssetsReady(sp?: BrushShaderParams): boolean {
-  if (!sp) return true;
-  const urls = [sp.tipImageDataUrl, sp.grainImageDataUrl, sp.dualTipImageDataUrl];
-  for (const url of urls) {
-    if (!url) continue;
-    if (customTipFailedSet.has(url)) continue;
-    const img = customTipImageCache.get(url);
-    if (!img || !img.complete || img.naturalWidth <= 0) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function expandBoundsForPoint(
@@ -1455,34 +658,6 @@ function resolveActiveHex(session: ActiveStrokeSession, t: number): string {
   return base;
 }
 
-function drawRadialTip(
-  ctx: CanvasRenderingContext2D,
-  radius: number,
-  hardness: number,
-  rgb: RGB
-): void {
-  const safeR = Math.max(0.45, radius);
-  const h = clamp(hardness, 0, 1);
-  // Keep a crisp ~0.65px sub-pixel anti-aliased transition even at maximum hardness
-  // so fine ink lines stay razor smooth when zoomed in close.
-  const aaEdge = Math.min(safeR * 0.45, Math.max(0.42, 0.68));
-  const innerR =
-    h >= 0.94
-      ? Math.max(0, safeR - aaEdge)
-      : h >= 0.7
-      ? Math.max(0, Math.min(safeR - aaEdge, safeR * (0.28 + h * 0.68)))
-      : Math.max(0, Math.min(safeR - 0.15, safeR * h * 0.92));
-  const midAlpha = h >= 0.94 ? 0.94 : h >= 0.7 ? 0.78 : 0.52;
-  const grad = ctx.createRadialGradient(0, 0, innerR, 0, 0, safeR);
-  grad.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},1)`);
-  grad.addColorStop(h >= 0.94 ? 0.52 : h >= 0.7 ? 0.58 : 0.65, `rgba(${rgb.r},${rgb.g},${rgb.b},${midAlpha})`);
-  grad.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, safeR, 0, Math.PI * 2);
-  ctx.fill();
-}
-
 /* ─── Real-Time Multi-Bristle Oil Reservoir & 3D Impasto Ridge Engine ─── */
 
 const tempTuftSample: CanvasPigmentSample = { r: 0, g: 0, b: 0, wetness: 0 };
@@ -1697,84 +872,6 @@ function drawOilBristleImpastoOverlay(
   sctx.restore();
 }
 
-/* ─── Core Unified Dab Renderer ─── */
-
-type WcScratchSlot = 'mask' | 'wetStroke' | 'dryStroke' | 'bloom' | 'rim' | 'blurMid' | 'blurSmall';
-const wcScratchPool: Partial<
-  Record<WcScratchSlot, { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }>
-> = {};
-
-function ensureWcScratch(
-  slot: WcScratchSlot,
-  w: number,
-  h: number
-): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  if (typeof document === 'undefined') return null;
-  const reqW = Math.max(2, Math.ceil(w));
-  const reqH = Math.max(2, Math.ceil(h));
-  let entry = wcScratchPool[slot];
-  if (!entry) {
-    const canvas = document.createElement('canvas');
-    canvas.width = reqW;
-    canvas.height = reqH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    entry = { canvas, ctx };
-    wcScratchPool[slot] = entry;
-  } else if (entry.canvas.width < reqW || entry.canvas.height < reqH) {
-    entry.canvas.width = Math.max(entry.canvas.width, reqW);
-    entry.canvas.height = Math.max(entry.canvas.height, reqH);
-  }
-  return entry;
-}
-
-function drawBlurredSlice(
-  src: HTMLCanvasElement,
-  srcW: number,
-  srcH: number,
-  dstCtx: CanvasRenderingContext2D,
-  dstW: number,
-  dstH: number,
-  blurPx: number,
-  alpha: number
-): boolean {
-  if ('filter' in dstCtx) {
-    dstCtx.save();
-    dstCtx.imageSmoothingEnabled = true;
-    dstCtx.imageSmoothingQuality = 'high';
-    dstCtx.globalAlpha = alpha;
-    dstCtx.filter = `blur(${blurPx.toFixed(1)}px)`;
-    const supported = dstCtx.filter !== 'none';
-    if (supported) {
-      dstCtx.drawImage(src, 0, 0, srcW, srcH, 0, 0, dstW, dstH);
-    }
-    dstCtx.filter = 'none';
-    dstCtx.restore();
-    if (supported) return true;
-  }
-  // Fallback multi-stage mip blur when CanvasRenderingContext2D.filter is unavailable
-  const downFactor = clamp(1 / (1 + blurPx * 0.24), 0.12, 0.55);
-  const smW = Math.max(2, Math.round(srcW * downFactor));
-  const smH = Math.max(2, Math.round(srcH * downFactor));
-  const midW = Math.max(smW + 1, Math.round(srcW * Math.min(0.7, downFactor * 2)));
-  const midH = Math.max(smH + 1, Math.round(srcH * Math.min(0.7, downFactor * 2)));
-  const midEntry = ensureWcScratch('blurMid', midW, midH);
-  const smEntry = ensureWcScratch('blurSmall', smW, smH);
-  if (!midEntry || !smEntry) return false;
-  if (midEntry.canvas.width !== midW || midEntry.canvas.height !== midH) {
-    midEntry.canvas.width = midW;
-    midEntry.canvas.height = midH;
-  }
-  if (smEntry.canvas.width !== smW || smEntry.canvas.height !== smH) {
-    smEntry.canvas.width = smW;
-    smEntry.canvas.height = smH;
-  }
-  dstCtx.save();
-  dstCtx.globalAlpha = alpha;
-  drawMultiStageBlur(src, srcW, srcH, midEntry.canvas, smEntry.canvas, dstCtx, 0, 0, dstW, dstH, 0);
-  dstCtx.restore();
-  return true;
-}
 
 function renderDab(
   ctx: CanvasRenderingContext2D,
@@ -2412,15 +1509,20 @@ export function renderStrokeSegment(
   if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
   session.lastRaw = { x: rawX, y: rawY };
 
+  const rawDt = timestamp - session.lastPoint.timestamp;
+  const dt = clamp(Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 8, 1, 64);
+
   if (session.pointerType === 'pen' && stylusSample) {
     const tilt = computeSPenTiltMetrics(stylusSample.tiltX, stylusSample.tiltY);
-    session.smoothedTiltMag = session.smoothedTiltMag * 0.6 + tilt.tiltMag * 0.4;
+    const tiltAlpha = 1 - Math.exp(-dt / 22);
+    session.smoothedTiltMag = session.smoothedTiltMag + (tilt.tiltMag - session.smoothedTiltMag) * tiltAlpha;
     if (tilt.tiltDeg > 10) {
       const delta = Math.atan2(
         Math.sin(tilt.azimuthRad - session.tiltAzimuthRad),
         Math.cos(tilt.azimuthRad - session.tiltAzimuthRad)
       );
-      session.tiltAzimuthRad += delta * 0.35;
+      const azAlpha = 1 - Math.exp(-dt / 26);
+      session.tiltAzimuthRad += delta * azAlpha;
     }
     if (typeof stylusSample.twist === 'number') {
       session.barrelTwistRad = (stylusSample.twist * Math.PI) / 180;
@@ -2448,10 +1550,12 @@ export function renderStrokeSegment(
     y = session.ropeY;
   }
 
-  // Low-pass smoothing: raw drawing brushes (<=0.04) track 1:1 with zero lag,
-  // while fluid painting and inking brushes glide with smooth pressure-coupled curves.
+  // Time-normalized low-pass smoothing so 60Hz, 120Hz, and 240Hz S-Pen tablets track identically:
+  // raw drawing brushes (<=0.04) track 1:1 with zero lag, while fluid painting/inking brushes glide smoothly.
   const effectiveSmooth = clamp(Math.max(session.smoothing, session.streamline * 0.82), 0, 0.92);
-  const lerp = effectiveSmooth <= 0.04 ? 1 : clamp(1 - effectiveSmooth * 0.74, 0.16, 1);
+  const baseLerp = effectiveSmooth <= 0.04 ? 1 : clamp(1 - effectiveSmooth * 0.74, 0.16, 1);
+  const lerp =
+    baseLerp >= 0.999 ? 1 : clamp(1 - Math.pow(1 - baseLerp, dt / 8.33), 0.12, 1);
   const sx = session.lastPoint.x + (x - session.lastPoint.x) * lerp;
   const sy = session.lastPoint.y + (y - session.lastPoint.y) * lerp;
 
@@ -2460,9 +1564,9 @@ export function renderStrokeSegment(
   const dist = Math.hypot(dx, dy);
   if (dist < 0.25) return;
 
-  const dt = clamp(timestamp - session.lastPoint.timestamp, 1, 64);
   const instVel = Math.min(8, dist / dt);
-  session.smoothedVelocity = session.smoothedVelocity * 0.72 + instVel * 0.28;
+  const velAlpha = 1 - Math.exp(-dt / 28);
+  session.smoothedVelocity = session.smoothedVelocity + (instVel - session.smoothedVelocity) * velAlpha;
 
   const isZeroPenLiftSample =
     session.pointerType === 'pen' &&
@@ -2476,8 +1580,20 @@ export function renderStrokeSegment(
         session.sPenPressureEnabled,
         session.sPenPressureCurve
       );
-  const pLerp = session.pointerType === 'pen' ? 0.65 : 0.45;
   const prevP = session.smoothedPressure;
+  // Time-normalized pressure filter: damps initial EMR contact spike on first 2 stamps,
+  // responds briskly on liftoff so S-Pen tapers stay crisp and expressive at 120Hz/240Hz.
+  const isInitialContactSpike =
+    session.pointerType === 'pen' && session.strokeStampCount <= 2 && targetP > prevP + 0.18;
+  const pressureTau =
+    session.pointerType === 'pen'
+      ? isInitialContactSpike
+        ? 22
+        : targetP < prevP
+        ? 8.5
+        : 12.5
+      : 18;
+  const pLerp = clamp(1 - Math.exp(-dt / pressureTau), 0.14, 0.92);
   const nextP = prevP * (1 - pLerp) + targetP * pLerp;
   session.smoothedPressure = nextP;
 
@@ -2680,15 +1796,23 @@ export function finishStrokeTaper(
       const gapAngle = Math.atan2(gapDy, gapDx);
       const spacing = getStepSpacing(session);
       const steps = Math.max(1, Math.min(24, Math.ceil(gapDist / spacing)));
-      const endP = Math.max(session.lastPoint.pressure, 0.08);
+      const startP = Math.max(session.lastPoint.pressure, 0.08);
+      const liftTaperFactor =
+        session.taper > 0.04
+          ? clamp(1 - session.taper * 0.72, 0.18, 1)
+          : session.pointerType === 'pen' && session.smoothedVelocity > 0.65
+          ? 0.62
+          : 1;
+      const endP = Math.max(0.05, startP * liftTaperFactor);
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
+        const stepP = startP + (endP - startP) * t;
         renderDab(
           ctx,
           session,
           session.lastPoint.x + gapDx * t,
           session.lastPoint.y + gapDy * t,
-          endP,
+          stepP,
           gapAngle,
           session.smoothedVelocity,
           session.totalDistance + gapDist * t,
@@ -2729,6 +1853,24 @@ function renderPointsLinear(
   finishStrokeTaper(ctx, session);
 }
 
+function buildShapeStrokeSettings(settings: ToolSettings): ToolSettings {
+  // Geometric QuickShapes are already mathematically clean; disabling freehand smoothing,
+  // streamline, and pull-string rope avoids endpoint lag and cuts per-frame segment work 4x-15x.
+  if (
+    (settings.smoothing ?? 0) === 0 &&
+    (settings.streamline ?? 0) === 0 &&
+    (settings.ropeStabilization ?? 0) === 0
+  ) {
+    return settings;
+  }
+  return {
+    ...settings,
+    smoothing: 0,
+    streamline: 0,
+    ropeStabilization: 0,
+  };
+}
+
 export function renderLineShape(
   ctx: CanvasRenderingContext2D,
   tool: VectorToolType,
@@ -2745,19 +1887,21 @@ export function renderLineShape(
   pressure = 0.85
 ): ActiveStrokeSession {
   const safeP = clamp(pressure, 0.16, 1);
-  const session = createStrokeSession(tool, color, settings, x0, y0, safeP, 'pen', 1000, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const shapeSettings = buildShapeStrokeSettings(settings);
+  const session = createStrokeSession(tool, color, shapeSettings, x0, y0, safeP, 'pen', 1000, canvasWidth, canvasHeight, symmetry, fixedSeed);
   const dist = Math.hypot(x1 - x0, y1 - y0);
   if (dist < 1) {
     stampInitialPoint(ctx, session);
     return session;
   }
-  const steps = Math.max(2, Math.min(260, Math.ceil(dist / Math.max(2, settings.size * 0.25))));
-  const pts: VectorPoint[] = [];
-  for (let i = 0; i <= steps; i++) {
+  const chordLen = Math.max(24, shapeSettings.size * 1.5);
+  const steps = Math.max(2, Math.min(24, Math.ceil(dist / chordLen)));
+  stampInitialPoint(ctx, session);
+  for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    pts.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, p: safeP });
+    renderStrokeSegment(ctx, session, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, safeP, session.lastPoint.timestamp + 10);
   }
-  renderPointsLinear(ctx, session, pts);
+  finishStrokeTaper(ctx, session);
   return session;
 }
 
@@ -2779,25 +1923,30 @@ export function renderArcShape(
   pressure = 0.85
 ): ActiveStrokeSession {
   const safeP = clamp(pressure, 0.16, 1);
-  const session = createStrokeSession(tool, color, settings, x0, y0, safeP, 'pen', 1500, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const shapeSettings = buildShapeStrokeSettings(settings);
+  const session = createStrokeSession(tool, color, shapeSettings, x0, y0, safeP, 'pen', 1500, canvasWidth, canvasHeight, symmetry, fixedSeed);
   const approxLen =
     Math.hypot(cx - x0, cy - y0) + Math.hypot(x1 - cx, y1 - cy);
   if (approxLen < 1) {
     stampInitialPoint(ctx, session);
     return session;
   }
-  const steps = Math.max(16, Math.min(280, Math.ceil(approxLen / Math.max(2, settings.size * 0.24))));
-  const pts: VectorPoint[] = [];
-  for (let i = 0; i <= steps; i++) {
+  const chordLen = Math.max(12, shapeSettings.size * 0.65);
+  const steps = Math.max(14, Math.min(72, Math.ceil(approxLen / chordLen)));
+  stampInitialPoint(ctx, session);
+  for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const omt = 1 - t;
-    pts.push({
-      x: omt * omt * x0 + 2 * omt * t * cx + t * t * x1,
-      y: omt * omt * y0 + 2 * omt * t * cy + t * t * y1,
-      p: safeP,
-    });
+    renderStrokeSegment(
+      ctx,
+      session,
+      omt * omt * x0 + 2 * omt * t * cx + t * t * x1,
+      omt * omt * y0 + 2 * omt * t * cy + t * t * y1,
+      safeP,
+      session.lastPoint.timestamp + 10
+    );
   }
-  renderPointsLinear(ctx, session, pts);
+  finishStrokeTaper(ctx, session);
   return session;
 }
 
@@ -2817,14 +1966,16 @@ export function renderCircleShape(
 ): ActiveStrokeSession {
   const safeP = clamp(pressure, 0.16, 1);
   const safeR = Math.max(2, radius);
-  const session = createStrokeSession(tool, color, settings, cx + safeR, cy, safeP, 'pen', 2000, canvasWidth, canvasHeight, symmetry, fixedSeed);
-  const steps = Math.max(48, Math.min(320, Math.ceil((2 * Math.PI * safeR) / Math.max(2, settings.size * 0.25))));
-  const pts: VectorPoint[] = [];
-  for (let i = 0; i <= steps; i++) {
+  const shapeSettings = buildShapeStrokeSettings(settings);
+  const session = createStrokeSession(tool, color, shapeSettings, cx + safeR, cy, safeP, 'pen', 2000, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const chordLen = Math.max(12, shapeSettings.size * 0.6);
+  const steps = Math.max(32, Math.min(108, Math.ceil((2 * Math.PI * safeR) / chordLen)));
+  stampInitialPoint(ctx, session);
+  for (let i = 1; i <= steps; i++) {
     const a = (i / steps) * Math.PI * 2;
-    pts.push({ x: cx + Math.cos(a) * safeR, y: cy + Math.sin(a) * safeR, p: safeP });
+    renderStrokeSegment(ctx, session, cx + Math.cos(a) * safeR, cy + Math.sin(a) * safeR, safeP, session.lastPoint.timestamp + 10);
   }
-  renderPointsLinear(ctx, session, pts);
+  finishStrokeTaper(ctx, session);
   return session;
 }
 
@@ -2849,17 +2000,19 @@ export function renderOvalShape(
   const safeRy = Math.max(2, ry);
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
-  const session = createStrokeSession(tool, color, settings, cx + safeRx * cosA, cy + safeRx * sinA, safeP, 'pen', 2500, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const shapeSettings = buildShapeStrokeSettings(settings);
+  const session = createStrokeSession(tool, color, shapeSettings, cx + safeRx * cosA, cy + safeRx * sinA, safeP, 'pen', 2500, canvasWidth, canvasHeight, symmetry, fixedSeed);
   const approx = Math.PI * (3 * (safeRx + safeRy) - Math.sqrt((3 * safeRx + safeRy) * (safeRx + 3 * safeRy)));
-  const steps = Math.max(52, Math.min(340, Math.ceil(approx / Math.max(2, settings.size * 0.25))));
-  const pts: VectorPoint[] = [];
-  for (let i = 0; i <= steps; i++) {
+  const chordLen = Math.max(12, shapeSettings.size * 0.6);
+  const steps = Math.max(36, Math.min(116, Math.ceil(approx / chordLen)));
+  stampInitialPoint(ctx, session);
+  for (let i = 1; i <= steps; i++) {
     const t = (i / steps) * Math.PI * 2;
     const lx = Math.cos(t) * safeRx;
     const ly = Math.sin(t) * safeRy;
-    pts.push({ x: cx + lx * cosA - ly * sinA, y: cy + lx * sinA + ly * cosA, p: safeP });
+    renderStrokeSegment(ctx, session, cx + lx * cosA - ly * sinA, cy + lx * sinA + ly * cosA, safeP, session.lastPoint.timestamp + 10);
   }
-  renderPointsLinear(ctx, session, pts);
+  finishStrokeTaper(ctx, session);
   return session;
 }
 
@@ -2878,19 +2031,21 @@ export function renderPolygonShape(
 ): ActiveStrokeSession {
   const safeP = clamp(pressure, 0.16, 1);
   const first = vertices[0] ?? { x: 0, y: 0 };
-  const session = createStrokeSession(tool, color, settings, first.x, first.y, safeP, 'pen', 3000, canvasWidth, canvasHeight, symmetry, fixedSeed);
+  const shapeSettings = buildShapeStrokeSettings(settings);
+  const session = createStrokeSession(tool, color, shapeSettings, first.x, first.y, safeP, 'pen', 3000, canvasWidth, canvasHeight, symmetry, fixedSeed);
   if (vertices.length < 2) {
     stampInitialPoint(ctx, session);
     return session;
   }
   const edgeCount = closed ? vertices.length : vertices.length - 1;
+  const chordLen = Math.max(24, shapeSettings.size * 1.5);
   stampInitialPoint(ctx, session);
   for (let e = 0; e < edgeCount; e++) {
     const a = vertices[e];
     const b = vertices[(e + 1) % vertices.length];
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     if (len < 0.5) continue;
-    const steps = Math.max(2, Math.min(180, Math.ceil(len / Math.max(2, settings.size * 0.25))));
+    const steps = Math.max(1, Math.min(20, Math.ceil(len / chordLen)));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       renderStrokeSegment(ctx, session, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, safeP, session.lastPoint.timestamp + 8);
@@ -2944,457 +2099,6 @@ export function renderVectorStrokeOp(
   return renderSmoothedFreehandPoints(ctx, op.tool, op.color, op.settings, g.points, canvasWidth, canvasHeight, op.symmetry, op.rngSeed);
 }
 
-/* ─── Watercolor Physics: True Wet-on-Wet vs. Wet-on-Dry ─── */
-
-export function applyWatercolorDiffusion(
-  targetCtx: CanvasRenderingContext2D,
-  liveStrokeCanvas: HTMLCanvasElement | null,
-  dirty: DirtyRect,
-  wetness: number,
-  _paperTexture: PaperTextureMode,
-  alphaLock: boolean,
-  paperWaterCanvas?: HTMLCanvasElement | null,
-  paperWaterScale = 0.25,
-  strokeOpacity = 1,
-  skipWetBloom = false
-): void {
-  if (!liveStrokeCanvas || dirty.w < 2 || dirty.h < 2) return;
-  const cw = liveStrokeCanvas.width;
-  const ch = liveStrokeCanvas.height;
-  const effOpacity = clamp(strokeOpacity, 0.02, 1);
-  const hasWetPaper = Boolean(
-    paperWaterCanvas && paperWaterCanvas.width > 0 && paperWaterCanvas.height > 0 && wetness > 0.12
-  );
-
-  // ─── CASE 1: WET-ON-DRY (bone-dry paper or after tapping Dry) ───
-  // Zero outward bleed or blur — sharp, crisp, controlled edges with only a subtle inner waterline rim.
-  if (!hasWetPaper) {
-    const pad = 4;
-    const px0 = clamp(Math.floor(dirty.x - pad), 0, cw);
-    const py0 = clamp(Math.floor(dirty.y - pad), 0, ch);
-    const px1 = clamp(Math.ceil(dirty.x + dirty.w + pad), 0, cw);
-    const py1 = clamp(Math.ceil(dirty.y + dirty.h + pad), 0, ch);
-    const dw = px1 - px0;
-    const dh = py1 - py0;
-    if (dw < 2 || dh < 2) return;
-
-    // 1. Crisp, unblurred Wet-on-Dry wash commit with optical transparent watercolor glazing (multiply)
-    targetCtx.save();
-    targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'multiply';
-    targetCtx.globalAlpha = effOpacity;
-    targetCtx.drawImage(liveStrokeCanvas, px0, py0, dw, dh, px0, py0, dw, dh);
-    targetCtx.restore();
-
-    // 2. Authentic inner capillary drying fringe strictly clipped INSIDE the crisp stroke silhouette
-    if (wetness >= 0.24 && dw <= 1400 && dh <= 1400) {
-      const rimBundle = ensureWcScratch('rim', dw, dh);
-      const sliceBundle = ensureWcScratch('dryStroke', dw, dh);
-      if (rimBundle && sliceBundle) {
-        const { canvas: rimCanvas, ctx: rctx } = rimBundle;
-        const { canvas: sliceCanvas, ctx: sctx } = sliceBundle;
-        const rimBlurPx = clamp(1.4 + wetness * 1.35, 1.3, 2.8);
-
-        sctx.clearRect(0, 0, dw, dh);
-        sctx.globalCompositeOperation = 'source-over';
-        sctx.globalAlpha = effOpacity;
-        sctx.drawImage(liveStrokeCanvas, px0, py0, dw, dh, 0, 0, dw, dh);
-
-        rctx.clearRect(0, 0, dw, dh);
-        rctx.save();
-        rctx.globalCompositeOperation = 'source-over';
-        rctx.globalAlpha = 1;
-        rctx.drawImage(sliceCanvas, 0, 0, dw, dh, 0, 0, dw, dh);
-
-        rctx.globalCompositeOperation = 'destination-out';
-        const blurred = drawBlurredSlice(sliceCanvas, dw, dh, rctx, dw, dh, rimBlurPx, 0.9);
-        if (blurred) {
-          // Clip strictly inside the original stroke so the rim NEVER spills 1px outside dry bounds
-          rctx.globalCompositeOperation = 'destination-in';
-          rctx.globalAlpha = 1;
-          rctx.drawImage(sliceCanvas, 0, 0, dw, dh, 0, 0, dw, dh);
-          rctx.restore();
-
-          targetCtx.save();
-          targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'multiply';
-          targetCtx.globalAlpha = clamp((wetness - 0.2) * 0.26, 0.045, 0.2);
-          targetCtx.drawImage(rimCanvas, 0, 0, dw, dh, px0, py0, dw, dh);
-          targetCtx.restore();
-        } else {
-          rctx.restore();
-        }
-      }
-    }
-    return;
-  }
-
-  // ─── CASE 2: WET-ON-WET (paperWaterCanvas has damp zones!) ───
-  // Pigment landing on wet paper blooms organically (6–20px two-pass capillary spread) with zero hard core edges,
-  // STRICTLY confined inside the wet puddle (stopping cleanly at dry paper edges).
-  // Any part of the same stroke crossing onto dry paper stays crisp Wet-on-Dry!
-  const blur1 = clamp(4 + wetness * 6.5, 4, 11);
-  const blur2 = clamp(9 + wetness * 11, 8, 20);
-  const pad = Math.ceil(blur2 * 2.1) + 4;
-  const px0 = clamp(Math.floor(dirty.x - pad), 0, cw);
-  const py0 = clamp(Math.floor(dirty.y - pad), 0, ch);
-  const px1 = clamp(Math.ceil(dirty.x + dirty.w + pad), 0, cw);
-  const py1 = clamp(Math.ceil(dirty.y + dirty.h + pad), 0, ch);
-  const dw = px1 - px0;
-  const dh = py1 - py0;
-  if (dw < 2 || dh < 2) return;
-
-  // Keep working buffers responsive even on huge canvas sweeps
-  const workScale = Math.min(1, 1400 / Math.max(dw, dh));
-  const ww = Math.max(2, Math.round(dw * workScale));
-  const wh = Math.max(2, Math.round(dh * workScale));
-
-  const maskBundle = ensureWcScratch('mask', ww, wh);
-  const wetBundle = ensureWcScratch('wetStroke', ww, wh);
-  const dryBundle = ensureWcScratch('dryStroke', ww, wh);
-  const bloomBundle = ensureWcScratch('bloom', ww, wh);
-  if (!maskBundle || !wetBundle || !dryBundle || !bloomBundle || !paperWaterCanvas) {
-    targetCtx.save();
-    targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'source-over';
-    targetCtx.globalAlpha = effOpacity;
-    targetCtx.drawImage(liveStrokeCanvas, px0, py0, dw, dh, px0, py0, dw, dh);
-    targetCtx.restore();
-    return;
-  }
-
-  const { canvas: maskCanvas, ctx: mctx } = maskBundle;
-  const { canvas: wetCanvas, ctx: wctx } = wetBundle;
-  const { canvas: dryCanvas, ctx: dctx } = dryBundle;
-  const { canvas: bloomCanvas, ctx: bctx } = bloomBundle;
-
-  // 1. Upscale the paper moisture mask for this padded region
-  const msx = px0 * paperWaterScale;
-  const msy = py0 * paperWaterScale;
-  const msw = Math.max(1, dw * paperWaterScale);
-  const msh = Math.max(1, dh * paperWaterScale);
-  mctx.clearRect(0, 0, ww, wh);
-  mctx.save();
-  mctx.imageSmoothingEnabled = true;
-  mctx.imageSmoothingQuality = 'high';
-  mctx.globalCompositeOperation = 'source-over';
-  mctx.globalAlpha = 1;
-  mctx.drawImage(paperWaterCanvas, msx, msy, msw, msh, 0, 0, ww, wh);
-  mctx.restore();
-
-  // 2. Partition stroke into DRY half (crisp, unblurred) and WET half (blooming)
-  // Dry half = liveStroke * (1 - paperMoisture)
-  dctx.clearRect(0, 0, ww, wh);
-  dctx.save();
-  dctx.imageSmoothingEnabled = true;
-  dctx.imageSmoothingQuality = 'high';
-  dctx.globalCompositeOperation = 'source-over';
-  dctx.globalAlpha = effOpacity;
-  dctx.drawImage(liveStrokeCanvas, px0, py0, dw, dh, 0, 0, ww, wh);
-  dctx.globalCompositeOperation = 'destination-out';
-  dctx.globalAlpha = 1;
-  dctx.drawImage(maskCanvas, 0, 0, ww, wh, 0, 0, ww, wh);
-  dctx.restore();
-
-  if (!skipWetBloom) {
-    // Wet half = liveStroke * paperMoisture
-    wctx.clearRect(0, 0, ww, wh);
-    wctx.save();
-    wctx.imageSmoothingEnabled = true;
-    wctx.imageSmoothingQuality = 'high';
-    wctx.globalCompositeOperation = 'source-over';
-    wctx.globalAlpha = effOpacity;
-    wctx.drawImage(liveStrokeCanvas, px0, py0, dw, dh, 0, 0, ww, wh);
-    wctx.globalCompositeOperation = 'destination-in';
-    wctx.globalAlpha = 1;
-    wctx.drawImage(maskCanvas, 0, 0, ww, wh, 0, 0, ww, wh);
-    wctx.restore();
-
-    // 3. Build organic two-pass capillary bloom from the wet half, STRICTLY confined to wet paper
-    bctx.clearRect(0, 0, ww, wh);
-    bctx.save();
-    bctx.globalCompositeOperation = 'source-over';
-    drawBlurredSlice(wetCanvas, ww, wh, bctx, ww, wh, blur1 * workScale, 0.84);
-    drawBlurredSlice(
-      wetCanvas,
-      ww,
-      wh,
-      bctx,
-      ww,
-      wh,
-      blur2 * workScale,
-      clamp(0.46 + wetness * 0.34, 0.4, 0.8)
-    );
-    drawBlurredSlice(wetCanvas, ww, wh, bctx, ww, wh, Math.max(1.8, blur1 * 0.45 * workScale), 0.38);
-
-    // CRITICAL: Clip bloom cleanly to the wet paper zone so pigment NEVER bleeds onto dry paper!
-    bctx.globalCompositeOperation = 'destination-in';
-    bctx.globalAlpha = 1;
-    bctx.drawImage(maskCanvas, 0, 0, ww, wh, 0, 0, ww, wh);
-    bctx.restore();
-  }
-
-  // 4. Composite crisp DRY portion (+ bloom if not handled live by WatercolorFluidSim) with optical transparent glazing
-  targetCtx.save();
-  targetCtx.imageSmoothingEnabled = true;
-  targetCtx.imageSmoothingQuality = 'high';
-  targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'multiply';
-  targetCtx.globalAlpha = 1;
-  targetCtx.drawImage(dryCanvas, 0, 0, ww, wh, px0, py0, dw, dh);
-  if (!skipWetBloom) {
-    targetCtx.drawImage(bloomCanvas, 0, 0, ww, wh, px0, py0, dw, dh);
-  }
-  targetCtx.restore();
-
-  // 5. Delicate inner capillary fringe ONLY on the dry portion (dry edges get authentic waterlines, wet edges stay melting soft)
-  if (wetness >= 0.26 && ww <= 1400 && wh <= 1400) {
-    const rimBundle = ensureWcScratch('rim', ww, wh);
-    if (rimBundle) {
-      const { canvas: rimCanvas, ctx: rctx } = rimBundle;
-      rctx.clearRect(0, 0, ww, wh);
-      rctx.save();
-      rctx.globalCompositeOperation = 'source-over';
-      rctx.globalAlpha = 1;
-      rctx.drawImage(dryCanvas, 0, 0, ww, wh, 0, 0, ww, wh);
-      rctx.globalCompositeOperation = 'destination-out';
-      const blurred = drawBlurredSlice(
-        dryCanvas,
-        ww,
-        wh,
-        rctx,
-        ww,
-        wh,
-        clamp((1.4 + wetness * 1.2) * workScale, 1.2, 2.6),
-        0.9
-      );
-      if (blurred) {
-        rctx.globalCompositeOperation = 'destination-in';
-        rctx.globalAlpha = 1;
-        rctx.drawImage(dryCanvas, 0, 0, ww, wh, 0, 0, ww, wh);
-        rctx.restore();
-
-        targetCtx.save();
-        targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'multiply';
-        targetCtx.globalAlpha = clamp((wetness - 0.24) * 0.22, 0.04, 0.16);
-        targetCtx.drawImage(rimCanvas, 0, 0, ww, wh, px0, py0, dw, dh);
-        targetCtx.restore();
-      } else {
-        rctx.restore();
-      }
-    }
-  }
-}
-
-export function applyClearWaterReactivation(
-  targetCtx: CanvasRenderingContext2D,
-  liveWaterCanvas: HTMLCanvasElement,
-  dirty: DirtyRect,
-  wetPaintCanvas: HTMLCanvasElement | null,
-  paperWaterCanvas: HTMLCanvasElement | null,
-  wetScale: number,
-  alphaLock: boolean
-): boolean {
-  if (!wetPaintCanvas || dirty.w < 2 || dirty.h < 2) return false;
-  const cw = liveWaterCanvas.width;
-  const ch = liveWaterCanvas.height;
-  const pad = 24;
-  const px0 = clamp(Math.floor(dirty.x - pad), 0, cw);
-  const py0 = clamp(Math.floor(dirty.y - pad), 0, ch);
-  const px1 = clamp(Math.ceil(dirty.x + dirty.w + pad), 0, cw);
-  const py1 = clamp(Math.ceil(dirty.y + dirty.h + pad), 0, ch);
-  const dw = px1 - px0;
-  const dh = py1 - py0;
-  if (dw < 2 || dh < 2) return false;
-
-  const workScale = Math.min(1, 1200 / Math.max(dw, dh));
-  const ww = Math.max(2, Math.round(dw * workScale));
-  const wh = Math.max(2, Math.round(dh * workScale));
-
-  const maskBundle = ensureWcScratch('mask', ww, wh);
-  const wetBundle = ensureWcScratch('wetStroke', ww, wh);
-  const bloomBundle = ensureWcScratch('bloom', ww, wh);
-  if (!maskBundle || !wetBundle || !bloomBundle) return false;
-
-  const { canvas: maskCanvas, ctx: mctx } = maskBundle;
-  const { canvas: wetCanvas, ctx: wctx } = wetBundle;
-  const { canvas: bloomCanvas, ctx: bctx } = bloomBundle;
-
-  const msx = px0 * wetScale;
-  const msy = py0 * wetScale;
-  const msw = Math.max(1, dw * wetScale);
-  const msh = Math.max(1, dh * wetScale);
-
-  // 1. Build combined wet zone mask (newly brushed Clear Water + existing paper moisture)
-  mctx.clearRect(0, 0, ww, wh);
-  mctx.save();
-  mctx.imageSmoothingEnabled = true;
-  mctx.imageSmoothingQuality = 'high';
-  mctx.globalCompositeOperation = 'source-over';
-  mctx.globalAlpha = 1;
-  mctx.drawImage(liveWaterCanvas, px0, py0, dw, dh, 0, 0, ww, wh);
-  if (paperWaterCanvas && paperWaterCanvas.width > 0 && paperWaterCanvas.height > 0) {
-    mctx.drawImage(paperWaterCanvas, msx, msy, msw, msh, 0, 0, ww, wh);
-  }
-  mctx.restore();
-
-  // 2. Extract ONLY still-wet pigment touched by the Clear Water brushstroke (dried paint stays untouched!)
-  wctx.clearRect(0, 0, ww, wh);
-  wctx.save();
-  wctx.imageSmoothingEnabled = true;
-  wctx.imageSmoothingQuality = 'high';
-  wctx.globalCompositeOperation = 'source-over';
-  wctx.globalAlpha = 1;
-  wctx.drawImage(wetPaintCanvas, msx, msy, msw, msh, 0, 0, ww, wh);
-  wctx.globalCompositeOperation = 'destination-in';
-  wctx.drawImage(liveWaterCanvas, px0, py0, dw, dh, 0, 0, ww, wh);
-  wctx.restore();
-
-  // 3. Soften/bloom that reactivated still-wet pigment into the damp water puddle
-  bctx.clearRect(0, 0, ww, wh);
-  bctx.save();
-  bctx.globalCompositeOperation = 'source-over';
-  drawBlurredSlice(wetCanvas, ww, wh, bctx, ww, wh, 7.5 * workScale, 0.72);
-  drawBlurredSlice(wetCanvas, ww, wh, bctx, ww, wh, 15 * workScale, 0.45);
-  // Confine strictly to the wet paper zone
-  bctx.globalCompositeOperation = 'destination-in';
-  bctx.globalAlpha = 1;
-  bctx.drawImage(maskCanvas, 0, 0, ww, wh, 0, 0, ww, wh);
-  bctx.restore();
-
-  // 4. Gently glaze reactivated pigment outward on targetCtx (never punches holes in dried layers!)
-  targetCtx.save();
-  targetCtx.imageSmoothingEnabled = true;
-  targetCtx.imageSmoothingQuality = 'high';
-  targetCtx.globalCompositeOperation = alphaLock ? 'source-atop' : 'source-over';
-  targetCtx.globalAlpha = 0.42;
-  targetCtx.drawImage(bloomCanvas, 0, 0, ww, wh, px0, py0, dw, dh);
-  targetCtx.restore();
-  return true;
-}
-
-/* ─── Smudge / Blend Engine ─── */
-
-let blendCarry: HTMLCanvasElement | null = null;
-let blendSample: HTMLCanvasElement | null = null;
-let blendMask: HTMLCanvasElement | null = null;
-let blendDepositMask: HTMLCanvasElement | null = null;
-let blendBlur: HTMLCanvasElement | null = null;
-let blendBlurMid: HTMLCanvasElement | null = null;
-let blendLocal: HTMLCanvasElement | null = null;
-const blendGrainPatternCache = new Map<string, HTMLCanvasElement>();
-
-function hashInt2D(x: number, y: number, seed: number): number {
-  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177) | 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-function getBlendGrainTile(
-  grainId: SeamlessGrainId,
-  contrast: number,
-  threshold: number,
-  softness: number,
-  depth: number,
-  invertValleys: boolean
-): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  const qC = Math.round(contrast * 10);
-  const qT = Math.round(threshold * 16);
-  const qS = Math.round(softness * 16);
-  const qD = Math.round(depth * 16);
-  const key = `${grainId}|${qC}|${qT}|${qS}|${qD}|${invertValleys ? 1 : 0}`;
-  const cached = blendGrainPatternCache.get(key);
-  if (cached) return cached;
-
-  const field = getGrainField(grainId);
-  if (!field) return null;
-  const size = field.size;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = get2dCtx(c, false);
-  if (!ctx) return null;
-  const img = ctx.createImageData(size, size);
-  const out = img.data;
-  const data = field.data;
-  const cVal = qC / 10;
-  const tVal = qT / 16;
-  const halfSoft = Math.max(0.03, (qS / 16) * 0.45);
-  const lowEdge = tVal - halfSoft;
-  const invSpan = 1 / Math.max(0.001, 2 * halfSoft);
-  const dVal = qD / 16;
-  const floorAlpha = 1 - dVal;
-
-  for (let i = 0; i < data.length; i++) {
-    let g = (data[i] - 0.5) * cVal + 0.5;
-    g = g < 0 ? 0 : g > 1 ? 1 : g;
-    if (invertValleys) g = 1 - g;
-    let u = (g - lowEdge) * invSpan;
-    u = u < 0 ? 0 : u > 1 ? 1 : u;
-    const smooth = u * u * (3 - 2 * u);
-    const alpha = floorAlpha + dVal * smooth;
-    const off = i * 4;
-    out[off] = 255;
-    out[off + 1] = 255;
-    out[off + 2] = 255;
-    out[off + 3] = (clamp(alpha, 0, 1) * 255 + 0.5) | 0;
-  }
-  ctx.putImageData(img, 0, 0);
-  if (blendGrainPatternCache.size >= 48) {
-    const first = blendGrainPatternCache.keys().next().value;
-    if (first !== undefined) blendGrainPatternCache.delete(first);
-  }
-  blendGrainPatternCache.set(key, c);
-  return c;
-}
-
-function drawMultiStageBlur(
-  src: HTMLCanvasElement,
-  srcW: number,
-  srcH: number,
-  mid: HTMLCanvasElement,
-  small: HTMLCanvasElement,
-  dstCtx: CanvasRenderingContext2D,
-  dstX: number,
-  dstY: number,
-  dstW: number,
-  dstH: number,
-  cropPad = 0
-): void {
-  const mctx = get2dCtx(mid);
-  const bctx = get2dCtx(small);
-  if (!mctx || !bctx) {
-    dstCtx.drawImage(src, cropPad, cropPad, srcW - cropPad * 2, srcH - cropPad * 2, dstX, dstY, dstW, dstH);
-    return;
-  }
-  const midW = mid.width;
-  const midH = mid.height;
-  const smW = small.width;
-  const smH = small.height;
-  mctx.imageSmoothingEnabled = true;
-  mctx.imageSmoothingQuality = 'low';
-  mctx.clearRect(0, 0, midW, midH);
-  mctx.drawImage(src, 0, 0, srcW, srcH, 0, 0, midW, midH);
-
-  bctx.imageSmoothingEnabled = true;
-  bctx.imageSmoothingQuality = 'low';
-  bctx.clearRect(0, 0, smW, smH);
-  bctx.drawImage(mid, 0, 0, midW, midH, 0, 0, smW, smH);
-
-  mctx.clearRect(0, 0, midW, midH);
-  mctx.drawImage(small, 0, 0, smW, smH, 0, 0, midW, midH);
-
-  dstCtx.imageSmoothingEnabled = true;
-  dstCtx.imageSmoothingQuality = 'low';
-  if (cropPad > 0) {
-    const padFrac = cropPad / Math.max(1, srcW);
-    const sx = padFrac * midW;
-    const sy = padFrac * midH;
-    const sw = Math.max(1, midW - sx * 2);
-    const sh = Math.max(1, midH - sy * 2);
-    dstCtx.drawImage(mid, sx, sy, sw, sh, dstX, dstY, dstW, dstH);
-  } else {
-    dstCtx.drawImage(mid, 0, 0, midW, midH, dstX, dstY, dstW, dstH);
-  }
-}
-
 export function repositionStrokeSession(
   session: ActiveStrokeSession,
   x: number,
@@ -3440,824 +2144,4 @@ export function repositionStrokeSession(
     session.frameMaxY = -Infinity;
     session.recordedPoints = [];
   }
-}
-
-export function reseedBlendCarry(
-  session: BlendSession,
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number
-): void {
-  const cctx = session.carryCtx ?? get2dCtx(session.carryCanvas);
-  if (!cctx) return;
-  const d = session.size;
-  const r = d * 0.5;
-  const sourceCanvas = session.sampleSourceCanvas ?? ctx.canvas;
-  cctx.globalCompositeOperation = 'source-over';
-  cctx.globalAlpha = 1;
-  cctx.imageSmoothingEnabled = true;
-  cctx.imageSmoothingQuality = 'low';
-  cctx.clearRect(0, 0, d, d);
-  const sx = clamp(Math.floor(x - r), 0, session.canvasWidth);
-  const sy = clamp(Math.floor(y - r), 0, session.canvasHeight);
-  const sx1 = clamp(Math.ceil(x + r), 0, session.canvasWidth);
-  const sy1 = clamp(Math.ceil(y + r), 0, session.canvasHeight);
-  const sw = sx1 - sx;
-  const sh = sy1 - sy;
-  if (sw > 0 && sh > 0) {
-    cctx.drawImage(sourceCanvas, sx, sy, sw, sh, sx - (x - r), sy - (y - r), sw, sh);
-  }
-  session.lastX = x;
-  session.lastY = y;
-  session.hasCarried = true;
-}
-
-function ensureCanvasSize(
-  canvas: HTMLCanvasElement | null,
-  w: number,
-  h: number
-): HTMLCanvasElement {
-  const c = canvas ?? document.createElement('canvas');
-  if (c.width !== w || c.height !== h) {
-    c.width = w;
-    c.height = h;
-  }
-  return c;
-}
-
-export function createBlendSession(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  settings: ToolSettings,
-  canvasWidth: number,
-  canvasHeight: number,
-  symmetry: SymmetryMode,
-  pointerType = 'touch',
-  rawPressure = 0.5,
-  sPen?: {
-    pressureEnabled?: boolean;
-    pressureCurve?: SPenPressureCurve;
-    tiltEnabled?: boolean;
-    tiltStrength?: number;
-  },
-  timestamp = performance.now(),
-  sampleSourceCanvas?: HTMLCanvasElement | null
-): BlendSession {
-  const diameter = Math.max(8, Math.ceil(settings.size));
-  const r = diameter * 0.5;
-  const mode = settings.blendModeType ?? 'smudge';
-  const pad = mode === 'soften' || mode === 'watercolor' ? clamp(Math.round(r * 0.45), 6, 48) : 0;
-  const localDim = diameter + pad * 2;
-  // Stronger Gaussian downscale for optical Blur, gentler wet diffusion for Water Blend
-  const blurDim =
-    mode === 'soften'
-      ? Math.max(3, Math.min(localDim - 2, clamp(Math.round(localDim * 0.14), 3, 28)))
-      : Math.max(3, Math.min(localDim - 2, clamp(Math.round(localDim * 0.24), 4, 44)));
-  const midDim = Math.max(
-    blurDim + 1,
-    Math.min(localDim, clamp(Math.round(localDim * 0.46), 6, 88))
-  );
-
-  blendCarry = ensureCanvasSize(blendCarry, diameter, diameter);
-  blendSample = ensureCanvasSize(blendSample, diameter, diameter);
-  blendMask = ensureCanvasSize(blendMask, diameter, diameter);
-  blendDepositMask = ensureCanvasSize(blendDepositMask, diameter, diameter);
-  blendLocal = ensureCanvasSize(blendLocal, localDim, localDim);
-  blendBlur = ensureCanvasSize(blendBlur, blurDim, blurDim);
-  blendBlurMid = ensureCanvasSize(blendBlurMid, midDim, midDim);
-
-  const activeSourceCanvas = sampleSourceCanvas ?? ctx.canvas;
-  const activeSourceCtx =
-    sampleSourceCanvas && sampleSourceCanvas !== ctx.canvas
-      ? sampleSourceCanvas.getContext('2d')
-      : null;
-
-  const cctx = get2dCtx(blendCarry);
-  const sctx = get2dCtx(blendSample);
-  const bctx = get2dCtx(blendBlur);
-  if (cctx) {
-    cctx.imageSmoothingEnabled = true;
-    cctx.imageSmoothingQuality = 'low';
-    cctx.clearRect(0, 0, diameter, diameter);
-    const sx = clamp(Math.floor(x - r), 0, canvasWidth);
-    const sy = clamp(Math.floor(y - r), 0, canvasHeight);
-    const sx1 = clamp(Math.ceil(x + r), 0, canvasWidth);
-    const sy1 = clamp(Math.ceil(y + r), 0, canvasHeight);
-    const sw = sx1 - sx;
-    const sh = sy1 - sy;
-    if (sw > 0 && sh > 0) {
-      cctx.drawImage(activeSourceCanvas, sx, sy, sw, sh, sx - (x - r), sy - (y - r), sw, sh);
-    }
-  }
-  if (sctx) {
-    sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'low';
-    sctx.clearRect(0, 0, diameter, diameter);
-  }
-  if (bctx) {
-    bctx.imageSmoothingEnabled = true;
-    bctx.imageSmoothingQuality = 'medium';
-    bctx.clearRect(0, 0, blurDim, blurDim);
-  }
-
-  return {
-    size: diameter,
-    strength: clamp(settings.opacity ?? 0.65, 0.12, 0.96),
-    mode,
-    symmetry,
-    canvasWidth,
-    canvasHeight,
-    lastX: x,
-    lastY: y,
-    lastTimestamp: timestamp,
-    pointerType,
-    pressureEnabled: settings.blendPressureEnabled ?? true,
-    pressureSensitivity: clamp(settings.blendPressure ?? 0.65, 0, 1),
-    smoothing: clamp(settings.smoothing ?? 0.35, 0, 1),
-    smoothingCurve: settings.blendSmoothingCurve ?? { ...DEFAULT_BLEND_SMOOTHING_CURVE },
-    smoothedPressure: clamp(rawPressure || 0.75, 0.08, 1),
-    smoothedVelocity: 0,
-    sPenPressureEnabled: sPen?.pressureEnabled ?? true,
-    sPenPressureCurve: sPen?.pressureCurve ?? { ...DEFAULT_BLEND_SMOOTHING_CURVE },
-    tiltEnabled: sPen?.tiltEnabled ?? false,
-    tiltStrength: clamp(sPen?.tiltStrength ?? 0.65, 0, 1),
-    carryCanvas: blendCarry,
-    sampleCanvas: blendSample,
-    blurCanvas: blendBlur,
-    carryCtx: cctx,
-    sampleCtx: sctx,
-    blurCtx: bctx,
-    sampleSourceCanvas: sampleSourceCanvas && sampleSourceCanvas !== ctx.canvas ? sampleSourceCanvas : null,
-    sampleSourceCtx: activeSourceCtx,
-    cachedMaskKey: '',
-    hasCarried: true,
-    minX: x - r,
-    minY: y - r,
-    maxX: x + r,
-    maxY: y + r,
-  };
-}
-
-export function applyBlendSegment(
-  ctx: CanvasRenderingContext2D,
-  session: BlendSession,
-  x: number,
-  y: number,
-  alphaLock: boolean,
-  rawPressure?: number,
-  timestamp?: number,
-  wetFactor = 0,
-  tiltMag = 0
-): void {
-  const lerp = clamp(1 - session.smoothing * 0.68, 0.22, 1);
-  const tx = session.lastX + (x - session.lastX) * lerp;
-  const ty = session.lastY + (y - session.lastY) * lerp;
-  const dx = tx - session.lastX;
-  const dy = ty - session.lastY;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 0.5) return;
-
-  const now = timestamp ?? session.lastTimestamp + 12;
-  session.lastTimestamp = now;
-
-  let p = 0.85;
-  if (session.pressureEnabled) {
-    const baseP =
-      session.pointerType === 'pen' && session.sPenPressureEnabled && rawPressure
-        ? evaluateSPenPressureCurve(normalizeSPenHardwarePressure(rawPressure), session.sPenPressureCurve)
-        : rawPressure ?? 0.8;
-    p = clamp(evaluateSPenPressureCurve(clamp(baseP, 0.05, 1), session.smoothingCurve), 0.06, 1);
-  }
-  session.smoothedPressure = session.smoothedPressure * 0.52 + p * 0.48;
-
-  const d = session.size;
-  const r = d * 0.5;
-  const mode = session.mode;
-
-  // Distinct spacing per mode — balanced for silky smoothness and 60-120fps mobile responsiveness
-  const spacing =
-    mode === 'stipple'
-      ? Math.max(2.6, Math.min(r * 0.44, 24))
-      : mode === 'grain'
-      ? Math.max(2.0, Math.min(r * 0.3, 18))
-      : mode === 'watercolor'
-      ? Math.max(2.0, Math.min(r * 0.28, 18))
-      : mode === 'soften'
-      ? Math.max(2.2, Math.min(r * 0.3, 20))
-      : Math.max(2.0, Math.min(r * 0.26, 18));
-
-  const steps = Math.max(1, Math.min(20, Math.ceil(dist / spacing)));
-  const cctx = session.carryCtx ?? get2dCtx(session.carryCanvas);
-  const sctx = session.sampleCtx ?? get2dCtx(session.sampleCanvas);
-  const mctx = blendMask ? get2dCtx(blendMask) : null;
-  const dmctx = blendDepositMask ? get2dCtx(blendDepositMask) : null;
-  const lctx = blendLocal ? get2dCtx(blendLocal) : null;
-  if (!cctx || !sctx || !mctx) return;
-
-  const pMix = session.pressureEnabled
-    ? (1 - session.pressureSensitivity) + session.smoothedPressure * session.pressureSensitivity
-    : 1;
-  const wetBoost = mode === 'watercolor' ? wetFactor * 0.16 : wetFactor * 0.06;
-  const tiltBoost =
-    session.tiltEnabled && session.pointerType === 'pen' && tiltMag > 0.14
-      ? clamp((tiltMag - 0.14) * (session.tiltStrength ?? 0.65) * 0.2, 0, 0.16)
-      : 0;
-  const baseStrength = clamp(session.strength * (0.34 + pMix * 0.66) + wetBoost + tiltBoost, 0.08, 0.96);
-  const sourceCanvas = session.sampleSourceCanvas ?? ctx.canvas;
-  const sourceCtx = session.sampleSourceCtx ?? null;
-  const isMultiLayerSample = Boolean(sourceCtx && session.sampleSourceCanvas && session.sampleSourceCanvas !== ctx.canvas);
-
-  // Normalize carry pickup rate so Smudge pulls long silky comet tails while Grain & Stipple refresh crisply
-  const stepFrac = clamp(spacing / Math.max(4, r), 0.08, 0.5);
-  const smudgePullKeep = clamp(0.65 + baseStrength * 0.3, 0.65, 0.94);
-  const carryRefresh =
-    mode === 'smudge'
-      ? clamp((1 - smudgePullKeep) * (0.55 + stepFrac * 1.1), 0.045, 0.24)
-      : mode === 'watercolor'
-      ? clamp(0.18 + stepFrac * 0.55, 0.16, 0.42)
-      : mode === 'grain'
-      ? clamp(0.14 + stepFrac * 0.48, 0.14, 0.34)
-      : clamp(0.24 + stepFrac * 0.55, 0.22, 0.46); // stipple
-
-  const isNoSym = session.symmetry === 'off';
-  const dirLen = Math.max(0.001, dist);
-  const dirUx = dx / dirLen;
-  const dirUy = dy / dirLen;
-  const pad = mode === 'soften' || mode === 'watercolor' ? clamp(Math.round(r * 0.45), 6, 48) : 0;
-  const localDim = d + pad * 2;
-  if ((mode === 'soften' || mode === 'watercolor') && blendLocal && (blendLocal.width !== localDim || blendLocal.height !== localDim)) {
-    blendLocal.width = localDim;
-    blendLocal.height = localDim;
-  }
-
-  // Prepare GPU world-locked grain tile once per segment (zero per-pixel CPU loops!)
-  let grainPat: CanvasPattern | null = null;
-  let grainScale = 1;
-  if (mode === 'grain') {
-    // High-contrast dry paper tooth: deep valleys stay 0% alpha so paper grain never washes into smooth smudge
-    const dryThreshold = clamp(0.58 - pMix * 0.22, 0.34, 0.62);
-    const tile = getBlendGrainTile('coldPressWatercolor', 1.75, dryThreshold, 0.24, 1.0, false);
-    if (tile) {
-      grainPat = mctx.createPattern(tile, 'repeat');
-      grainScale = clamp(0.75 + d / 165, 0.75, 2.0);
-    }
-  } else if (mode === 'watercolor' && dmctx) {
-    // High-floor cold-press paper tooth (0.76..1.0) so watercolor grain feels organic without ever punching holes
-    const tile = getBlendGrainTile('coldPressWatercolor', 1.15, 0.38, 0.78, 0.24, true);
-    if (tile) {
-      grainPat = dmctx.createPattern(tile, 'repeat');
-      grainScale = clamp(0.9 + d / 160, 0.9, 2.0);
-    }
-  }
-
-  // Helper to sample padded local region around (px, py) into blendLocal
-  const sampleLocalPadded = (px: number, py: number): boolean => {
-    if (!lctx || !blendLocal) return false;
-    const pr = r + pad;
-    const sx = clamp(Math.floor(px - pr), 0, session.canvasWidth);
-    const sy = clamp(Math.floor(py - pr), 0, session.canvasHeight);
-    const sx1 = clamp(Math.ceil(px + pr), 0, session.canvasWidth);
-    const sy1 = clamp(Math.ceil(py + pr), 0, session.canvasHeight);
-    const sw = sx1 - sx;
-    const sh = sy1 - sy;
-    lctx.clearRect(0, 0, localDim, localDim);
-    if (sw > 0 && sh > 0) {
-      lctx.imageSmoothingEnabled = true;
-      lctx.imageSmoothingQuality = 'low';
-      lctx.drawImage(sourceCanvas, sx, sy, sw, sh, sx - (px - pr), sy - (py - pr), sw, sh);
-      return true;
-    }
-    return false;
-  };
-
-  // Pre-build & cache constant radial masks once per segment instead of rebuilding inside every stamp step
-  const smudgeK = clamp(0.32 + baseStrength * 0.54, 0.22, 0.88);
-  const blurK = clamp(0.28 + baseStrength * 0.56, 0.22, 0.84);
-  const waterK = clamp(0.30 + baseStrength * 0.52, 0.24, 0.84);
-  if (mode === 'smudge') {
-    const kKey = `smudge:${d}:${Math.round(smudgeK * 40)}`;
-    if (session.cachedMaskKey !== kKey) {
-      mctx.globalCompositeOperation = 'source-over';
-      mctx.globalAlpha = 1;
-      mctx.clearRect(0, 0, d, d);
-      const grad = mctx.createRadialGradient(r, r, r * 0.08, r, r, r);
-      grad.addColorStop(0, `rgba(255,255,255,${smudgeK.toFixed(3)})`);
-      grad.addColorStop(0.58, `rgba(255,255,255,${(smudgeK * 0.62).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      mctx.fillStyle = grad;
-      mctx.fillRect(0, 0, d, d);
-      session.cachedMaskKey = kKey;
-    }
-  } else if (mode === 'soften') {
-    const kKey = `soften:${d}:${Math.round(blurK * 40)}`;
-    if (session.cachedMaskKey !== kKey) {
-      mctx.globalCompositeOperation = 'source-over';
-      mctx.globalAlpha = 1;
-      mctx.clearRect(0, 0, d, d);
-      const grad = mctx.createRadialGradient(r, r, r * 0.04, r, r, r);
-      grad.addColorStop(0, `rgba(255,255,255,${blurK.toFixed(3)})`);
-      grad.addColorStop(0.52, `rgba(255,255,255,${(blurK * 0.54).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      mctx.fillStyle = grad;
-      mctx.fillRect(0, 0, d, d);
-      session.cachedMaskKey = kKey;
-    }
-  } else if (mode === 'watercolor' && dmctx) {
-    const kKey = `watercolor:${d}:${Math.round(waterK * 40)}`;
-    if (session.cachedMaskKey !== kKey) {
-      // Soft, full-bodied watercolor wet brush profile (never hollow, never erases holes!)
-      dmctx.globalCompositeOperation = 'source-over';
-      dmctx.globalAlpha = 1;
-      dmctx.clearRect(0, 0, d, d);
-      const grad = dmctx.createRadialGradient(r, r, r * 0.05, r, r, r);
-      grad.addColorStop(0, `rgba(255,255,255,${waterK.toFixed(3)})`);
-      grad.addColorStop(0.56, `rgba(255,255,255,${(waterK * 0.82).toFixed(3)})`);
-      grad.addColorStop(0.84, `rgba(255,255,255,${(waterK * 0.44).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      dmctx.fillStyle = grad;
-      dmctx.fillRect(0, 0, d, d);
-      session.cachedMaskKey = kKey;
-    }
-  } else {
-    session.cachedMaskKey = '';
-  }
-
-  sctx.imageSmoothingEnabled = true;
-  sctx.imageSmoothingQuality = 'low';
-  cctx.imageSmoothingEnabled = true;
-  cctx.imageSmoothingQuality = 'low';
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'low';
-  if (isMultiLayerSample && sourceCtx) {
-    sourceCtx.save();
-    sourceCtx.imageSmoothingEnabled = true;
-    sourceCtx.imageSmoothingQuality = 'low';
-  }
-
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const cx = session.lastX + dx * t;
-    const cy = session.lastY + dy * t;
-    const sampleSX = clamp(Math.floor(cx - r), 0, session.canvasWidth);
-    const sampleSY = clamp(Math.floor(cy - r), 0, session.canvasHeight);
-    const sampleSX1 = clamp(Math.ceil(cx + r), 0, session.canvasWidth);
-    const sampleSY1 = clamp(Math.ceil(cy + r), 0, session.canvasHeight);
-    const sampleSW = sampleSX1 - sampleSX;
-    const sampleSH = sampleSY1 - sampleSY;
-
-    sctx.globalCompositeOperation = 'source-over';
-    sctx.globalAlpha = 1;
-    sctx.clearRect(0, 0, d, d);
-
-    if (mode !== 'smudge' && mode !== 'soften') {
-      mctx.globalCompositeOperation = 'source-over';
-      mctx.globalAlpha = 1;
-      mctx.clearRect(0, 0, d, d);
-    }
-
-    let useWaterComposite = false;
-
-    if (mode === 'soften') {
-      // ─── BLUR: True in-place optical Gaussian blur (zero sideways pigment dragging) ───
-      // Uses cached radial mask + exact premultiplied lerp so hard opaque edges dissolve smoothly on both sides!
-      const blurAtPoint = (px: number, py: number) => {
-        sctx.globalCompositeOperation = 'source-over';
-        sctx.clearRect(0, 0, d, d);
-        if (sampleLocalPadded(px, py) && blendLocal && blendBlurMid) {
-          drawMultiStageBlur(blendLocal, localDim, localDim, blendBlurMid, session.blurCanvas, sctx, 0, 0, d, d, pad);
-        }
-        sctx.globalCompositeOperation = 'destination-in';
-        sctx.drawImage(blendMask!, 0, 0);
-        sctx.globalCompositeOperation = 'source-over';
-
-        if (alphaLock) {
-          ctx.globalCompositeOperation = 'source-atop';
-          ctx.drawImage(session.sampleCanvas, px - r, py - r);
-        } else if (isMultiLayerSample) {
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.drawImage(session.sampleCanvas, px - r, py - r);
-        } else {
-          ctx.globalCompositeOperation = 'destination-out';
-          ctx.drawImage(blendMask!, px - r, py - r);
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.drawImage(session.sampleCanvas, px - r, py - r);
-        }
-
-        if (isMultiLayerSample && sourceCtx) {
-          sourceCtx.globalCompositeOperation = 'destination-out';
-          sourceCtx.drawImage(blendMask!, px - r, py - r);
-          sourceCtx.globalCompositeOperation = 'lighter';
-          sourceCtx.drawImage(session.sampleCanvas, px - r, py - r);
-        }
-
-        if (px - r < session.minX) session.minX = px - r;
-        if (py - r < session.minY) session.minY = py - r;
-        if (px + r > session.maxX) session.maxX = px + r;
-        if (py + r > session.maxY) session.maxY = py + r;
-      };
-
-      if (isNoSym) {
-        blurAtPoint(cx, cy);
-      } else {
-        const pts = getSymmetryPoints(cx, cy, session.canvasWidth, session.canvasHeight, session.symmetry);
-        for (const pt of pts) blurAtPoint(pt.x, pt.y);
-      }
-      continue;
-    } else if (mode === 'watercolor' && dmctx && blendDepositMask) {
-      // ─── WATER BLEND: Soft wet diffusion + smooth carried pigment flow (zero transparent holes!) ───
-      useWaterComposite = true;
-
-      // 1. Single fast optical diffusion pass on local paint around (cx, cy)
-      if (sampleLocalPadded(cx, cy) && blendLocal && blendBlurMid) {
-        drawMultiStageBlur(blendLocal, localDim, localDim, blendBlurMid, session.blurCanvas, sctx, 0, 0, d, d, pad);
-      } else if (sampleSW > 0 && sampleSH > 0) {
-        sctx.drawImage(
-          sourceCanvas,
-          sampleSX,
-          sampleSY,
-          sampleSW,
-          sampleSH,
-          sampleSX - (cx - r),
-          sampleSY - (cy - r),
-          sampleSW,
-          sampleSH
-        );
-      }
-
-      // 2. Exact premultiplied mix with carried wet pigment (62% diffused local wash + 38% wet carry)
-      // Preserves full alpha on painted strokes and blooms softly across edges into transparent paper!
-      const carryMix = clamp(0.32 + baseStrength * 0.16, 0.26, 0.48);
-      sctx.save();
-      sctx.globalCompositeOperation = 'destination-out';
-      sctx.globalAlpha = carryMix;
-      sctx.fillStyle = '#000000';
-      sctx.fillRect(0, 0, d, d);
-      sctx.globalCompositeOperation = 'lighter';
-      sctx.globalAlpha = carryMix;
-      sctx.drawImage(session.carryCanvas, 0, 0);
-      sctx.restore();
-
-      // 3. Build active wet mask in blendMask from cached smooth radial profile + subtle world-locked paper tooth
-      mctx.globalCompositeOperation = 'source-over';
-      mctx.globalAlpha = 1;
-      mctx.drawImage(blendDepositMask, 0, 0);
-      if (grainPat) {
-        mctx.save();
-        mctx.globalCompositeOperation = 'destination-in';
-        mctx.translate(-(cx - r), -(cy - r));
-        mctx.scale(grainScale, grainScale);
-        mctx.fillStyle = grainPat;
-        mctx.fillRect((cx - r) / grainScale, (cy - r) / grainScale, d / grainScale, d / grainScale);
-        mctx.restore();
-      }
-
-      // 4. Mask diffused wet wash by the EXACT SAME mask used for destination-out -> exact alpha-preserving lerp!
-      sctx.globalCompositeOperation = 'destination-in';
-      sctx.drawImage(blendMask!, 0, 0);
-      sctx.globalCompositeOperation = 'source-over';
-    } else if (mode === 'grain') {
-      // ─── GRAIN RUB: Dry paper-tooth tortillon (world-locked high-contrast cold-press ridges) ───
-      const grainK = clamp(0.36 + baseStrength * 0.56, 0.28, 0.92);
-      const grad = mctx.createRadialGradient(r, r, r * 0.06, r, r, r);
-      grad.addColorStop(0, `rgba(255,255,255,${grainK.toFixed(3)})`);
-      grad.addColorStop(0.68, `rgba(255,255,255,${(grainK * 0.68).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      mctx.fillStyle = grad;
-      mctx.fillRect(0, 0, d, d);
-
-      // Clip mask through world-locked high-contrast paper tooth (deep valleys = 0% alpha!)
-      if (grainPat) {
-        mctx.save();
-        mctx.globalCompositeOperation = 'destination-in';
-        mctx.translate(-(cx - r), -(cy - r));
-        mctx.scale(grainScale, grainScale);
-        mctx.fillStyle = grainPat;
-        mctx.fillRect((cx - r) / grainScale, (cy - r) / grainScale, d / grainScale, d / grainScale);
-        mctx.restore();
-      }
-
-      sctx.drawImage(session.carryCanvas, 0, 0);
-      sctx.globalCompositeOperation = 'destination-in';
-      sctx.drawImage(blendMask!, 0, 0);
-      sctx.globalCompositeOperation = 'source-over';
-    } else if (mode === 'stipple') {
-      // ─── STIPPLE: Tactile dry-sponge / pointillist scatter blender ───
-      // Samples a slightly offset local patch + carry and breaks it into crisp, separated multi-scale dots!
-      const seed = (Math.round(now) + i * 131) | 0;
-      const offAng = hashInt2D(Math.round(cx), Math.round(cy), seed + 17) * Math.PI * 2;
-      const offMag = r * (0.22 + hashInt2D(Math.round(cy), Math.round(cx), seed + 37) * 0.28);
-      const offX = cx - dirUx * r * 0.25 + Math.cos(offAng) * offMag;
-      const offY = cy - dirUy * r * 0.25 + Math.sin(offAng) * offMag;
-
-      // Build source sample: 55% carried pigment + 45% offset nearby pigment so colors visibly scatter/dither across seams
-      sctx.drawImage(session.carryCanvas, 0, 0);
-      const osx = clamp(Math.floor(offX - r), 0, session.canvasWidth);
-      const osy = clamp(Math.floor(offY - r), 0, session.canvasHeight);
-      const osx1 = clamp(Math.ceil(offX + r), 0, session.canvasWidth);
-      const osy1 = clamp(Math.ceil(offY + r), 0, session.canvasHeight);
-      const osw = osx1 - osx;
-      const osh = osy1 - osy;
-      if (osw > 0 && osh > 0) {
-        sctx.save();
-        sctx.globalCompositeOperation = 'destination-out';
-        sctx.globalAlpha = 0.45;
-        sctx.fillStyle = '#000000';
-        sctx.fillRect(0, 0, d, d);
-        sctx.globalCompositeOperation = 'lighter';
-        sctx.globalAlpha = 0.45;
-        sctx.drawImage(sourceCanvas, osx, osy, osw, osh, osx - (offX - r), osy - (offY - r), osw, osh);
-        sctx.restore();
-      }
-
-      // Stamp crisp, well-separated stipple speckles onto blendMask across full brush radius
-      const dotCount = d <= 16 ? 7 : d <= 48 ? 14 : d <= 110 ? 20 : 26;
-      const dotAlpha = clamp(0.55 + baseStrength * 0.42, 0.35, 0.96);
-      for (let k = 0; k < dotCount; k++) {
-        const ra = hashInt2D(k * 19 + i, Math.round(cx), seed + 59);
-        const rb = hashInt2D(k * 37 + i, Math.round(cy), seed + 101);
-        const rc = hashInt2D(k * 11 + i, Math.round(cx + cy), seed + 157);
-        const rd = hashInt2D(k * 23 + i, Math.round(cx - cy), seed + 211);
-        const ang = ra * Math.PI * 2;
-        const distR = Math.pow(rb, 0.58) * r * 0.92;
-        const dxDot = r + Math.cos(ang) * distR;
-        const dyDot = r + Math.sin(ang) * distR;
-        // Crisp small-to-medium pointillist dots (never giant overlapping mush!)
-        const dotR = Math.max(0.95, Math.min(9.5, r * (0.045 + rc * 0.085)));
-        const falloff = 1 - (distR / Math.max(1, r)) * 0.35;
-        const a = clamp(dotAlpha * falloff * (0.62 + rd * 0.38), 0.18, 0.96);
-        const grad = mctx.createRadialGradient(dxDot, dyDot, dotR * 0.55, dxDot, dyDot, dotR);
-        grad.addColorStop(0, `rgba(255,255,255,${a.toFixed(3)})`);
-        grad.addColorStop(0.78, `rgba(255,255,255,${(a * 0.85).toFixed(3)})`);
-        grad.addColorStop(1, 'rgba(255,255,255,0)');
-        mctx.fillStyle = grad;
-        mctx.beginPath();
-        mctx.arc(dxDot, dyDot, dotR, 0, Math.PI * 2);
-        mctx.fill();
-      }
-
-      sctx.globalCompositeOperation = 'destination-in';
-      sctx.drawImage(blendMask!, 0, 0);
-      sctx.globalCompositeOperation = 'source-over';
-    } else {
-      // ─── SMUDGE: Silky directional finger/paint push-pull using cached radial falloff mask ───
-      sctx.drawImage(session.carryCanvas, 0, 0);
-      sctx.globalCompositeOperation = 'destination-in';
-      sctx.drawImage(blendMask!, 0, 0);
-      sctx.globalCompositeOperation = 'source-over';
-    }
-
-    // Composite onto target layer canvas
-    const stampAt = (px: number, py: number) => {
-      if (alphaLock) {
-        ctx.globalCompositeOperation = 'source-atop';
-        ctx.drawImage(session.sampleCanvas, px - r, py - r);
-      } else if (useWaterComposite) {
-        if (isMultiLayerSample) {
-          // Multi-layer wet wash: softly replaces active pixels where already painted and deposits wet bloom cleanly
-          ctx.globalCompositeOperation = 'destination-out';
-          ctx.drawImage(blendMask!, px - r, py - r);
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.drawImage(session.sampleCanvas, px - r, py - r);
-        } else {
-          // Exact GPU premultiplied lerp: dst' = (1 - mask) * dst + mask * wetWash (zero holes, silky diffusion!)
-          ctx.globalCompositeOperation = 'destination-out';
-          ctx.drawImage(blendMask!, px - r, py - r);
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.drawImage(session.sampleCanvas, px - r, py - r);
-        }
-        if (session.onWaterDeposit && (i === 1 || i % 3 === 0)) {
-          session.onWaterDeposit(px, py, r, clamp(0.24 + baseStrength * 0.36, 0.18, 0.62));
-        }
-      } else if (isMultiLayerSample) {
-        // Multi-layer sample deposit: blends cleanly onto empty or painted active layers without erasing
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(session.sampleCanvas, px - r, py - r);
-      } else {
-        // Exact GPU premultiplied lerp: dst' = (1 - mask) * dst + mask * src
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.drawImage(blendMask!, px - r, py - r);
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.drawImage(session.sampleCanvas, px - r, py - r);
-      }
-
-      if (isMultiLayerSample && sourceCtx) {
-        sourceCtx.globalCompositeOperation = 'destination-out';
-        sourceCtx.drawImage(blendMask!, px - r, py - r);
-        sourceCtx.globalCompositeOperation = 'lighter';
-        sourceCtx.drawImage(session.sampleCanvas, px - r, py - r);
-      }
-
-      if (px - r < session.minX) session.minX = px - r;
-      if (py - r < session.minY) session.minY = py - r;
-      if (px + r > session.maxX) session.maxX = px + r;
-      if (py + r > session.maxY) session.maxY = py + r;
-    };
-
-    if (isNoSym) {
-      stampAt(cx, cy);
-    } else {
-      const pts = getSymmetryPoints(cx, cy, session.canvasWidth, session.canvasHeight, session.symmetry);
-      for (const pt of pts) stampAt(pt.x, pt.y);
-    }
-
-    // Exact premultiplied lerp carry update: carry = (1 - refresh) * carry + refresh * sourceUnderBrush
-    if (sampleSW > 0 && sampleSH > 0) {
-      const dstX = sampleSX - (cx - r);
-      const dstY = sampleSY - (cy - r);
-      cctx.globalCompositeOperation = 'source-over';
-      cctx.globalAlpha = 1;
-      if (dstX > 0.01) cctx.clearRect(0, 0, Math.ceil(dstX), d);
-      if (dstY > 0.01) cctx.clearRect(0, 0, d, Math.ceil(dstY));
-      if (dstX + sampleSW < d - 0.01) cctx.clearRect(Math.floor(dstX + sampleSW), 0, d, d);
-      if (dstY + sampleSH < d - 0.01) cctx.clearRect(0, Math.floor(dstY + sampleSH), d, d);
-
-      cctx.globalCompositeOperation = 'destination-out';
-      cctx.globalAlpha = carryRefresh;
-      cctx.fillStyle = '#000000';
-      cctx.fillRect(0, 0, d, d);
-      cctx.globalCompositeOperation = 'lighter';
-      cctx.globalAlpha = carryRefresh;
-      cctx.drawImage(sourceCanvas, sampleSX, sampleSY, sampleSW, sampleSH, dstX, dstY, sampleSW, sampleSH);
-    }
-  }
-
-  cctx.globalCompositeOperation = 'source-over';
-  cctx.globalAlpha = 1;
-  ctx.restore();
-  if (isMultiLayerSample && sourceCtx) {
-    sourceCtx.restore();
-  }
-
-  session.lastX = tx;
-  session.lastY = ty;
-}
-
-export function getBlendDirtyRect(
-  session: BlendSession,
-  canvasWidth: number,
-  canvasHeight: number
-): DirtyRect | null {
-  const x = clamp(Math.floor(session.minX), 0, canvasWidth);
-  const y = clamp(Math.floor(session.minY), 0, canvasHeight);
-  const maxX = clamp(Math.ceil(session.maxX), 0, canvasWidth);
-  const maxY = clamp(Math.ceil(session.maxY), 0, canvasHeight);
-  const w = maxX - x;
-  const h = maxY - y;
-  if (w <= 0 || h <= 0) return null;
-  return { x, y, w, h };
-}
-
-/* ─── Scanline Flood Fill ─── */
-
-export function floodFillLayer(
-  targetCtx: CanvasRenderingContext2D,
-  startX: number,
-  startY: number,
-  fillHex: string,
-  opacity: number,
-  tolerance = 38,
-  alphaLock = false
-): { rect: DirtyRect; before: ImageData; after: ImageData } | null {
-  const width = targetCtx.canvas.width;
-  const height = targetCtx.canvas.height;
-  const sx = Math.floor(startX);
-  const sy = Math.floor(startY);
-  if (sx < 0 || sy < 0 || sx >= width || sy >= height) return null;
-
-  const before = targetCtx.getImageData(0, 0, width, height);
-  const after = new ImageData(new Uint8ClampedArray(before.data), width, height);
-  const data = after.data;
-  const startIdx = (sy * width + sx) * 4;
-  const sr = data[startIdx];
-  const sg = data[startIdx + 1];
-  const sb = data[startIdx + 2];
-  const sa = data[startIdx + 3];
-
-  const fill = hexToRgb(fillHex);
-  const alphaMul = clamp(opacity, 0.01, 1);
-  // Early exit if starting pixel is already identical to target fill (avoids full scan & phantom undo step)
-  if (alphaLock && sa === 0) return null;
-  if (
-    alphaMul >= 0.995 &&
-    sa === 255 &&
-    sr === fill.r &&
-    sg === fill.g &&
-    sb === fill.b
-  ) {
-    return null;
-  }
-  const tolSq = tolerance * tolerance * 3;
-
-  const matches = (idx: number): boolean => {
-    const da = data[idx + 3] - sa;
-    if (Math.abs(da) > tolerance * 2) return false;
-    const dr = data[idx] - sr;
-    const dg = data[idx + 1] - sg;
-    const db = data[idx + 2] - sb;
-    return dr * dr + dg * dg + db * db <= tolSq;
-  };
-
-  const visited = new Uint8Array(width * height);
-  const stack: number[] = [sx, sy];
-  let minX = sx;
-  let maxX = sx;
-  let minY = sy;
-  let maxY = sy;
-
-  while (stack.length > 0) {
-    const y = stack.pop()!;
-    let x = stack.pop()!;
-    while (x >= 0 && !visited[y * width + x] && matches((y * width + x) * 4)) x--;
-    x++;
-    let spanUp = false;
-    let spanDown = false;
-    while (x < width && !visited[y * width + x] && matches((y * width + x) * 4)) {
-      const p = y * width + x;
-      visited[p] = 1;
-      const idx = p * 4;
-      if (alphaLock && data[idx + 3] === 0) {
-        // leave transparent pixels untouched when alphaLock is active
-      } else {
-        const destA = data[idx + 3] / 255;
-        const outA = alphaLock ? destA : alphaMul + destA * (1 - alphaMul);
-        if (outA > 0) {
-          data[idx] = Math.round((fill.r * alphaMul + data[idx] * destA * (1 - alphaMul)) / outA);
-          data[idx + 1] = Math.round((fill.g * alphaMul + data[idx + 1] * destA * (1 - alphaMul)) / outA);
-          data[idx + 2] = Math.round((fill.b * alphaMul + data[idx + 2] * destA * (1 - alphaMul)) / outA);
-          data[idx + 3] = Math.round(outA * 255);
-        }
-      }
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-
-      if (y > 0) {
-        const up = (y - 1) * width + x;
-        if (!spanUp && !visited[up] && matches(up * 4)) {
-          stack.push(x, y - 1);
-          spanUp = true;
-        } else if (spanUp && (visited[up] || !matches(up * 4))) {
-          spanUp = false;
-        }
-      }
-      if (y < height - 1) {
-        const dn = (y + 1) * width + x;
-        if (!spanDown && !visited[dn] && matches(dn * 4)) {
-          stack.push(x, y + 1);
-          spanDown = true;
-        } else if (spanDown && (visited[dn] || !matches(dn * 4))) {
-          spanDown = false;
-        }
-      }
-      x++;
-    }
-  }
-
-  targetCtx.putImageData(after, 0, 0);
-  return {
-    rect: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 },
-    before,
-    after,
-  };
-}
-
-/* ─── Footprint Preview Renderer ─── */
-
-export function renderBrushFootprint(
-  ctx: CanvasRenderingContext2D,
-  _brush: BrushToolType,
-  _stampStyle: BrushStampStyle,
-  settings: ToolSettings,
-  color: string,
-  w: number,
-  h: number
-): void {
-  ctx.clearRect(0, 0, w, h);
-
-  const previewHex = color.toUpperCase() === '#141418' ? '#ECECF4' : color;
-  const sp = settings.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
-  const r = Math.min(w, h) * 0.38;
-  const tip = sp.tipImageDataUrl
-    ? getTintedCustomTip(sp.tipImageDataUrl, previewHex)
-    : sp.proceduralTipId
-    ? getTintedProceduralTip(sp.proceduralTipId, previewHex)
-    : null;
-
-  ctx.save();
-  ctx.translate(w * 0.5, h * 0.5);
-  ctx.rotate(((sp.angle ?? 0) * Math.PI) / 180);
-  const roundness = clamp(sp.roundness ?? 1, 0.15, 1);
-  if (roundness < 0.995) ctx.scale(1, roundness);
-  ctx.globalAlpha = clamp(settings.opacity ?? 1, 0.15, 1);
-  if (tip) {
-    const aspect = tip.height / Math.max(1, tip.width);
-    const drawW = r * 2;
-    ctx.drawImage(tip, -drawW * 0.5, -drawW * aspect * 0.5, drawW, drawW * aspect);
-  } else {
-    drawRadialTip(ctx, r, clamp(sp.hardness ?? 0.85, 0, 1), hexToRgb(previewHex));
-  }
-  ctx.restore();
 }

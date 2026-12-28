@@ -5,6 +5,7 @@ import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronRight,
   Droplet,
   Eraser,
@@ -12,6 +13,7 @@ import {
   PaintBucket,
   Plus,
   RotateCcw,
+  Save,
   SlidersHorizontal,
   Trash2,
   Waves,
@@ -48,7 +50,13 @@ import { mixKubelkaMunkHex } from '../utils/kubelkaMunk';
 import { evaluateSPenPressureCurve } from '../utils/sPenUtils';
 import { MULTI_COLOR_PRESETS } from '../utils/storage';
 import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
-import { BRUSH_ICONS } from './BrushLibraryPopover';
+import {
+  QUICK_BRUSH_SIZES,
+  STROKE_FEEL_PRESETS,
+  isStrokeFeelPresetActive,
+  mergeShaderParams,
+} from '../utils/brushDynamicsPresets';
+import { BRUSH_ICONS } from './brushLibrary/ToolSilhouettes';
 
 const KM_BLUE_YELLOW_SWATCHES = [0, 0.25, 0.5, 0.75, 1].map((t) =>
   mixKubelkaMunkHex('#1D4ED8', '#FACC15', t)
@@ -218,7 +226,8 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             y1={curveToSvgY(0)}
             x2={curveToSvgX(c.x1)}
             y2={curveToSvgY(c.y1)}
-            stroke="rgba(20,20,24,0.32)"
+            stroke="var(--studio-glyph-stroke-muted)"
+            strokeOpacity="0.45"
             strokeWidth="1"
           />
           <line
@@ -226,7 +235,8 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             y1={curveToSvgY(1)}
             x2={curveToSvgX(c.x2)}
             y2={curveToSvgY(c.y2)}
-            stroke="rgba(20,20,24,0.32)"
+            stroke="var(--studio-glyph-stroke-muted)"
+            strokeOpacity="0.45"
             strokeWidth="1"
           />
 
@@ -242,23 +252,23 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             cx={curveToSvgX(c.x1)}
             cy={curveToSvgY(c.y1)}
             r={draggingHandle === 'p1' ? 7.5 : 6}
-            fill={draggingHandle === 'p1' ? '#E85D3F' : '#FFFFFF'}
-            stroke="#141418"
+            fill={draggingHandle === 'p1' ? '#E85D3F' : 'var(--surface)'}
+            stroke="var(--ink)"
             strokeWidth="1.8"
           />
           <circle
             cx={curveToSvgX(c.x2)}
             cy={curveToSvgY(c.y2)}
             r={draggingHandle === 'p2' ? 7.5 : 6}
-            fill={draggingHandle === 'p2' ? '#E85D3F' : '#FFFFFF'}
-            stroke="#141418"
+            fill={draggingHandle === 'p2' ? '#E85D3F' : 'var(--surface)'}
+            stroke="var(--ink)"
             strokeWidth="1.8"
           />
 
           <text
             x={CURVE_PAD_L + 3}
             y={CURVE_PAD_T + 9}
-            fill="rgba(20,20,24,0.52)"
+            fill="var(--studio-glyph-stroke-muted)"
             fontSize="8"
             fontFamily="monospace"
           >
@@ -268,7 +278,7 @@ const SmudgeSmoothingCurveEditor: React.FC<{
             x={CURVE_PAD_L + CURVE_PLOT_W - 2}
             y={CURVE_PAD_T + CURVE_PLOT_H - 3}
             textAnchor="end"
-            fill="rgba(20,20,24,0.52)"
+            fill="var(--studio-glyph-stroke-muted)"
             fontSize="8"
             fontFamily="monospace"
           >
@@ -312,6 +322,7 @@ interface ToolDynamicsPopoverProps {
   onSelectTool: (tool: ToolType) => void;
   onOpenBrushLibrary: () => void;
   onOpenBrushStudio?: () => void;
+  onSaveAsPreset?: (name: string, nextSettings: ToolSettings) => void;
   onUpdateSettings: (partial: Partial<ToolSettings>) => void;
   onResetTool: () => void;
   onResetAllTools?: () => void;
@@ -383,6 +394,34 @@ function formatSize(size: number): string {
   return size < 10 ? `${size.toFixed(1)} px` : `${Math.round(size)} px`;
 }
 
+function sizeToSliderPos(size: number): number {
+  const norm = clamp((size - 1) / 499, 0, 1);
+  return Math.round(Math.pow(norm, 1 / 2.2) * 1000);
+}
+
+function sliderPosToSize(pos: number): number {
+  const norm = clamp(pos / 1000, 0, 1);
+  const raw = 1 + Math.pow(norm, 2.2) * 499;
+  return raw < 10 ? Number(raw.toFixed(1)) : Math.round(raw);
+}
+
+function paintCheckerboard(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const tile = 7;
+  for (let gy = 0; gy < h; gy += tile) {
+    for (let gx = 0; gx < w; gx += tile) {
+      const even = (Math.floor(gx / tile) + Math.floor(gy / tile)) % 2 === 0;
+      ctx.fillStyle = even ? '#F6F7F9' : '#EAECEF';
+      ctx.fillRect(gx, gy, tile, tile);
+    }
+  }
+  ctx.strokeStyle = 'rgba(20,20,24,0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(14, Math.round(h * 0.5) + 0.5);
+  ctx.lineTo(w - 14, Math.round(h * 0.5) + 0.5);
+  ctx.stroke();
+}
+
 export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   open,
   onClose,
@@ -393,15 +432,21 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   color,
   onOpenBrushLibrary,
   onOpenBrushStudio,
+  onSaveAsPreset,
   onUpdateSettings,
   onResetTool,
   onResetAllTools,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const padCommittedRef = useRef<HTMLCanvasElement | null>(null);
+  const padLiveStrokeRef = useRef<HTMLCanvasElement | null>(null);
+  const padSessionRef = useRef<ReturnType<typeof createStrokeSession> | null>(null);
+  const padPointerIdRef = useRef<number | null>(null);
+  const [padHasUserStrokes, setPadHasUserStrokes] = useState(false);
   const [previewDims, setPreviewDims] = useState<{ w: number; h: number; dpr: number }>(() => ({
-    w: 296,
-    h: 64,
+    w: 308,
+    h: 84,
     dpr: typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1,
   }));
   const [tipAssetTick, setTipAssetTick] = useState(0);
@@ -409,6 +454,9 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   const [blendTab, setBlendTab] = useState<'mode' | 'curve'>('mode');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [selectedStopIdx, setSelectedStopIdx] = useState(0);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [savedFlash, setSavedFlash] = useState(false);
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-40' });
 
   const isFill = activeTool === 'fill';
@@ -441,6 +489,10 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   useEffect(() => {
     if (!open) {
       setConfirmResetAll(false);
+      setSaveOpen(false);
+      setPadHasUserStrokes(false);
+      padSessionRef.current = null;
+      padPointerIdRef.current = null;
     } else if (
       (brushTab === 'paint' && !canMixTab) ||
       (brushTab === 'color' && !canColorTab)
@@ -451,6 +503,18 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       setBlendTab('mode');
     }
   }, [open, brushTab, canMixTab, canColorTab, modeProfile.showBlendCurveTab, blendTab]);
+
+  useEffect(() => {
+    setPadHasUserStrokes(false);
+    padSessionRef.current = null;
+    padPointerIdRef.current = null;
+  }, [activeTool]);
+
+  useEffect(() => {
+    if (!savedFlash) return;
+    const t = window.setTimeout(() => setSavedFlash(false), 1800);
+    return () => window.clearTimeout(t);
+  }, [savedFlash]);
 
   // Keep preview canvas backing dimensions matched 1:1 to its CSS box (no vertical squashing, crisp Retina DPR)
   useLayoutEffect(() => {
@@ -490,7 +554,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   }, [open, showPinnedStrokeViewer, tipImageUrl, dualTipImageUrl]);
 
   useLayoutEffect(() => {
-    if (!open || !showPinnedStrokeViewer) return;
+    if (!open || !showPinnedStrokeViewer || padHasUserStrokes) return;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -510,23 +574,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     ctx.imageSmoothingQuality = 'high';
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle light checkerboard so Opacity, Clear Water & Eraser are visibly readable across the full range
-    const tile = 7;
-    for (let gy = 0; gy < h; gy += tile) {
-      for (let gx = 0; gx < w; gx += tile) {
-        const even = (Math.floor(gx / tile) + Math.floor(gy / tile)) % 2 === 0;
-        ctx.fillStyle = even ? '#F6F7F9' : '#EAECEF';
-        ctx.fillRect(gx, gy, tile, tile);
-      }
-    }
-
-    // Center horizon guide
-    ctx.strokeStyle = 'rgba(20,20,24,0.08)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(14, Math.round(h * 0.5) + 0.5);
-    ctx.lineTo(w - 14, Math.round(h * 0.5) + 0.5);
-    ctx.stroke();
+    paintCheckerboard(ctx, w, h);
 
     const previewSize =
       settings.size <= 4
@@ -914,6 +962,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
   }, [
     open,
     showPinnedStrokeViewer,
+    padHasUserStrokes,
     previewDims,
     tipAssetTick,
     activeTool,
@@ -925,6 +974,242 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     multiOrientation,
     multiColors,
   ]);
+
+  const canInteractiveScratchpad = showPinnedStrokeViewer && !isBlend;
+
+  const compositeInteractivePad = (liveAlpha?: number) => {
+    const canvas = previewCanvasRef.current;
+    const committed = padCommittedRef.current;
+    if (!canvas || !committed) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { w, h, dpr } = previewDims;
+    const bw = Math.max(1, Math.round(w * dpr));
+    const bh = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    paintCheckerboard(ctx, w, h);
+    ctx.drawImage(committed, 0, 0, bw, bh, 0, 0, w, h);
+
+    const live = padLiveStrokeRef.current;
+    if (live && liveAlpha !== undefined) {
+      if (isEraser) {
+        // Preview eraser live over a temp band copy so we don't mutate committed mid-stroke
+        const temp = (dynamicsEraserScratch = ensureDynamicsCanvas(dynamicsEraserScratch, bw, bh));
+        const tctx = temp.getContext('2d');
+        if (tctx) {
+          tctx.setTransform(1, 0, 0, 1, 0, 0);
+          tctx.clearRect(0, 0, bw, bh);
+          tctx.drawImage(committed, 0, 0);
+          tctx.save();
+          tctx.globalCompositeOperation = 'destination-out';
+          tctx.globalAlpha = liveAlpha;
+          tctx.drawImage(live, 0, 0);
+          tctx.restore();
+          ctx.clearRect(0, 0, w, h);
+          paintCheckerboard(ctx, w, h);
+          ctx.drawImage(temp, 0, 0, bw, bh, 0, 0, w, h);
+        }
+      } else {
+        ctx.save();
+        ctx.globalAlpha = liveAlpha;
+        ctx.drawImage(live, 0, 0, bw, bh, 0, 0, w, h);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  };
+
+  const initEraserPadBand = (committed: HTMLCanvasElement) => {
+    const { w, h, dpr } = previewDims;
+    const cctx = committed.getContext('2d');
+    if (!cctx) return;
+    cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cctx.clearRect(0, 0, w, h);
+    const bandGrad = cctx.createLinearGradient(12, 0, w - 12, 0);
+    bandGrad.addColorStop(0, '#C85A40');
+    bandGrad.addColorStop(0.5, '#D9A78B');
+    bandGrad.addColorStop(1, '#6882A8');
+    cctx.fillStyle = bandGrad;
+    cctx.beginPath();
+    cctx.roundRect(12, 8, w - 24, h - 16, 8);
+    cctx.fill();
+  };
+
+  const getPadPoint = (e: PointerEvent | React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: clamp(e.clientX - rect.left, 0, Math.max(1, rect.width)),
+      y: clamp(e.clientY - rect.top, 0, Math.max(1, rect.height)),
+    };
+  };
+
+  const handlePadPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!canInteractiveScratchpad) return;
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    padPointerIdRef.current = e.pointerId;
+
+    const { w, h, dpr } = previewDims;
+    const bw = Math.max(1, Math.round(w * dpr));
+    const bh = Math.max(1, Math.round(h * dpr));
+
+    const committed = (padCommittedRef.current = ensureDynamicsCanvas(
+      padCommittedRef.current,
+      bw,
+      bh
+    ));
+    if (!padHasUserStrokes) {
+      if (isEraser) {
+        initEraserPadBand(committed);
+      } else {
+        const cctx = committed.getContext('2d');
+        cctx?.setTransform(1, 0, 0, 1, 0, 0);
+        cctx?.clearRect(0, 0, bw, bh);
+      }
+      setPadHasUserStrokes(true);
+    }
+
+    const live = (padLiveStrokeRef.current = ensureDynamicsCanvas(
+      padLiveStrokeRef.current,
+      bw,
+      bh
+    ));
+    const lctx = live.getContext('2d');
+    if (!lctx) return;
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lctx.clearRect(0, 0, w, h);
+
+    const previewSize =
+      settings.size <= 4
+        ? Math.max(1.2, settings.size * 0.95)
+        : Math.max(3.6, Math.min(34, 3.8 + Math.pow((settings.size - 4) / 496, 0.56) * 32));
+    const upper = color.toUpperCase();
+    const padColor = isEraser
+      ? '#141418'
+      : settings.shaderParams?.clearWaterMode
+      ? '#38BDF8'
+      : upper === '#FFFFFF' || upper === '#F4F4F6' || upper === '#ECEEF2'
+      ? '#141418'
+      : color;
+
+    const padSettings: ToolSettings = {
+      ...settings,
+      size: previewSize,
+      opacity: Math.max(0.05, settings.opacity),
+      multiColorEnabled: Boolean(settings.multiColorEnabled && isDrawingBrush),
+      multiColorMode: multiMode,
+      multiColorOrientation: multiOrientation,
+      multiColors,
+    };
+
+    const pt = getPadPoint(e);
+    const pressure = e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0.05, 1) : 0.72;
+    const tiltSample =
+      e.pointerType === 'pen'
+        ? { tiltX: e.tiltX || 0, tiltY: e.tiltY || 0, twist: e.twist || 0 }
+        : undefined;
+
+    const session = createStrokeSession(
+      activeTool,
+      padColor,
+      padSettings,
+      pt.x,
+      pt.y,
+      pressure,
+      e.pointerType === 'pen' ? 'pen' : e.pointerType === 'touch' ? 'touch' : 'mouse',
+      e.timeStamp,
+      w,
+      h,
+      'off',
+      Math.floor(performance.now()) % 99991,
+      {
+        viewportScale: 1.4,
+        ...(tiltSample ? { sPen: { tiltEnabled: true, tiltStrength: 0.75, initialSample: tiltSample } } : {}),
+      }
+    );
+    padSessionRef.current = session;
+    stampInitialPoint(lctx, session);
+    compositeInteractivePad(padSettings.opacity);
+  };
+
+  const handlePadPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (padPointerIdRef.current !== e.pointerId || !padSessionRef.current) return;
+    e.stopPropagation();
+    const live = padLiveStrokeRef.current;
+    const lctx = live?.getContext('2d');
+    if (!lctx) return;
+
+    const native = e.nativeEvent as PointerEvent;
+    const samples: PointerEvent[] =
+      typeof native.getCoalescedEvents === 'function' && native.getCoalescedEvents().length > 0
+        ? native.getCoalescedEvents()
+        : [native];
+
+    const session = padSessionRef.current;
+    for (const ev of samples) {
+      const pt = getPadPoint(ev);
+      const pressure = ev.pointerType === 'pen' ? clamp(ev.pressure || 0.5, 0.05, 1) : 0.72;
+      const tiltSample =
+        ev.pointerType === 'pen'
+          ? { tiltX: ev.tiltX || 0, tiltY: ev.tiltY || 0, twist: ev.twist || 0 }
+          : undefined;
+      renderStrokeSegment(
+        lctx,
+        session,
+        pt.x,
+        pt.y,
+        pressure,
+        ev.timeStamp,
+        undefined,
+        tiltSample
+      );
+    }
+    compositeInteractivePad(session.opacity);
+  };
+
+  const finishPadStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (padPointerIdRef.current !== e.pointerId) return;
+    padPointerIdRef.current = null;
+    const session = padSessionRef.current;
+    padSessionRef.current = null;
+    const live = padLiveStrokeRef.current;
+    const committed = padCommittedRef.current;
+    if (!session || !live || !committed) return;
+
+    const lctx = live.getContext('2d');
+    if (lctx) {
+      finishStrokeTaper(lctx, session);
+    }
+
+    const cctx = committed.getContext('2d');
+    if (cctx) {
+      cctx.save();
+      cctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (isEraser) {
+        cctx.globalCompositeOperation = 'destination-out';
+      }
+      cctx.globalAlpha = session.opacity;
+      cctx.drawImage(live, 0, 0);
+      cctx.restore();
+    }
+    compositeInteractivePad();
+  };
+
+  const handleResetPadToSample = () => {
+    setPadHasUserStrokes(false);
+    padSessionRef.current = null;
+    padPointerIdRef.current = null;
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -968,10 +1253,22 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
     setSelectedStopIdx(Math.max(0, safeStopIdx - 1));
   };
 
+  const handleCommitInlineSave = () => {
+    if (!onSaveAsPreset) return;
+    const fallbackName = customBrushName ? `${customBrushName} Copy` : `${activeInfo.label} Custom`;
+    const finalName = saveName.trim() || fallbackName;
+    onSaveAsPreset(finalName, settings);
+    setSaveOpen(false);
+    setSaveName('');
+    setSavedFlash(true);
+  };
+
+  const currentShader = settings.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
+
   return (
     <AnimatedPopoverBackdrop
       open={open}
-      className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:items-start sm:justify-end sm:p-4 sm:pt-16"
+      className="fixed inset-0 z-40 flex items-end justify-center p-2 sm:items-start sm:justify-end sm:p-0 sm:pt-[58px] sm:pr-3 sm:pb-3"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -979,7 +1276,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
       <motion.div
         {...getPanelMotionProps('sheet-right')}
         {...fadeProps}
-        className={`w-full max-w-[356px] sm:w-[324px] max-h-[min(78dvh,560px)] rounded-3xl bg-white/98 border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
+        className={`w-full max-w-[368px] sm:w-[336px] max-h-[min(82dvh,640px)] sm:max-h-[min(calc(100dvh-74px),640px)] rounded-t-3xl sm:rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-2xl flex flex-col overflow-hidden ${fadeClassName}`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-2 pb-0.5 flex justify-center">
@@ -987,12 +1284,12 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
         </div>
 
         {/* Clean Header */}
-        <div className="flex items-center justify-between px-3.5 py-2 border-b border-black/10">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-black/10 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-[#E85D3F]/14 text-[#E85D3F] flex items-center justify-center shrink-0">
               <ActiveIcon className="w-4 h-4" />
             </div>
-            <h2 className="text-sm font-semibold tracking-tight text-[#141418] truncate">
+            <h2 className="text-sm font-semibold tracking-tight text-[#141418] leading-tight line-clamp-2 break-words">
               {isBlend
                 ? settings.blendModeType === 'watercolor'
                   ? 'Water Blend'
@@ -1019,7 +1316,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1027,7 +1324,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 onOpenBrushLibrary();
               }}
               title="Open Brush Toolbox"
-              className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] flex items-center gap-1 transition whitespace-nowrap"
+              className="min-h-[34px] px-2 rounded-xl text-xs font-medium text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] flex items-center gap-1 transition whitespace-nowrap"
             >
               <LayoutGrid className="w-3.5 h-3.5 text-[#E85D3F]" />
               <span>Brushes</span>
@@ -1036,27 +1333,34 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close brush settings"
-              className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-[#52525E] hover:text-[#141418] hover:bg-black/[0.06] transition"
+              aria-label="Done editing brush"
+              className="min-h-[34px] px-2.5 rounded-xl bg-black/[0.06] hover:bg-black/[0.11] text-xs font-semibold text-[#141418] flex items-center gap-1 transition whitespace-nowrap"
             >
-              <X className="w-4 h-4" />
+              <Check className="w-3.5 h-3.5 text-[#E85D3F]" />
+              <span>Done</span>
             </button>
           </div>
         </div>
 
-        {/* Compact Live Stroke Preview */}
+        {/* Interactive Live Stroke Scratchpad */}
         {showPinnedStrokeViewer && (
           <div className="px-3.5 pt-2.5 pb-1 shrink-0">
             <div
               ref={previewBoxRef}
               data-keep-light=""
-              className="relative h-[64px] rounded-xl bg-[#F5F6F8] border border-black/10 overflow-hidden"
+              className="relative h-[84px] rounded-xl bg-[#F5F6F8] border border-black/10 overflow-hidden select-none"
             >
               <canvas
                 ref={previewCanvasRef}
                 width={Math.max(1, Math.round(previewDims.w * previewDims.dpr))}
                 height={Math.max(1, Math.round(previewDims.h * previewDims.dpr))}
-                className="w-full h-full block"
+                onPointerDown={handlePadPointerDown}
+                onPointerMove={handlePadPointerMove}
+                onPointerUp={finishPadStroke}
+                onPointerCancel={finishPadStroke}
+                className={`w-full h-full block touch-none ${
+                  canInteractiveScratchpad ? 'cursor-crosshair' : ''
+                }`}
               />
               <div
                 data-keep-light=""
@@ -1064,6 +1368,25 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
               >
                 {formatSize(settings.size)} · {Math.round(settings.opacity * 100)}%
               </div>
+              {canInteractiveScratchpad && !padHasUserStrokes && (
+                <div
+                  data-keep-light=""
+                  className="pointer-events-none absolute bottom-1.5 left-2 text-[10px] font-medium text-[#52525E]/80"
+                >
+                  Draw here to test feel
+                </div>
+              )}
+              {canInteractiveScratchpad && padHasUserStrokes && (
+                <button
+                  type="button"
+                  data-keep-light=""
+                  onClick={handleResetPadToSample}
+                  className="absolute bottom-1.5 left-2 min-h-[24px] px-2 rounded-md bg-white/92 hover:bg-white border border-black/12 text-[10px] font-semibold text-[#141418] flex items-center gap-1 shadow-xs transition"
+                >
+                  <RotateCcw className="w-2.5 h-2.5 text-[#E85D3F]" />
+                  <span>Reset Pad</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1376,6 +1699,104 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
           {/* STROKE TAB (Drawing Brushes + Eraser) */}
           {((isDrawingBrush && brushTab === 'stroke') || isEraser) && (
             <div className="space-y-2.5">
+              {/* Quick Size & Opacity Row + 1-Tap Size Jumps */}
+              <div className="p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="font-medium text-[#52525E]">Size</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#141418]">
+                        {formatSize(settings.size)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1000}
+                      value={sizeToSliderPos(settings.size)}
+                      onChange={(e) =>
+                        onUpdateSettings({ size: sliderPosToSize(Number(e.target.value)) })
+                      }
+                      aria-label="Brush size"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="font-medium text-[#52525E]">Opacity</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#141418]">
+                        {Math.round(settings.opacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={100}
+                      value={Math.round(settings.opacity * 100)}
+                      onChange={(e) =>
+                        onUpdateSettings({ opacity: Number(e.target.value) / 100 })
+                      }
+                      aria-label="Brush opacity"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {QUICK_BRUSH_SIZES.map((sz) => {
+                    const active = Math.abs(settings.size - sz) <= (sz <= 4 ? 1 : sz <= 12 ? 2 : 4);
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => onUpdateSettings({ size: sz })}
+                        className={`min-h-[28px] rounded-lg border text-[10.5px] font-mono tabular-nums font-semibold transition ${
+                          active
+                            ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                            : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        {sz}px
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 1-Tap Stroke Feel Presets */}
+              {isDrawingBrush && modeProfile.showStrokeSmoothing && (
+                <div className="space-y-1">
+                  <div className="text-[10.5px] font-semibold text-[#52525E]">Quick Feel</div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {STROKE_FEEL_PRESETS.map((preset) => {
+                      const active = isStrokeFeelPresetActive(settings, preset);
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={preset.desc}
+                          onClick={() =>
+                            onUpdateSettings({
+                              ...preset.patch,
+                              shaderParams: mergeShaderParams(
+                                settings.shaderParams,
+                                preset.shaderPatch
+                              ),
+                            })
+                          }
+                          className={`min-h-[32px] px-1 rounded-xl border text-[10.5px] font-semibold transition whitespace-nowrap ${
+                            active
+                              ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                              : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {isAirbrush && (
                 <div>
                   <div className="flex items-center justify-between text-[11px] mb-0.5">
@@ -1540,6 +1961,89 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 </div>
               )}
 
+              {/* Inline Stylus Pressure & Tilt Response */}
+              {isDrawingBrush && modeProfile.showBrushStudio && (
+                <div className="p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10.5px] font-semibold text-[#141418]">
+                      Stylus Response
+                    </span>
+                    <span className="text-[10px] text-[#52525E]">S-Pen Pressure &amp; Tilt</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <div className="flex items-center justify-between text-[10px] mb-0.5">
+                        <span className="text-[#52525E]">P→Size</span>
+                        <span className="font-mono tabular-nums text-[#E85D3F]">
+                          {Math.round((currentShader.pressureSize ?? 0.65) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((currentShader.pressureSize ?? 0.65) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            shaderParams: mergeShaderParams(settings.shaderParams, {
+                              pressureSize: Number(e.target.value) / 100,
+                            }),
+                          })
+                        }
+                        aria-label="Pressure to brush size"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-[10px] mb-0.5">
+                        <span className="text-[#52525E]">P→Opac</span>
+                        <span className="font-mono tabular-nums text-[#E85D3F]">
+                          {Math.round((currentShader.pressureOpacity ?? 0.35) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((currentShader.pressureOpacity ?? 0.35) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            shaderParams: mergeShaderParams(settings.shaderParams, {
+                              pressureOpacity: Number(e.target.value) / 100,
+                            }),
+                          })
+                        }
+                        aria-label="Pressure to brush opacity"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-[10px] mb-0.5">
+                        <span className="text-[#52525E]">Tilt→Sz</span>
+                        <span className="font-mono tabular-nums text-[#0284C7]">
+                          {Math.round((currentShader.tiltSize ?? 0) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((currentShader.tiltSize ?? 0) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            shaderParams: mergeShaderParams(settings.shaderParams, {
+                              tiltSize: Number(e.target.value) / 100,
+                            }),
+                          })
+                        }
+                        aria-label="Stylus tilt to brush size"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {isDrawingBrush && onOpenBrushStudio && modeProfile.showBrushStudio && (
                 <button
                   type="button"
@@ -1547,11 +2051,11 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                     onClose();
                     onOpenBrushStudio();
                   }}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#E85D3F]/10 hover:bg-[#E85D3F]/18 border border-[#E85D3F]/45 flex items-center justify-between gap-2 text-left transition active:scale-[0.99]"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#E85D3F]/10 hover:bg-[#E85D3F]/18 border border-[#E85D3F]/45 flex items-center justify-between gap-2 text-left transition active:scale-[0.99]"
                 >
                   <span className="flex items-center gap-2 text-xs font-semibold text-[#141418]">
                     <SlidersHorizontal className="w-3.5 h-3.5 text-[#E85D3F]" />
-                    <span>Brush Shader Studio</span>
+                    <span>Open Full Brush Studio</span>
                   </span>
                   <ChevronRight className="w-4 h-4 text-[#E85D3F] shrink-0" />
                 </button>
@@ -1581,14 +2085,14 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                     <span className="flex items-center gap-1.5 font-semibold text-[#141418]">
                       <Droplet
                         className={`w-3.5 h-3.5 ${
-                          isBlendingBrush ? 'text-sky-600' : 'text-[#646472]'
+                          isBlendingBrush ? 'text-[#0284C7]' : 'text-[#646472]'
                         }`}
                       />
                       Canvas Mix Speed
                     </span>
                     <span
                       className={`font-mono tabular-nums font-semibold ${
-                        isBlendingBrush ? 'text-sky-700' : 'text-[#52525E]'
+                        isBlendingBrush ? 'text-[#0284C7]' : 'text-[#52525E]'
                       }`}
                     >
                       {getMixSpeedLabel(effectiveMixSpeed)}
@@ -1628,7 +2132,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                           active
                             ? preset.val === 0
                               ? 'bg-black/10 border-black/25 text-[#141418]'
-                              : 'bg-sky-500/15 border-sky-600/50 text-sky-800'
+                              : 'bg-[#0284C7]/14 border-[#0284C7]/55 text-[#0284C7]'
                             : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
                         }`}
                       >
@@ -1663,7 +2167,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
                         settings.mixDryPaint
-                          ? 'bg-sky-600 text-white'
+                          ? 'bg-[#0284C7] text-white'
                           : 'bg-black/10 text-[#52525E]'
                       }`}
                     >
@@ -1727,15 +2231,15 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       <div className="flex items-center justify-between text-[11px] mb-0.5">
                         <span className="flex items-center gap-1.5 text-[#52525E]">
                           {(settings.wetness ?? 0) < 0.2 ? (
-                            <Wind className="w-3.5 h-3.5 text-amber-600" />
+                            <Wind className="w-3.5 h-3.5 text-[#EA580C]" />
                           ) : (
-                            <Droplet className="w-3.5 h-3.5 text-sky-600" />
+                            <Droplet className="w-3.5 h-3.5 text-[#0284C7]" />
                           )}
                           Paint Wetness
                         </span>
                         <span
                           className={`font-mono tabular-nums font-semibold ${
-                            (settings.wetness ?? 0) < 0.2 ? 'text-amber-700' : 'text-sky-700'
+                            (settings.wetness ?? 0) < 0.2 ? 'text-[#EA580C]' : 'text-[#0284C7]'
                           }`}
                         >
                           {(settings.wetness ?? 0) < 0.2
@@ -1940,7 +2444,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                           onClick={() => setSelectedStopIdx(idx)}
                           className={`w-6 h-6 rounded-md border-2 shrink-0 transition ${
                             idx === safeStopIdx
-                              ? 'border-[#141418] scale-105'
+                              ? 'border-[#E85D3F] ring-2 ring-[#E85D3F]/30 scale-105'
                               : 'border-black/20 hover:border-black/45'
                           }`}
                           style={{ backgroundColor: hex }}
@@ -2005,18 +2509,82 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
           )}
         </div>
 
-        {/* Simple Reset Footer */}
-        <div className="px-3.5 py-2 border-t border-black/10 bg-[#F8F9FB] flex items-center gap-2 shrink-0">
+        {/* Inline Save Preset Drawer (Stays Open) */}
+        {saveOpen && isDrawingBrush && onSaveAsPreset && (
+          <div className="px-3.5 py-2 border-t border-black/10 bg-[#F3F4F6] flex items-center gap-1.5 shrink-0">
+            <input
+              type="text"
+              value={saveName}
+              onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleCommitInlineSave();
+                if (e.key === 'Escape') setSaveOpen(false);
+              }}
+              placeholder={
+                customBrushName ? `${customBrushName} Copy` : `${activeInfo.label} Custom`
+              }
+              autoFocus
+              className="flex-1 min-w-0 min-h-[34px] px-2.5 rounded-xl bg-white border border-black/15 text-xs text-[#141418] placeholder:text-[#7A7A88] focus:outline-none focus:border-[#E85D3F]"
+            />
+            <button
+              type="button"
+              onClick={handleCommitInlineSave}
+              className="min-h-[34px] px-3 rounded-xl bg-[#E85D3F] hover:bg-[#D64D30] text-white text-xs font-semibold transition shrink-0"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setSaveOpen(false)}
+              aria-label="Cancel saving preset"
+              className="min-h-[34px] min-w-[34px] rounded-xl bg-black/[0.06] text-[#52525E] hover:text-[#141418] flex items-center justify-center shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Compact Action Footer */}
+        <div className="px-3.5 py-2 border-t border-black/10 bg-[#F6F7F9] flex items-center gap-1.5 shrink-0">
+          {isDrawingBrush && onSaveAsPreset && (
+            <button
+              type="button"
+              onClick={() => {
+                setSaveOpen((prev) => !prev);
+                setConfirmResetAll(false);
+              }}
+              className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap ${
+                savedFlash
+                  ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                  : saveOpen
+                  ? 'bg-[#E85D3F]/14 border-[#E85D3F]/60 text-[#141418]'
+                  : 'bg-white hover:bg-[#FAFAFC] border-black/10 text-[#141418]'
+              }`}
+            >
+              {savedFlash ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Saved</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5 text-[#E85D3F]" />
+                  <span>Save</span>
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               onResetTool();
               setConfirmResetAll(false);
             }}
-            className="flex-1 min-h-[38px] px-3 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition"
+            className="flex-1 min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] hover:bg-black/[0.09] border border-black/10 text-xs font-medium text-[#141418] flex items-center justify-center gap-1.5 transition min-w-0"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[#E85D3F]" />
-            <span>Reset {activeInfo.label}</span>
+            <RotateCcw className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+            <span className="truncate">Reset {activeInfo.label}</span>
           </button>
 
           {onResetAllTools && (
@@ -2030,7 +2598,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 onResetAllTools();
                 setConfirmResetAll(false);
               }}
-              className={`min-h-[38px] px-3 rounded-xl border text-xs font-medium transition whitespace-nowrap ${
+              className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-medium transition whitespace-nowrap ${
                 confirmResetAll
                   ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
                   : 'bg-white hover:bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'

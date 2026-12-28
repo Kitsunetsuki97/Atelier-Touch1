@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion, type Transition } from 'motion/react';
 import { Check, ChevronUp, Droplet, Eye, Fingerprint, Layers as LayersIcon, Pause, Pipette, Play, Plus } from 'lucide-react';
 import {
   BlendToolMode,
+  BrushLibraryCollection,
   BrushToolType,
+  CustomBrushPreset,
   ERASER_STYLE_PRESETS,
   EraserStyle,
   FloatingDockAnchor,
@@ -21,8 +23,9 @@ import {
   getFloatingWidgetStyle,
   isEdgeSlideAnchor,
 } from '../utils/floatingLayout';
-import { ToolSilhouetteIcon, UtilitySilhouetteIcon } from './BrushLibraryPopover';
+import { ToolSilhouetteIcon, UtilitySilhouetteIcon } from './brushLibrary/ToolSilhouettes';
 import { FamilyToolGlyph, resolveFamilyForTool } from './AccordionToolGlyphs';
+import { QuickBrushStrip } from './QuickBrushStrip';
 
 interface QuickPopColor {
   hex: string;
@@ -173,6 +176,12 @@ interface FloatingToolbarProps {
   onTogglePanelsHidden: () => void;
   onSelectLayoutWidget: (id: FloatingWidgetId) => void;
   onUpdateWidgetLayout: (id: FloatingWidgetId, partial: Partial<FloatingWidgetLayout>) => void;
+  activeTool?: ToolType;
+  activeCustomBrushId?: string | null;
+  brushLibraries?: BrushLibraryCollection[];
+  onQuickSelectBrush?: (brush: BrushToolType) => void;
+  onQuickSelectCustomBrush?: (preset: CustomBrushPreset) => void;
+  onOpenBrushLibrary?: () => void;
 }
 
 const isUtilityTool = (tool: ToolType): tool is 'blend' | 'eraser' | 'fill' =>
@@ -224,12 +233,21 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onTogglePanelsHidden,
   onSelectLayoutWidget,
   onUpdateWidgetLayout,
+  activeTool,
+  activeCustomBrushId = null,
+  brushLibraries = [],
+  onQuickSelectBrush,
+  onQuickSelectCustomBrush,
+  onOpenBrushLibrary,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [quickColorsOpen, setQuickColorsOpen] = useState(false);
+  const [quickBrushesOpen, setQuickBrushesOpen] = useState(false);
   const [valueRampOpen, setValueRampOpen] = useState(false);
   const [hoveredRampId, setHoveredRampId] = useState<string | null>(null);
   const colorsWidgetRef = useRef<HTMLDivElement | null>(null);
+  const dockWidgetRef = useRef<HTMLElement | null>(null);
+  const dockSwipeRef = useRef<{ pointerId: number; startX: number; startY: number; triggered: boolean } | null>(null);
   const quickColorsScrollRef = useRef<HTMLDivElement | null>(null);
   const valueRampStripRef = useRef<HTMLDivElement | null>(null);
   const lastSlotTapRef = useRef<{ idx: number; time: number } | null>(null);
@@ -298,12 +316,22 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!quickColorsOpen && !valueRampOpen) return;
+    if (brushLibraryOpen || colorOpen || layersOpen || layoutEditMode || panelsHidden) {
+      setQuickBrushesOpen(false);
+    }
+  }, [brushLibraryOpen, colorOpen, layersOpen, layoutEditMode, panelsHidden]);
+
+  useEffect(() => {
+    if (!quickColorsOpen && !valueRampOpen && !quickBrushesOpen) return;
     const handleOutsidePointerDown = (e: PointerEvent) => {
-      if (colorsWidgetRef.current && !colorsWidgetRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (colorsWidgetRef.current && !colorsWidgetRef.current.contains(target)) {
         setQuickColorsOpen(false);
         setValueRampOpen(false);
         setHoveredRampId(null);
+      }
+      if (dockWidgetRef.current && !dockWidgetRef.current.contains(target)) {
+        setQuickBrushesOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -311,6 +339,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         setQuickColorsOpen(false);
         setValueRampOpen(false);
         setHoveredRampId(null);
+        setQuickBrushesOpen(false);
       }
     };
     window.addEventListener('pointerdown', handleOutsidePointerDown, true);
@@ -319,7 +348,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [quickColorsOpen, valueRampOpen]);
+  }, [quickColorsOpen, valueRampOpen, quickBrushesOpen]);
 
   const hitTestValueRampTarget = (clientX: number, clientY: number): string | null => {
     const strip = valueRampStripRef.current;
@@ -637,7 +666,20 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       : baseDockStyle;
   const isDockVertical =
     floatingLayout.dock.dock === 'left-center' || floatingLayout.dock.dock === 'right-center';
+  const isDockRightEdge = floatingLayout.dock.dock === 'right-center';
   const floatDryAboveDock = !isDockVertical && collisionPlan.floatDryAboveDock;
+
+  const dockPillSpring: Transition = prefersReducedMotion
+    ? { duration: 0.08 }
+    : { type: 'spring', stiffness: 520, damping: 34, mass: 0.72 };
+
+  const dockToolSpring: Transition = prefersReducedMotion
+    ? { duration: 0.08 }
+    : { type: 'spring', stiffness: 460, damping: 24, mass: 0.68 };
+
+  const dockSwapSpring: Transition = prefersReducedMotion
+    ? { duration: 0.08 }
+    : { type: 'spring', stiffness: 500, damping: 26, mass: 0.62 };
 
   const editHighlightClass = (id: FloatingWidgetId) => {
     if (!layoutEditMode) return '';
@@ -1099,183 +1141,376 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       {/* Compact Tall Tool Box (5 pinned tools + dropper, resized from Settings) */}
       {(!floatingControlsHidden || layoutEditMode) && (
         <nav
+          ref={dockWidgetRef}
           data-studio-toolbar=""
           aria-label="5-slot tool memory dock and dropper"
           style={dockStyle}
-          className={`z-30 flex items-center justify-center gap-2 touch-none overflow-visible ${
+          className={`${quickBrushesOpen ? 'z-40' : 'z-30'} flex items-center justify-center gap-2 touch-none overflow-visible ${
             isDockVertical ? 'flex-col max-h-[82dvh]' : 'flex-row'
           } ${editHighlightClass('dock')}`}
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (!layoutEditMode && onQuickSelectBrush && onQuickSelectCustomBrush) {
+              dockSwipeRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                triggered: false,
+              };
+            }
+          }}
+          onPointerMove={(e) => {
+            const swipe = dockSwipeRef.current;
+            if (!swipe || swipe.pointerId !== e.pointerId || swipe.triggered || layoutEditMode) return;
+            const dx = e.clientX - swipe.startX;
+            const dy = e.clientY - swipe.startY;
+            const dockOpensDownward =
+              floatingLayout.dock.dock.startsWith('top-') ||
+              (floatingLayout.dock.dock === 'free' && floatingLayout.dock.y < 0.34);
+            const openSwipe = isDockVertical
+              ? isDockRightEdge
+                ? dx < -18 && Math.abs(dx) > Math.abs(dy) * 1.2
+                : dx > 18 && Math.abs(dx) > Math.abs(dy) * 1.2
+              : dockOpensDownward
+              ? dy > 18 && Math.abs(dy) > Math.abs(dx) * 1.2
+              : dy < -18 && Math.abs(dy) > Math.abs(dx) * 1.2;
+            const closeSwipe = isDockVertical
+              ? isDockRightEdge
+                ? dx > 18 && Math.abs(dx) > Math.abs(dy) * 1.2
+                : dx < -18 && Math.abs(dx) > Math.abs(dy) * 1.2
+              : dockOpensDownward
+              ? dy < -18 && Math.abs(dy) > Math.abs(dx) * 1.2
+              : dy > 18 && Math.abs(dy) > Math.abs(dx) * 1.2;
+            if (openSwipe && !quickBrushesOpen) {
+              swipe.triggered = true;
+              setQuickColorsOpen(false);
+              setValueRampOpen(false);
+              setQuickBrushesOpen(true);
+            } else if (closeSwipe && quickBrushesOpen) {
+              swipe.triggered = true;
+              setQuickBrushesOpen(false);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (dockSwipeRef.current?.pointerId === e.pointerId) {
+              dockSwipeRef.current = null;
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (dockSwipeRef.current?.pointerId === e.pointerId) {
+              dockSwipeRef.current = null;
+            }
+          }}
           {...makeEditDragHandlers('dock')}
         >
           {renderEditBadge('dock', 'Tool Bar')}
 
-          <div
-            className={`relative flex overflow-visible bg-white/95 backdrop-blur-md border border-black/10 shadow-[0_4px_18px_rgba(20,20,24,0.14)] ${
-              isDockVertical
-                ? 'flex-col items-center gap-0.5 px-1.5 py-2 rounded-full'
-                : compactPhone
-                ? 'flex-row items-end gap-0.5 px-2 pt-1.5 pb-1 rounded-full'
-                : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 min-[400px]:px-2 sm:px-3 pt-1.5 pb-1 rounded-full'
-            }`}
-          >
-            {/* 5 Remembered Pens & Tools Filling the Compact Tool Box */}
-            {dockSlots.map((toolId, idx) => {
-              const safeActiveIdx =
-                dockSlots.length > 0
-                  ? Math.max(0, Math.min(dockSlots.length - 1, activeSlotIndex))
-                  : -1;
-              const isSlotActive = !eyedropperActive && idx === safeActiveIdx;
-              const info = TOOL_DESCRIPTIONS[toolId];
-              const eraserPreset =
-                ERASER_STYLE_PRESETS.find((p) => p.id === eraserStyle) ?? ERASER_STYLE_PRESETS[0];
-              const displayLabel =
-                toolId === 'blend'
-                  ? blendModeType === 'watercolor'
-                    ? 'Water Blend'
-                    : blendModeType === 'grain'
-                    ? 'Grain Rub'
-                    : blendModeType === 'stipple'
-                    ? 'Stipple'
-                    : blendModeType === 'soften'
-                    ? 'Blur'
-                    : 'Smudge'
-                  : toolId === 'eraser'
-                  ? `Eraser (${eraserPreset.label})`
-                  : info.label;
+          {onQuickSelectBrush && onQuickSelectCustomBrush && onOpenBrushLibrary && (
+            <QuickBrushStrip
+              open={quickBrushesOpen && !layoutEditMode}
+              isDockVertical={isDockVertical}
+              isDockRightEdge={isDockRightEdge}
+              openDownward={
+                floatingLayout.dock.dock.startsWith('top-') ||
+                (floatingLayout.dock.dock === 'free' && floatingLayout.dock.y < 0.34)
+              }
+              activeTool={activeTool ?? dockSlots[activeSlotIndex] ?? 'pencil'}
+              activeCustomBrushId={activeCustomBrushId}
+              color={color}
+              libraries={brushLibraries}
+              onSelectBrush={onQuickSelectBrush}
+              onSelectCustomBrush={onQuickSelectCustomBrush}
+              onOpenFullLibrary={onOpenBrushLibrary}
+              onClose={() => setQuickBrushesOpen(false)}
+            />
+          )}
 
-              const verticalShiftClass = isDockVertical
-                ? isSlotActive
-                  ? 'scale-[1.06] origin-center'
-                  : 'opacity-90 hover:opacity-100 origin-center'
-                : isSlotActive
-                ? '-translate-y-1.5 scale-[1.08] origin-bottom'
-                : 'translate-y-0 opacity-90 hover:opacity-100 hover:-translate-y-0.5 origin-bottom';
-              const toolFamily = resolveFamilyForTool(toolId, displayLabel, false);
-
-              return (
-                <button
-                  key={`slot-${idx}`}
-                  type="button"
-                  onClick={() => {
-                    if (pendingSlotTapTimerRef.current !== null) {
-                      window.clearTimeout(pendingSlotTapTimerRef.current);
-                      pendingSlotTapTimerRef.current = null;
-                    }
-                    const now = performance.now();
-                    const prev = lastSlotTapRef.current;
-                    if (
-                      onDoubleTapDockSlot &&
-                      prev &&
-                      prev.idx === idx &&
-                      now - prev.time < 320
-                    ) {
-                      lastSlotTapRef.current = null;
-                      onDoubleTapDockSlot(idx);
-                      return;
-                    }
-                    lastSlotTapRef.current = { idx, time: now };
-                    // Wait briefly before toggling the popover on an already-active slot
-                    // so a double-tap (e.g. eraser clear-layer prompt) never flashes the library open.
-                    if (onDoubleTapDockSlot && isSlotActive && !brushLibraryOpen) {
-                      pendingSlotTapTimerRef.current = window.setTimeout(() => {
-                        pendingSlotTapTimerRef.current = null;
-                        onTapDockSlot(idx);
-                      }, 240);
-                      return;
-                    }
-                    onTapDockSlot(idx);
-                  }}
-                  aria-label={`Slot ${idx + 1}: ${displayLabel}`}
-                  aria-pressed={isSlotActive}
-                  aria-expanded={isSlotActive && brushLibraryOpen}
-                  title={displayLabel}
-                  className={`relative flex ${
-                    isDockVertical
-                      ? 'w-[40px] sm:w-[46px] h-[44px] sm:h-[52px] items-center'
-                      : compactPhone
-                      ? 'w-[36px] min-[400px]:w-[42px] h-[46px] min-[400px]:h-[52px] items-end'
-                      : 'w-[32px] min-[400px]:w-[36px] sm:w-[44px] h-[50px] sm:h-[60px] items-end'
-                  } justify-center rounded-2xl transition-transform duration-150 ease-out active:scale-95 shrink-0 focus:outline-none touch-manipulation will-change-transform ${verticalShiftClass}`}
-                >
-                  {isSlotActive && (
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute rounded-2xl bg-black/[0.06] border border-black/10 ${
-                        isDockVertical ? 'inset-0.5' : 'inset-x-0.5 bottom-0 top-1.5'
-                      }`}
-                    />
-                  )}
-                  <div
-                    className={`relative flex ${
-                      isDockVertical ? 'items-center' : 'items-end'
-                    } justify-center pointer-events-none`}
-                  >
-                    <FamilyToolGlyph
-                      family={toolFamily}
-                      active={isSlotActive}
-                      accentColor={isSlotActive ? color : undefined}
-                      className={
-                        isDockVertical
-                          ? 'w-[26px] h-[38px] sm:w-[30px] sm:h-[44px] shrink-0'
-                          : compactPhone
-                          ? 'w-[23px] h-[38px] min-[400px]:w-[28px] min-[400px]:h-[44px] shrink-0'
-                          : 'w-[25px] h-[42px] min-[400px]:w-[27px] min-[400px]:h-[45px] sm:w-[34px] sm:h-[54px] shrink-0'
-                      }
-                    />
-                  </div>
-                </button>
-              );
-            })}
-
-            {/* Slim Eyedropper Integrated Along the Right/Bottom Edge of the Tool Box */}
-            <button
-              type="button"
-              aria-label={eyedropperActive ? 'Turn dropper off' : 'Pick color from canvas'}
-              aria-pressed={eyedropperActive}
-              title="Dropper — tap or drag to sample color"
-              className={`${
-                isDockVertical
-                  ? 'w-[40px] sm:w-[46px] h-[38px] sm:h-[42px]'
-                  : compactPhone
-                  ? 'w-[32px] min-[400px]:w-[36px] h-[46px] min-[400px]:h-[52px]'
-                  : 'w-[28px] min-[400px]:w-[32px] sm:w-[36px] h-[50px] sm:h-[60px]'
-              } flex items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-90 shrink-0 touch-none focus:outline-none will-change-transform ${
-                eyedropperActive
-                  ? isDockVertical
-                    ? 'scale-108 text-[#E85D3F]'
-                    : '-translate-y-1 scale-108 text-[#E85D3F]'
-                  : isDockVertical
-                  ? 'text-[#52525E] hover:text-[#141418]'
-                  : 'text-[#52525E] hover:text-[#141418] hover:-translate-y-0.5'
-              }`}
-              onClick={(e) => {
-                // Support keyboard activation (Enter/Space); pointer taps are handled in onPointerUp
-                if (layoutEditMode || e.detail !== 0) return;
-                e.stopPropagation();
-                onToggleEyedropper();
-              }}
-              onPointerDown={(e) => {
-                if (layoutEditMode) return;
-                e.stopPropagation();
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // Ignore capture failures
+          <div className={`relative flex ${isDockVertical ? 'flex-row items-center' : 'flex-col items-center'}`}>
+            {/* Subtle Quick-Brushes Toggle Handle (tap or swipe dock to pop Favorites & Recents) */}
+            {!layoutEditMode && onQuickSelectBrush && onQuickSelectCustomBrush && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setQuickColorsOpen(false);
+                  setValueRampOpen(false);
+                  setQuickBrushesOpen((prev) => !prev);
+                }}
+                aria-label={
+                  quickBrushesOpen
+                    ? 'Close favorite and recent brushes'
+                    : 'Open favorite and recent brushes'
                 }
-                dropperDownRef.current = {
-                  pointerId: e.pointerId,
-                  x: e.clientX,
-                  y: e.clientY,
-                  dragged: false,
-                };
-              }}
-              onPointerMove={(e) => {
-                if (layoutEditMode) return;
-                const down = dropperDownRef.current;
-                if (!down || down.pointerId !== e.pointerId || down.dragged) return;
-                if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) {
-                  down.dragged = true;
+                aria-expanded={quickBrushesOpen}
+                title="Favorites & Recents (tap or swipe dock)"
+                className={`${
+                  isDockVertical
+                    ? isDockRightEdge
+                      ? 'order-first -mr-0.5 w-5 h-11'
+                      : 'order-last -ml-0.5 w-5 h-11'
+                    : 'w-12 h-4 -mb-0.5'
+                } flex items-center justify-center rounded-full text-[#141418]/70 hover:text-[#141418] hover:bg-black/5 active:scale-90 transition touch-manipulation`}
+              >
+                <ChevronUp
+                  className={`w-3.5 h-3.5 pointer-events-none transition-transform duration-150 drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] ${
+                    isDockVertical
+                      ? isDockRightEdge
+                        ? quickBrushesOpen
+                          ? 'rotate-90'
+                          : '-rotate-90'
+                        : quickBrushesOpen
+                        ? '-rotate-90'
+                        : 'rotate-90'
+                      : quickBrushesOpen
+                      ? 'rotate-180'
+                      : ''
+                  }`}
+                />
+              </button>
+            )}
+
+          <LayoutGroup id="floating-dock-slots">
+            <div
+              className={`relative flex overflow-visible bg-white/95 backdrop-blur-md border border-black/10 shadow-[0_4px_18px_rgba(20,20,24,0.14)] ${
+                isDockVertical
+                  ? 'flex-col items-center gap-0.5 px-1.5 py-2 rounded-full'
+                  : compactPhone
+                  ? 'flex-row items-end gap-0.5 px-2 pt-1.5 pb-1 rounded-full'
+                  : 'flex-row items-end gap-0.5 sm:gap-1.5 px-1.5 min-[400px]:px-2 sm:px-3 pt-1.5 pb-1 rounded-full'
+              }`}
+            >
+              {/* 5 Remembered Pens & Tools Filling the Compact Tool Box */}
+              {dockSlots.map((toolId, idx) => {
+                const safeActiveIdx =
+                  dockSlots.length > 0
+                    ? Math.max(0, Math.min(dockSlots.length - 1, activeSlotIndex))
+                    : -1;
+                const isSlotActive = !eyedropperActive && idx === safeActiveIdx;
+                const info = TOOL_DESCRIPTIONS[toolId];
+                const eraserPreset =
+                  ERASER_STYLE_PRESETS.find((p) => p.id === eraserStyle) ?? ERASER_STYLE_PRESETS[0];
+                const displayLabel =
+                  toolId === 'blend'
+                    ? blendModeType === 'watercolor'
+                      ? 'Water Blend'
+                      : blendModeType === 'grain'
+                      ? 'Grain Rub'
+                      : blendModeType === 'stipple'
+                      ? 'Stipple'
+                      : blendModeType === 'soften'
+                      ? 'Blur'
+                      : 'Smudge'
+                    : toolId === 'eraser'
+                    ? `Eraser (${eraserPreset.label})`
+                    : info.label;
+
+                const toolFamily = resolveFamilyForTool(toolId, displayLabel, false);
+                const activeShiftX = isDockVertical ? (isDockRightEdge ? -3 : 3) : 0;
+                const activeShiftY = isDockVertical ? 0 : -7;
+
+                return (
+                  <motion.button
+                    key={`slot-${idx}`}
+                    type="button"
+                    whileHover={
+                      prefersReducedMotion || isSlotActive
+                        ? undefined
+                        : isDockVertical
+                        ? { scale: 1.04, x: isDockRightEdge ? -1.5 : 1.5, opacity: 1 }
+                        : { y: -2.5, scale: 1.03, opacity: 1 }
+                    }
+                    whileTap={
+                      prefersReducedMotion
+                        ? undefined
+                        : isDockVertical
+                        ? { scale: 0.91 }
+                        : { scale: 0.92, y: isSlotActive ? -3 : 1 }
+                    }
+                    transition={dockToolSpring}
+                    onClick={() => {
+                      if (pendingSlotTapTimerRef.current !== null) {
+                        window.clearTimeout(pendingSlotTapTimerRef.current);
+                        pendingSlotTapTimerRef.current = null;
+                      }
+                      const now = performance.now();
+                      const prev = lastSlotTapRef.current;
+                      if (
+                        onDoubleTapDockSlot &&
+                        prev &&
+                        prev.idx === idx &&
+                        now - prev.time < 320
+                      ) {
+                        lastSlotTapRef.current = null;
+                        onDoubleTapDockSlot(idx);
+                        return;
+                      }
+                      lastSlotTapRef.current = { idx, time: now };
+                      // Wait briefly before toggling the popover on an already-active slot
+                      // so a double-tap (e.g. eraser clear-layer prompt) never flashes the library open.
+                      if (onDoubleTapDockSlot && isSlotActive && !brushLibraryOpen) {
+                        pendingSlotTapTimerRef.current = window.setTimeout(() => {
+                          pendingSlotTapTimerRef.current = null;
+                          onTapDockSlot(idx);
+                        }, 240);
+                        return;
+                      }
+                      onTapDockSlot(idx);
+                    }}
+                    aria-label={`Slot ${idx + 1}: ${displayLabel}`}
+                    aria-pressed={isSlotActive}
+                    aria-expanded={isSlotActive && brushLibraryOpen}
+                    title={displayLabel}
+                    className={`relative flex ${
+                      isDockVertical
+                        ? 'w-[40px] sm:w-[46px] h-[44px] sm:h-[52px] items-center origin-center'
+                        : compactPhone
+                        ? 'w-[36px] min-[400px]:w-[42px] h-[46px] min-[400px]:h-[52px] items-end origin-bottom'
+                        : 'w-[32px] min-[400px]:w-[36px] sm:w-[44px] h-[50px] sm:h-[60px] items-end origin-bottom'
+                    } justify-center rounded-2xl shrink-0 focus:outline-none touch-manipulation will-change-transform`}
+                  >
+                    {isSlotActive && (
+                      <motion.span
+                        layoutId="floating-dock-active-pill"
+                        layout="position"
+                        transition={dockPillSpring}
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute rounded-2xl bg-black/[0.065] border border-black/10 studio-dock-active-pill ${
+                          isDockVertical ? 'inset-0.5' : 'inset-x-0.5 bottom-0 top-1.5'
+                        }`}
+                      >
+                        <span
+                          className={`absolute rounded-full ${
+                            isDockVertical
+                              ? isDockRightEdge
+                                ? 'right-1 top-1/2 -translate-y-1/2 w-[3px] h-3'
+                                : 'left-1 top-1/2 -translate-y-1/2 w-[3px] h-3'
+                              : 'bottom-0.5 left-1/2 -translate-x-1/2 h-[2.5px] w-3.5'
+                          }`}
+                          style={{
+                            backgroundColor: isUtilityTool(toolId)
+                              ? 'var(--ink)'
+                              : isLightHexColor(color)
+                              ? 'var(--ink)'
+                              : color,
+                            opacity: 0.78,
+                          }}
+                        />
+                      </motion.span>
+                    )}
+                    <motion.div
+                      animate={{
+                        x: isSlotActive ? activeShiftX : 0,
+                        y: isSlotActive ? activeShiftY : 0,
+                        scale: isSlotActive ? (isDockVertical ? 1.07 : 1.09) : 1,
+                        opacity: isSlotActive ? 1 : 0.88,
+                      }}
+                      transition={dockToolSpring}
+                      className={`relative flex ${
+                        isDockVertical ? 'items-center origin-center' : 'items-end origin-bottom'
+                      } justify-center pointer-events-none will-change-transform`}
+                    >
+                      <motion.div
+                        key={`${toolId}-${toolFamily}`}
+                        initial={
+                          prefersReducedMotion
+                            ? false
+                            : {
+                                opacity: 0.4,
+                                y: isDockVertical ? 0 : 8,
+                                scale: 0.84,
+                              }
+                        }
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={dockSwapSpring}
+                        className="flex items-end justify-center"
+                      >
+                        <FamilyToolGlyph
+                          family={toolFamily}
+                          active={isSlotActive}
+                          accentColor={isSlotActive ? color : undefined}
+                          className={
+                            isDockVertical
+                              ? 'w-[26px] h-[38px] sm:w-[30px] sm:h-[44px] shrink-0'
+                              : compactPhone
+                              ? 'w-[23px] h-[38px] min-[400px]:w-[28px] min-[400px]:h-[44px] shrink-0'
+                              : 'w-[25px] h-[42px] min-[400px]:w-[27px] min-[400px]:h-[45px] sm:w-[34px] sm:h-[54px] shrink-0'
+                          }
+                        />
+                      </motion.div>
+                    </motion.div>
+                  </motion.button>
+                );
+              })}
+
+              {/* Slim Eyedropper Integrated Along the Right/Bottom Edge of the Tool Box */}
+              <motion.button
+                type="button"
+                aria-label={eyedropperActive ? 'Turn dropper off' : 'Pick color from canvas'}
+                aria-pressed={eyedropperActive}
+                title="Dropper — tap or drag to sample color"
+                whileHover={
+                  prefersReducedMotion || eyedropperActive
+                    ? undefined
+                    : isDockVertical
+                    ? { scale: 1.06 }
+                    : { y: -2, scale: 1.05 }
+                }
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.88 }}
+                transition={dockToolSpring}
+                className={`relative ${
+                  isDockVertical
+                    ? 'w-[40px] sm:w-[46px] h-[38px] sm:h-[42px]'
+                    : compactPhone
+                    ? 'w-[32px] min-[400px]:w-[36px] h-[46px] min-[400px]:h-[52px]'
+                    : 'w-[28px] min-[400px]:w-[32px] sm:w-[36px] h-[50px] sm:h-[60px]'
+                } flex items-center justify-center rounded-2xl shrink-0 touch-none focus:outline-none will-change-transform transition-colors duration-150 ${
+                  eyedropperActive
+                    ? 'text-[#E85D3F]'
+                    : 'text-[#52525E] hover:text-[#141418]'
+                }`}
+                onClick={(e) => {
+                  // Support keyboard activation (Enter/Space); pointer taps are handled in onPointerUp
+                  if (layoutEditMode || e.detail !== 0) return;
+                  e.stopPropagation();
+                  onToggleEyedropper();
+                }}
+                onPointerDown={(e) => {
+                  if (layoutEditMode) return;
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture failures
+                  }
+                  dropperDownRef.current = {
+                    pointerId: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                    dragged: false,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  if (layoutEditMode) return;
+                  const down = dropperDownRef.current;
+                  if (!down || down.pointerId !== e.pointerId || down.dragged) return;
+                  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) {
+                    down.dragged = true;
+                    try {
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    } catch {
+                      // Ignore
+                    }
+                    onStartEyedropperDrag(e.pointerId, e.clientX, e.clientY);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  if (layoutEditMode) return;
+                  const down = dropperDownRef.current;
+                  if (!down || down.pointerId !== e.pointerId) return;
+                  dropperDownRef.current = null;
                   try {
                     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -1283,34 +1518,42 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   } catch {
                     // Ignore
                   }
-                  onStartEyedropperDrag(e.pointerId, e.clientX, e.clientY);
-                }
-              }}
-              onPointerUp={(e) => {
-                if (layoutEditMode) return;
-                const down = dropperDownRef.current;
-                if (!down || down.pointerId !== e.pointerId) return;
-                dropperDownRef.current = null;
-                try {
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  if (!down.dragged) {
+                    e.stopPropagation();
+                    onToggleEyedropper();
                   }
-                } catch {
-                  // Ignore
-                }
-                if (!down.dragged) {
-                  e.stopPropagation();
-                  onToggleEyedropper();
-                }
-              }}
-              onPointerCancel={(e) => {
-                if (dropperDownRef.current?.pointerId === e.pointerId) {
-                  dropperDownRef.current = null;
-                }
-              }}
-            >
-              <Pipette className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px] sm:w-[22px] sm:h-[22px] shrink-0 pointer-events-none" />
-            </button>
+                }}
+                onPointerCancel={(e) => {
+                  if (dropperDownRef.current?.pointerId === e.pointerId) {
+                    dropperDownRef.current = null;
+                  }
+                }}
+              >
+                {eyedropperActive && (
+                  <motion.span
+                    layoutId="floating-dock-active-pill"
+                    layout="position"
+                    transition={dockPillSpring}
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute rounded-2xl bg-[#E85D3F]/10 border border-[#E85D3F]/25 ${
+                      isDockVertical ? 'inset-0.5' : 'inset-x-0.5 bottom-0 top-1.5'
+                    }`}
+                  />
+                )}
+                <motion.span
+                  animate={{
+                    y: eyedropperActive && !isDockVertical ? -4 : 0,
+                    scale: eyedropperActive ? 1.12 : 1,
+                    rotate: eyedropperActive && !prefersReducedMotion ? -10 : 0,
+                  }}
+                  transition={dockToolSpring}
+                  className="relative flex items-center justify-center pointer-events-none"
+                >
+                  <Pipette className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px] sm:w-[22px] sm:h-[22px] shrink-0 pointer-events-none" />
+                </motion.span>
+              </motion.button>
+            </div>
+          </LayoutGroup>
           </div>
 
           <AnimatePresence>

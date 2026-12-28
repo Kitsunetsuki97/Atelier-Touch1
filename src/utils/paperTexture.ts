@@ -6,7 +6,9 @@ import {
   subscribePaperHeightmapLoaded,
 } from '../assets/textures/paperManifest';
 
-const PAPER_TILE_SIZE = 256;
+export const PAPER_TILE_SIZE = 256;
+export const PAPER_DOCUMENT_TILE_SCALE = 0.85;
+export const PAPER_DOCUMENT_REPEAT_PX = PAPER_TILE_SIZE * PAPER_DOCUMENT_TILE_SCALE;
 
 const tileCache = new Map<PaperTextureMode, HTMLCanvasElement>();
 const reliefTileCache = new Map<PaperTextureMode, HTMLCanvasElement>();

@@ -1,22 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookmarkPlus,
+  ChevronDown,
   CircleHelp,
   Clipboard,
   Cloud,
   Compass,
   Download,
+  Hand,
   Layers as LayersIcon,
   LayoutGrid,
   MessageSquarePlus,
   MoreHorizontal,
   Pause,
+  PenTool,
   Play,
   Redo2,
   RotateCcw,
   Settings,
   Share2,
+  Sparkles,
   Undo2,
   Users,
   X,
@@ -124,8 +128,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   onVideoPlaceTimestamp,
   phoneUnifiedControls,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [localCollapsed, setLocalCollapsed] = useState(false);
-  const [socialExpanded, setSocialExpanded] = useState(false);
+  const [studioToolsExpanded, setStudioToolsExpanded] = useState(false);
   const [exportExpanded, setExportExpanded] = useState(false);
   const toolbarCollapsed = collapsed ?? localCollapsed;
   const setToolbarCollapsed = (next: boolean) => {
@@ -159,7 +164,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
 
   useEffect(() => {
     if (!menuOpen) {
-      setSocialExpanded(false);
+      setStudioToolsExpanded(false);
       setExportExpanded(false);
     }
   }, [menuOpen]);
@@ -182,7 +187,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   const socialLive = collabConnected || collabUnreadCount > 0;
   const hasActiveBadge = guidesActive || socialLive || (modeProfile.showCloudSync && cloudSignedIn);
   const closeMenu = () => {
-    setSocialExpanded(false);
+    setStudioToolsExpanded(false);
     setExportExpanded(false);
     if (menuOpen) onToggleMenu();
   };
@@ -338,7 +343,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
           <button
             type="button"
             onClick={() => {
-              setSocialExpanded(false);
+              setStudioToolsExpanded(false);
               setExportExpanded(false);
               onToggleMenu();
             }}
@@ -440,177 +445,38 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         );
       })()}
 
-      {/* Downward Arc Bubble Menu radiating from the top-center three dots */}
+      {/* Streamlined Compact Top Menu with Collapsible Studio Tools Drawer */}
       <AnimatePresence>
         {menuOpen && (() => {
-          type ArcItem = {
-            id: string;
-            label: string;
-            icon: React.ReactNode;
-            active?: boolean;
-            muted?: boolean;
-            ariaExpanded?: boolean;
-            onClick: () => void;
-          };
-          const arcItems: ArcItem[] = [];
-
-          if (cleanMode) {
-            arcItems.push({
-              id: 'share',
-              label: 'Share',
-              icon: <Share2 className="w-[18px] h-[18px]" />,
-              onClick: () => {
-                closeMenu();
-                onShareImmediately();
-              },
-            });
-          } else {
-            arcItems.push({
-              id: 'social',
-              label: 'Social',
-              icon: <Users className="w-[18px] h-[18px]" />,
-              active: socialExpanded || socialLive,
-              ariaExpanded: socialExpanded,
-              onClick: () => {
-                setExportExpanded(false);
-                setSocialExpanded((prev) => !prev);
-              },
-            });
-          }
-
-          if (onQuickExportPng || onQuickExportTransparentPng || onQuickExportJpg) {
-            arcItems.push({
-              id: 'export',
-              label: 'Export',
-              icon: <Download className="w-[18px] h-[18px]" />,
-              active: exportExpanded,
-              ariaExpanded: exportExpanded,
-              onClick: () => {
-                setSocialExpanded(false);
-                setExportExpanded((prev) => !prev);
-              },
-            });
-          }
-
-          if (onOpenGuides) {
-            arcItems.push({
-              id: 'guides',
-              label: 'Guides',
-              icon: <Compass className="w-[18px] h-[18px]" />,
-              active: guidesActive,
-              onClick: () => {
-                closeMenu();
-                onOpenGuides();
-              },
-            });
-          }
-
-          if (onPasteFromClipboard && (!cleanMode || hasClipboard)) {
-            arcItems.push({
-              id: 'paste',
-              label: 'Paste',
-              icon: <Clipboard className="w-[18px] h-[18px]" />,
-              muted: !hasClipboard,
-              onClick: () => {
-                closeMenu();
-                onPasteFromClipboard();
-              },
-            });
-          }
-
-          arcItems.push({
-            id: 'settings',
-            label: 'Settings',
-            icon: <Settings className="w-[18px] h-[18px]" />,
-            onClick: () => {
-              closeMenu();
-              onOpenActionsTab('layout');
-            },
-          });
-
-          if (onOpenFeedback) {
-            arcItems.push({
-              id: 'feedback',
-              label: 'Feedback',
-              icon: <MessageSquarePlus className="w-[18px] h-[18px]" />,
-              onClick: () => {
-                closeMenu();
-                onOpenFeedback();
-              },
-            });
-          }
-
-          if (!cleanMode && onOpenHelpGuide) {
-            arcItems.push({
-              id: 'help',
-              label: 'Help',
-              icon: <CircleHelp className="w-[18px] h-[18px]" />,
-              onClick: () => {
-                closeMenu();
-                onOpenHelpGuide();
-              },
-            });
-          }
-
-          const count = arcItems.length;
-          const arcCoords: { x: number; y: number }[] =
-            count <= 1
-              ? [{ x: 0, y: 68 }]
-              : count === 2
-              ? [
-                  { x: -72, y: 58 },
-                  { x: 72, y: 58 },
-                ]
-              : count === 3
-              ? [
-                  { x: -104, y: 34 },
-                  { x: 0, y: 78 },
-                  { x: 104, y: 34 },
-                ]
-              : count === 4
-              ? [
-                  { x: -102, y: 32 },
-                  { x: -58, y: 86 },
-                  { x: 58, y: 86 },
-                  { x: 102, y: 32 },
-                ]
-              : count === 5
-              ? [
-                  { x: -108, y: 28 },
-                  { x: -64, y: 82 },
-                  { x: 0, y: 134 },
-                  { x: 64, y: 82 },
-                  { x: 108, y: 28 },
-                ]
-              : count === 6
-              ? [
-                  { x: -112, y: 26 },
-                  { x: -66, y: 80 },
-                  { x: -56, y: 134 },
-                  { x: 56, y: 134 },
-                  { x: 66, y: 80 },
-                  { x: 112, y: 26 },
-                ]
-              : [
-                  { x: -112, y: 26 },
-                  { x: -68, y: 78 },
-                  { x: -58, y: 132 },
-                  { x: 0, y: 178 },
-                  { x: 58, y: 132 },
-                  { x: 68, y: 78 },
-                  { x: 112, y: 26 },
-                ];
-          const maxArcY = Math.max(...arcCoords.map((p) => p.y));
-          const subRowTopPx = maxArcY + 46;
-          const centerTopPx = isLandscapePhone ? 34 : 46;
+          const hasQuickExport = Boolean(
+            onQuickExportPng || onQuickExportTransparentPng || onQuickExportJpg
+          );
+          const hasStudioToolBadge =
+            socialLive || (modeProfile.showCloudSync && cloudSignedIn);
+          const centerTopPx = isLandscapePhone ? 46 : 56;
 
           return (
-            <div
+            <motion.div
               data-studio-toolbar=""
               role="menu"
-              aria-label="Quick top bubbles"
+              aria-label="Studio top menu"
+              initial={{ opacity: 0, y: -10, scale: 0.95 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1,
+                transition: prefersReducedMotion
+                  ? { duration: 0.08 }
+                  : { type: 'spring', stiffness: 480, damping: 32, mass: 0.72 },
+              }}
+              exit={{
+                opacity: 0,
+                y: -8,
+                scale: 0.95,
+                transition: { duration: 0.11 },
+              }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="fixed z-40 left-1/2 -translate-x-1/2 pointer-events-none w-0 h-0"
+              className="fixed z-40 left-1/2 -translate-x-1/2 w-[308px] sm:w-[332px] max-w-[calc(100vw-20px)] rounded-2xl bg-white/96 backdrop-blur-md border border-black/12 shadow-[0_14px_36px_rgba(20,20,24,0.22)] p-2 pointer-events-auto"
               style={{
                 top: `calc(env(safe-area-inset-top, 0px) + ${centerTopPx}px)`,
                 ...(insetLeft > 0 || insetRight > 0
@@ -618,171 +484,323 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                   : {}),
               }}
             >
-              {arcItems.map((item, idx) => {
-                const pos = arcCoords[idx] ?? { x: 0, y: 72 };
-                return (
-                  <motion.div
-                    key={item.id}
-                    initial={{ opacity: 0, x: 0, y: -12, scale: 0.55 }}
-                    animate={{ opacity: 1, x: pos.x, y: pos.y, scale: 1 }}
-                    exit={{ opacity: 0, x: 0, y: -10, scale: 0.55 }}
-                    transition={{
-                      type: 'spring',
-                      stiffness: 420,
-                      damping: 26,
-                      delay: idx * 0.025,
+              {/* Primary Everyday Actions Row */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {onOpenGuides && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      onOpenGuides();
                     }}
-                    className="pointer-events-none absolute top-0 left-0"
+                    className={`py-2 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition active:scale-95 touch-manipulation ${
+                      guidesActive
+                        ? 'bg-[#E85D3F] border-[#E85D3F] text-white shadow-sm'
+                        : 'bg-[#F6F6F8] hover:bg-[#EFEFF3] border-black/8 text-[#141418]'
+                    }`}
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      aria-expanded={item.ariaExpanded}
-                      aria-label={item.label}
-                      onClick={item.onClick}
-                      className={`pointer-events-auto -translate-x-1/2 -translate-y-1/2 h-[42px] px-4 rounded-full border shadow-[0_8px_22px_rgba(20,20,24,0.24)] flex items-center gap-1.5 text-[13px] font-semibold leading-none whitespace-nowrap transition-transform duration-150 active:scale-95 hover:scale-105 focus:outline-none touch-manipulation ${
-                        item.active
-                          ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                          : item.muted
-                          ? 'bg-white/92 border-black/12 text-[#141418]/75'
-                          : 'bg-white/95 border-black/12 text-[#141418]'
-                      }`}
-                    >
-                      <span className="shrink-0 flex items-center justify-center">
-                        {item.icon}
-                      </span>
-                      <span>{item.label}</span>
-                    </button>
-                  </motion.div>
-                );
-              })}
+                    <Compass className="w-[17px] h-[17px]" />
+                    <span>Guides</span>
+                  </button>
+                )}
 
-              {/* Expanded Export Sub-Bubbles (centered neatly below the arc) */}
-              <AnimatePresence>
-                {exportExpanded && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -8, scale: 0.92 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                    transition={{ duration: 0.14 }}
-                    className="pointer-events-auto absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-2"
-                    style={{ top: `${subRowTopPx}px` }}
+                {hasQuickExport ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-expanded={exportExpanded}
+                    onClick={() => {
+                      setStudioToolsExpanded(false);
+                      setExportExpanded((prev) => !prev);
+                    }}
+                    className={`py-2 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition active:scale-95 touch-manipulation ${
+                      exportExpanded
+                        ? 'bg-[#141418] border-[#141418] text-white shadow-sm'
+                        : 'bg-[#F6F6F8] hover:bg-[#EFEFF3] border-black/8 text-[#141418]'
+                    }`}
                   >
-                    {onQuickExportPng && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          closeMenu();
-                          onQuickExportPng();
-                        }}
-                        className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
-                        <span>PNG</span>
-                      </button>
-                    )}
-                    {onQuickExportTransparentPng && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          closeMenu();
-                          onQuickExportTransparentPng();
-                        }}
-                        aria-label="Export transparent PNG"
-                        className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="w-3.5 h-3.5 rounded-[4px] border border-black/20 studio-checkerboard-sm shrink-0"
-                        />
-                        <span>Clear PNG</span>
-                      </button>
-                    )}
-                    {onQuickExportJpg && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          closeMenu();
-                          onQuickExportJpg();
-                        }}
-                        className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[#141418] shrink-0" />
-                        <span>JPG</span>
-                      </button>
-                    )}
+                    <Download className="w-[17px] h-[17px]" />
+                    <span>Export</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      onShareImmediately();
+                    }}
+                    className="py-2 px-1.5 rounded-xl border bg-[#F6F6F8] hover:bg-[#EFEFF3] border-black/8 text-[#141418] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition active:scale-95 touch-manipulation"
+                  >
+                    <Share2 className="w-[17px] h-[17px]" />
+                    <span>Share</span>
+                  </button>
+                )}
+
+                {onPasteFromClipboard && (!cleanMode || hasClipboard) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      onPasteFromClipboard();
+                    }}
+                    className={`py-2 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition active:scale-95 touch-manipulation ${
+                      hasClipboard
+                        ? 'bg-[#F6F6F8] hover:bg-[#EFEFF3] border-black/8 text-[#141418]'
+                        : 'bg-[#F6F6F8]/60 border-black/6 text-[#141418]/45'
+                    }`}
+                  >
+                    <Clipboard className="w-[17px] h-[17px]" />
+                    <span>Paste</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    onOpenActionsTab('layout');
+                  }}
+                  className="py-2 px-1.5 rounded-xl border bg-[#F6F6F8] hover:bg-[#EFEFF3] border-black/8 text-[#141418] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition active:scale-95 touch-manipulation"
+                >
+                  <Settings className="w-[17px] h-[17px]" />
+                  <span>Settings</span>
+                </button>
+              </div>
+
+              {/* Inline Quick Export Chips */}
+              <AnimatePresence initial={false}>
+                {exportExpanded && hasQuickExport && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{
+                      opacity: 1,
+                      height: 'auto',
+                      transition: prefersReducedMotion
+                        ? { duration: 0.08 }
+                        : { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                    }}
+                    exit={{ opacity: 0, height: 0, transition: { duration: 0.11 } }}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-2 pt-2 border-t border-black/8 flex items-center justify-center gap-1.5">
+                      {onQuickExportPng && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeMenu();
+                            onQuickExportPng();
+                          }}
+                          className="flex-1 h-8 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#E85D3F] shrink-0" />
+                          <span>PNG</span>
+                        </button>
+                      )}
+                      {onQuickExportTransparentPng && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeMenu();
+                            onQuickExportTransparentPng();
+                          }}
+                          aria-label="Export transparent PNG"
+                          className="flex-1 h-8 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="w-3.5 h-3.5 rounded-[4px] border border-black/20 studio-checkerboard-sm shrink-0"
+                          />
+                          <span>Clear</span>
+                        </button>
+                      )}
+                      {onQuickExportJpg && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeMenu();
+                            onQuickExportJpg();
+                          }}
+                          className="flex-1 h-8 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#141418] shrink-0" />
+                          <span>JPG</span>
+                        </button>
+                      )}
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* Expanded Social Sub-Bubbles (Full Mode only, centered below the arc) */}
-              <AnimatePresence>
-                {!cleanMode && socialExpanded && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -8, scale: 0.92 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                    transition={{ duration: 0.14 }}
-                    className="pointer-events-auto absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-2"
-                    style={{ top: `${subRowTopPx}px` }}
-                  >
-                    {onOpenCollab && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          closeMenu();
-                          onOpenCollab();
-                        }}
-                        className={`h-9 px-3 rounded-full border shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
-                          socialLive
-                            ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                            : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
+              {/* Collapsible Studio Tools Drawer (Tucks Secondary & Advanced Tools Cleanly Away) */}
+              <div className="mt-2 pt-1.5 border-t border-black/8">
+                <button
+                  type="button"
+                  aria-expanded={studioToolsExpanded}
+                  onClick={() => {
+                    setExportExpanded(false);
+                    setStudioToolsExpanded((prev) => !prev);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-xl hover:bg-black/[0.045] flex items-center justify-between text-[12px] font-semibold text-[#141418] transition active:scale-[0.99] touch-manipulation"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#E85D3F]" />
+                    <span>Studio Tools</span>
+                    {hasStudioToolBadge && !studioToolsExpanded && (
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          socialLive ? 'bg-[#E85D3F]' : 'bg-[#141418]'
                         }`}
-                      >
-                        <Users className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          {collabConnected ? `Live ${Math.max(1, collabPartnerCount)}/2` : 'Together'}
-                        </span>
-                      </button>
+                      />
                     )}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        closeMenu();
-                        onShareImmediately();
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#6B6B76] transition-transform duration-150 ${
+                      studioToolsExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {studioToolsExpanded && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{
+                        opacity: 1,
+                        height: 'auto',
+                        transition: prefersReducedMotion
+                          ? { duration: 0.08 }
+                          : { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
                       }}
-                      className="h-9 px-3 rounded-full bg-white/95 hover:bg-white border border-black/10 shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold text-[#141418] transition active:scale-95 whitespace-nowrap"
+                      exit={{ opacity: 0, height: 0, transition: { duration: 0.12 } }}
+                      className="overflow-hidden"
                     >
-                      <Share2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>Share</span>
-                    </button>
-                    {onOpenCloudSync && modeProfile.showCloudSync && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          closeMenu();
-                          onOpenCloudSync();
-                        }}
-                        className={`h-9 px-3 rounded-full border shadow-[0_6px_18px_rgba(20,20,24,0.18)] flex items-center gap-1.5 text-xs font-semibold transition active:scale-95 whitespace-nowrap ${
-                          cloudSignedIn
-                            ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
-                            : 'bg-white/95 border-black/10 text-[#141418] hover:bg-white'
-                        }`}
-                      >
-                        <Cloud className="w-3.5 h-3.5 shrink-0" />
-                        <span>{cloudSignedIn ? 'Synced' : 'Cloud'}</span>
-                      </button>
-                    )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+                      <div className="pt-1.5 grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeMenu();
+                            onOpenActionsTab('spen');
+                          }}
+                          className="h-9 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center gap-2 text-[11.5px] font-semibold text-[#141418] transition active:scale-95"
+                        >
+                          <PenTool className="w-3.5 h-3.5 text-[#52525E] shrink-0" />
+                          <span className="truncate">S-Pen & Stylus</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeMenu();
+                            onOpenActionsTab('gestures');
+                          }}
+                          className="h-9 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center gap-2 text-[11.5px] font-semibold text-[#141418] transition active:scale-95"
+                        >
+                          <Hand className="w-3.5 h-3.5 text-[#52525E] shrink-0" />
+                          <span className="truncate">Touch Gestures</span>
+                        </button>
+
+                        {!cleanMode && onOpenCollab && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              closeMenu();
+                              onOpenCollab();
+                            }}
+                            className={`h-9 px-2.5 rounded-xl border flex items-center gap-2 text-[11.5px] font-semibold transition active:scale-95 ${
+                              socialLive
+                                ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                                : 'bg-[#F6F6F8] hover:bg-[#ECECF2] border-black/8 text-[#141418]'
+                            }`}
+                          >
+                            <Users className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">
+                              {collabConnected
+                                ? `Live ${Math.max(1, collabPartnerCount)}/2`
+                                : 'Draw Together'}
+                            </span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeMenu();
+                            onShareImmediately();
+                          }}
+                          className="h-9 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center gap-2 text-[11.5px] font-semibold text-[#141418] transition active:scale-95"
+                        >
+                          <Share2 className="w-3.5 h-3.5 text-[#52525E] shrink-0" />
+                          <span className="truncate">Share Artwork</span>
+                        </button>
+
+                        {!cleanMode && onOpenCloudSync && modeProfile.showCloudSync && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              closeMenu();
+                              onOpenCloudSync();
+                            }}
+                            className={`h-9 px-2.5 rounded-xl border flex items-center gap-2 text-[11.5px] font-semibold transition active:scale-95 ${
+                              cloudSignedIn
+                                ? 'bg-[#E85D3F]/12 border-[#E85D3F]/35 text-[#C84023]'
+                                : 'bg-[#F6F6F8] hover:bg-[#ECECF2] border-black/8 text-[#141418]'
+                            }`}
+                          >
+                            <Cloud className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">
+                              {cloudSignedIn ? 'Cloud Synced' : 'Cloud Sync'}
+                            </span>
+                          </button>
+                        )}
+
+                        {!cleanMode && onOpenHelpGuide && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              closeMenu();
+                              onOpenHelpGuide();
+                            }}
+                            className="h-9 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center gap-2 text-[11.5px] font-semibold text-[#141418] transition active:scale-95"
+                          >
+                            <CircleHelp className="w-3.5 h-3.5 text-[#52525E] shrink-0" />
+                            <span className="truncate">Help & Gestures</span>
+                          </button>
+                        )}
+
+                        {onOpenFeedback && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              closeMenu();
+                              onOpenFeedback();
+                            }}
+                            className="h-9 px-2.5 rounded-xl bg-[#F6F6F8] hover:bg-[#ECECF2] border border-black/8 flex items-center gap-2 text-[11.5px] font-semibold text-[#141418] transition active:scale-95"
+                          >
+                            <MessageSquarePlus className="w-3.5 h-3.5 text-[#52525E] shrink-0" />
+                            <span className="truncate">Send Feedback</span>
+                          </button>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </motion.div>
           );
         })()}
       </AnimatePresence>
@@ -808,9 +826,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
             className={`h-9 px-1.5 flex items-center justify-center gap-1.5 text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
           >
             {videoStatus?.isPlaying ? (
-              <Pause className="w-4 h-4 fill-[#141418] shrink-0" />
+              <Pause className="w-4 h-4 fill-current shrink-0" />
             ) : (
-              <Play className="w-4 h-4 fill-[#141418] shrink-0" />
+              <Play className="w-4 h-4 fill-current shrink-0" />
             )}
             {videoStatus && (
               <span className="text-[11px] font-mono tabular-nums font-semibold">

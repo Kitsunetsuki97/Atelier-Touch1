@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownUp,
@@ -152,17 +153,18 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
     onClose();
   };
 
-  return (
+  const galleryOverlay = (
     <AnimatePresence>
       {open && (
         <motion.div
           role="dialog"
           aria-modal="true"
           aria-label="Gallery"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0, transition: PANEL_ENTER_TRANSITION }}
-          exit={{ opacity: 0, y: 12, pointerEvents: 'none', transition: PANEL_EXIT_TRANSITION }}
-          className="fixed inset-0 z-50 bg-[#F3F4F6] flex flex-col"
+          data-fullscreen-overlay="true"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1, transition: PANEL_ENTER_TRANSITION }}
+          exit={{ opacity: 0, pointerEvents: 'none', transition: PANEL_EXIT_TRANSITION }}
+          className="fixed inset-0 z-[80] w-full h-full min-h-[100dvh] max-w-none max-h-none bg-[#F3F4F6] flex flex-col overflow-hidden"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {/* Hidden file pickers for PSD & Open Project Packages */}
@@ -205,7 +207,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
 
           {/* Top Bar */}
           {showNewPresets && viewTab !== 'trash' ? (
-            <header className="flex items-center justify-between gap-2.5 px-4 sm:px-6 py-3 bg-white/95 border-b border-black/10 pt-[calc(0.75rem+env(safe-area-inset-top))] shrink-0">
+            <header className="w-full flex items-center justify-between gap-2.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 py-3 bg-white border-b border-black/10 pt-[calc(0.75rem+env(safe-area-inset-top))] shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 {activeArtworks.length > 0 ? (
                   <button
@@ -255,7 +257,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
               </div>
             </header>
           ) : (
-            <header className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 bg-white/90 border-b border-black/10 pt-[calc(0.75rem+env(safe-area-inset-top))] shrink-0">
+            <header className="w-full flex flex-wrap items-center justify-between gap-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 py-3 bg-white border-b border-black/10 pt-[calc(0.75rem+env(safe-area-inset-top))] shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-2">
                   <FolderOpen className="w-5 h-5 text-[#E85D3F] shrink-0" />
@@ -364,7 +366,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
 
           {/* Search, PSD/Package Interop & Folder Auto-Sync Bar (hidden during Canvas Selector mode) */}
           {viewTab !== 'trash' && !showNewPresets && (
-            <div className="px-4 sm:px-6 py-2.5 bg-[#F6F7F9] border-b border-black/10 shrink-0">
+            <div className="w-full pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 py-2.5 bg-[#F6F7F9] border-b border-black/10 shrink-0">
               <div className="max-w-5xl mx-auto flex flex-wrap items-center gap-2">
                 {/* Search input */}
                 <div className="flex-1 min-w-[180px] flex items-center gap-2 h-10 px-3 rounded-xl bg-white border border-black/12 focus-within:border-[#E85D3F]/70 transition">
@@ -484,7 +486,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
           {/* Dedicated Centered Canvas Selector Screen OR Artwork/Trash Grid */}
           {showNewPresets && viewTab !== 'trash' ? (
             <div
-              className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col"
+              className="w-full flex-1 min-h-0 overflow-y-auto pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:py-6 flex flex-col"
               style={{ touchAction: 'pan-y' }}
             >
               <div className="w-full max-w-3xl mx-auto my-auto space-y-3.5 sm:space-y-5">
@@ -629,7 +631,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             </div>
           ) : (
             /* Artwork Grid OR Recently Deleted Trash Grid */
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6" style={{ touchAction: 'pan-y' }}>
+            <div className="w-full flex-1 min-h-0 overflow-y-auto pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6" style={{ touchAction: 'pan-y' }}>
             {viewTab === 'trash' ? (
               trashedArtworks.length === 0 ? (
                 <div className="max-w-md mx-auto py-16 text-center space-y-2">
@@ -936,4 +938,9 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(galleryOverlay, document.body);
+  }
+  return galleryOverlay;
 };

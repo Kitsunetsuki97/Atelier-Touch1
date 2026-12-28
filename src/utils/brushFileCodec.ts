@@ -33,6 +33,8 @@ import {
   isSupportedBrushFilename,
   getBrushFormatLabel,
   cleanBrushPackName,
+  sanitizeImportedBrushName,
+  assignCleanImportedBrushNames,
 } from './brushFormatUtils';
 
 export {
@@ -43,6 +45,8 @@ export {
   isSupportedBrushFilename,
   getBrushFormatLabel,
   cleanBrushPackName,
+  sanitizeImportedBrushName,
+  assignCleanImportedBrushNames,
 };
 
 export interface DecodedBrushPack {
@@ -157,7 +161,7 @@ function makePresetFromTip(
   };
   return {
     id: `cb-${idPrefix}-${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-    name: name.trim().slice(0, 48) || `Brush ${index + 1}`,
+    name: name.trim().slice(0, 48) || 'Studio Brush',
     baseTool,
     settings,
     createdAt: Date.now() + index,
@@ -2481,6 +2485,18 @@ function detectMagicFormat(bytes: Uint8Array):
 }
 
 export async function decodeAnyBrushBuffer(
+  buffer: ArrayBuffer,
+  filename: string,
+  mimeType?: string
+): Promise<DecodedBrushPack> {
+  const decoded = await decodeAnyBrushBufferRaw(buffer, filename, mimeType);
+  return {
+    ...decoded,
+    brushes: assignCleanImportedBrushNames(decoded.brushes),
+  };
+}
+
+async function decodeAnyBrushBufferRaw(
   buffer: ArrayBuffer,
   filename: string,
   mimeType?: string

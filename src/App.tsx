@@ -1,20 +1,13 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Check, Contrast, Eraser, Eye, FlipHorizontal2, Lasso, MessageCircle, RotateCcw, Users } from 'lucide-react';
-import { User, onAuthStateChanged } from 'firebase/auth';
-import { auth } from './firebase';
+import type { User } from 'firebase/auth';
 import type { InAppCaptureSource } from './components/FeedbackModal';
-import { AppCaptureSpotlight, captureAtelierInAppCanvas } from './utils/appScreenCapture';
-import { ActionsPopover, ActionsTab } from './components/ActionsPopover';
-import { AdjustmentLayerEditor } from './components/AdjustmentLayerEditor';
-import type {
-  AnimationOnionConfig,
-  AnimationPlaybackEffect,
-} from './components/AnimationAssistBar';
-import { BrushLibraryPopover } from './components/BrushLibraryPopover';
-import { BrushWatchPrompt } from './components/BrushWatchPrompt';
-import { CanvasActionsPopover } from './components/CanvasActionsPopover';
+import type { AppCaptureSpotlight } from './utils/appScreenCapture';
+import type { ActionsTab } from './components/ActionsPopover';
+import type { AnimationOnionConfig } from './components/AnimationAssistBar';
 import type { DecodedBrushPack } from './utils/brushFileCodec';
+import { assignCleanImportedBrushNames } from './utils/brushFormatUtils';
 import { loadUserBrushes, saveUserBrushes } from './utils/userBrushStore';
 import {
   BrushWatchStatus,
@@ -27,16 +20,11 @@ import {
   markBrushFilesHandled,
   scanDownloadedBrushesFolder,
 } from './utils/brushWatchFolder';
-import { CanvasSetupPopover, CanvasSetupTab } from './components/CanvasSetupPopover';
-import { ColorPickerPopover } from './components/ColorPickerPopover';
+import type { CanvasSetupTab } from './components/CanvasSetupPopover';
 import { DesktopStudioRail } from './components/DesktopStudioRail';
-import { EffectsPopover } from './components/EffectsPopover';
 import { EyedropperLoupe } from './components/EyedropperLoupe';
-import { FingerOffsetPopover } from './components/FingerOffsetPopover';
 import { getPanelMotionProps } from './components/PanelMotion';
-import { FloatingLayoutEditor } from './components/FloatingLayoutEditor';
 import { FloatingToolbar } from './components/FloatingToolbar';
-import { LayersPanel } from './components/LayersPanel';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OpeningSplash } from './components/OpeningSplash';
@@ -45,78 +33,32 @@ import {
   PointerCursorOverlay,
   PointerCursorOverlayHandle,
 } from './components/PointerCursorOverlay';
-import { ProportionRulerOverlay } from './components/ProportionRulerOverlay';
-import { CopyPasteMenuOverlay, QuickMenuOverlay } from './components/QuickMenuOverlay';
-import { PoseSessionTimerBar } from './components/PoseSessionTimerBar';
-import { ReferenceCompareWindow } from './components/ReferenceCompareWindow';
-import { ReferencePopover } from './components/ReferencePopover';
-import { SelectionOverlay } from './components/SelectionOverlay';
-import { SingleTouchCompanion } from './components/SingleTouchCompanion';
-import { StabilizerPopover } from './components/StabilizerPopover';
 import { StudioRailSliders } from './components/StudioRailSliders';
 import {
-  PencilCaseDock,
   PencilCaseSlot,
   loadPencilCaseCollapsed,
   loadPencilCaseSlots,
-  savePencilCaseCollapsed,
   savePencilCaseSlots,
 } from './components/PencilCaseDock';
-import { PrecisionToolsOverlay } from './components/PrecisionToolsOverlay';
-import { TextStampConfig, TextToolOverlay } from './components/TextToolOverlay';
-import { ToolDynamicsPopover } from './components/ToolDynamicsPopover';
+import type { TextStampConfig } from './components/TextToolOverlay';
 import { TopFloatingMenu } from './components/TopFloatingMenu';
 import type { ActiveSketchSession } from './components/SketchSparkModal';
 import { SketchPromptCard } from './utils/sketchPrompts';
-import { TransformOverlay, TransformSubMode } from './components/TransformOverlay';
+import type { TransformSubMode } from './components/TransformOverlay';
 import type {
   VideoDockLayout,
   VideoInspirationHandle,
   VideoRemoteStatus,
 } from './components/VideoInspirationWindow';
-import {
-  PrecisionCommitPayload,
-  PrecisionToolMode,
-  getPrecisionToolLabel,
-  renderPrecisionGeometry,
-} from './utils/precisionTools';
-import {
-  CloudArtworkSummary,
-  CloudSyncedLayerData,
-  syncArtworkToCloud,
-} from './utils/cloudSync';
-import {
-  DEFAULT_POSE_MODEL_SETTINGS,
-  loadPoseImageAsDataUrl,
-} from './utils/poseLibrary';
-import {
-  CollabChatMessage,
-  CollabLiveStrokeChunk,
-  CollabOp,
-  CollabParticipantInfo,
-  CollabRoomJoinedPayload,
-  CollabSocketClient,
-  CollabStrokePoint,
-  generateRoomCode,
-  parseRoomCodeInput,
-  renderCollabOpToLayerCanvas,
-} from './utils/collabClient';
-import {
-  TimelapseFrame,
-  TimelapseRecorder,
-  loadImageElement,
-} from './utils/timelapseRecorder';
+import type { PrecisionCommitPayload, PrecisionToolMode } from './utils/precisionTools';
+import type { CollabOp, CollabStrokePoint } from './utils/collabClient';
+import { TimelapseFrame, TimelapseRecorder } from './utils/timelapseRecorder';
 import { computeDockCollisionLayout } from './utils/floatingLayout';
 import {
-  ADJUSTMENT_TYPE_LABELS,
-  AdjustmentConfig,
-  AdjustmentType,
-  BlendMode,
   BrushLibraryCollection,
   BrushSetCollection,
   BrushToolType,
   CanvasBgMode,
-  CanvasPreset,
   CustomBrushPreset,
   DirtyRect,
   ERASER_STYLE_PRESETS,
@@ -151,7 +93,6 @@ import {
   ViewportTransform,
   WorkspaceLayoutMode,
   countRasterLayers,
-  createDefaultAdjustment,
   getMaxRasterLayers,
 } from './types/studio';
 import {
@@ -190,12 +131,10 @@ import {
   resolveAdaptiveWorkspaceProfile,
 } from './utils/adaptiveLayout';
 import {
-  applySparseTilePatch,
   captureSparseTilePatch,
   captureSparseTilePatchFromMask,
   captureSparseTilePatchFromSnapshots,
   captureTouchedTilesBefore,
-  estimateSparseTilePatchBytes,
 } from './utils/tiledHistory';
 import {
   ArtistMode,
@@ -210,11 +149,7 @@ import {
   saveCleanMode,
 } from './utils/artistModes';
 import { WebGLTiledRenderer, canUseWebGLFastCompositor } from './utils/webglTiledRenderer';
-import {
-  CanvasPixelEffect,
-  applyPixelEffectToCanvas,
-  renderPixelEffectPreview,
-} from './utils/canvasEffects';
+import type { CanvasPixelEffect } from './utils/canvasEffects';
 import { clamp, hexToRgb, rgbToHex } from './utils/color';
 import { ColorDescription, describeColor } from './utils/colorNames';
 import {
@@ -225,9 +160,7 @@ import {
   stopAccessibilitySpeech,
 } from './utils/feedbackAudio';
 import {
-  exportNativePng,
   initNativeAndroidChrome,
-  isCapacitorNative,
   registerAndroidBackButton,
   registerAppResumeListener,
 } from './utils/nativeAndroid';
@@ -238,6 +171,7 @@ import {
   getDismissedUpdateKey,
 } from './utils/appUpdater';
 import {
+  PAPER_DOCUMENT_TILE_SCALE,
   drawPaperTextureOverlay,
   drawWatercolorPaperTopPass,
   setGlobalCanvasPaperState,
@@ -274,10 +208,7 @@ import {
   IncrementalSaveCache,
   blobToDataUrl,
   createDefaultToolSettings,
-  deleteProjectFromIndexedDB,
   drawBlobToCanvas,
-  duplicateProjectInIndexedDB,
-  emptyTrashInIndexedDB,
   getActiveArtworkId,
   hydrateBrushLibrariesFromIDB,
   listGalleryArtworks,
@@ -292,8 +223,6 @@ import {
   loadSavedSwatches,
   loadToolSettings,
   loadVariantSizes,
-  renameProjectInIndexedDB,
-  restoreProjectFromTrashInIndexedDB,
   saveActiveBrushLibraryId,
   saveBrushLibraries,
   saveCustomSwatches,
@@ -306,7 +235,6 @@ import {
   saveToolSettings,
   saveVariantSizes,
   setActiveArtworkId,
-  trashProjectInIndexedDB,
 } from './utils/storage';
 import { geometricDefaultSize, getVariantSizeRange } from './utils/brushes';
 import {
@@ -321,26 +249,38 @@ import {
 import {
   eraseIntersectingVectorStrokes,
   expandSymmetryVectorStrokes,
-  exportVectorLayersToSvg,
-  recolorVectorStrokes,
   renderVectorInkStroke,
   renderVectorLayerToCanvas,
-  rescaleVectorStrokeCoordinates,
-  scaleVectorStrokeWidths,
   simplifyVectorPoints,
 } from './utils/vectorInkEngine';
-import type { PsdExportLayerInput } from './utils/psdCodec';
+import type { DirectoryHandleLike, FolderSyncStatus } from './utils/projectPackage';
 import {
-  FolderSyncStatus,
-  ProjectPackageExportInput,
-  exportOpenProjectPackageZip,
-  importOpenProjectPackageZip,
-  isFolderSyncSupported,
-  loadSavedSyncDirectoryHandle,
-  pickLocalSyncDirectory,
-  saveSyncDirectoryHandle,
-  syncOpenProjectToDirectory,
-} from './utils/projectPackage';
+  AUTOSAVE_DEBOUNCE_MS,
+  DEFAULT_PERSPECTIVE,
+  EMPTY_WET_SAMPLE,
+  HOLD_CIRCLE_MS,
+  HOLD_LINE_MS,
+  HOLD_MOVE_TOLERANCE_PX,
+  HOLD_RING_DELAY_MS,
+  MAX_QUICKSHAPE_POINTS,
+  MAX_SCALE,
+  MIN_SCALE,
+  QUICKSHAPE_PAUSE_MS,
+  QUICKSHAPE_STILL_RADIUS_PX,
+  QUICKSHAPE_STORAGE_KEY,
+  clipSegmentToCanvas,
+  createId,
+  createOffscreenCanvas,
+  isBrushTool,
+  isPointInsideCanvas,
+  releaseCanvas,
+} from './utils/studioHistoryHelpers';
+import { HistoryCollabBridge, useHistoryManager } from './hooks/useHistoryManager';
+import { useCollabSession } from './hooks/useCollabSession';
+import { useAnimationAndPageAssist } from './hooks/useAnimationAndPageAssist';
+import { useLayerOperations } from './hooks/useLayerOperations';
+import { useSelectionAndClipboard } from './hooks/useSelectionAndClipboard';
+import { useGalleryAndProjectIO } from './hooks/useGalleryAndProjectIO';
 
 const VideoInspirationWindow = React.lazy(() =>
   import('./components/VideoInspirationWindow').then((m) => ({
@@ -405,34 +345,137 @@ const FeedbackModal = React.lazy(() =>
     default: m.FeedbackModal,
   }))
 );
+const BrushLibraryPopover = React.lazy(() =>
+  import('./components/BrushLibraryPopover').then((m) => ({
+    default: m.BrushLibraryPopover,
+  }))
+);
+const LayersPanel = React.lazy(() =>
+  import('./components/LayersPanel').then((m) => ({ default: m.LayersPanel }))
+);
+const ToolDynamicsPopover = React.lazy(() =>
+  import('./components/ToolDynamicsPopover').then((m) => ({
+    default: m.ToolDynamicsPopover,
+  }))
+);
+const ColorPickerPopover = React.lazy(() =>
+  import('./components/ColorPickerPopover').then((m) => ({
+    default: m.ColorPickerPopover,
+  }))
+);
+const EffectsPopover = React.lazy(() =>
+  import('./components/EffectsPopover').then((m) => ({ default: m.EffectsPopover }))
+);
+const ActionsPopover = React.lazy(() =>
+  import('./components/ActionsPopover').then((m) => ({ default: m.ActionsPopover }))
+);
+const PrecisionToolsOverlay = React.lazy(() =>
+  import('./components/PrecisionToolsOverlay').then((m) => ({
+    default: m.PrecisionToolsOverlay,
+  }))
+);
+const CanvasSetupPopover = React.lazy(() =>
+  import('./components/CanvasSetupPopover').then((m) => ({
+    default: m.CanvasSetupPopover,
+  }))
+);
+const CanvasActionsPopover = React.lazy(() =>
+  import('./components/CanvasActionsPopover').then((m) => ({
+    default: m.CanvasActionsPopover,
+  }))
+);
+const ProportionRulerOverlay = React.lazy(() =>
+  import('./components/ProportionRulerOverlay').then((m) => ({
+    default: m.ProportionRulerOverlay,
+  }))
+);
+const AdjustmentLayerEditor = React.lazy(() =>
+  import('./components/AdjustmentLayerEditor').then((m) => ({
+    default: m.AdjustmentLayerEditor,
+  }))
+);
+const ReferencePopover = React.lazy(() =>
+  import('./components/ReferencePopover').then((m) => ({ default: m.ReferencePopover }))
+);
+const ReferenceCompareWindow = React.lazy(() =>
+  import('./components/ReferenceCompareWindow').then((m) => ({
+    default: m.ReferenceCompareWindow,
+  }))
+);
+const StabilizerPopover = React.lazy(() =>
+  import('./components/StabilizerPopover').then((m) => ({
+    default: m.StabilizerPopover,
+  }))
+);
+const FingerOffsetPopover = React.lazy(() =>
+  import('./components/FingerOffsetPopover').then((m) => ({
+    default: m.FingerOffsetPopover,
+  }))
+);
+const FloatingLayoutEditor = React.lazy(() =>
+  import('./components/FloatingLayoutEditor').then((m) => ({
+    default: m.FloatingLayoutEditor,
+  }))
+);
+const TextToolOverlay = React.lazy(() =>
+  import('./components/TextToolOverlay').then((m) => ({ default: m.TextToolOverlay }))
+);
+const TransformOverlay = React.lazy(() =>
+  import('./components/TransformOverlay').then((m) => ({ default: m.TransformOverlay }))
+);
+const SelectionOverlay = React.lazy(() =>
+  import('./components/SelectionOverlay').then((m) => ({ default: m.SelectionOverlay }))
+);
+const QuickMenuOverlay = React.lazy(() =>
+  import('./components/QuickMenuOverlay').then((m) => ({ default: m.QuickMenuOverlay }))
+);
+const CopyPasteMenuOverlay = React.lazy(() =>
+  import('./components/QuickMenuOverlay').then((m) => ({
+    default: m.CopyPasteMenuOverlay,
+  }))
+);
+const SingleTouchCompanion = React.lazy(() =>
+  import('./components/SingleTouchCompanion').then((m) => ({
+    default: m.SingleTouchCompanion,
+  }))
+);
+const PoseSessionTimerBar = React.lazy(() =>
+  import('./components/PoseSessionTimerBar').then((m) => ({
+    default: m.PoseSessionTimerBar,
+  }))
+);
+const BrushWatchPrompt = React.lazy(() =>
+  import('./components/BrushWatchPrompt').then((m) => ({ default: m.BrushWatchPrompt }))
+);
 
-const MAX_HISTORY = 40;
-const MIN_HISTORY_STEPS = 4;
-const MAX_HISTORY_BYTES = 160 * 1024 * 1024; // 160 MB RAM ceiling across undo/redo stacks
-const AUTOSAVE_DEBOUNCE_MS = 2200;
-const MAX_QUICKSHAPE_POINTS = 450;
-const MIN_SCALE = 0.08;
-const MAX_SCALE = 4;
-
-// Hold-to-shape timers: 1.2s -> Line, 2.2s -> Circle
-const HOLD_RING_DELAY_MS = 260;
-const HOLD_LINE_MS = 1200;
-const HOLD_CIRCLE_MS = 2200;
-const HOLD_MOVE_TOLERANCE_PX = 14;
-const QUICKSHAPE_PAUSE_MS = 380;
-const QUICKSHAPE_STILL_RADIUS_PX = 4.5;
-const QUICKSHAPE_STORAGE_KEY = 'atelier-touch-quickshape';
-const EMPTY_WET_SAMPLE: { hex: string | null; wetness: number } = { hex: null, wetness: 0 };
-
-const DEFAULT_PERSPECTIVE: PerspectiveGuideState = {
-  mode: 'off',
-  snapAssist: false,
-  editingPoints: false,
-  horizonY: 0.48,
-  vp1: { x: 0.5, y: 0.48 },
-  vp2: { x: 0.88, y: 0.48 },
-  vp3: { x: 0.5, y: 0.96 },
+const DEFAULT_POSE_MODEL_SETTINGS: PoseModelSettings = {
+  source: 'all',
+  gender: 'all',
+  attire: 'all',
+  subject: 'full_body',
+  query: '',
+  timerSeconds: 0,
+  grayscale: false,
+  flipX: false,
+  tracePlacement: 'under',
 };
+
+const CLOUD_AUTH_HINT_KEY = 'atelier_cloud_auth_hint';
+
+function LazyPanelGate({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  const mountedRef = useRef(active);
+  if (active) {
+    mountedRef.current = true;
+  }
+  if (!mountedRef.current) return null;
+  return <Suspense fallback={null}>{children}</Suspense>;
+}
 
 interface HoldHudState {
   screenX: number;
@@ -466,162 +509,6 @@ interface TransformState {
   mode: TransformSubMode;
 }
 
-function createId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function createOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = width;
-  c.height = height;
-  return c;
-}
-
-function releaseCanvas(canvas: HTMLCanvasElement | null | undefined): void {
-  if (!canvas) return;
-  canvas.width = 0;
-  canvas.height = 0;
-}
-
-function downloadBlobFile(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-function estimateHistoryEntryBytes(entry: HistoryEntry): number {
-  switch (entry.type) {
-    case 'tile-patch':
-      return estimateSparseTilePatchBytes(entry.patch);
-    case 'group-mask-patch':
-      return estimateSparseTilePatchBytes(entry.patch);
-    case 'patch':
-      return entry.before.data.byteLength + entry.after.data.byteLength;
-    case 'multi-patch':
-      return entry.patches.reduce(
-        (sum, p) => sum + p.before.data.byteLength + p.after.data.byteLength,
-        0
-      );
-    case 'layer-add':
-      return entry.imageData ? entry.imageData.data.byteLength : 1024;
-    case 'layer-delete':
-      return entry.imageData.data.byteLength;
-    case 'layer-merge':
-      return (
-        entry.upperData.data.byteLength +
-        entry.lowerBefore.data.byteLength +
-        entry.lowerAfter.data.byteLength
-      );
-    case 'layers-merge':
-      return (
-        entry.targetBefore.data.byteLength +
-        entry.targetAfter.data.byteLength +
-        entry.removedLayers.reduce((sum, r) => sum + r.data.data.byteLength, 0)
-      );
-    case 'vector-strokes': {
-      const beforePts = entry.before.reduce((acc, s) => acc + s.points.length, 0);
-      const afterPts = entry.after.reduce((acc, s) => acc + s.points.length, 0);
-      return (entry.before.length + entry.after.length) * 256 + (beforePts + afterPts) * 48;
-    }
-    default:
-      return 256;
-  }
-}
-
-function getHistoryAffectedLayerIds(entry: HistoryEntry): string[] {
-  switch (entry.type) {
-    case 'tile-patch':
-      return [entry.patch.layerId];
-    case 'patch':
-      return [entry.layerId];
-    case 'multi-patch':
-      return entry.patches.map((p) => p.layerId);
-    case 'layer-add':
-      return [entry.layer.id];
-    case 'layer-delete':
-      return [entry.layer.id];
-    case 'layer-merge':
-      return [entry.lowerLayerId, entry.upperLayer.id];
-    case 'layers-merge':
-      return [entry.targetLayerId, ...entry.removedLayers.map((r) => r.layer.id)];
-    case 'layer-adjustment':
-      return [entry.layerId];
-    case 'vector-strokes':
-      return [entry.layerId];
-    default:
-      return [];
-  }
-}
-
-function getHistoryDirtyRect(entry: HistoryEntry): DirtyRect | DirtyRect[] | undefined {
-  if (entry.type === 'tile-patch') {
-    return entry.patch.tiles.length > 0
-      ? entry.patch.tiles.map((t) => ({ x: t.x, y: t.y, w: t.w, h: t.h }))
-      : entry.patch.bounds;
-  }
-  if (entry.type === 'patch') return entry.rect;
-  return undefined;
-}
-
-function isBrushTool(tool: ToolType): tool is BrushToolType {
-  return tool !== 'blend' && tool !== 'eraser' && tool !== 'fill';
-}
-
-function isPointInsideCanvas(x: number, y: number, width: number, height: number): boolean {
-  return x >= 0 && x <= width && y >= 0 && y <= height;
-}
-
-function clipSegmentToCanvas(
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  width: number,
-  height: number
-): { ax: number; ay: number; bx: number; by: number; t0: number; t1: number } | null {
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  let t0 = 0;
-  let t1 = 1;
-
-  const edges: [number, number][] = [
-    [-dx, x0],
-    [dx, width - x0],
-    [-dy, y0],
-    [dy, height - y0],
-  ];
-
-  for (let i = 0; i < 4; i++) {
-    const p = edges[i][0];
-    const q = edges[i][1];
-    if (p === 0) {
-      if (q < 0) return null;
-    } else {
-      const r = q / p;
-      if (p < 0) {
-        if (r > t1) return null;
-        if (r > t0) t0 = r;
-      } else {
-        if (r < t0) return null;
-        if (r < t1) t1 = r;
-      }
-    }
-  }
-
-  return {
-    ax: x0 + t0 * dx,
-    ay: y0 + t0 * dy,
-    bx: x0 + t1 * dx,
-    by: y0 + t1 * dy,
-    t0,
-    t1,
-  };
-}
 
 export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?: boolean } = {}) {
   // High-resolution pixel canvas (2400×3200 portrait HD or 3200×2400 landscape HD)
@@ -692,11 +579,30 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const [thumbnailVersion, setRawThumbnailVersion] = useState<number>(0);
   const layersOpenRef = useRef<boolean>(false);
   const layersThumbDirtyRef = useRef<boolean>(false);
+  const compositeOverlayBridgeRef = useRef<{
+    pageAssistEnabled: boolean;
+    pageAssistBgPinned: boolean;
+    pageAssistOnionSkin: boolean;
+    animationAssistEnabled: boolean;
+    animationBgPinned: boolean;
+    animationOnion: AnimationOnionConfig;
+    onionScratchRef: React.MutableRefObject<HTMLCanvasElement | null>;
+    collabPartnerLiveRef: React.MutableRefObject<boolean>;
+  }>({
+    pageAssistEnabled: false,
+    pageAssistBgPinned: false,
+    pageAssistOnionSkin: false,
+    animationAssistEnabled: false,
+    animationBgPinned: false,
+    animationOnion: { enabled: true, frameCount: 2, opacity: 0.34, colorTint: true },
+    onionScratchRef: { current: null },
+    collabPartnerLiveRef: { current: false },
+  });
   const setThumbnailVersion = useCallback((updater: React.SetStateAction<number>) => {
     if (
       layersOpenRef.current ||
-      pageAssistEnabledRef.current ||
-      animationAssistEnabledRef.current
+      compositeOverlayBridgeRef.current.pageAssistEnabled ||
+      compositeOverlayBridgeRef.current.animationAssistEnabled
     ) {
       layersThumbDirtyRef.current = false;
       setRawThumbnailVersion(updater);
@@ -861,21 +767,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   });
   const [copyPasteOpen, setCopyPasteOpen] = useState<boolean>(false);
 
-  // Procreate Pocket Page Assist (multi-page sketchbook / comic / storyboard mode)
-  const [pageAssistEnabled, setPageAssistEnabled] = useState<boolean>(false);
-  const pageAssistEnabledRef = useRef<boolean>(false);
-  pageAssistEnabledRef.current = pageAssistEnabled;
-  const [pageAssistBgPinned, setPageAssistBgPinned] = useState<boolean>(false);
-  const pageAssistBgPinnedRef = useRef<boolean>(false);
-  pageAssistBgPinnedRef.current = pageAssistBgPinned;
-  const [pageAssistFgPinned, setPageAssistFgPinned] = useState<boolean>(false);
-  const pageAssistFgPinnedRef = useRef<boolean>(false);
-  pageAssistFgPinnedRef.current = pageAssistFgPinned;
-  const [pageAssistOnionSkin, setPageAssistOnionSkin] = useState<boolean>(false);
-  const pageAssistOnionSkinRef = useRef<boolean>(false);
-  pageAssistOnionSkinRef.current = pageAssistOnionSkin;
-  const pageAssistSavedVisRef = useRef<Map<string, boolean>>(new Map());
-
   const [selectionToolActive, setSelectionToolActive] = useState<boolean>(false);
   const [selectionMode, setSelectionMode] = useState<SelectionToolMode>('freehand');
   const [selectionRegion, setSelectionRegion] = useState<SelectionRegion | null>(null);
@@ -974,51 +865,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const [cloudAuthReady, setCloudAuthReady] = useState<boolean>(false);
   const [cloudSyncOpen, setCloudSyncOpen] = useState<boolean>(false);
 
-  // Real-time 2-Person Collaborative Canvas & Messaging
-  const [collabOpen, setCollabOpen] = useState<boolean>(false);
-  const collabOpenRef = useRef<boolean>(false);
-  collabOpenRef.current = collabOpen;
-  const [collabStatus, setCollabStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
-  const [collabRoomCode, setCollabRoomCode] = useState<string | null>(null);
-  const collabRoomCodeRef = useRef<string | null>(null);
-  collabRoomCodeRef.current = collabRoomCode;
-  const [collabSelfId] = useState<string>(() => createId('artist'));
-  const collabSelfIdRef = useRef<string>(collabSelfId);
-  const [collabDisplayName, setCollabDisplayName] = useState<string>(() => {
-    try {
-      return localStorage.getItem('atelier_collab_name') || 'Artist';
-    } catch {
-      return 'Artist';
-    }
-  });
-  const collabDisplayNameRef = useRef<string>(collabDisplayName);
-  collabDisplayNameRef.current = collabDisplayName;
-  const [collabParticipants, setCollabParticipants] = useState<CollabParticipantInfo[]>([]);
-  const [collabPartnerCursor, setCollabPartnerCursor] = useState<{
-    name: string;
-    color: string;
-    x: number;
-    y: number;
-    drawing: boolean;
-  } | null>(null);
-  const [collabMessages, setCollabMessages] = useState<CollabChatMessage[]>([]);
-  const [collabUnreadCount, setCollabUnreadCount] = useState<number>(0);
-  const [collabError, setCollabError] = useState<string | null>(null);
-  const collabClientRef = useRef<CollabSocketClient | null>(null);
-  const collabLayerIdRef = useRef<string | null>(null);
-  const collabBaseSnapshotCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const collabOpsRef = useRef<CollabOp[]>([]);
-  const collabAppliedOpIdsRef = useRef<Set<string>>(new Set());
-  const collabSeenMsgIdsRef = useRef<Set<string>>(new Set());
-  const collabHistoryOpsRef = useRef<WeakMap<object, CollabOp>>(new WeakMap());
-  const collabStrokeIdRef = useRef<string | null>(null);
-  const collabLastLiveIdxRef = useRef<number>(0);
-  const collabLastLiveSentMsRef = useRef<number>(0);
-  const collabLastCursorSentMsRef = useRef<number>(0);
-  const collabAutoJoinedRef = useRef<boolean>(false);
-  const collabPartnerLiveRef = useRef<boolean>(false);
-  const collabPartnerLiveLastPtRef = useRef<{ strokeId: string; x: number; y: number } | null>(null);
-
   // Time-Lapse Replay Recording & Export
   const [timelapseOpen, setTimelapseOpen] = useState<boolean>(false);
   const timelapseOpenRef = useRef<boolean>(false);
@@ -1045,35 +891,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   // Interactive Liquify Warp Studio (Push, Twirl, Pinch, Expand, Restore)
   const [liquifyOpen, setLiquifyOpen] = useState<boolean>(false);
 
-  // Animation Assist Timeline & Multi-Frame Onion Skinning
-  const [animationAssistEnabled, setAnimationAssistEnabled] = useState<boolean>(false);
-  const animationAssistEnabledRef = useRef<boolean>(false);
-  animationAssistEnabledRef.current = animationAssistEnabled;
-
-  useEffect(() => {
-    if (
-      (layersOpen || pageAssistEnabled || animationAssistEnabled) &&
-      layersThumbDirtyRef.current
-    ) {
-      layersThumbDirtyRef.current = false;
-      setRawThumbnailVersion((v) => v + 1);
-    }
-  }, [layersOpen, pageAssistEnabled, animationAssistEnabled]);
-  const [animationBgPinned, setAnimationBgPinned] = useState<boolean>(false);
-  const animationBgPinnedRef = useRef<boolean>(false);
-  animationBgPinnedRef.current = animationBgPinned;
-  const [animationPlaybackEffect, setAnimationPlaybackEffect] =
-    useState<AnimationPlaybackEffect | null>(null);
-  const [animationOnion, setAnimationOnion] = useState<AnimationOnionConfig>({
-    enabled: true,
-    frameCount: 2,
-    opacity: 0.34,
-    colorTint: true,
-  });
-  const animationOnionRef = useRef<AnimationOnionConfig>(animationOnion);
-  animationOnionRef.current = animationOnion;
-  const animationSavedVisRef = useRef<Map<string, boolean>>(new Map());
-  const onionScratchRef = useRef<HTMLCanvasElement | null>(null);
   const videoPlayerRef = useRef<VideoInspirationHandle | null>(null);
   const [videoStatus, setVideoStatus] = useState<VideoRemoteStatus>({
     isPlaying: false,
@@ -1182,11 +999,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const viewportSyncTimerRef = useRef<number | null>(null);
   const viewportSyncLastMsRef = useRef<number>(0);
   const preQuickPinchViewportRef = useRef<ViewportTransform | null>(null);
-
-  const [historyMeta, setHistoryMeta] = useState<{ canUndo: boolean; canRedo: boolean }>({
-    canUndo: false,
-    canRedo: false,
-  });
 
   // High-resolution Pixel Canvas Buffers + WebGL2 Tiled GPU Compositor
   const stageRef = useRef<HTMLElement | null>(null);
@@ -1301,10 +1113,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const groupMaskPaintModeRef = useRef<'hide' | 'reveal'>(groupMaskPaintMode);
   groupMaskPaintModeRef.current = groupMaskPaintMode;
   const [editingAdjustmentLayerId, setEditingAdjustmentLayerId] = useState<string | null>(null);
-  const adjustmentHistorySnapshotRef = useRef<{
-    layerId: string;
-    before: AdjustmentConfig;
-  } | null>(null);
 
   // Phase 3: Pressure-Sensitive Vector Ink Session & Local/Cloud Folder Auto-Sync State
   const activeVectorStrokeRef = useRef<{
@@ -1316,25 +1124,28 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     eraserRadius: number;
     erasedAny: boolean;
   } | null>(null);
-  const syncDirHandleRef = useRef<Awaited<ReturnType<typeof loadSavedSyncDirectoryHandle>>>(null);
+  const syncDirHandleRef = useRef<DirectoryHandleLike | null>(null);
   const [folderSync, setFolderSync] = useState<FolderSyncStatus>(() => ({
-    supported: isFolderSyncSupported(),
+    supported: typeof window !== 'undefined' && 'showDirectoryPicker' in window,
     connected: false,
     folderName: null,
     lastSyncedAt: null,
   }));
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !('showDirectoryPicker' in window)) return;
     let cancelled = false;
-    loadSavedSyncDirectoryHandle().then((handle) => {
-      if (cancelled || !handle) return;
-      syncDirHandleRef.current = handle;
-      setFolderSync((prev) => ({
-        ...prev,
-        connected: true,
-        folderName: handle.name,
-      }));
-    });
+    void import('./utils/projectPackage').then(({ loadSavedSyncDirectoryHandle }) =>
+      loadSavedSyncDirectoryHandle().then((handle) => {
+        if (cancelled || !handle) return;
+        syncDirHandleRef.current = handle;
+        setFolderSync((prev) => ({
+          ...prev,
+          connected: true,
+          folderName: handle.name,
+        }));
+      })
+    );
     return () => {
       cancelled = true;
     };
@@ -1394,12 +1205,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const quickShapeEnabledRef = useRef<boolean>(quickShapeEnabled);
   quickShapeEnabledRef.current = quickShapeEnabled;
 
-  // Undo / Redo stacks (byte-budgeted to prevent OOM & GC thrashing on HD canvases)
-  const undoStackRef = useRef<HistoryEntry[]>([]);
-  const redoStackRef = useRef<HistoryEntry[]>([]);
-  const undoBytesRef = useRef<number>(0);
-  const redoBytesRef = useRef<number>(0);
-
   // Incremental autosave cache & non-overlapping save lock
   const saveCacheRef = useRef<IncrementalSaveCache>({
     layerBlobs: new Map(),
@@ -1444,6 +1249,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     rotationUnlocked: boolean;
     startTime: number;
     snappedFit: boolean;
+    fitScale: number;
+    vx: number;
+    vy: number;
+    lastMoveTime: number;
   }>({
     active: false,
     prevMidX: 0,
@@ -1459,7 +1268,18 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     rotationUnlocked: false,
     startTime: 0,
     snappedFit: false,
+    fitScale: 1,
+    vx: 0,
+    vy: 0,
+    lastMoveTime: 0,
   });
+  const panInertiaRafRef = useRef<number | null>(null);
+  const stopPanInertia = useCallback(() => {
+    if (panInertiaRafRef.current !== null) {
+      cancelAnimationFrame(panInertiaRafRef.current);
+      panInertiaRafRef.current = null;
+    }
+  }, []);
   const gestureMetaRef = useRef<{
     maxPointers: number;
     startTime: number;
@@ -1530,6 +1350,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     mode: 'none' | 'line' | 'circle';
     draggingShape: boolean;
     rafId: number | null;
+    lastHudAt: number;
   }>({
     monitoring: false,
     pointerId: null,
@@ -1541,11 +1362,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     mode: 'none',
     draggingShape: false,
     rafId: null,
+    lastHudAt: 0,
   });
 
   const quickShapeRef = useRef<{
     points: Point2D[];
     timerId: number | null;
+    dragRafId: number | null;
+    pendingDrag: { pos: Point2D; constrained: boolean } | null;
     snapped: boolean;
     lastMoveAt: number;
     stillScreenX: number;
@@ -1563,6 +1387,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   }>({
     points: [],
     timerId: null,
+    dragRafId: null,
+    pendingDrag: null,
     snapped: false,
     lastMoveAt: 0,
     stillScreenX: 0,
@@ -1578,6 +1404,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     lastRenderAt: 0,
     lastToastLabel: '',
   });
+  const quickShapeBadgeRef = useRef<HTMLDivElement | null>(null);
+  const quickShapeBadgeTimerRef = useRef<number | null>(null);
+  const timelapseScratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const opacityBaselineRef = useRef<{ layerId: string; startOpacity: number } | null>(null);
   const rafPendingRef = useRef<boolean>(false);
@@ -1886,70 +1715,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     webglRendererRef.current?.markAllDirty();
     invalidateLayerStackCache();
   }, [invalidateLayerStackCache]);
-
-  const clearHistoryStacks = useCallback(() => {
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-    undoBytesRef.current = 0;
-    redoBytesRef.current = 0;
-  }, []);
-
-  const syncHistoryMeta = useCallback(() => {
-    setHistoryMeta({
-      canUndo: undoStackRef.current.length > 0,
-      canRedo: redoStackRef.current.length > 0,
-    });
-  }, []);
-
-  const pushHistory = useCallback(
-    (entry: HistoryEntry) => {
-      const entryBytes = estimateHistoryEntryBytes(entry);
-      undoStackRef.current.push(entry);
-      undoBytesRef.current += entryBytes;
-      redoStackRef.current = [];
-      redoBytesRef.current = 0;
-
-      // Enforce both step count and strict byte budget so uncompressed ImageData
-      // patches can never balloon past ~160 MB and cause GC pauses / mobile lag.
-      while (
-        undoStackRef.current.length > MAX_HISTORY ||
-        (undoStackRef.current.length > MIN_HISTORY_STEPS &&
-          undoBytesRef.current > MAX_HISTORY_BYTES)
-      ) {
-        const dropped = undoStackRef.current.shift();
-        if (!dropped) break;
-        undoBytesRef.current = Math.max(0, undoBytesRef.current - estimateHistoryEntryBytes(dropped));
-      }
-
-      if (entry.type === 'group-mask-patch') {
-        saveCacheRef.current.dirtyGroupMaskIds?.add(entry.groupId);
-      }
-      const affected = getHistoryAffectedLayerIds(entry);
-      if (affected.length > 0) {
-        markLayersDirty(affected, getHistoryDirtyRect(entry));
-      } else {
-        invalidateLayerStackCache();
-      }
-      syncHistoryMeta();
-      if (timelapseRecordingRef.current) {
-        if (timelapseTimerRef.current !== null) {
-          window.clearTimeout(timelapseTimerRef.current);
-        }
-        const scheduleTimelapseCapture = () => {
-          timelapseTimerRef.current = window.setTimeout(() => {
-            timelapseTimerRef.current = null;
-            if (drawingPointerIdRef.current !== null || activePointersRef.current.size > 0) {
-              scheduleTimelapseCapture();
-              return;
-            }
-            captureTimelapseRef.current?.(false);
-          }, 450);
-        };
-        scheduleTimelapseCapture();
-      }
-    },
-    [invalidateLayerStackCache, markLayersDirty, syncHistoryMeta]
-  );
 
   // Ensure document-sized pixel buffers match canvasSize
   const ensureDocumentBuffers = useCallback((width: number, height: number) => {
@@ -2330,10 +2095,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     ensureDisplayBuffer();
     const display = displayCanvasRef.current;
     if (!display) return;
-    // Keep display context GPU hardware-accelerated (never pass willReadFrequently: true here)
+    // Keep display context GPU hardware-accelerated and low-latency on S-Pen / Android tablets
     let dctx = displayCtxRef.current;
     if (!dctx || dctx.canvas !== display) {
-      dctx = display.getContext('2d');
+      dctx =
+        display.getContext('2d', { alpha: true, desynchronized: true }) ??
+        display.getContext('2d');
       displayCtxRef.current = dctx;
     }
     if (!dctx) return;
@@ -2397,8 +2164,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       canUseWebGLFastCompositor(currentLayers) &&
       !transformStateRef.current &&
       effectsPreviewMapRef.current.size === 0 &&
-      !(pageAssistEnabledRef.current && pageAssistOnionSkinRef.current) &&
-      !(animationAssistEnabledRef.current && animationOnionRef.current.enabled) &&
+      !(
+        compositeOverlayBridgeRef.current.pageAssistEnabled &&
+        compositeOverlayBridgeRef.current.pageAssistOnionSkin
+      ) &&
+      !(
+        compositeOverlayBridgeRef.current.animationAssistEnabled &&
+        compositeOverlayBridgeRef.current.animationOnion.enabled
+      ) &&
       !(referenceRef.current && referenceRef.current.visible && referenceRef.current.mode === 'trace') &&
       !selectionRegionRef.current &&
       !(
@@ -2421,6 +2194,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             : sessionNow.opacity
           : 1,
         liveStrokeDirtyRect: liveDirty,
+        liveStrokeTileMask: sessionNow?.dirtyTileMask ?? null,
+        liveStrokeTileCols: sessionNow?.tileCols,
+        liveStrokeTileRows: sessionNow?.tileRows,
         liveStrokeIsEraser: sessionNow ? sessionNow.tool === 'eraser' : false,
         liveStrokePigmentGlaze: false,
         canvasWidth: width,
@@ -2488,7 +2264,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           dctx.restore();
         }
 
-        if (collabPartnerLiveRef.current && collabLiveCanvasRef.current) {
+        if (
+          compositeOverlayBridgeRef.current.collabPartnerLiveRef.current &&
+          collabLiveCanvasRef.current
+        ) {
           dctx.save();
           dctx.beginPath();
           dctx.rect(0, 0, docW, docH);
@@ -2553,15 +2332,18 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         dctx.fillRect(0, 0, docW, docH);
       }
     } else if (paperTextureRef.current !== 'smooth') {
+      dctx.save();
+      dctx.scale(vp.scale, vp.scale);
       drawPaperTextureOverlay(
         dctx,
         paperTextureRef.current,
         backgroundRef.current,
-        docW,
-        docH,
+        width,
+        height,
         Math.min(0.92, paperTextureStrengthRef.current * 0.72),
-        Math.max(0.25, vp.scale * 0.85)
+        PAPER_DOCUMENT_TILE_SCALE
       );
+      dctx.restore();
     }
 
     // Clip all pixel layers strictly inside document bounds
@@ -2630,8 +2412,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       !activeLayer.clipped &&
       !activeHasClippedChildren &&
       !activeTransform &&
-      !(pageAssistEnabledRef.current && pageAssistOnionSkinRef.current) &&
-      !(animationAssistEnabledRef.current && animationOnionRef.current.enabled) &&
+      !(
+        compositeOverlayBridgeRef.current.pageAssistEnabled &&
+        compositeOverlayBridgeRef.current.pageAssistOnionSkin
+      ) &&
+      !(
+        compositeOverlayBridgeRef.current.animationAssistEnabled &&
+        compositeOverlayBridgeRef.current.animationOnion.enabled
+      ) &&
       effectsPreviewMapRef.current.size === 0 &&
       currentLayers.every(
         (l, idx) => idx === activeIdx || !l.visible || l.blendMode === 'source-over'
@@ -2998,13 +2786,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           // Page Assist Onion Skin: faintly ghost the previous page right under the active page
           if (
             li === activeIdx &&
-            pageAssistEnabledRef.current &&
-            pageAssistOnionSkinRef.current &&
+            compositeOverlayBridgeRef.current.pageAssistEnabled &&
+            compositeOverlayBridgeRef.current.pageAssistOnionSkin &&
             activeIdx > 0
           ) {
             const prevPageIdx = activeIdx - 1;
             const prevLayer = currentLayers[prevPageIdx];
-            const prevIsPinnedBg = pageAssistBgPinnedRef.current && prevPageIdx === 0;
+            const prevIsPinnedBg =
+              compositeOverlayBridgeRef.current.pageAssistBgPinned && prevPageIdx === 0;
             if (prevLayer && !prevLayer.visible && !prevIsPinnedBg) {
               const prevCanvas = layerCanvasesRef.current.get(prevLayer.id);
               if (prevCanvas) {
@@ -3020,13 +2809,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           // Animation Assist Multi-Frame Onion Skinning (red previous frames, green next frames)
           if (
             li === activeIdx &&
-            animationAssistEnabledRef.current &&
-            animationOnionRef.current.enabled
+            compositeOverlayBridgeRef.current.animationAssistEnabled &&
+            compositeOverlayBridgeRef.current.animationOnion.enabled
           ) {
-            const onion = animationOnionRef.current;
+            const onion = compositeOverlayBridgeRef.current.animationOnion;
             const drawOnionGhost = (targetIdx: number, tintHex: string, step: number) => {
               if (targetIdx < 0 || targetIdx >= currentLayers.length) return;
-              if (animationBgPinnedRef.current && targetIdx === 0) return;
+              if (compositeOverlayBridgeRef.current.animationBgPinned && targetIdx === 0) return;
               const targetLayer = currentLayers[targetIdx];
               if (!targetLayer || targetLayer.visible) return;
               const frameCanvas = layerCanvasesRef.current.get(targetLayer.id);
@@ -3034,10 +2823,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
               const ghostAlpha = clamp(onion.opacity / step, 0.06, 0.72);
               if (onion.colorTint) {
-                let scratchOnion = onionScratchRef.current;
+                let scratchOnion = compositeOverlayBridgeRef.current.onionScratchRef.current;
                 if (!scratchOnion || scratchOnion.width !== width || scratchOnion.height !== height) {
                   scratchOnion = createOffscreenCanvas(width, height);
-                  onionScratchRef.current = scratchOnion;
+                  compositeOverlayBridgeRef.current.onionScratchRef.current = scratchOnion;
                 }
                 const octx = scratchOnion.getContext('2d');
                 if (octx) {
@@ -3116,17 +2905,20 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
     // Procreate / DrifterStudio-style dual-pass paper tooth over artwork layers (Multiply + Color Burn + Soft Light relief)
     if (backgroundRef.current !== 'transparent' && paperTextureRef.current !== 'smooth') {
+      dctx.save();
+      dctx.scale(vp.scale, vp.scale);
       drawWatercolorPaperTopPass(
         dctx,
         paperTextureRef.current,
         backgroundRef.current,
-        docW,
-        docH,
+        width,
+        height,
         paperTextureStrengthRef.current,
-        Math.max(0.25, vp.scale * 0.85),
+        PAPER_DOCUMENT_TILE_SCALE,
         isInteracting,
         paperReliefEnabledRef.current ? paperReliefIntensityRef.current : 0
       );
+      dctx.restore();
     }
 
     // Stage-only damp paper sheen (shows wet zones for Wet-on-Wet painting; never baked into layers/exports)
@@ -3145,7 +2937,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     }
 
     // Partner's real-time in-progress stroke preview
-    if (collabPartnerLiveRef.current && collabLiveCanvasRef.current) {
+    if (
+      compositeOverlayBridgeRef.current.collabPartnerLiveRef.current &&
+      collabLiveCanvasRef.current
+    ) {
       dctx.drawImage(collabLiveCanvasRef.current, 0, 0, docW, docH);
     }
 
@@ -3593,6 +3388,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         // Phase 3: Silently mirror human-readable Open Project Package to connected local/cloud folder
         const syncHandle = syncDirHandleRef.current;
         if (syncHandle) {
+          const { syncOpenProjectToDirectory } = await import('./utils/projectPackage');
           const mirrored = await syncOpenProjectToDirectory(
             syncHandle,
             {
@@ -3638,6 +3434,186 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       void flushAutosave(false);
     }, AUTOSAVE_DEBOUNCE_MS);
   }, [flushAutosave]);
+
+  // Domain Hook: Byte-budgeted Undo / Redo History Manager
+  const clearWetPaintCanvasRef = useRef<() => void>(clearWetPaintCanvas);
+  clearWetPaintCanvasRef.current = clearWetPaintCanvas;
+  const collabBridgeRef = useRef<HistoryCollabBridge | null>(null);
+
+  const {
+    historyMeta,
+    undoStackRef,
+    redoStackRef,
+    clearHistoryStacks,
+    syncHistoryMeta,
+    pushHistory,
+    handleUndo,
+    handleRedo,
+  } = useHistoryManager({
+    canvasSizeRef,
+    layersRef,
+    activeLayerIdRef,
+    layerCanvasesRef,
+    groupMaskCanvasesRef,
+    saveCacheRef,
+    wcSimRef,
+    wcSimRafRef,
+    dryLayerSnapshotRef,
+    gestureMetaRef,
+    interfacePrefsRef,
+    timelapseRecordingRef,
+    timelapseTimerRef,
+    drawingPointerIdRef,
+    activePointersRef,
+    captureTimelapseRef,
+    clearWetPaintCanvasRef,
+    collabBridgeRef,
+    setLayers,
+    setActiveLayerId,
+    setThumbnailVersion,
+    markLayersDirty,
+    invalidateLayerStackCache,
+    scheduleComposite,
+    scheduleAutosave,
+    showToast,
+    triggerFeedbackCue,
+  });
+
+  // Domain Hook: Page Assist & Animation Assist (Multi-Page Sketchbook + Onion Skin Timeline)
+  const {
+    pageAssistEnabled,
+    pageAssistEnabledRef,
+    pageAssistBgPinned,
+    pageAssistFgPinned,
+    pageAssistOnionSkin,
+    animationAssistEnabled,
+    animationAssistEnabledRef,
+    animationBgPinned,
+    animationPlaybackEffect,
+    setAnimationPlaybackEffect,
+    animationOnion,
+    onionScratchRef,
+    resetAssistModes,
+    handleTogglePageAssist,
+    handleSelectPageAssistPage,
+    handleAddPageAssistPage,
+    handleDuplicatePageAssistPage,
+    handleDeletePageAssistPage,
+    handleTogglePageAssistBgPin,
+    handleTogglePageAssistFgPin,
+    handleTogglePageAssistOnionSkin,
+    handleToggleAnimationAssist,
+    handleSelectAnimationFrame,
+    handleAddAnimationFrame,
+    handleDuplicateAnimationFrame,
+    handleDeleteAnimationFrame,
+    handleToggleAnimationBgPin,
+    handleChangeAnimationOnion,
+    handleReverseAnimationFrames,
+  } = useAnimationAndPageAssist({
+    canvasSizeRef,
+    layersRef,
+    activeLayerIdRef,
+    layerCanvasesRef,
+    stackCacheVersionRef,
+    setLayers,
+    setActiveLayerId,
+    setThumbnailVersion,
+    pushHistory,
+    scheduleComposite,
+    scheduleAutosave,
+    showToast,
+  });
+
+  useEffect(() => {
+    if (
+      (layersOpen || pageAssistEnabled || animationAssistEnabled) &&
+      layersThumbDirtyRef.current
+    ) {
+      layersThumbDirtyRef.current = false;
+      setRawThumbnailVersion((v) => v + 1);
+    }
+  }, [layersOpen, pageAssistEnabled, animationAssistEnabled]);
+
+  // Domain Hook: Real-Time 2-Person Collaborative Canvas Session
+  const {
+    collabOpen,
+    setCollabOpen,
+    collabStatus,
+    collabRoomCode,
+    collabRoomCodeRef,
+    collabSelfId,
+    collabSelfIdRef,
+    collabDisplayName,
+    collabDisplayNameRef,
+    collabParticipants,
+    collabPartnerCursor,
+    collabMessages,
+    collabUnreadCount,
+    collabError,
+    collabClientRef,
+    collabLayerIdRef,
+    collabOpsRef,
+    collabAppliedOpIdsRef,
+    collabHistoryOpsRef,
+    collabStrokeIdRef,
+    collabLastLiveIdxRef,
+    collabLastLiveSentMsRef,
+    collabLastCursorSentMsRef,
+    collabPartnerLiveRef,
+    rebuildCollabLayerFromBaseAndOps,
+    handleCreateCollabRoom,
+    handleJoinCollabRoom,
+    handleLeaveCollabRoom,
+    handleSendCollabMessage,
+    handleCopyCollabInvite,
+    handleChangeCollabName,
+  } = useCollabSession({
+    isLoaded,
+    canvasSizeRef,
+    backgroundRef,
+    layersRef,
+    activeLayerIdRef,
+    layerCanvasesRef,
+    groupMaskCanvasesRef,
+    layerGroupsRef,
+    nonDestructiveTransformsRef,
+    collabLiveCanvasRef,
+    setCanvasSize,
+    setLayers,
+    setLayerGroups,
+    setActiveLayerId,
+    setBackground,
+    setThumbnailVersion,
+    clearHistoryStacks,
+    ensureDocumentBuffers,
+    fitCanvasToViewport,
+    resetSaveCache,
+    markLayersDirty,
+    scheduleComposite,
+    scheduleAutosave,
+    showToast,
+  });
+
+  collabBridgeRef.current = {
+    collabHistoryOpsRef,
+    collabRoomCodeRef,
+    collabAppliedOpIdsRef,
+    collabOpsRef,
+    collabClientRef,
+    rebuildCollabLayerFromBaseAndOps,
+  };
+
+  compositeOverlayBridgeRef.current = {
+    pageAssistEnabled,
+    pageAssistBgPinned,
+    pageAssistOnionSkin,
+    animationAssistEnabled,
+    animationBgPinned,
+    animationOnion,
+    onionScratchRef,
+    collabPartnerLiveRef,
+  };
 
   const bakeWatercolorSimToLayer = useCallback(
     (dryAfterBake = false) => {
@@ -4050,6 +4026,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       cancelled = true;
       if (shapeHoldRef.current.rafId !== null) cancelAnimationFrame(shapeHoldRef.current.rafId);
       if (quickShapeRef.current.timerId !== null) window.clearTimeout(quickShapeRef.current.timerId);
+      if (quickShapeRef.current.dragRafId !== null) cancelAnimationFrame(quickShapeRef.current.dragRafId);
+      if (quickShapeBadgeTimerRef.current !== null) window.clearTimeout(quickShapeBadgeTimerRef.current);
+      if (timelapseScratchCanvasRef.current) {
+        releaseCanvas(timelapseScratchCanvasRef.current);
+        timelapseScratchCanvasRef.current = null;
+      }
       if (rulerTipRafRef.current !== null) cancelAnimationFrame(rulerTipRafRef.current);
       if (viewportSyncTimerRef.current !== null) window.clearTimeout(viewportSyncTimerRef.current);
       if (effectsPreviewRafRef.current !== null) {
@@ -4705,497 +4687,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     handleSelectColor(previousColorRef.current);
   }, [handleSelectColor]);
 
-  const clearCollabLiveCanvas = useCallback(() => {
-    const c = collabLiveCanvasRef.current;
-    if (c) {
-      c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
-    }
-    collabPartnerLiveRef.current = false;
-    collabPartnerLiveLastPtRef.current = null;
-  }, []);
-
-  const rebuildCollabLayerFromBaseAndOps = useCallback(() => {
-    const sharedId = collabLayerIdRef.current;
-    if (!sharedId) return;
-    const targetCanvas = layerCanvasesRef.current.get(sharedId);
-    const tctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
-    if (!targetCanvas || !tctx) return;
-
-    const { width, height } = canvasSizeRef.current;
-    tctx.setTransform(1, 0, 0, 1, 0, 0);
-    tctx.clearRect(0, 0, width, height);
-    if (collabBaseSnapshotCanvasRef.current) {
-      tctx.drawImage(collabBaseSnapshotCanvasRef.current, 0, 0, width, height);
-    }
-
-    for (const op of collabOpsRef.current) {
-      renderCollabOpToLayerCanvas(targetCanvas, op, width, height);
-    }
-
-    markLayersDirty([sharedId]);
-    setThumbnailVersion((v) => v + 1);
-    scheduleComposite();
-    scheduleAutosave();
-  }, [markLayersDirty, scheduleAutosave, scheduleComposite]);
-
-  const handleCollabJoined = useCallback(
-    (payload: CollabRoomJoinedPayload) => {
-      clearCollabLiveCanvas();
-      setCollabError(null);
-      setCollabRoomCode(payload.roomCode);
-      setCollabParticipants(payload.participants);
-
-      // Deduplicate & seed room messages
-      const seenMsgs = new Set<string>();
-      const dedupedMsgs: CollabChatMessage[] = [];
-      for (const m of payload.messages || []) {
-        if (!seenMsgs.has(m.id)) {
-          seenMsgs.add(m.id);
-          dedupedMsgs.push(m);
-        }
-      }
-      collabSeenMsgIdsRef.current = seenMsgs;
-      setCollabMessages(dedupedMsgs);
-
-      // Sync canvas dimensions if joining a room with a different canvas resolution
-      const curSize = canvasSizeRef.current;
-      let nextLayers = [...layersRef.current];
-      if (curSize.width !== payload.canvasWidth || curSize.height !== payload.canvasHeight) {
-        const { canvasWidth: w, canvasHeight: h } = payload;
-        for (const oldC of layerCanvasesRef.current.values()) {
-          releaseCanvas(oldC);
-        }
-        for (const oldMask of groupMaskCanvasesRef.current.values()) {
-          releaseCanvas(oldMask);
-        }
-        groupMaskCanvasesRef.current.clear();
-        for (const rec of nonDestructiveTransformsRef.current.values()) {
-          releaseCanvas(rec.pristineCanvas);
-        }
-        nonDestructiveTransformsRef.current.clear();
-        layerCanvasesRef.current = new Map();
-        layerGroupsRef.current = [];
-        ensureDocumentBuffers(w, h);
-        clearHistoryStacks();
-        resetSaveCache();
-
-        const sharedId = createId('layer');
-        const sharedCanvas = createOffscreenCanvas(w, h);
-        layerCanvasesRef.current.set(sharedId, sharedCanvas);
-        const sharedLayer: LayerMeta = {
-          id: sharedId,
-          name: 'Shared Canvas',
-          visible: true,
-          opacity: 1,
-          blendMode: 'source-over',
-          alphaLock: false,
-        };
-        nextLayers = [sharedLayer];
-        collabLayerIdRef.current = sharedId;
-
-        canvasSizeRef.current = { width: w, height: h };
-        layersRef.current = nextLayers;
-        activeLayerIdRef.current = sharedId;
-        setCanvasSize({ width: w, height: h });
-        setLayers(nextLayers);
-        setLayerGroups([]);
-        setActiveLayerId(sharedId);
-        if (
-          payload.bgMode === 'transparent' ||
-          payload.bgMode === '#FFFFFF' ||
-          payload.bgMode === '#121215' ||
-          payload.bgMode === '#F4EFE6'
-        ) {
-          backgroundRef.current = payload.bgMode as CanvasBgMode;
-          setBackground(payload.bgMode as CanvasBgMode);
-        }
-        fitCanvasToViewport(w, h);
-      } else {
-        // Dimensions match: ensure a raster Shared Canvas layer is active
-        let targetId = collabLayerIdRef.current;
-        const existingTarget = targetId
-          ? nextLayers.find((l) => l.id === targetId && l.kind !== 'vector' && l.kind !== 'adjustment')
-          : null;
-        if (!existingTarget) {
-          const newId = createId('layer');
-          const c = createOffscreenCanvas(payload.canvasWidth, payload.canvasHeight);
-          layerCanvasesRef.current.set(newId, c);
-          const sharedLayer: LayerMeta = {
-            id: newId,
-            name: 'Shared Canvas',
-            visible: true,
-            opacity: 1,
-            blendMode: 'source-over',
-            alphaLock: false,
-          };
-          nextLayers = [...nextLayers, sharedLayer];
-          layersRef.current = nextLayers;
-          setLayers(nextLayers);
-          targetId = newId;
-        }
-        collabLayerIdRef.current = targetId;
-        activeLayerIdRef.current = targetId!;
-        setActiveLayerId(targetId!);
-      }
-
-      const appliedIds = new Set<string>();
-      const opsCopy: CollabOp[] = [];
-      for (const op of payload.operations || []) {
-        if (!appliedIds.has(op.id)) {
-          appliedIds.add(op.id);
-          opsCopy.push(op);
-        }
-      }
-      collabAppliedOpIdsRef.current = appliedIds;
-      collabOpsRef.current = opsCopy;
-
-      if (payload.snapshotDataUrl) {
-        const img = new Image();
-        const targetRoom = payload.roomCode;
-        img.onload = () => {
-          if (collabRoomCodeRef.current !== targetRoom) return;
-          const snapCanvas = createOffscreenCanvas(payload.canvasWidth, payload.canvasHeight);
-          snapCanvas.getContext('2d')?.drawImage(img, 0, 0, payload.canvasWidth, payload.canvasHeight);
-          releaseCanvas(collabBaseSnapshotCanvasRef.current);
-          collabBaseSnapshotCanvasRef.current = snapCanvas;
-          rebuildCollabLayerFromBaseAndOps();
-        };
-        img.src = payload.snapshotDataUrl;
-      } else {
-        rebuildCollabLayerFromBaseAndOps();
-      }
-    },
-    [
-      clearCollabLiveCanvas,
-      clearHistoryStacks,
-      ensureDocumentBuffers,
-      fitCanvasToViewport,
-      rebuildCollabLayerFromBaseAndOps,
-      resetSaveCache,
-    ]
-  );
-
-  // Maintain single WebSocket collaboration client with latest reactive callbacks
-  useEffect(() => {
-    if (!collabClientRef.current) {
-      collabClientRef.current = new CollabSocketClient({});
-    }
-    collabClientRef.current.updateEvents({
-      onStatusChange: (status) => {
-        setCollabStatus(status);
-      },
-      onJoined: (payload) => {
-        handleCollabJoined(payload);
-      },
-      onPresence: (participants, info) => {
-        setCollabParticipants(participants);
-        const hasPartner = participants.some((p) => p.clientId !== collabSelfIdRef.current);
-        if (!hasPartner) {
-          setCollabPartnerCursor(null);
-          clearCollabLiveCanvas();
-          scheduleComposite();
-        }
-        if (info?.joinedName) {
-          showToast(`${info.joinedName} joined the canvas`);
-        } else if (info?.leftName) {
-          showToast(`${info.leftName} left the room`);
-        }
-      },
-      onCursor: (update) => {
-        if (update.clientId === collabSelfIdRef.current) return;
-        setCollabPartnerCursor({
-          name: update.name,
-          color: update.color,
-          x: update.x,
-          y: update.y,
-          drawing: update.drawing,
-        });
-      },
-      onLiveStroke: (chunk: CollabLiveStrokeChunk) => {
-        if (chunk.clientId === collabSelfIdRef.current) return;
-        const c = collabLiveCanvasRef.current;
-        const ctx = c?.getContext('2d');
-        if (!c || !ctx || !chunk.points || chunk.points.length === 0) return;
-
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        const isEraser = chunk.tool === 'eraser';
-        ctx.strokeStyle = isEraser ? 'rgba(255, 255, 255, 0.75)' : chunk.color;
-        ctx.globalAlpha = clamp(chunk.opacity * 0.78, 0.25, 0.9);
-        ctx.lineWidth = Math.max(1.5, chunk.size);
-
-        let prev =
-          collabPartnerLiveLastPtRef.current &&
-          collabPartnerLiveLastPtRef.current.strokeId === chunk.strokeId
-            ? {
-                x: collabPartnerLiveLastPtRef.current.x,
-                y: collabPartnerLiveLastPtRef.current.y,
-              }
-            : null;
-
-        if (!prev && chunk.points.length === 1) {
-          const p0 = chunk.points[0];
-          ctx.beginPath();
-          ctx.arc(p0.x, p0.y, Math.max(1, chunk.size * 0.5), 0, Math.PI * 2);
-          ctx.fillStyle = ctx.strokeStyle;
-          ctx.fill();
-          prev = { x: p0.x, y: p0.y };
-        } else {
-          ctx.beginPath();
-          if (prev) {
-            ctx.moveTo(prev.x, prev.y);
-          } else {
-            ctx.moveTo(chunk.points[0].x, chunk.points[0].y);
-          }
-          for (let i = prev ? 0 : 1; i < chunk.points.length; i++) {
-            ctx.lineTo(chunk.points[i].x, chunk.points[i].y);
-          }
-          ctx.stroke();
-          const last = chunk.points[chunk.points.length - 1];
-          prev = { x: last.x, y: last.y };
-        }
-
-        if (prev) {
-          collabPartnerLiveLastPtRef.current = {
-            strokeId: chunk.strokeId,
-            x: prev.x,
-            y: prev.y,
-          };
-        }
-        ctx.restore();
-        collabPartnerLiveRef.current = true;
-        scheduleComposite();
-      },
-      onOpApplied: (op) => {
-        clearCollabLiveCanvas();
-        if (collabAppliedOpIdsRef.current.has(op.id)) {
-          scheduleComposite();
-          return;
-        }
-        collabAppliedOpIdsRef.current.add(op.id);
-        collabOpsRef.current.push(op);
-
-        const sharedId = collabLayerIdRef.current;
-        const targetCanvas = sharedId ? layerCanvasesRef.current.get(sharedId) : null;
-        if (sharedId && targetCanvas) {
-          const { width, height } = canvasSizeRef.current;
-          renderCollabOpToLayerCanvas(targetCanvas, op, width, height);
-          markLayersDirty([sharedId]);
-          setThumbnailVersion((v) => v + 1);
-          scheduleComposite();
-          scheduleAutosave();
-        }
-      },
-      onOpUndone: (targetOpId, authorId) => {
-        if (!collabAppliedOpIdsRef.current.has(targetOpId)) return;
-        collabAppliedOpIdsRef.current.delete(targetOpId);
-        collabOpsRef.current = collabOpsRef.current.filter((o) => o.id !== targetOpId);
-        rebuildCollabLayerFromBaseAndOps();
-        if (authorId !== collabSelfIdRef.current) {
-          showToast('Partner undid their stroke');
-        }
-      },
-      onChatMessage: (msg) => {
-        if (collabSeenMsgIdsRef.current.has(msg.id)) return;
-        collabSeenMsgIdsRef.current.add(msg.id);
-        setCollabMessages((prev) => [...prev.slice(-149), msg]);
-        if (!collabOpenRef.current && msg.senderId !== collabSelfIdRef.current) {
-          setCollabUnreadCount((c) => c + 1);
-          showToast(`${msg.senderName}: ${msg.text.slice(0, 44)}`);
-        }
-      },
-      onError: (code, message) => {
-        setCollabError(message);
-        showToast(message);
-        if (code === 'ROOM_FULL') {
-          setCollabRoomCode(null);
-          collabClientRef.current?.leave();
-        }
-      },
-    });
-  }, [
-    clearCollabLiveCanvas,
-    handleCollabJoined,
-    markLayersDirty,
-    rebuildCollabLayerFromBaseAndOps,
-    scheduleAutosave,
-    scheduleComposite,
-    showToast,
-  ]);
-
-  // Clean up WebSocket on unmount
-  useEffect(() => {
-    return () => {
-      collabClientRef.current?.leave();
-    };
-  }, []);
-
-  // Reset unread counter when chat drawer opens
-  useEffect(() => {
-    if (collabOpen) {
-      setCollabUnreadCount(0);
-    }
-  }, [collabOpen]);
-
-  const handleCreateCollabRoom = useCallback(() => {
-    const client = collabClientRef.current;
-    if (!client) return;
-    setCollabError(null);
-    const code = generateRoomCode();
-    const { width, height } = canvasSizeRef.current;
-
-    // Use the active raster layer (or create a fresh one) and seed room with its snapshot
-    const curActive = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
-    const usableLayer =
-      curActive && curActive.kind !== 'vector' && curActive.kind !== 'adjustment'
-        ? curActive
-        : null;
-
-    let initialSnapshotDataUrl: string | null = null;
-    if (usableLayer) {
-      collabLayerIdRef.current = usableLayer.id;
-      const srcCanvas = layerCanvasesRef.current.get(usableLayer.id);
-      if (srcCanvas) {
-        const snap = createOffscreenCanvas(width, height);
-        snap.getContext('2d')?.drawImage(srcCanvas, 0, 0, width, height);
-        releaseCanvas(collabBaseSnapshotCanvasRef.current);
-        collabBaseSnapshotCanvasRef.current = snap;
-        try {
-          const png = srcCanvas.toDataURL('image/png');
-          if (png.length <= 2_400_000) {
-            initialSnapshotDataUrl = png;
-          } else {
-            const webp = srcCanvas.toDataURL('image/webp', 0.86);
-            if (webp.length <= 2_400_000) {
-              initialSnapshotDataUrl = webp;
-            }
-          }
-        } catch {
-          initialSnapshotDataUrl = null;
-        }
-      }
-    } else {
-      collabLayerIdRef.current = null;
-      releaseCanvas(collabBaseSnapshotCanvasRef.current);
-      collabBaseSnapshotCanvasRef.current = null;
-    }
-
-    client.connectAndJoin({
-      roomCode: code,
-      name: collabDisplayNameRef.current.trim() || 'Artist',
-      clientId: collabSelfIdRef.current,
-      canvasWidth: width,
-      canvasHeight: height,
-      bgMode: backgroundRef.current,
-      initialSnapshotDataUrl,
-    });
-  }, []);
-
-  const handleJoinCollabRoom = useCallback(
-    (codeOrUrl: string) => {
-      const client = collabClientRef.current;
-      if (!client) return;
-      const parsed = parseRoomCodeInput(codeOrUrl);
-      if (parsed.length < 4) {
-        setCollabError('Enter a valid 4-12 character room code');
-        return;
-      }
-      setCollabError(null);
-      collabLayerIdRef.current = null;
-      releaseCanvas(collabBaseSnapshotCanvasRef.current);
-      collabBaseSnapshotCanvasRef.current = null;
-      const { width, height } = canvasSizeRef.current;
-      client.connectAndJoin({
-        roomCode: parsed,
-        name: collabDisplayNameRef.current.trim() || 'Artist',
-        clientId: collabSelfIdRef.current,
-        canvasWidth: width,
-        canvasHeight: height,
-        bgMode: backgroundRef.current,
-      });
-    },
-    []
-  );
-
-  // Auto-open & join if user opened an invite URL with ?room=CODE
-  useEffect(() => {
-    if (!isLoaded || collabAutoJoinedRef.current) return;
-    collabAutoJoinedRef.current = true;
-    try {
-      const url = new URL(window.location.href);
-      const roomParam = url.searchParams.get('room');
-      if (roomParam) {
-        const parsed = parseRoomCodeInput(roomParam);
-        url.searchParams.delete('room');
-        window.history.replaceState({}, '', url.toString());
-        if (parsed.length >= 4) {
-          setCollabOpen(true);
-          handleJoinCollabRoom(parsed);
-        }
-      }
-    } catch {
-      // ignore URL parsing errors
-    }
-  }, [handleJoinCollabRoom, isLoaded]);
-
-  const handleLeaveCollabRoom = useCallback(() => {
-    collabClientRef.current?.leave();
-    clearCollabLiveCanvas();
-    collabLayerIdRef.current = null;
-    releaseCanvas(collabBaseSnapshotCanvasRef.current);
-    collabBaseSnapshotCanvasRef.current = null;
-    collabOpsRef.current = [];
-    collabAppliedOpIdsRef.current.clear();
-    collabSeenMsgIdsRef.current.clear();
-    setCollabRoomCode(null);
-    setCollabParticipants([]);
-    setCollabPartnerCursor(null);
-    setCollabMessages([]);
-    setCollabUnreadCount(0);
-    setCollabError(null);
-    scheduleComposite();
-    showToast('Left shared canvas');
-  }, [clearCollabLiveCanvas, scheduleComposite, showToast]);
-
-  const handleSendCollabMessage = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed || !collabClientRef.current || !collabRoomCodeRef.current) return;
-    collabClientRef.current.send(
-      {
-        type: 'chat:send',
-        msgId: createId('msg'),
-        text: trimmed,
-      },
-      true
-    );
-  }, []);
-
-  const handleCopyCollabInvite = useCallback(() => {
-    const code = collabRoomCodeRef.current;
-    if (!code) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('room', code);
-    const inviteUrl = url.toString();
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(inviteUrl).then(
-        () => showToast(`Invite link copied · Room ${code}`),
-        () => showToast(`Room code: ${code}`)
-      );
-    } else {
-      showToast(`Room code: ${code}`);
-    }
-  }, [showToast]);
-
-  const handleChangeCollabName = useCallback((name: string) => {
-    setCollabDisplayName(name);
-    try {
-      localStorage.setItem('atelier_collab_name', name);
-    } catch {
-      // ignore storage failure
-    }
-  }, []);
-
   const anyPopoverOpenRef = useRef<boolean>(false);
   anyPopoverOpenRef.current =
     brushLibraryOpen ||
@@ -5845,6 +5336,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   );
 
   // Live non-destructive Canvas & Layer Effects preview (for Blur & Color Grading sliders)
+  const canvasEffectsModRef = useRef<typeof import('./utils/canvasEffects') | null>(null);
+  useEffect(() => {
+    if (!effectsOpen || canvasEffectsModRef.current) return;
+    void import('./utils/canvasEffects').then((mod) => {
+      canvasEffectsModRef.current = mod;
+    });
+  }, [effectsOpen]);
+
   const handlePreviewPixelEffect = useCallback(
     (effect: CanvasPixelEffect | null, scope: 'active' | 'all') => {
       if (effectsPreviewRafRef.current !== null) {
@@ -5862,6 +5361,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       effectsPreviewRafRef.current = requestAnimationFrame(() => {
         effectsPreviewRafRef.current = null;
+        const effectsMod = canvasEffectsModRef.current;
+        if (!effectsMod) {
+          void import('./utils/canvasEffects').then((mod) => {
+            canvasEffectsModRef.current = mod;
+          });
+          return;
+        }
         const targetLayers =
           scope === 'active'
             ? layersRef.current.filter((l) => l.id === activeLayerIdRef.current && l.visible)
@@ -5873,7 +5379,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           if (!src) continue;
           const existing = effectsPreviewMapRef.current.get(layer.id);
           const previewCanvas = existing ?? document.createElement('canvas');
-          if (renderPixelEffectPreview(src, previewCanvas, effect)) {
+          if (effectsMod.renderPixelEffectPreview(src, previewCanvas, effect)) {
             nextMap.set(layer.id, previewCanvas);
           } else if (!existing) {
             releaseCanvas(previewCanvas);
@@ -5899,6 +5405,15 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         effectsPreviewRafRef.current = null;
       }
       clearEffectsPreviewMap();
+
+      const effectsMod = canvasEffectsModRef.current;
+      if (!effectsMod) {
+        void import('./utils/canvasEffects').then((mod) => {
+          canvasEffectsModRef.current = mod;
+        });
+        showToast('Loading effects engine… try again in a moment');
+        return false;
+      }
 
       const rawTargetLayers =
         scope === 'active'
@@ -5929,7 +5444,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       for (const layer of targetLayers) {
         const c = layerCanvasesRef.current.get(layer.id);
         if (!c) continue;
-        const res = applyPixelEffectToCanvas(c, effect);
+        const res = effectsMod.applyPixelEffectToCanvas(c, effect);
         if (res) {
           patches.push({
             layerId: layer.id,
@@ -6217,12 +5732,44 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     setHoldHud(null);
   }, []);
 
+  const showQuickShapeBadge = useCallback((label: string, playSnapCue = false) => {
+    const el = quickShapeBadgeRef.current;
+    if (el) {
+      el.textContent = label;
+      el.style.opacity = '1';
+      el.style.transform = 'translate3d(-50%, 0, 0)';
+    }
+    if (quickShapeBadgeTimerRef.current !== null) {
+      window.clearTimeout(quickShapeBadgeTimerRef.current);
+    }
+    quickShapeBadgeTimerRef.current = window.setTimeout(() => {
+      quickShapeBadgeTimerRef.current = null;
+      const node = quickShapeBadgeRef.current;
+      if (node) {
+        node.style.opacity = '0';
+        node.style.transform = 'translate3d(-50%, -6px, 0)';
+      }
+    }, 1150);
+
+    if (playSnapCue && interfacePrefsRef.current.feedbackSounds) {
+      playStudioCue('snap');
+    }
+    if (playSnapCue && interfacePrefsRef.current.spokenFeedback) {
+      speakAccessibilityText(label);
+    }
+  }, []);
+
   const resetQuickShape = useCallback(() => {
     const qs = quickShapeRef.current;
     if (qs.timerId !== null) {
       window.clearTimeout(qs.timerId);
       qs.timerId = null;
     }
+    if (qs.dragRafId !== null) {
+      cancelAnimationFrame(qs.dragRafId);
+      qs.dragRafId = null;
+    }
+    qs.pendingDrag = null;
     qs.points = [];
     qs.snapped = false;
     qs.pressureSum = 0;
@@ -6277,9 +5824,25 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       const { width, height } = canvasSizeRef.current;
       const settings = toolSettingsRef.current[session.tool];
+      const prevDirty = getStrokeDirtyRect(session, width, height);
       webglRendererRef.current?.clearLiveStrokeTiles();
       if (liveCanvasDirtyRef.current) {
-        liveCtx.clearRect(0, 0, width, height);
+        const fullArea = width * height;
+        if (
+          prevDirty &&
+          prevDirty.w > 0 &&
+          prevDirty.h > 0 &&
+          prevDirty.w * prevDirty.h < fullArea * 0.55
+        ) {
+          const pad = 24;
+          const x = Math.max(0, Math.floor(prevDirty.x - pad));
+          const y = Math.max(0, Math.floor(prevDirty.y - pad));
+          const w = Math.min(width - x, Math.ceil(prevDirty.w + pad * 2));
+          const h = Math.min(height - y, Math.ceil(prevDirty.h + pad * 2));
+          liveCtx.clearRect(x, y, w, h);
+        } else {
+          liveCtx.clearRect(0, 0, width, height);
+        }
       }
       liveCanvasDirtyRef.current = true;
       predictedPointsRef.current = [];
@@ -6374,14 +5937,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     [scheduleComposite]
   );
 
-  const updateSnappedQuickShape = useCallback(
-    (currentCanvas: Point2D | null, constrained: boolean, forceRender = false) => {
+  const applySnappedQuickShapeNow = useCallback(
+    (currentCanvas: Point2D, constrained: boolean) => {
       const qs = quickShapeRef.current;
-      if (!qs.snapped || !qs.baseShape || !qs.dragStartCanvas || !currentCanvas) return;
-      qs.lastCanvasPos = currentCanvas;
-      const now = performance.now();
-      if (!forceRender && now - qs.lastRenderAt < 14) return;
-      qs.lastRenderAt = now;
+      if (!qs.snapped || !qs.baseShape || !qs.dragStartCanvas) return;
+      qs.lastRenderAt = performance.now();
 
       const { shape, constraintStepKey } = transformSnappedShape(
         qs.baseShape,
@@ -6397,12 +5957,43 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 8);
           if (shape.label !== qs.lastToastLabel) {
             qs.lastToastLabel = shape.label;
-            showToast(shape.label);
+            showQuickShapeBadge(shape.label, false);
           }
         }
       }
     },
-    [renderQuickShapeToLiveCanvas, showToast]
+    [renderQuickShapeToLiveCanvas, showQuickShapeBadge]
+  );
+
+  const updateSnappedQuickShape = useCallback(
+    (currentCanvas: Point2D | null, constrained: boolean, forceRender = false) => {
+      const qs = quickShapeRef.current;
+      if (!qs.snapped || !qs.baseShape || !qs.dragStartCanvas || !currentCanvas) return;
+      qs.lastCanvasPos = currentCanvas;
+
+      if (forceRender) {
+        if (qs.dragRafId !== null) {
+          cancelAnimationFrame(qs.dragRafId);
+          qs.dragRafId = null;
+        }
+        qs.pendingDrag = null;
+        applySnappedQuickShapeNow(currentCanvas, constrained);
+        return;
+      }
+
+      // Coalesce high-frequency 120-240Hz S-Pen drags to at most one shape redraw per frame
+      qs.pendingDrag = { pos: currentCanvas, constrained };
+      if (qs.dragRafId !== null) return;
+      qs.dragRafId = requestAnimationFrame(() => {
+        const state = quickShapeRef.current;
+        state.dragRafId = null;
+        const pending = state.pendingDrag;
+        state.pendingDrag = null;
+        if (!pending || !state.snapped) return;
+        applySnappedQuickShapeNow(pending.pos, pending.constrained);
+      });
+    },
+    [applySnappedQuickShapeNow]
   );
 
   const attemptQuickShapeSnap = useCallback(() => {
@@ -6440,8 +6031,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     qs.lastRenderAt = performance.now();
     qs.lastToastLabel = initialShape.label;
     triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 18);
-    showToast(`Snapped · ${initialShape.label}`);
-  }, [renderQuickShapeToLiveCanvas, showToast]);
+    showQuickShapeBadge(`Snapped · ${initialShape.label}`, true);
+  }, [renderQuickShapeToLiveCanvas, showQuickShapeBadge]);
 
   const scheduleQuickShapeCheck = useCallback(
     (screenX: number, screenY: number) => {
@@ -6494,6 +6085,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       hold.startTime = performance.now();
       hold.mode = 'none';
       hold.draggingShape = false;
+      hold.lastHudAt = 0;
 
       const tick = (now: number) => {
         if (!hold.monitoring || hold.pointerId !== pointerId) return;
@@ -6505,6 +6097,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             clearLiveStrokeCanvas();
             scheduleComposite();
           }
+          hold.lastHudAt = now;
           setHoldHud({
             screenX: hold.startClientX,
             screenY: hold.startClientY,
@@ -6517,24 +6110,29 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         }
 
         if (elapsed >= HOLD_LINE_MS) {
-          if (hold.mode !== 'line') {
+          const justEnteredLine = hold.mode !== 'line';
+          if (justEnteredLine) {
             hold.mode = 'line';
             clearLiveStrokeCanvas();
             scheduleComposite();
           }
-          const circleProgress = clamp(
-            (elapsed - HOLD_LINE_MS) / (HOLD_CIRCLE_MS - HOLD_LINE_MS),
-            0,
-            1
-          );
-          setHoldHud({
-            screenX: hold.startClientX,
-            screenY: hold.startClientY,
-            phase: 'line-ready',
-            progress: circleProgress,
-            elapsedSec: elapsed / 1000,
-          });
-        } else if (elapsed >= HOLD_RING_DELAY_MS) {
+          if (justEnteredLine || now - hold.lastHudAt >= 36) {
+            hold.lastHudAt = now;
+            const circleProgress = clamp(
+              (elapsed - HOLD_LINE_MS) / (HOLD_CIRCLE_MS - HOLD_LINE_MS),
+              0,
+              1
+            );
+            setHoldHud({
+              screenX: hold.startClientX,
+              screenY: hold.startClientY,
+              phase: 'line-ready',
+              progress: circleProgress,
+              elapsedSec: elapsed / 1000,
+            });
+          }
+        } else if (elapsed >= HOLD_RING_DELAY_MS && now - hold.lastHudAt >= 36) {
+          hold.lastHudAt = now;
           const lineProgress = clamp(elapsed / HOLD_LINE_MS, 0, 1);
           setHoldHud({
             screenX: hold.startClientX,
@@ -7250,381 +6848,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     ]
   );
 
-  // Undo (byte-budgeted)
-  const handleUndo = useCallback(() => {
-    // If an unbaked live watercolor bloom is currently flowing, undo cancels it cleanly right away
-    if (wcSimRef.current?.hasVisualPigment()) {
-      if (wcSimRafRef.current !== null) {
-        cancelAnimationFrame(wcSimRafRef.current);
-        wcSimRafRef.current = null;
-      }
-      wcSimRef.current.clearPigmentOnly();
-      scheduleComposite();
-      return;
-    }
-    const entry = undoStackRef.current.pop();
-    if (!entry) return;
-    const entryBytes = estimateHistoryEntryBytes(entry);
-    undoBytesRef.current = Math.max(0, undoBytesRef.current - entryBytes);
-    redoStackRef.current.push(entry);
-    redoBytesRef.current += entryBytes;
-
-    if (entry.type === 'tile-patch') {
-      const c = layerCanvasesRef.current.get(entry.patch.layerId);
-      const ctx = c?.getContext('2d');
-      if (ctx) {
-        applySparseTilePatch(ctx, entry.patch, 'before');
-      }
-    } else if (entry.type === 'patch') {
-      const c = layerCanvasesRef.current.get(entry.layerId);
-      c?.getContext('2d')?.putImageData(entry.before, entry.rect.x, entry.rect.y);
-    } else if (entry.type === 'multi-patch') {
-      for (const p of entry.patches) {
-        const c = layerCanvasesRef.current.get(p.layerId);
-        c?.getContext('2d')?.putImageData(p.before, p.rect.x, p.rect.y);
-      }
-    } else if (entry.type === 'layer-add') {
-      releaseCanvas(layerCanvasesRef.current.get(entry.layer.id));
-      layerCanvasesRef.current.delete(entry.layer.id);
-      setLayers((prev) => prev.filter((l) => l.id !== entry.layer.id));
-      setActiveLayerId(entry.prevActiveId);
-    } else if (entry.type === 'layer-delete') {
-      const { width, height } = canvasSizeRef.current;
-      const restored = createOffscreenCanvas(width, height);
-      restored.getContext('2d')?.putImageData(entry.imageData, 0, 0);
-      layerCanvasesRef.current.set(entry.layer.id, restored);
-      setLayers((prev) => {
-        const next = [...prev];
-        next.splice(entry.index, 0, entry.layer);
-        return next;
-      });
-      setActiveLayerId(entry.prevActiveId);
-    } else if (entry.type === 'layer-merge') {
-      const { width, height } = canvasSizeRef.current;
-      const restoredUpper = createOffscreenCanvas(width, height);
-      restoredUpper.getContext('2d')?.putImageData(entry.upperData, 0, 0);
-      layerCanvasesRef.current.set(entry.upperLayer.id, restoredUpper);
-
-      const lowerCanvas = layerCanvasesRef.current.get(entry.lowerLayerId);
-      lowerCanvas?.getContext('2d')?.putImageData(entry.lowerBefore, 0, 0);
-
-      setLayers((prev) => {
-        const next = [...prev];
-        next.splice(entry.upperIndex, 0, entry.upperLayer);
-        return next;
-      });
-      setActiveLayerId(entry.prevActiveId);
-    } else if (entry.type === 'layers-merge') {
-      const { width, height } = canvasSizeRef.current;
-      for (const removed of entry.removedLayers) {
-        const restored = createOffscreenCanvas(width, height);
-        restored.getContext('2d')?.putImageData(removed.data, 0, 0);
-        layerCanvasesRef.current.set(removed.layer.id, restored);
-      }
-      const targetCanvas = layerCanvasesRef.current.get(entry.targetLayerId);
-      targetCanvas?.getContext('2d')?.putImageData(entry.targetBefore, 0, 0);
-      layersRef.current = entry.beforeLayers;
-      activeLayerIdRef.current = entry.prevActiveId;
-      setLayers(entry.beforeLayers);
-      setActiveLayerId(entry.prevActiveId);
-    } else if (entry.type === 'layer-reorder') {
-      setLayers((prev) => {
-        const next = [...prev];
-        const [moved] = next.splice(entry.toIndex, 1);
-        next.splice(entry.fromIndex, 0, moved);
-        return next;
-      });
-    } else if (entry.type === 'layer-visibility') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, visible: entry.before } : l))
-      );
-    } else if (entry.type === 'layer-opacity') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, opacity: entry.before } : l))
-      );
-    } else if (entry.type === 'layer-blend') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, blendMode: entry.before } : l))
-      );
-    } else if (entry.type === 'layer-alphalock') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, alphaLock: entry.before } : l))
-      );
-    } else if (entry.type === 'layer-clip') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, clipped: entry.before } : l))
-      );
-    } else if (entry.type === 'layer-adjustment') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, adjustment: entry.before } : l))
-      );
-    } else if (entry.type === 'group-mask-patch') {
-      const mc = groupMaskCanvasesRef.current.get(entry.groupId);
-      const mctx = mc?.getContext('2d');
-      if (mctx) {
-        applySparseTilePatch(mctx, entry.patch, 'before');
-        saveCacheRef.current.dirtyGroupMaskIds?.add(entry.groupId);
-      }
-    } else if (entry.type === 'vector-strokes') {
-      const nextLayers = layersRef.current.map((l) =>
-        l.id === entry.layerId ? { ...l, vectorStrokes: entry.before } : l
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      const vc = layerCanvasesRef.current.get(entry.layerId);
-      if (vc) {
-        renderVectorLayerToCanvas(entry.before, vc);
-      }
-    }
-
-    const affected = getHistoryAffectedLayerIds(entry);
-    if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
-    else invalidateLayerStackCache();
-
-    const collabOp = collabHistoryOpsRef.current.get(entry);
-    if (
-      collabOp &&
-      collabRoomCodeRef.current &&
-      collabAppliedOpIdsRef.current.has(collabOp.id)
-    ) {
-      collabAppliedOpIdsRef.current.delete(collabOp.id);
-      collabOpsRef.current = collabOpsRef.current.filter((o) => o.id !== collabOp.id);
-      rebuildCollabLayerFromBaseAndOps();
-      collabClientRef.current?.send({ type: 'op:undo', targetOpId: collabOp.id }, true);
-    }
-
-    clearWetPaintCanvas();
-    syncHistoryMeta();
-    setThumbnailVersion((v) => v + 1);
-    scheduleComposite();
-    scheduleAutosave();
-    triggerFeedbackCue('undo');
-    const undoActionLabel =
-      entry.type === 'tile-patch' || entry.type === 'patch' || entry.type === 'multi-patch'
-        ? 'Stroke'
-        : entry.type === 'layer-add'
-        ? 'New Layer'
-        : entry.type === 'layer-delete'
-        ? 'Delete Layer'
-        : entry.type === 'layer-merge' || entry.type === 'layers-merge'
-        ? 'Merge'
-        : entry.type === 'layer-reorder'
-        ? 'Reorder'
-        : entry.type === 'layer-visibility'
-        ? 'Visibility'
-        : entry.type === 'layer-opacity'
-        ? 'Opacity'
-        : entry.type === 'layer-blend'
-        ? 'Blend Mode'
-        : entry.type === 'layer-alphalock'
-        ? 'Alpha Lock'
-        : entry.type === 'layer-clip'
-        ? 'Clipping Mask'
-        : entry.type === 'layer-adjustment'
-        ? 'Adjustment'
-        : entry.type === 'group-mask-patch'
-        ? 'Mask'
-        : entry.type === 'vector-strokes'
-        ? 'Vector Stroke'
-        : null;
-    if (!gestureMetaRef.current.rapidTriggered) {
-      showToast(undoActionLabel ? `Undid · ${undoActionLabel}` : 'Undid');
-    }
-    if (interfacePrefsRef.current.spokenFeedback && !gestureMetaRef.current.rapidTriggered) {
-      speakAccessibilityText(undoActionLabel ? `Undo ${undoActionLabel}` : 'Undo');
-    }
-  }, [
-    clearWetPaintCanvas,
-    invalidateLayerStackCache,
-    markLayersDirty,
-    rebuildCollabLayerFromBaseAndOps,
-    scheduleAutosave,
-    scheduleComposite,
-    showToast,
-    syncHistoryMeta,
-    triggerFeedbackCue,
-  ]);
-
-  // Redo
-  const handleRedo = useCallback(() => {
-    const entry = redoStackRef.current.pop();
-    if (!entry) return;
-    const entryBytes = estimateHistoryEntryBytes(entry);
-    redoBytesRef.current = Math.max(0, redoBytesRef.current - entryBytes);
-    undoStackRef.current.push(entry);
-    undoBytesRef.current += entryBytes;
-
-    if (entry.type === 'tile-patch') {
-      const c = layerCanvasesRef.current.get(entry.patch.layerId);
-      const ctx = c?.getContext('2d');
-      if (ctx) {
-        applySparseTilePatch(ctx, entry.patch, 'after');
-      }
-    } else if (entry.type === 'patch') {
-      const c = layerCanvasesRef.current.get(entry.layerId);
-      c?.getContext('2d')?.putImageData(entry.after, entry.rect.x, entry.rect.y);
-    } else if (entry.type === 'multi-patch') {
-      for (const p of entry.patches) {
-        const c = layerCanvasesRef.current.get(p.layerId);
-        c?.getContext('2d')?.putImageData(p.after, p.rect.x, p.rect.y);
-      }
-    } else if (entry.type === 'layer-add') {
-      const { width, height } = canvasSizeRef.current;
-      const fresh = createOffscreenCanvas(width, height);
-      if (entry.layer.kind === 'vector' && entry.layer.vectorStrokes?.length) {
-        renderVectorLayerToCanvas(entry.layer.vectorStrokes, fresh);
-      } else if (entry.imageData) {
-        fresh.getContext('2d')?.putImageData(entry.imageData, 0, 0);
-      }
-      layerCanvasesRef.current.set(entry.layer.id, fresh);
-      setLayers((prev) => {
-        const next = [...prev];
-        next.splice(entry.index, 0, entry.layer);
-        return next;
-      });
-      setActiveLayerId(entry.keepPrevActive ? entry.prevActiveId : entry.layer.id);
-    } else if (entry.type === 'layer-delete') {
-      releaseCanvas(layerCanvasesRef.current.get(entry.layer.id));
-      layerCanvasesRef.current.delete(entry.layer.id);
-      setLayers((prev) => prev.filter((l) => l.id !== entry.layer.id));
-      setActiveLayerId(entry.nextActiveId);
-    } else if (entry.type === 'layer-merge') {
-      releaseCanvas(layerCanvasesRef.current.get(entry.upperLayer.id));
-      layerCanvasesRef.current.delete(entry.upperLayer.id);
-      const lowerCanvas = layerCanvasesRef.current.get(entry.lowerLayerId);
-      lowerCanvas?.getContext('2d')?.putImageData(entry.lowerAfter, 0, 0);
-      setLayers((prev) => prev.filter((l) => l.id !== entry.upperLayer.id));
-      setActiveLayerId(entry.lowerLayerId);
-    } else if (entry.type === 'layers-merge') {
-      for (const removed of entry.removedLayers) {
-        releaseCanvas(layerCanvasesRef.current.get(removed.layer.id));
-        layerCanvasesRef.current.delete(removed.layer.id);
-      }
-      const targetCanvas = layerCanvasesRef.current.get(entry.targetLayerId);
-      targetCanvas?.getContext('2d')?.putImageData(entry.targetAfter, 0, 0);
-      layersRef.current = entry.afterLayers;
-      activeLayerIdRef.current = entry.nextActiveId;
-      setLayers(entry.afterLayers);
-      setActiveLayerId(entry.nextActiveId);
-    } else if (entry.type === 'layer-reorder') {
-      setLayers((prev) => {
-        const next = [...prev];
-        const [moved] = next.splice(entry.fromIndex, 1);
-        next.splice(entry.toIndex, 0, moved);
-        return next;
-      });
-    } else if (entry.type === 'layer-visibility') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, visible: entry.after } : l))
-      );
-    } else if (entry.type === 'layer-opacity') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, opacity: entry.after } : l))
-      );
-    } else if (entry.type === 'layer-blend') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, blendMode: entry.after } : l))
-      );
-    } else if (entry.type === 'layer-alphalock') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, alphaLock: entry.after } : l))
-      );
-    } else if (entry.type === 'layer-clip') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, clipped: entry.after } : l))
-      );
-    } else if (entry.type === 'layer-adjustment') {
-      setLayers((prev) =>
-        prev.map((l) => (l.id === entry.layerId ? { ...l, adjustment: entry.after } : l))
-      );
-    } else if (entry.type === 'group-mask-patch') {
-      const mc = groupMaskCanvasesRef.current.get(entry.groupId);
-      const mctx = mc?.getContext('2d');
-      if (mctx) {
-        applySparseTilePatch(mctx, entry.patch, 'after');
-        saveCacheRef.current.dirtyGroupMaskIds?.add(entry.groupId);
-      }
-    } else if (entry.type === 'vector-strokes') {
-      const nextLayers = layersRef.current.map((l) =>
-        l.id === entry.layerId ? { ...l, vectorStrokes: entry.after } : l
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      const vc = layerCanvasesRef.current.get(entry.layerId);
-      if (vc) {
-        renderVectorLayerToCanvas(entry.after, vc);
-      }
-    }
-
-    const affected = getHistoryAffectedLayerIds(entry);
-    if (affected.length > 0) markLayersDirty(affected, getHistoryDirtyRect(entry));
-    else invalidateLayerStackCache();
-
-    const collabOp = collabHistoryOpsRef.current.get(entry);
-    if (
-      collabOp &&
-      collabRoomCodeRef.current &&
-      !collabAppliedOpIdsRef.current.has(collabOp.id)
-    ) {
-      collabAppliedOpIdsRef.current.add(collabOp.id);
-      collabOpsRef.current.push(collabOp);
-      rebuildCollabLayerFromBaseAndOps();
-      collabClientRef.current?.send({ type: 'op:commit', op: collabOp }, true);
-    }
-
-    clearWetPaintCanvas();
-    dryLayerSnapshotRef.current = null;
-    syncHistoryMeta();
-    setThumbnailVersion((v) => v + 1);
-    scheduleComposite();
-    scheduleAutosave();
-    triggerFeedbackCue('redo');
-    const redoActionLabel =
-      entry.type === 'tile-patch' || entry.type === 'patch' || entry.type === 'multi-patch'
-        ? 'Stroke'
-        : entry.type === 'layer-add'
-        ? 'New Layer'
-        : entry.type === 'layer-delete'
-        ? 'Delete Layer'
-        : entry.type === 'layer-merge' || entry.type === 'layers-merge'
-        ? 'Merge'
-        : entry.type === 'layer-reorder'
-        ? 'Reorder'
-        : entry.type === 'layer-visibility'
-        ? 'Visibility'
-        : entry.type === 'layer-opacity'
-        ? 'Opacity'
-        : entry.type === 'layer-blend'
-        ? 'Blend Mode'
-        : entry.type === 'layer-alphalock'
-        ? 'Alpha Lock'
-        : entry.type === 'layer-clip'
-        ? 'Clipping Mask'
-        : entry.type === 'layer-adjustment'
-        ? 'Adjustment'
-        : entry.type === 'group-mask-patch'
-        ? 'Mask'
-        : entry.type === 'vector-strokes'
-        ? 'Vector Stroke'
-        : null;
-    if (!gestureMetaRef.current.rapidTriggered) {
-      showToast(redoActionLabel ? `Redid · ${redoActionLabel}` : 'Redid');
-    }
-    if (interfacePrefsRef.current.spokenFeedback && !gestureMetaRef.current.rapidTriggered) {
-      speakAccessibilityText(redoActionLabel ? `Redo ${redoActionLabel}` : 'Redo');
-    }
-  }, [
-    clearWetPaintCanvas,
-    invalidateLayerStackCache,
-    markLayersDirty,
-    rebuildCollabLayerFromBaseAndOps,
-    scheduleAutosave,
-    scheduleComposite,
-    showToast,
-    syncHistoryMeta,
-    triggerFeedbackCue,
-  ]);
-
   // Late-bound gesture & shortcut callback ref (keeps pointer handlers stable)
   const gestureCallbacksRef = useRef<{
     clearActiveLayer: () => void;
@@ -7682,6 +6905,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   // Unified Pointer Events handler (Full Procreate Multi-Touch & Single-Touch Gestures)
   const handleStagePointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
+      stopPanInertia();
       if (transformStateRef.current) return;
       closeAllPopovers();
 
@@ -8546,6 +7770,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
           const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
           const initVp = viewportRef.current;
+          const cachedFitScale = computeFitViewport(
+            canvasSizeRef.current.width,
+            canvasSizeRef.current.height
+          ).scale;
           pinchStateRef.current = {
             active: true,
             prevMidX: midX,
@@ -8561,6 +7789,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             rotationUnlocked: false,
             startTime: now,
             snappedFit: false,
+            fitScale: cachedFitScale,
+            vx: 0,
+            vy: 0,
+            lastMoveTime: now,
           };
 
           // Procreate Two-Finger Tap & Hold -> Continuous Rapid Undo
@@ -8995,11 +8227,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           rawScale = clamp((prev.rawScale || vp.scale) * scaleRatio, MIN_SCALE, MAX_SCALE);
           nextScale = rawScale;
 
-          // Gentle magnetic snap for Zoom near 100% or Fit Screen
-          const fitScale = computeFitViewport(
-            canvasSizeRef.current.width,
-            canvasSizeRef.current.height
-          ).scale;
+          // Gentle magnetic snap for Zoom near 100% or Fit Screen (uses cached fitScale)
+          const fitScale = prev.fitScale;
           const zoomSpeed = Math.abs(scaleRatio - 1);
           const near100 = Math.abs(rawScale - 1) < 0.038;
           const nearFit = fitScale > 0 && Math.abs(rawScale - fitScale) / fitScale < 0.038;
@@ -9069,6 +8298,13 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           nextRotation
         );
 
+        const nowMove = performance.now();
+        const moveDt = Math.max(4, Math.min(48, nowMove - (prev.lastMoveTime || nowMove)));
+        const instVx = (midX - prev.prevMidX) / moveDt;
+        const instVy = (midY - prev.prevMidY) / moveDt;
+        const smoothVx = prev.vx * 0.55 + instVx * 0.45;
+        const smoothVy = prev.vy * 0.55 + instVy * 0.45;
+
         commitViewport(nextViewport, false);
 
         pinchStateRef.current = {
@@ -9083,6 +8319,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           snappedRotationZero,
           snappedZoomTarget,
           rotationUnlocked,
+          vx: smoothVx,
+          vy: smoothVy,
+          lastMoveTime: nowMove,
         };
         return;
       }
@@ -9403,6 +8642,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
 
           if (hold.draggingShape) {
+            const nowDrag = performance.now();
             const pos = clientToCanvas(eff.x, eff.y);
             let liveCtx = liveStrokeCtxRef.current;
             if (!liveCtx || liveCtx.canvas !== live) {
@@ -9410,9 +8650,25 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               liveStrokeCtxRef.current = liveCtx;
             }
             if (!liveCtx) return;
+            const prevDirty = getStrokeDirtyRect(session, width, height);
             webglRendererRef.current?.clearLiveStrokeTiles();
             if (liveCanvasDirtyRef.current) {
-              liveCtx.clearRect(0, 0, width, height);
+              const fullArea = width * height;
+              if (
+                prevDirty &&
+                prevDirty.w > 0 &&
+                prevDirty.h > 0 &&
+                prevDirty.w * prevDirty.h < fullArea * 0.55
+              ) {
+                const pad = 24;
+                const cx = Math.max(0, Math.floor(prevDirty.x - pad));
+                const cy = Math.max(0, Math.floor(prevDirty.y - pad));
+                const cw = Math.min(width - cx, Math.ceil(prevDirty.w + pad * 2));
+                const ch = Math.min(height - cy, Math.ceil(prevDirty.h + pad * 2));
+                liveCtx.clearRect(cx, cy, cw, ch);
+              } else {
+                liveCtx.clearRect(0, 0, width, height);
+              }
             }
             liveCanvasDirtyRef.current = true;
 
@@ -9433,21 +8689,24 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 session.initialSeed
               );
               strokeSessionRef.current = nextSession;
-              const lenPx = Math.round(
-                Math.hypot(pos.x - hold.anchorCanvasX, pos.y - hold.anchorCanvasY)
-              );
-              const deg = Math.round(
-                (Math.atan2(pos.y - hold.anchorCanvasY, pos.x - hold.anchorCanvasX) * 180) /
-                  Math.PI
-              );
-              setHoldHud({
-                screenX: eff.x,
-                screenY: eff.y,
-                phase: 'drawing-line',
-                progress: 1,
-                elapsedSec: 0,
-                metricLabel: `Line · ${lenPx}px · ${deg}°`,
-              });
+              if (nowDrag - hold.lastHudAt >= 36) {
+                hold.lastHudAt = nowDrag;
+                const lenPx = Math.round(
+                  Math.hypot(pos.x - hold.anchorCanvasX, pos.y - hold.anchorCanvasY)
+                );
+                const deg = Math.round(
+                  (Math.atan2(pos.y - hold.anchorCanvasY, pos.x - hold.anchorCanvasX) * 180) /
+                    Math.PI
+                );
+                setHoldHud({
+                  screenX: eff.x,
+                  screenY: eff.y,
+                  phase: 'drawing-line',
+                  progress: 1,
+                  elapsedSec: 0,
+                  metricLabel: `Line · ${lenPx}px · ${deg}°`,
+                });
+              }
             } else {
               const radius = Math.max(
                 4,
@@ -9467,14 +8726,17 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 session.initialSeed
               );
               strokeSessionRef.current = nextSession;
-              setHoldHud({
-                screenX: eff.x,
-                screenY: eff.y,
-                phase: 'drawing-circle',
-                progress: 1,
-                elapsedSec: 0,
-                metricLabel: `Circle · R ${Math.round(radius)}px`,
-              });
+              if (nowDrag - hold.lastHudAt >= 36) {
+                hold.lastHudAt = nowDrag;
+                setHoldHud({
+                  screenX: eff.x,
+                  screenY: eff.y,
+                  phase: 'drawing-circle',
+                  progress: 1,
+                  elapsedSec: 0,
+                  metricLabel: `Circle · R ${Math.round(radius)}px`,
+                });
+              }
             }
             scheduleComposite();
           }
@@ -9517,8 +8779,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       }
 
       const persp = perspectiveRef.current;
+      const isPen = e.pointerType === 'pen';
       const moveBudgetStart = performance.now();
-      const moveBudgetMs = e.pointerType === 'pen' ? 6 : 5;
+      const moveBudgetMs = isPen ? 9 : 5;
+      const minCoalescedDistSq = isPen ? 0.56 : 2.25;
       let lastEvX = Number.NaN;
       let lastEvY = Number.NaN;
       let didPaintAny = false;
@@ -9529,7 +8793,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         if (!isLast && !Number.isNaN(lastEvX)) {
           const edx = sampleEv.clientX - lastEvX;
           const edy = sampleEv.clientY - lastEvY;
-          if (edx * edx + edy * edy < 2.25) continue;
+          if (edx * edx + edy * edy < minCoalescedDistSq) continue;
         }
         if (!isLast && performance.now() - moveBudgetStart > moveBudgetMs) {
           i = eventsToProcess.length - 2;
@@ -9665,7 +8929,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const predicted = predNative.getPredictedEvents();
         if (predicted && predicted.length > 0) {
           const mapped: PredictedCanvasPoint[] = [];
-          for (let pIdx = 0; pIdx < Math.min(3, predicted.length); pIdx++) {
+          const maxPredicted = e.pointerType === 'pen' ? 4 : 3;
+          for (let pIdx = 0; pIdx < Math.min(maxPredicted, predicted.length); pIdx++) {
             const pe = predicted[pIdx];
             const pse = getEffectiveClientPoint(
               pe.clientX,
@@ -9822,9 +9087,52 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       if (activePointersRef.current.size < 2) {
         const wasPinching = pinchStateRef.current.active;
+        const releaseVx = pinchStateRef.current.vx;
+        const releaseVy = pinchStateRef.current.vy;
+        const releaseAge = performance.now() - pinchStateRef.current.lastMoveTime;
+        const snappedFit = pinchStateRef.current.snappedFit;
         pinchStateRef.current.active = false;
+        pinchStateRef.current.vx = 0;
+        pinchStateRef.current.vy = 0;
         if (wasPinching) {
-          commitViewport(viewportRef.current, true);
+          const speed = Math.hypot(releaseVx, releaseVy);
+          if (
+            !snappedFit &&
+            !interfacePrefsRef.current.reduceMotion &&
+            releaseAge < 80 &&
+            speed > 0.14 &&
+            speed < 4.5
+          ) {
+            stopPanInertia();
+            let ivx = clamp(releaseVx, -2.4, 2.4);
+            let ivy = clamp(releaseVy, -2.4, 2.4);
+            let lastTs = performance.now();
+            const stepInertia = (ts: number) => {
+              const dt = clamp(ts - lastTs, 4, 32);
+              lastTs = ts;
+              const decay = Math.exp(-dt / 82);
+              ivx *= decay;
+              ivy *= decay;
+              if (Math.hypot(ivx, ivy) < 0.03) {
+                panInertiaRafRef.current = null;
+                commitViewport(viewportRef.current, true);
+                return;
+              }
+              const cur = viewportRef.current;
+              commitViewport(
+                {
+                  ...cur,
+                  x: cur.x + ivx * dt,
+                  y: cur.y + ivy * dt,
+                },
+                false
+              );
+              panInertiaRafRef.current = requestAnimationFrame(stepInertia);
+            };
+            panInertiaRafRef.current = requestAnimationFrame(stepInertia);
+          } else {
+            commitViewport(viewportRef.current, true);
+          }
         }
         cancelRapidHistory();
       }
@@ -9833,6 +9141,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const wasHoldMode = shapeHoldRef.current.mode !== 'none';
         const wasDraggingShape = shapeHoldRef.current.draggingShape;
         const wasQuickSnapped = quickShapeRef.current.snapped;
+        if (!canceled && wasQuickSnapped && quickShapeRef.current.pendingDrag) {
+          const pending = quickShapeRef.current.pendingDrag;
+          updateSnappedQuickShape(pending.pos, pending.constrained, true);
+        }
 
         if (!canceled && activeToolRef.current === 'fill' && !gestureMetaRef.current.wasPinchOrMulti) {
           const eff = getEffectiveClientPoint(e.clientX, e.clientY);
@@ -10235,9 +9547,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         showToast('No brushes found in that file');
         return;
       }
+      const cleanedBrushes = assignCleanImportedBrushNames(pack.brushes);
       const newCustom: Record<string, CustomBrushPreset> = {};
       const ids: string[] = [];
-      for (const rawPreset of pack.brushes) {
+      for (const rawPreset of cleanedBrushes) {
         const preset: CustomBrushPreset = {
           ...rawPreset,
           sourceKind: rawPreset.sourceKind ?? 'userImported',
@@ -10284,12 +9597,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return next;
       });
       void saveUserBrushes(
-        pack.brushes.map((b) => ({
+        cleanedBrushes.map((b) => ({
           ...b,
           sourceKind: b.sourceKind ?? 'userImported',
         }))
       );
-      const first = pack.brushes[0];
+      const first = cleanedBrushes[0];
       setEyedropperMode(false);
       setActiveCustomBrushId(first.id);
       replaceActiveSlotTool(first.baseTool);
@@ -10537,9 +9850,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   const handleImportAbrPresets = useCallback(
     (packName: string, presets: CustomBrushPreset[]) => {
       if (presets.length === 0) return;
+      const cleanedPresets = assignCleanImportedBrushNames(presets);
       const newCustom: Record<string, CustomBrushPreset> = {};
       const ids: string[] = [];
-      for (const preset of presets) {
+      for (const preset of cleanedPresets) {
         if (preset.settings.shaderParams?.tipImageDataUrl) {
           preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
         }
@@ -10566,10 +9880,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         return next;
       });
       void saveUserBrushes(
-        presets.map((b) => ({ ...b, sourceKind: 'userImported' as const }))
+        cleanedPresets.map((b) => ({ ...b, sourceKind: 'userImported' as const }))
       );
-      setActiveCustomBrushId(presets[0].id);
-      replaceActiveSlotTool(presets[0].baseTool);
+      setActiveCustomBrushId(cleanedPresets[0].id);
+      replaceActiveSlotTool(cleanedPresets[0].baseTool);
       showToast(
         `Imported ${ids.length} brush${ids.length === 1 ? '' : 'es'} locally on this device`
       );
@@ -10733,1225 +10047,61 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     activeSketchSession?.durationSec,
   ]);
 
-  // Layer operations
-  const handleAddLayer = useCallback(() => {
-    const { width, height } = canvasSizeRef.current;
-    const maxRaster = getMaxRasterLayers(width, height);
-    if (
-      countRasterLayers(layersRef.current) >= maxRaster ||
-      layersRef.current.length >= MAX_TOTAL_LAYERS
-    ) {
-      showToast(`Max ${maxRaster} paint layers for ${width}×${height}`);
-      return;
-    }
-    const newId = createId('layer');
-    const newLayer: LayerMeta = {
-      id: newId,
-      name: `Layer ${layersRef.current.length + 1}`,
-      visible: true,
-      opacity: 1,
-      blendMode: 'source-over',
-      alphaLock: false,
-    };
-    const prevActive = activeLayerIdRef.current;
-    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
-    const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
-
-    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
-    setLayers((prev) => {
-      const next = [...prev];
-      next.splice(insertIndex, 0, newLayer);
-      return next;
-    });
-    setActiveLayerId(newId);
-
-    pushHistory({
-      type: 'layer-add',
-      layer: newLayer,
-      index: insertIndex,
-      prevActiveId: prevActive,
-    });
-    setThumbnailVersion((v) => v + 1);
-    scheduleAutosave();
-  }, [pushHistory, scheduleAutosave, showToast]);
-
-  // Phase 3: Pressure-Sensitive Vector Ink Layer Operations
-  const handleAddVectorLayer = useCallback(() => {
-    const { width, height } = canvasSizeRef.current;
-    const maxRaster = getMaxRasterLayers(width, height);
-    if (
-      countRasterLayers(layersRef.current) >= maxRaster ||
-      layersRef.current.length >= MAX_TOTAL_LAYERS
-    ) {
-      showToast(`Max ${maxRaster} paint layers for ${width}×${height}`);
-      return;
-    }
-    const newId = createId('vec');
-    const prevActive = activeLayerIdRef.current;
-    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
-    const activeLayer = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
-    const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
-    const vectorCount = layersRef.current.filter((l) => l.kind === 'vector').length + 1;
-
-    const newLayer: LayerMeta = {
-      id: newId,
-      name: `Vector Ink ${vectorCount}`,
-      visible: true,
-      opacity: 1,
-      blendMode: 'source-over',
-      alphaLock: false,
-      kind: 'vector',
-      vectorStrokes: [],
-      groupId: activeLayer?.groupId ?? null,
-    };
-
-    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
-    setLayers((prev) => {
-      const next = [...prev];
-      next.splice(insertIndex, 0, newLayer);
-      return next;
-    });
-    setActiveLayerId(newId);
-    setEditingGroupMaskId(null);
-
-    pushHistory({
-      type: 'layer-add',
-      layer: newLayer,
-      index: insertIndex,
-      prevActiveId: prevActive,
-    });
-    setThumbnailVersion((v) => v + 1);
-    scheduleComposite();
-    scheduleAutosave();
-    showToast(`Added ${newLayer.name}`);
-  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
-
-  const handleScaleVectorStrokeWidth = useCallback(
-    (layerId: string, factor: number) => {
-      const target = layersRef.current.find((l) => l.id === layerId);
-      if (!target || target.kind !== 'vector') return;
-      const before = target.vectorStrokes ?? [];
-      if (before.length === 0) return;
-      const after = scaleVectorStrokeWidths(before, factor);
-      const nextLayers = layersRef.current.map((l) =>
-        l.id === layerId ? { ...l, vectorStrokes: after } : l
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      const vc = layerCanvasesRef.current.get(layerId);
-      if (vc) renderVectorLayerToCanvas(after, vc);
-      pushHistory({ type: 'vector-strokes', layerId, before, after });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(factor > 1 ? 'Thickened vector ink (+15%)' : 'Refined vector ink (-15%)');
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleRecolorVectorLayer = useCallback(
-    (layerId: string, nextColor: string) => {
-      const target = layersRef.current.find((l) => l.id === layerId);
-      if (!target || target.kind !== 'vector') return;
-      const before = target.vectorStrokes ?? [];
-      if (before.length === 0) return;
-      const after = recolorVectorStrokes(before, nextColor);
-      const nextLayers = layersRef.current.map((l) =>
-        l.id === layerId ? { ...l, vectorStrokes: after } : l
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      const vc = layerCanvasesRef.current.get(layerId);
-      if (vc) renderVectorLayerToCanvas(after, vc);
-      pushHistory({ type: 'vector-strokes', layerId, before, after });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Recolored vector ink');
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleRasterizeVectorLayer = useCallback(
-    (layerId: string) => {
-      const target = layersRef.current.find((l) => l.id === layerId);
-      if (!target || target.kind !== 'vector') return;
-      const vc = layerCanvasesRef.current.get(layerId);
-      if (vc && target.vectorStrokes) {
-        renderVectorLayerToCanvas(target.vectorStrokes, vc);
-      }
-      const nextLayers = layersRef.current.map((l) =>
-        l.id === layerId ? { ...l, kind: 'raster' as const, vectorStrokes: undefined } : l
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      markLayersDirty([layerId]);
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Rasterized to Paint Layer');
-    },
-    [markLayersDirty, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  // Phase 2: Live GPU-Shader Adjustment Layers & Layer Groups with True Group Masking
-  const ensureGroupMaskCanvas = useCallback((groupId: string): HTMLCanvasElement => {
-    const { width, height } = canvasSizeRef.current;
-    let mask = groupMaskCanvasesRef.current.get(groupId);
-    if (!mask || mask.width !== width || mask.height !== height) {
-      mask = createOffscreenCanvas(width, height);
-      const mctx = mask.getContext('2d');
-      if (mctx) {
-        mctx.fillStyle = '#FFFFFF';
-        mctx.fillRect(0, 0, width, height);
-      }
-      groupMaskCanvasesRef.current.set(groupId, mask);
-    }
-    return mask;
-  }, []);
-
-  const handleAddAdjustmentLayer = useCallback(
-    (type: AdjustmentType = 'curves') => {
-      if (layersRef.current.length >= MAX_TOTAL_LAYERS) {
-        showToast(`Maximum ${MAX_TOTAL_LAYERS} total layers reached`);
-        return;
-      }
-      const newId = createId('adj');
-      const prevActive = activeLayerIdRef.current;
-      const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
-      const activeLayer = activeIdx >= 0 ? layersRef.current[activeIdx] : null;
-      const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
-
-      const newLayer: LayerMeta = {
-        id: newId,
-        name: ADJUSTMENT_TYPE_LABELS[type],
-        visible: true,
-        opacity: 1,
-        blendMode: 'source-over',
-        alphaLock: false,
-        kind: 'adjustment',
-        adjustment: createDefaultAdjustment(type),
-        groupId: activeLayer?.groupId ?? null,
-      };
-
-      // Tiny 1×1 placeholder keeps layerCanvasesRef lookups safe at 4 bytes RAM
-      layerCanvasesRef.current.set(newId, createOffscreenCanvas(1, 1));
-      setLayers((prev) => {
-        const next = [...prev];
-        next.splice(insertIndex, 0, newLayer);
-        return next;
-      });
-      setActiveLayerId(newId);
-      setLayersOpen(false);
-      setEditingAdjustmentLayerId(newId);
-
-      pushHistory({
-        type: 'layer-add',
-        layer: newLayer,
-        index: insertIndex,
-        prevActiveId: prevActive,
-      });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(`Added ${ADJUSTMENT_TYPE_LABELS[type]} Adjustment`);
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleUpdateAdjustmentLayer = useCallback(
-    (layerId: string, nextConfig: AdjustmentConfig, commit: boolean) => {
-      const target = layersRef.current.find((l) => l.id === layerId);
-      if (!target || target.kind !== 'adjustment') return;
-
-      if (
-        !adjustmentHistorySnapshotRef.current ||
-        adjustmentHistorySnapshotRef.current.layerId !== layerId
-      ) {
-        adjustmentHistorySnapshotRef.current = {
-          layerId,
-          before: target.adjustment ?? createDefaultAdjustment(nextConfig.type),
-        };
-      }
-
-      const nextName =
-        target.name === ADJUSTMENT_TYPE_LABELS[target.adjustment?.type ?? 'curves']
-          ? ADJUSTMENT_TYPE_LABELS[nextConfig.type]
-          : target.name;
-
-      const updatedLayers = layersRef.current.map((l) =>
-        l.id === layerId ? { ...l, name: nextName, adjustment: nextConfig } : l
-      );
-      layersRef.current = updatedLayers;
-      setLayers(updatedLayers);
-      scheduleComposite();
-
-      if (commit && adjustmentHistorySnapshotRef.current) {
-        const before = adjustmentHistorySnapshotRef.current.before;
-        adjustmentHistorySnapshotRef.current = null;
-        if (JSON.stringify(before) !== JSON.stringify(nextConfig)) {
-          pushHistory({
-            type: 'layer-adjustment',
-            layerId,
-            before,
-            after: nextConfig,
-          });
-        }
-        scheduleAutosave();
-      }
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite]
-  );
-
-  const handleCreateGroupFromLayer = useCallback(
-    (layerId: string) => {
-      const idx = layersRef.current.findIndex((l) => l.id === layerId);
-      if (idx < 0) return;
-      const target = layersRef.current[idx];
-      if (target.groupId) {
-        showToast('Layer is already in a group');
-        return;
-      }
-
-      const groupId = createId('group');
-      const groupName = `Group ${layerGroupsRef.current.length + 1}`;
-      const newGroup: LayerGroupMeta = {
-        id: groupId,
-        name: groupName,
-        visible: true,
-        opacity: 1,
-        blendMode: 'source-over',
-        collapsed: false,
-        maskEnabled: false,
-        maskInverted: false,
-      };
-
-      // Include any clipped layers immediately above the target base layer
-      const memberIds = new Set<string>([target.id]);
-      let ci = idx + 1;
-      while (ci < layersRef.current.length && layersRef.current[ci].clipped) {
-        memberIds.add(layersRef.current[ci].id);
-        ci += 1;
-      }
-
-      const nextGroups = [...layerGroupsRef.current, newGroup];
-      const nextLayers = layersRef.current.map((l) =>
-        memberIds.has(l.id) ? { ...l, groupId } : l
-      );
-      layerGroupsRef.current = nextGroups;
-      layersRef.current = nextLayers;
-      setLayerGroups(nextGroups);
-      setLayers(nextLayers);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(`Created ${groupName}`);
-    },
-    [scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleToggleGroupCollapsed = useCallback((groupId: string) => {
-    setLayerGroups((prev) =>
-      prev.map((g) => (g.id === groupId ? { ...g, collapsed: !g.collapsed } : g))
-    );
-  }, []);
-
-  const handleToggleGroupVisibility = useCallback(
-    (groupId: string) => {
-      const nextGroups = layerGroupsRef.current.map((g) =>
-        g.id === groupId ? { ...g, visible: !g.visible } : g
-      );
-      layerGroupsRef.current = nextGroups;
-      setLayerGroups(nextGroups);
-      scheduleComposite();
-      scheduleAutosave();
-    },
-    [scheduleAutosave, scheduleComposite]
-  );
-
-  const handleToggleGroupMask = useCallback(
-    (groupId: string) => {
-      const current = layerGroupsRef.current.find((g) => g.id === groupId);
-      if (!current) return;
-      const nextEnabled = !current.maskEnabled;
-      if (nextEnabled) {
-        ensureGroupMaskCanvas(groupId);
-      } else if (editingGroupMaskIdRef.current === groupId) {
-        setEditingGroupMaskId(null);
-      }
-      const nextGroups = layerGroupsRef.current.map((g) =>
-        g.id === groupId ? { ...g, maskEnabled: nextEnabled } : g
-      );
-      layerGroupsRef.current = nextGroups;
-      setLayerGroups(nextGroups);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(nextEnabled ? 'Group Mask enabled — tap Paint Mask' : 'Group Mask disabled');
-    },
-    [ensureGroupMaskCanvas, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleInvertGroupMask = useCallback(
-    (groupId: string) => {
-      const nextGroups = layerGroupsRef.current.map((g) =>
-        g.id === groupId ? { ...g, maskInverted: !g.maskInverted } : g
-      );
-      layerGroupsRef.current = nextGroups;
-      setLayerGroups(nextGroups);
-      saveCacheRef.current.dirtyGroupMaskIds?.add(groupId);
-      scheduleComposite();
-      scheduleAutosave();
-    },
-    [scheduleAutosave, scheduleComposite]
-  );
-
-  const handleEditGroupMask = useCallback(
-    (groupId: string | null) => {
-      if (!groupId) {
-        setEditingGroupMaskId(null);
-        scheduleComposite();
-        showToast('Finished editing Group Mask');
-        return;
-      }
-      ensureGroupMaskCanvas(groupId);
-      const nextGroups = layerGroupsRef.current.map((g) =>
-        g.id === groupId ? { ...g, maskEnabled: true, visible: true } : g
-      );
-      layerGroupsRef.current = nextGroups;
-      setLayerGroups(nextGroups);
-      setGroupMaskPaintMode('hide');
-      setEditingGroupMaskId(groupId);
-      setLayersOpen(false);
-      scheduleComposite();
-      showToast('Painting Group Mask — stroke hides group');
-    },
-    [ensureGroupMaskCanvas, scheduleComposite, showToast]
-  );
-
-  const handleResetGroupMask = useCallback(
-    (groupId: string) => {
-      const maskCanvas = ensureGroupMaskCanvas(groupId);
-      const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
-      if (!mctx) return;
-      const { width, height } = canvasSizeRef.current;
-      const before = mctx.getImageData(0, 0, width, height);
-      mctx.setTransform(1, 0, 0, 1, 0, 0);
-      mctx.globalCompositeOperation = 'source-over';
-      mctx.globalAlpha = 1;
-      mctx.fillStyle = '#FFFFFF';
-      mctx.fillRect(0, 0, width, height);
-      const tilePatch = captureSparseTilePatch(
-        groupId,
-        { x: 0, y: 0, w: width, h: height },
-        before,
-        mctx,
-        width,
-        height
-      );
-      saveCacheRef.current.dirtyGroupMaskIds?.add(groupId);
-      if (tilePatch) {
-        pushHistory({ type: 'group-mask-patch', groupId, patch: tilePatch });
-      }
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Group Mask Reset');
-    },
-    [ensureGroupMaskCanvas, pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleUngroup = useCallback(
-    (groupId: string) => {
-      if (editingGroupMaskIdRef.current === groupId) {
-        setEditingGroupMaskId(null);
-      }
-      releaseCanvas(groupMaskCanvasesRef.current.get(groupId));
-      groupMaskCanvasesRef.current.delete(groupId);
-      saveCacheRef.current.groupMaskBlobs?.delete(groupId);
-      saveCacheRef.current.dirtyGroupMaskIds?.delete(groupId);
-      const nextGroups = layerGroupsRef.current.filter((g) => g.id !== groupId);
-      const nextLayers = layersRef.current.map((l) =>
-        l.groupId === groupId ? { ...l, groupId: null } : l
-      );
-      layerGroupsRef.current = nextGroups;
-      layersRef.current = nextLayers;
-      setLayerGroups(nextGroups);
-      setLayers(nextLayers);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Ungrouped');
-    },
-    [scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleAssignLayerGroup = useCallback(
-    (layerId: string, groupId: string | null) => {
-      const current = [...layersRef.current];
-      const idx = current.findIndex((l) => l.id === layerId);
-      if (idx < 0) return;
-
-      const [layer] = current.splice(idx, 1);
-      const updatedLayer: LayerMeta = { ...layer, groupId };
-
-      if (groupId) {
-        // Place layer adjacent to the top of its target group so the group stays contiguous
-        let lastMemberIdx = -1;
-        for (let i = 0; i < current.length; i++) {
-          if (current[i].groupId === groupId) lastMemberIdx = i;
-        }
-        if (lastMemberIdx >= 0) {
-          current.splice(lastMemberIdx + 1, 0, updatedLayer);
-        } else {
-          current.splice(idx, 0, updatedLayer);
-        }
-      } else {
-        current.splice(idx, 0, updatedLayer);
-      }
-
-      // Prune any groups that now have zero member layers
-      const activeGroupIds = new Set(current.map((l) => l.groupId).filter(Boolean));
-      const nextGroups = layerGroupsRef.current.filter((g) => activeGroupIds.has(g.id));
-      for (const oldG of layerGroupsRef.current) {
-        if (!activeGroupIds.has(oldG.id)) {
-          releaseCanvas(groupMaskCanvasesRef.current.get(oldG.id));
-          groupMaskCanvasesRef.current.delete(oldG.id);
-          if (editingGroupMaskIdRef.current === oldG.id) {
-            setEditingGroupMaskId(null);
-          }
-        }
-      }
-
-      layerGroupsRef.current = nextGroups;
-      layersRef.current = current;
-      setLayerGroups(nextGroups);
-      setLayers(current);
-      scheduleComposite();
-      scheduleAutosave();
-    },
-    [scheduleAutosave, scheduleComposite]
-  );
-
-  const handleRenameLayer = useCallback(
-    (id: string, name: string) => {
-      const clean = name.trim();
-      if (!clean) return;
-      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, name: clean } : l)));
-      scheduleAutosave();
-    },
-    [scheduleAutosave]
-  );
-
-  const handleDuplicateLayer = useCallback(
-    (id: string) => {
-      const srcIdx = layersRef.current.findIndex((l) => l.id === id);
-      const srcLayer = layersRef.current[srcIdx];
-      if (srcIdx < 0 || !srcLayer) return;
-
-      const { width, height } = canvasSizeRef.current;
-      const maxRaster = getMaxRasterLayers(width, height);
-      if (
-        layersRef.current.length >= MAX_TOTAL_LAYERS ||
-        (srcLayer.kind !== 'adjustment' && countRasterLayers(layersRef.current) >= maxRaster)
-      ) {
-        showToast(`Max ${maxRaster} paint layers for ${width}×${height}`);
-        return;
-      }
-
-      const srcCanvas = layerCanvasesRef.current.get(id);
-      if (!srcCanvas) return;
-      const newId = createId('layer');
-      const dupCanvas = createOffscreenCanvas(width, height);
-      const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
-      dctx?.drawImage(srcCanvas, 0, 0);
-      const imgData = dctx?.getImageData(0, 0, width, height);
-
-      const newLayer: LayerMeta = {
-        ...srcLayer,
-        id: newId,
-        name: `${srcLayer.name} Copy`,
-      };
-      const insertIndex = srcIdx + 1;
-      const prevActive = activeLayerIdRef.current;
-
-      layerCanvasesRef.current.set(newId, dupCanvas);
-      setLayers((prev) => {
-        const next = [...prev];
-        next.splice(insertIndex, 0, newLayer);
-        return next;
-      });
-      setActiveLayerId(newId);
-
-      pushHistory({
-        type: 'layer-add',
-        layer: newLayer,
-        index: insertIndex,
-        prevActiveId: prevActive,
-        imageData: imgData,
-      });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Layer duplicated');
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleMergeLayers = useCallback(
-    (layerIds: string[], toastLabel?: string) => {
-      const idSet = new Set(layerIds);
-      const currentLayers = layersRef.current;
-      const orderedTargets = currentLayers.filter((l) => idSet.has(l.id));
-      if (orderedTargets.length < 2) return;
-
-      const { width, height } = canvasSizeRef.current;
-      const bottomTarget = orderedTargets[0];
-      const targetCanvas = layerCanvasesRef.current.get(bottomTarget.id);
-      const targetCtx = targetCanvas?.getContext('2d', { willReadFrequently: true });
-      if (!targetCanvas || !targetCtx) return;
-
-      const targetBefore = targetCtx.getImageData(0, 0, width, height);
-      const removedLayers: { layer: LayerMeta; data: ImageData }[] = [];
-
-      // Composite all visible selected layers in true bottom-to-top order, baking opacity & blend modes
-      // accurately so upper layers never inherit lower-layer transparency or lose their visual appearance
-      const mergedCanvas = createOffscreenCanvas(width, height);
-      const mctx = mergedCanvas.getContext('2d', { willReadFrequently: true });
-      if (!mctx) return;
-
-      let hasDrawnFirst = false;
-      const clipMaskTemp = createOffscreenCanvas(width, height);
-      const cmCtx = clipMaskTemp.getContext('2d');
-      let lastNonClippedSrc: HTMLCanvasElement | null = null;
-      for (const layer of orderedTargets) {
-        const srcCanvas = layerCanvasesRef.current.get(layer.id);
-        if (!srcCanvas) continue;
-        if (layer.id !== bottomTarget.id) {
-          const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
-          const data = sctx ? sctx.getImageData(0, 0, width, height) : new ImageData(width, height);
-          removedLayers.push({ layer: { ...layer }, data });
-        }
-        if (!layer.visible || layer.opacity <= 0.001) continue;
-
-        let drawSource: HTMLCanvasElement = srcCanvas;
-        if (layer.clipped && hasDrawnFirst && lastNonClippedSrc && cmCtx) {
-          cmCtx.setTransform(1, 0, 0, 1, 0, 0);
-          cmCtx.clearRect(0, 0, width, height);
-          cmCtx.globalCompositeOperation = 'source-over';
-          cmCtx.drawImage(srcCanvas, 0, 0);
-          cmCtx.globalCompositeOperation = 'destination-in';
-          cmCtx.drawImage(lastNonClippedSrc, 0, 0);
-          drawSource = clipMaskTemp;
-        } else if (!layer.clipped) {
-          lastNonClippedSrc = srcCanvas;
-        }
-
-        mctx.save();
-        mctx.globalCompositeOperation = hasDrawnFirst ? layer.blendMode : 'source-over';
-        mctx.globalAlpha = clamp(layer.opacity, 0, 1);
-        mctx.drawImage(drawSource, 0, 0);
-        mctx.restore();
-        hasDrawnFirst = true;
-      }
-
-      targetCtx.save();
-      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-      targetCtx.clearRect(0, 0, width, height);
-      targetCtx.globalCompositeOperation = 'source-over';
-      targetCtx.globalAlpha = 1;
-      targetCtx.drawImage(mergedCanvas, 0, 0);
-      targetCtx.restore();
-
-      const targetAfter = targetCtx.getImageData(0, 0, width, height);
-      const prevActive = activeLayerIdRef.current;
-      const removedIdSet = new Set(removedLayers.map((r) => r.layer.id));
-      const anyVisible = orderedTargets.some((l) => l.visible);
-
-      const beforeLayers = currentLayers.map((l) => ({ ...l }));
-      const afterLayers = currentLayers
-        .filter((l) => !removedIdSet.has(l.id))
-        .map((l, idx) =>
-          l.id === bottomTarget.id
-            ? {
-                ...l,
-                visible: anyVisible,
-                opacity: 1,
-                blendMode: 'source-over' as BlendMode,
-                alphaLock: false,
-                clipped: idx === 0 ? false : l.clipped,
-              }
-            : idx === 0 && l.clipped
-            ? { ...l, clipped: false }
-            : { ...l }
-        );
-
-      for (const removed of removedLayers) {
-        releaseCanvas(layerCanvasesRef.current.get(removed.layer.id));
-        layerCanvasesRef.current.delete(removed.layer.id);
-      }
-      releaseCanvas(mergedCanvas);
-      releaseCanvas(clipMaskTemp);
-
-      layersRef.current = afterLayers;
-      activeLayerIdRef.current = bottomTarget.id;
-      setLayers(afterLayers);
-      setActiveLayerId(bottomTarget.id);
-
-      pushHistory({
-        type: 'layers-merge',
-        beforeLayers,
-        afterLayers,
-        removedLayers,
-        targetLayerId: bottomTarget.id,
-        targetBefore,
-        targetAfter,
-        prevActiveId: prevActive,
-        nextActiveId: bottomTarget.id,
-      });
-
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(toastLabel ?? `Merged ${orderedTargets.length} layers`);
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleMergeDownLayer = useCallback(
-    (id: string) => {
-      const idx = layersRef.current.findIndex((l) => l.id === id);
-      if (idx <= 0) return;
-      const upperLayer = layersRef.current[idx];
-      const lowerLayer = layersRef.current[idx - 1];
-      handleMergeLayers(
-        [lowerLayer.id, upperLayer.id],
-        `Merged ${upperLayer.name} into ${lowerLayer.name}`
-      );
-    },
-    [handleMergeLayers]
-  );
-
-  const handleMergeVisibleLayers = useCallback(() => {
-    const visibleIds = layersRef.current.filter((l) => l.visible).map((l) => l.id);
-    if (visibleIds.length < 2) {
-      showToast('Need at least 2 visible layers to merge');
-      return;
-    }
-    handleMergeLayers(visibleIds, `Merged ${visibleIds.length} visible layers`);
-  }, [handleMergeLayers, showToast]);
-
-  const handleToggleLayerVisibility = useCallback(
-    (id: string) => {
-      const target = layersRef.current.find((l) => l.id === id);
-      if (!target) return;
-      if (soloLayerStateRef.current) {
-        setSoloLayerState(null);
-      }
-      const nextVis = !target.visible;
-      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, visible: nextVis } : l)));
-      pushHistory({ type: 'layer-visibility', layerId: id, before: target.visible, after: nextVis });
-      scheduleAutosave();
-    },
-    [pushHistory, scheduleAutosave]
-  );
-
-  const handleToggleSoloLayer = useCallback(
-    (id: string) => {
-      const currentSolo = soloLayerStateRef.current;
-      if (currentSolo && currentSolo.layerId === id) {
-        const prevMap = currentSolo.prevVisibility;
-        setLayers((prev) =>
-          prev.map((l) => ({
-            ...l,
-            visible: prevMap[l.id] !== undefined ? prevMap[l.id] : l.visible,
-          }))
-        );
-        setSoloLayerState(null);
-        scheduleAutosave();
-        showToast('Solo Mode off');
-        return;
-      }
-
-      const target = layersRef.current.find((l) => l.id === id);
-      if (!target) return;
-
-      const prevVisibility: Record<string, boolean> = currentSolo
-        ? currentSolo.prevVisibility
-        : Object.fromEntries(layersRef.current.map((l) => [l.id, l.visible]));
-
-      setLayers((prev) => prev.map((l) => ({ ...l, visible: l.id === id })));
-      setActiveLayerId(id);
-      setSoloLayerState({ layerId: id, prevVisibility });
-      scheduleAutosave();
-      showToast(`Solo · ${target.name}`);
-    },
-    [scheduleAutosave, showToast]
-  );
-
-  const handleToggleAlphaLock = useCallback(
-    (id: string) => {
-      const target = layersRef.current.find((l) => l.id === id);
-      if (!target) return;
-      const nextLock = !target.alphaLock;
-      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, alphaLock: nextLock } : l)));
-      pushHistory({ type: 'layer-alphalock', layerId: id, before: target.alphaLock, after: nextLock });
-      showToast(nextLock ? 'Alpha Lock on' : 'Alpha Lock off');
-      scheduleAutosave();
-    },
-    [pushHistory, scheduleAutosave, showToast]
-  );
-
-  const handleToggleClippingMask = useCallback(
-    (id: string) => {
-      const idx = layersRef.current.findIndex((l) => l.id === id);
-      if (idx <= 0) {
-        showToast('Bottom layer cannot be clipped');
-        return;
-      }
-      const target = layersRef.current[idx];
-      const nextClip = !target.clipped;
-      const nextLayers = layersRef.current.map((l) =>
-        l.id === id ? { ...l, clipped: nextClip } : l
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      pushHistory({
-        type: 'layer-clip',
-        layerId: id,
-        before: Boolean(target.clipped),
-        after: nextClip,
-      });
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(nextClip ? 'Clipping Mask on' : 'Clipping Mask off');
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleChangeBlendMode = useCallback(
-    (id: string, blendMode: BlendMode) => {
-      const target = layersRef.current.find((l) => l.id === id);
-      if (!target || target.blendMode === blendMode) return;
-      const nextLayers = layersRef.current.map((l) => (l.id === id ? { ...l, blendMode } : l));
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      scheduleComposite();
-      pushHistory({ type: 'layer-blend', layerId: id, before: target.blendMode, after: blendMode });
-      scheduleAutosave();
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite]
-  );
-
-  const handleReorderLayer = useCallback(
-    (fromIndex: number, toIndex: number) => {
-      const next = [...layersRef.current];
-      if (
-        fromIndex < 0 ||
-        toIndex < 0 ||
-        fromIndex >= next.length ||
-        toIndex >= next.length ||
-        fromIndex === toIndex
-      ) {
-        return;
-      }
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      if (next[0]?.clipped) {
-        next[0] = { ...next[0], clipped: false };
-      }
-      layersRef.current = next;
-      setLayers(next);
-      pushHistory({ type: 'layer-reorder', fromIndex, toIndex });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite]
-  );
-
-  const handleDeleteLayer = useCallback(
-    (id: string) => {
-      if (layersRef.current.length <= 1) return;
-      const idx = layersRef.current.findIndex((l) => l.id === id);
-      if (idx < 0) return;
-      const target = layersRef.current[idx];
-      const canvas = layerCanvasesRef.current.get(id);
-      const { width, height } = canvasSizeRef.current;
-      const imgData =
-        target.kind === 'adjustment'
-          ? new ImageData(1, 1)
-          : canvas?.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
-            new ImageData(width, height);
-
-      const remaining = layersRef.current
-        .filter((l) => l.id !== id)
-        .map((l, i) => (i === 0 && l.clipped ? { ...l, clipped: false } : l));
-      const nextActive =
-        activeLayerIdRef.current === id
-          ? remaining[Math.max(0, idx - 1)].id
-          : activeLayerIdRef.current;
-      const prevActive = activeLayerIdRef.current;
-
-      releaseCanvas(layerCanvasesRef.current.get(id));
-      layerCanvasesRef.current.delete(id);
-      layersRef.current = remaining;
-      setLayers(remaining);
-      setActiveLayerId(nextActive);
-      setEditingAdjustmentLayerId((curr) => (curr === id ? null : curr));
-
-      // Prune any group that lost its last member layer
-      if (target.groupId) {
-        const stillHasMembers = remaining.some((l) => l.groupId === target.groupId);
-        if (!stillHasMembers) {
-          if (editingGroupMaskIdRef.current === target.groupId) {
-            setEditingGroupMaskId(null);
-          }
-          const nextGroups = layerGroupsRef.current.filter((g) => g.id !== target.groupId);
-          layerGroupsRef.current = nextGroups;
-          setLayerGroups(nextGroups);
-        }
-      }
-
-      pushHistory({
-        type: 'layer-delete',
-        layer: target,
-        index: idx,
-        imageData: imgData,
-        prevActiveId: prevActive,
-        nextActiveId: nextActive,
-      });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite]
-  );
-
-  // Page Assist helpers & handlers (turns layers into a multi-page sketchbook / storyboard)
-  const applyPageAssistVisibility = useCallback(
-    (
-      targetLayers: LayerMeta[],
-      targetActiveId: string,
-      bgPin: boolean,
-      fgPin: boolean
-    ): LayerMeta[] => {
-      const lastIdx = targetLayers.length - 1;
-      return targetLayers.map((l, idx) => ({
-        ...l,
-        visible:
-          l.id === targetActiveId ||
-          (bgPin && idx === 0) ||
-          (fgPin && idx === lastIdx && targetLayers.length > 1),
-      }));
-    },
-    []
-  );
-
-  const handleTogglePageAssist = useCallback(() => {
-    if (!pageAssistEnabledRef.current) {
-      if (animationAssistEnabledRef.current) {
-        animationAssistEnabledRef.current = false;
-        setAnimationAssistEnabled(false);
-      }
-      const saved = new Map<string, boolean>();
-      layersRef.current.forEach((l) => saved.set(l.id, l.visible));
-      pageAssistSavedVisRef.current = saved;
-      const nextLayers = applyPageAssistVisibility(
-        layersRef.current,
-        activeLayerIdRef.current,
-        pageAssistBgPinnedRef.current,
-        pageAssistFgPinnedRef.current
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      setPageAssistEnabled(true);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      showToast('Page Assist enabled');
-    } else {
-      const saved = pageAssistSavedVisRef.current;
-      const restored = layersRef.current.map((l) => ({
-        ...l,
-        visible: saved.has(l.id) ? Boolean(saved.get(l.id)) : true,
-      }));
-      layersRef.current = restored;
-      setLayers(restored);
-      setPageAssistEnabled(false);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      showToast('Page Assist off');
-    }
-  }, [applyPageAssistVisibility, scheduleComposite, showToast]);
-
-  const handleSelectPageAssistPage = useCallback(
-    (layerId: string) => {
-      const nextLayers = applyPageAssistVisibility(
-        layersRef.current,
-        layerId,
-        pageAssistBgPinnedRef.current,
-        pageAssistFgPinnedRef.current
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      setActiveLayerId(layerId);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-    },
-    [applyPageAssistVisibility, scheduleComposite]
-  );
-
-  const handleAddPageAssistPage = useCallback(() => {
-    const { width, height } = canvasSizeRef.current;
-    const maxPages = getMaxRasterLayers(width, height);
-    if (
-      countRasterLayers(layersRef.current) >= maxPages ||
-      layersRef.current.length >= MAX_TOTAL_LAYERS
-    ) {
-      showToast(`Maximum ${maxPages} pages reached for this resolution`);
-      return;
-    }
-    const newId = createId('layer');
-    const newLayer: LayerMeta = {
-      id: newId,
-      name: `Page ${layersRef.current.length + 1}`,
-      visible: true,
-      opacity: 1,
-      blendMode: 'source-over',
-      alphaLock: false,
-    };
-    const prevActive = activeLayerIdRef.current;
-    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
-    let insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
-    if (
-      pageAssistFgPinnedRef.current &&
-      layersRef.current.length > 1 &&
-      insertIndex === layersRef.current.length
-    ) {
-      insertIndex = layersRef.current.length - 1;
-    }
-
-    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
-    const inserted = [...layersRef.current];
-    inserted.splice(insertIndex, 0, newLayer);
-    const synced = applyPageAssistVisibility(
-      inserted,
-      newId,
-      pageAssistBgPinnedRef.current,
-      pageAssistFgPinnedRef.current
-    );
-    layersRef.current = synced;
-    setLayers(synced);
-    setActiveLayerId(newId);
-
-    pushHistory({
-      type: 'layer-add',
-      layer: newLayer,
-      index: insertIndex,
-      prevActiveId: prevActive,
-    });
-    setThumbnailVersion((v) => v + 1);
-    stackCacheVersionRef.current += 1;
-    scheduleComposite();
-    scheduleAutosave();
-    showToast(`Added Page ${insertIndex + 1}`);
-  }, [applyPageAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]);
-
-  const handleDuplicatePageAssistPage = useCallback(
-    (id: string) => {
-      const { width, height } = canvasSizeRef.current;
-      const maxPages = getMaxRasterLayers(width, height);
-      if (
-        countRasterLayers(layersRef.current) >= maxPages ||
-        layersRef.current.length >= MAX_TOTAL_LAYERS
-      ) {
-        showToast(`Maximum ${maxPages} pages reached for this resolution`);
-        return;
-      }
-      const srcIdx = layersRef.current.findIndex((l) => l.id === id);
-      const srcLayer = layersRef.current[srcIdx];
-      const srcCanvas = layerCanvasesRef.current.get(id);
-      if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
-
-      const newId = createId('layer');
-      const dupCanvas = createOffscreenCanvas(width, height);
-      const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
-      dctx?.drawImage(srcCanvas, 0, 0);
-      const imgData = dctx?.getImageData(0, 0, width, height);
-
-      const newLayer: LayerMeta = {
-        ...srcLayer,
-        id: newId,
-        name: `${srcLayer.name} Copy`,
-        visible: true,
-      };
-      const insertIndex = srcIdx + 1;
-      const prevActive = activeLayerIdRef.current;
-
-      layerCanvasesRef.current.set(newId, dupCanvas);
-      const inserted = [...layersRef.current];
-      inserted.splice(insertIndex, 0, newLayer);
-      const synced = applyPageAssistVisibility(
-        inserted,
-        newId,
-        pageAssistBgPinnedRef.current,
-        pageAssistFgPinnedRef.current
-      );
-      layersRef.current = synced;
-      setLayers(synced);
-      setActiveLayerId(newId);
-
-      pushHistory({
-        type: 'layer-add',
-        layer: newLayer,
-        index: insertIndex,
-        prevActiveId: prevActive,
-        imageData: imgData,
-      });
-      setThumbnailVersion((v) => v + 1);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Page duplicated');
-    },
-    [applyPageAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleDeletePageAssistPage = useCallback(
-    (id: string) => {
-      if (layersRef.current.length <= 1) return;
-      const idx = layersRef.current.findIndex((l) => l.id === id);
-      if (idx < 0) return;
-      const target = layersRef.current[idx];
-      const canvas = layerCanvasesRef.current.get(id);
-      const { width, height } = canvasSizeRef.current;
-      const imgData =
-        canvas?.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
-        new ImageData(width, height);
-
-      const remaining = layersRef.current
-        .filter((l) => l.id !== id)
-        .map((l, i) => (i === 0 && l.clipped ? { ...l, clipped: false } : l));
-      const nextActive =
-        activeLayerIdRef.current === id
-          ? remaining[Math.max(0, idx - 1)].id
-          : activeLayerIdRef.current;
-      const prevActive = activeLayerIdRef.current;
-
-      releaseCanvas(layerCanvasesRef.current.get(id));
-      layerCanvasesRef.current.delete(id);
-      const synced = applyPageAssistVisibility(
-        remaining,
-        nextActive,
-        pageAssistBgPinnedRef.current,
-        pageAssistFgPinnedRef.current
-      );
-      layersRef.current = synced;
-      setLayers(synced);
-      setActiveLayerId(nextActive);
-
-      pushHistory({
-        type: 'layer-delete',
-        layer: target,
-        index: idx,
-        imageData: imgData,
-        prevActiveId: prevActive,
-        nextActiveId: nextActive,
-      });
-      setThumbnailVersion((v) => v + 1);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Page deleted');
-    },
-    [applyPageAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleTogglePageAssistBgPin = useCallback(() => {
-    const nextBg = !pageAssistBgPinnedRef.current;
-    setPageAssistBgPinned(nextBg);
-    const synced = applyPageAssistVisibility(
-      layersRef.current,
-      activeLayerIdRef.current,
-      nextBg,
-      pageAssistFgPinnedRef.current
-    );
-    layersRef.current = synced;
-    setLayers(synced);
-    stackCacheVersionRef.current += 1;
-    scheduleComposite();
-    showToast(nextBg ? 'Page 1 pinned as Background' : 'Background page unpinned');
-  }, [applyPageAssistVisibility, scheduleComposite, showToast]);
-
-  const handleTogglePageAssistFgPin = useCallback(() => {
-    const nextFg = !pageAssistFgPinnedRef.current;
-    setPageAssistFgPinned(nextFg);
-    const synced = applyPageAssistVisibility(
-      layersRef.current,
-      activeLayerIdRef.current,
-      pageAssistBgPinnedRef.current,
-      nextFg
-    );
-    layersRef.current = synced;
-    setLayers(synced);
-    stackCacheVersionRef.current += 1;
-    scheduleComposite();
-    showToast(nextFg ? 'Last page pinned as Foreground' : 'Foreground page unpinned');
-  }, [applyPageAssistVisibility, scheduleComposite, showToast]);
-
-  const handleTogglePageAssistOnionSkin = useCallback(() => {
-    setPageAssistOnionSkin((prev) => {
-      const next = !prev;
-      pageAssistOnionSkinRef.current = next;
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      showToast(next ? 'Previous page ghost enabled' : 'Previous page ghost off');
-      return next;
-    });
-  }, [scheduleComposite, showToast]);
-
-  // Animation Assist Timeline & Multi-Frame Onion Skinning handlers
-  const applyAnimationAssistVisibility = useCallback(
-    (list: LayerMeta[], activeId: string, bgPin: boolean): LayerMeta[] =>
-      list.map((layer, idx) => ({
-        ...layer,
-        visible: layer.id === activeId || (bgPin && idx === 0 && list.length > 1),
-      })),
-    []
-  );
-
-  const handleToggleAnimationAssist = useCallback(() => {
-    if (!animationAssistEnabledRef.current) {
-      if (pageAssistEnabledRef.current) {
-        pageAssistEnabledRef.current = false;
-        setPageAssistEnabled(false);
-      }
-      const saved = new Map<string, boolean>();
-      layersRef.current.forEach((l) => saved.set(l.id, l.visible));
-      animationSavedVisRef.current = saved;
-      const nextLayers = applyAnimationAssistVisibility(
-        layersRef.current,
-        activeLayerIdRef.current,
-        animationBgPinnedRef.current
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      animationAssistEnabledRef.current = true;
-      setAnimationAssistEnabled(true);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      showToast('Animation Assist enabled');
-    } else {
-      const saved = animationSavedVisRef.current;
-      const restored = layersRef.current.map((l) => ({
-        ...l,
-        visible: saved.has(l.id) ? Boolean(saved.get(l.id)) : true,
-      }));
-      layersRef.current = restored;
-      setLayers(restored);
-      animationAssistEnabledRef.current = false;
-      setAnimationAssistEnabled(false);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      showToast('Animation Assist off');
-    }
-  }, [applyAnimationAssistVisibility, scheduleComposite, showToast]);
+  // Domain Hook: Raster, Vector Ink, GPU Adjustment & Group Mask Layer Operations
+  const {
+    handleAddLayer,
+    handleAddVectorLayer,
+    handleScaleVectorStrokeWidth,
+    handleRecolorVectorLayer,
+    handleRasterizeVectorLayer,
+    handleAddAdjustmentLayer,
+    handleUpdateAdjustmentLayer,
+    handleCreateGroupFromLayer,
+    handleToggleGroupCollapsed,
+    handleToggleGroupVisibility,
+    handleToggleGroupMask,
+    handleInvertGroupMask,
+    handleEditGroupMask,
+    handleResetGroupMask,
+    handleUngroup,
+    handleAssignLayerGroup,
+    handleRenameLayer,
+    handleDuplicateLayer,
+    handleMergeLayers,
+    handleMergeDownLayer,
+    handleMergeVisibleLayers,
+    handleToggleLayerVisibility,
+    handleToggleSoloLayer,
+    handleToggleAlphaLock,
+    handleToggleClippingMask,
+    handleChangeBlendMode,
+    handleReorderLayer,
+    handleDeleteLayer,
+  } = useLayerOperations({
+    canvasSizeRef,
+    layersRef,
+    activeLayerIdRef,
+    layerCanvasesRef,
+    layerGroupsRef,
+    groupMaskCanvasesRef,
+    editingGroupMaskIdRef,
+    soloLayerStateRef,
+    saveCacheRef,
+    setLayers,
+    setActiveLayerId,
+    setLayerGroups,
+    setEditingGroupMaskId,
+    setGroupMaskPaintMode,
+    setEditingAdjustmentLayerId,
+    setLayersOpen,
+    setSoloLayerState,
+    setThumbnailVersion,
+    pushHistory,
+    markLayersDirty,
+    scheduleComposite,
+    scheduleAutosave,
+    showToast,
+  });
 
   const handleChangeArtistMode = useCallback(
     (nextMode: ArtistMode) => {
@@ -12012,208 +10162,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     },
     [handleToggleAnimationAssist, handleTogglePageAssist, showToast]
   );
-
-  const handleSelectAnimationFrame = useCallback(
-    (layerId: string) => {
-      const nextLayers = applyAnimationAssistVisibility(
-        layersRef.current,
-        layerId,
-        animationBgPinnedRef.current
-      );
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      activeLayerIdRef.current = layerId;
-      setActiveLayerId(layerId);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-    },
-    [applyAnimationAssistVisibility, scheduleComposite]
-  );
-
-  const handleAddAnimationFrame = useCallback(() => {
-    if (layersRef.current.length >= 60) {
-      showToast('Maximum 60 animation frames reached');
-      return;
-    }
-    const { width, height } = canvasSizeRef.current;
-    const newId = createId('layer');
-    const newLayer: LayerMeta = {
-      id: newId,
-      name: `Frame ${layersRef.current.length + 1}`,
-      visible: true,
-      opacity: 1,
-      blendMode: 'source-over',
-      alphaLock: false,
-    };
-    const prevActive = activeLayerIdRef.current;
-    const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
-    const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
-
-    layerCanvasesRef.current.set(newId, createOffscreenCanvas(width, height));
-    const inserted = [...layersRef.current];
-    inserted.splice(insertIndex, 0, newLayer);
-    const synced = applyAnimationAssistVisibility(inserted, newId, animationBgPinnedRef.current);
-    layersRef.current = synced;
-    setLayers(synced);
-    activeLayerIdRef.current = newId;
-    setActiveLayerId(newId);
-
-    pushHistory({
-      type: 'layer-add',
-      layer: newLayer,
-      index: insertIndex,
-      prevActiveId: prevActive,
-    });
-    setThumbnailVersion((v) => v + 1);
-    stackCacheVersionRef.current += 1;
-    scheduleComposite();
-    scheduleAutosave();
-    showToast(`Added Frame ${insertIndex + 1}`);
-  }, [applyAnimationAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]);
-
-  const handleDuplicateAnimationFrame = useCallback(
-    (id: string) => {
-      if (layersRef.current.length >= 60) {
-        showToast('Maximum 60 animation frames reached');
-        return;
-      }
-      const srcIdx = layersRef.current.findIndex((l) => l.id === id);
-      const srcLayer = layersRef.current[srcIdx];
-      const srcCanvas = layerCanvasesRef.current.get(id);
-      if (srcIdx < 0 || !srcLayer || !srcCanvas) return;
-
-      const { width, height } = canvasSizeRef.current;
-      const newId = createId('layer');
-      const dupCanvas = createOffscreenCanvas(width, height);
-      const dctx = dupCanvas.getContext('2d', { willReadFrequently: true });
-      dctx?.drawImage(srcCanvas, 0, 0);
-      const imgData = dctx?.getImageData(0, 0, width, height);
-
-      const newLayer: LayerMeta = {
-        ...srcLayer,
-        id: newId,
-        name: `${srcLayer.name} Copy`,
-        visible: true,
-      };
-      const insertIndex = srcIdx + 1;
-      const prevActive = activeLayerIdRef.current;
-
-      layerCanvasesRef.current.set(newId, dupCanvas);
-      const inserted = [...layersRef.current];
-      inserted.splice(insertIndex, 0, newLayer);
-      const synced = applyAnimationAssistVisibility(inserted, newId, animationBgPinnedRef.current);
-      layersRef.current = synced;
-      setLayers(synced);
-      activeLayerIdRef.current = newId;
-      setActiveLayerId(newId);
-
-      pushHistory({
-        type: 'layer-add',
-        layer: newLayer,
-        index: insertIndex,
-        prevActiveId: prevActive,
-        imageData: imgData,
-      });
-      setThumbnailVersion((v) => v + 1);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Frame duplicated');
-    },
-    [applyAnimationAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleDeleteAnimationFrame = useCallback(
-    (id: string) => {
-      if (layersRef.current.length <= 1) return;
-      const idx = layersRef.current.findIndex((l) => l.id === id);
-      if (idx < 0) return;
-      const target = layersRef.current[idx];
-      const canvas = layerCanvasesRef.current.get(id);
-      const { width, height } = canvasSizeRef.current;
-      const imgData =
-        canvas?.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height) ??
-        new ImageData(width, height);
-
-      const remaining = layersRef.current
-        .filter((l) => l.id !== id)
-        .map((l, i) => (i === 0 && l.clipped ? { ...l, clipped: false } : l));
-      const nextActive =
-        activeLayerIdRef.current === id
-          ? remaining[Math.max(0, idx - 1)].id
-          : activeLayerIdRef.current;
-      const prevActive = activeLayerIdRef.current;
-
-      releaseCanvas(layerCanvasesRef.current.get(id));
-      layerCanvasesRef.current.delete(id);
-      const synced = applyAnimationAssistVisibility(
-        remaining,
-        nextActive,
-        animationBgPinnedRef.current
-      );
-      layersRef.current = synced;
-      setLayers(synced);
-      activeLayerIdRef.current = nextActive;
-      setActiveLayerId(nextActive);
-
-      pushHistory({
-        type: 'layer-delete',
-        layer: target,
-        index: idx,
-        imageData: imgData,
-        prevActiveId: prevActive,
-        nextActiveId: nextActive,
-      });
-      setThumbnailVersion((v) => v + 1);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-      scheduleAutosave();
-      showToast('Frame deleted');
-    },
-    [applyAnimationAssistVisibility, pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleToggleAnimationBgPin = useCallback(() => {
-    const nextBg = !animationBgPinnedRef.current;
-    animationBgPinnedRef.current = nextBg;
-    setAnimationBgPinned(nextBg);
-    const synced = applyAnimationAssistVisibility(
-      layersRef.current,
-      activeLayerIdRef.current,
-      nextBg
-    );
-    layersRef.current = synced;
-    setLayers(synced);
-    stackCacheVersionRef.current += 1;
-    scheduleComposite();
-    showToast(nextBg ? 'Layer 1 pinned as Background' : 'Background layer unpinned');
-  }, [applyAnimationAssistVisibility, scheduleComposite, showToast]);
-
-  const handleChangeAnimationOnion = useCallback(
-    (next: AnimationOnionConfig) => {
-      animationOnionRef.current = next;
-      setAnimationOnion(next);
-      stackCacheVersionRef.current += 1;
-      scheduleComposite();
-    },
-    [scheduleComposite]
-  );
-
-  const handleReverseAnimationFrames = useCallback(() => {
-    const cur = layersRef.current;
-    if (cur.length <= 1) return;
-    const next =
-      animationBgPinnedRef.current && cur.length > 1
-        ? [cur[0], ...cur.slice(1).reverse()]
-        : [...cur].reverse();
-    layersRef.current = next;
-    setLayers(next);
-    setThumbnailVersion((v) => v + 1);
-    stackCacheVersionRef.current += 1;
-    scheduleComposite();
-    scheduleAutosave();
-    showToast('Reversed animation frame order');
-  }, [scheduleAutosave, scheduleComposite, showToast]);
 
   const handleClearLayer = useCallback(
     (id: string) => {
@@ -12479,7 +10427,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           width,
           height,
           Math.min(0.92, paperTextureStrengthRef.current * 0.72),
-          1
+          PAPER_DOCUMENT_TILE_SCALE
         );
       }
     }
@@ -12502,7 +10450,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         width,
         height,
         paperTextureStrengthRef.current,
-        1,
+        PAPER_DOCUMENT_TILE_SCALE,
         false,
         paperReliefEnabledRef.current && paperReliefOnExportRef.current
           ? paperReliefIntensityRef.current
@@ -12513,26 +10461,115 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     return out;
   }, []);
 
-  // Firebase Auth listener for Cloud Sync
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCloudUser(user);
-      setCloudAuthReady(true);
-    });
-    return () => unsubscribe();
+  // Deferred Firebase Auth listener — avoids downloading ~578 kB Firebase SDK on initial cold start
+  // Loads immediately when Cloud Sync or Feedback opens, or quietly after first paint for returning signed-in users.
+  const firebaseAuthStartedRef = useRef<boolean>(false);
+  const firebaseAuthUnsubRef = useRef<(() => void) | null>(null);
+
+  const ensureFirebaseAuthLoaded = useCallback(() => {
+    if (firebaseAuthStartedRef.current) return;
+    firebaseAuthStartedRef.current = true;
+    void Promise.all([import('firebase/auth'), import('./firebase')])
+      .then(([{ onAuthStateChanged }, { auth }]) => {
+        firebaseAuthUnsubRef.current = onAuthStateChanged(auth, (user) => {
+          setCloudUser(user);
+          setCloudAuthReady(true);
+          try {
+            if (user) localStorage.setItem(CLOUD_AUTH_HINT_KEY, '1');
+            else localStorage.removeItem(CLOUD_AUTH_HINT_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        });
+      })
+      .catch(() => {
+        firebaseAuthStartedRef.current = false;
+        setCloudAuthReady(true);
+      });
   }, []);
 
-  // Time-Lapse Replay capture hook (auto-runs after each stroke/history commit)
+  useEffect(() => {
+    if (cloudSyncOpen || feedbackOpen) {
+      ensureFirebaseAuthLoaded();
+    }
+  }, [cloudSyncOpen, feedbackOpen, ensureFirebaseAuthLoaded]);
+
+  useEffect(() => {
+    let hasAuthHint = false;
+    try {
+      hasAuthHint = localStorage.getItem(CLOUD_AUTH_HINT_KEY) === '1';
+    } catch {
+      hasAuthHint = false;
+    }
+    if (!hasAuthHint) return;
+    const timer = window.setTimeout(() => {
+      ensureFirebaseAuthLoaded();
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [ensureFirebaseAuthLoaded]);
+
+  useEffect(() => {
+    return () => {
+      firebaseAuthUnsubRef.current?.();
+      firebaseAuthUnsubRef.current = null;
+    };
+  }, []);
+
+  // Time-Lapse Replay capture hook (auto-runs after idle post-stroke using a compact reused <=960px buffer)
   const captureTimelapseSnapshot = useCallback(
     (force = false) => {
       if (!force && !timelapseRecordingRef.current) return;
       if (!isLoaded) return;
       if (!timelapseRecorderRef.current.canCapture(force)) return;
       try {
-        const flat = renderFlattenedCanvas(true);
+        const { width, height } = canvasSizeRef.current;
+        const usePhase2 = hasPhase2StackFeatures(layersRef.current, layerGroupsRef.current);
+        let sourceCanvas: HTMLCanvasElement;
+        let shouldRelease = false;
+
+        if (usePhase2) {
+          sourceCanvas = renderFlattenedCanvas(true);
+          shouldRelease = true;
+        } else {
+          const scale = Math.min(1, 960 / Math.max(1, width, height));
+          const tw = Math.max(16, Math.round(width * scale));
+          const th = Math.max(16, Math.round(height * scale));
+          let scratch = timelapseScratchCanvasRef.current;
+          if (!scratch) {
+            scratch = document.createElement('canvas');
+            timelapseScratchCanvasRef.current = scratch;
+          }
+          if (scratch.width !== tw || scratch.height !== th) {
+            scratch.width = tw;
+            scratch.height = th;
+          }
+          const tctx = scratch.getContext('2d');
+          if (!tctx) return;
+          tctx.setTransform(1, 0, 0, 1, 0, 0);
+          tctx.clearRect(0, 0, tw, th);
+          if (backgroundRef.current !== 'transparent') {
+            tctx.fillStyle = backgroundRef.current;
+            tctx.fillRect(0, 0, tw, th);
+          }
+          for (let i = 0; i < layersRef.current.length; i++) {
+            const layer = layersRef.current[i];
+            if (!layer.visible || layer.opacity <= 0.002) continue;
+            const c = layerCanvasesRef.current.get(layer.id);
+            if (!c) continue;
+            tctx.save();
+            tctx.globalCompositeOperation = layer.blendMode;
+            tctx.globalAlpha = layer.opacity;
+            tctx.drawImage(c, 0, 0, tw, th);
+            tctx.restore();
+          }
+          sourceCanvas = scratch;
+        }
+
         const prevCount = timelapseRecorderRef.current.getCount();
-        const nextCount = timelapseRecorderRef.current.captureFromCanvas(flat, force);
-        releaseCanvas(flat);
+        const nextCount = timelapseRecorderRef.current.captureFromCanvas(sourceCanvas, force);
+        if (shouldRelease) {
+          releaseCanvas(sourceCanvas);
+        }
         if ((nextCount !== prevCount || force) && (timelapseOpenRef.current || force)) {
           setTimelapseFrames([...timelapseRecorderRef.current.getFrames()]);
         }
@@ -12708,8 +10745,19 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
   );
 
   // Photoshop-Style Precision Tools (Line, Curve, Rect, Ellipse, Polygon/Star, Gradient) commit handler
+  const precisionToolsModRef = useRef<typeof import('./utils/precisionTools') | null>(null);
+  useEffect(() => {
+    if (!precisionToolsOpen || precisionToolsModRef.current) return;
+    void import('./utils/precisionTools').then((mod) => {
+      precisionToolsModRef.current = mod;
+    });
+  }, [precisionToolsOpen]);
+
   const handleStampPrecisionGeometry = useCallback(
-    (payload: PrecisionCommitPayload) => {
+    async (payload: PrecisionCommitPayload) => {
+      const precisionMod =
+        precisionToolsModRef.current ?? (await import('./utils/precisionTools'));
+      precisionToolsModRef.current = precisionMod;
       const { geometry, style } = payload;
       const { width, height } = canvasSizeRef.current;
       let targetLayerId = activeLayerIdRef.current;
@@ -12722,7 +10770,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const newId = createId('layer');
         createdLayerMeta = {
           id: newId,
-          name: `${getPrecisionToolLabel(geometry.kind)} Layer`,
+          name: `${precisionMod.getPrecisionToolLabel(geometry.kind)} Layer`,
           visible: true,
           opacity: 1,
           blendMode: 'source-over',
@@ -12752,7 +10800,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const ctx = targetCanvas?.getContext('2d', { willReadFrequently: true });
       if (!targetCanvas || !ctx) return;
 
-      renderPrecisionGeometry(ctx, geometry, style, width, height);
+      precisionMod.renderPrecisionGeometry(ctx, geometry, style, width, height);
 
       if (createdLayerMeta) {
         const imgData = ctx.getImageData(0, 0, width, height);
@@ -12781,7 +10829,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       stackCacheVersionRef.current += 1;
       scheduleComposite();
       scheduleAutosave();
-      showToast(`${getPrecisionToolLabel(geometry.kind)} stamped`);
+      showToast(`${precisionMod.getPrecisionToolLabel(geometry.kind)} stamped`);
     },
     [pushHistory, scheduleAutosave, scheduleComposite, showToast]
   );
@@ -12835,397 +10883,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       showToast('Liquify warp applied');
     },
     [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  // Cloud Sync: Upload current artwork + layers + swatches to Firestore
-  const handleSyncCurrentArtwork = useCallback(async () => {
-    if (!cloudUser) return;
-    const flat = renderFlattenedCanvas(true);
-    try {
-      await syncArtworkToCloud({
-        user: cloudUser,
-        artworkId: artworkIdRef.current,
-        title: artworkTitleRef.current,
-        width: canvasSizeRef.current.width,
-        height: canvasSizeRef.current.height,
-        bgMode: backgroundRef.current,
-        layers: layersRef.current,
-        layerCanvases: layerCanvasesRef.current,
-        previewCanvas: flat,
-        frameCount: animationAssistEnabledRef.current ? layersRef.current.length : 1,
-        preferredBrush: activeBrush,
-        swatches,
-      });
-    } finally {
-      releaseCanvas(flat);
-    }
-  }, [activeBrush, cloudUser, renderFlattenedCanvas, swatches]);
-
-  // Cloud Sync: Open a cloud-synced artwork onto the studio stage
-  const handleImportCloudArtwork = useCallback(
-    async (art: CloudArtworkSummary, cloudLayers: CloudSyncedLayerData[]) => {
-      const width = Math.min(4096, Math.max(64, Math.round(art.width || 1920)));
-      const height = Math.min(4096, Math.max(64, Math.round(art.height || 1080)));
-      const map = new Map<string, HTMLCanvasElement>();
-      const metas: LayerMeta[] = [];
-      resetSaveCache();
-
-      const sorted = [...cloudLayers].sort((a, b) => a.orderIndex - b.orderIndex);
-      if (sorted.length === 0) {
-        const fallbackId = createId('layer');
-        map.set(fallbackId, createOffscreenCanvas(width, height));
-        metas.push({
-          id: fallbackId,
-          name: 'Layer 1',
-          visible: true,
-          opacity: 1,
-          blendMode: 'source-over',
-          alphaLock: false,
-        });
-      } else {
-        for (const cl of sorted) {
-          const c = createOffscreenCanvas(width, height);
-          if (cl.imageDataUrl) {
-            try {
-              const img = await loadImageElement(cl.imageDataUrl);
-              const lctx = c.getContext('2d');
-              lctx?.drawImage(img, 0, 0, width, height);
-            } catch {
-              // Keep blank layer if decode fails
-            }
-          }
-          map.set(cl.id, c);
-          metas.push({
-            id: cl.id,
-            name: cl.name || 'Layer',
-            visible: cl.visible,
-            opacity: cl.opacity,
-            blendMode: cl.blendMode || 'source-over',
-            alphaLock: false,
-            clipped: false,
-          });
-        }
-      }
-
-      for (const oldC of layerCanvasesRef.current.values()) {
-        releaseCanvas(oldC);
-      }
-      for (const oldMask of groupMaskCanvasesRef.current.values()) {
-        releaseCanvas(oldMask);
-      }
-      for (const rec of nonDestructiveTransformsRef.current.values()) {
-        releaseCanvas(rec.pristineCanvas);
-      }
-      nonDestructiveTransformsRef.current.clear();
-
-      setActiveArtworkId(art.id);
-      artworkIdRef.current = art.id;
-      setArtworkId(art.id);
-      setArtworkTitle(art.title || 'Cloud Artwork');
-      layerCanvasesRef.current = map;
-      groupMaskCanvasesRef.current = new Map();
-      layerGroupsRef.current = [];
-      ensureDocumentBuffers(width, height);
-      clearHistoryStacks();
-      canvasSizeRef.current = { width, height };
-      layersRef.current = metas;
-      const validActive = metas[metas.length - 1].id;
-      activeLayerIdRef.current = validActive;
-      backgroundRef.current = art.bgMode;
-      mirrorViewRef.current = false;
-      pageAssistEnabledRef.current = false;
-      animationAssistEnabledRef.current = false;
-
-      setCanvasSize({ width, height });
-      setBackground(art.bgMode);
-      setMirrorView(false);
-      setPageAssistEnabled(false);
-      setAnimationAssistEnabled(false);
-      setLayers(metas);
-      setLayerGroups([]);
-      setEditingGroupMaskId(null);
-      setEditingAdjustmentLayerId(null);
-      setActiveLayerId(validActive);
-      setSoloLayerState(null);
-      setSelectionRegion(null);
-      setSelectionToolActive(false);
-      setTransformState(null);
-      setReference(null);
-      syncHistoryMeta();
-      if (timelapseTimerRef.current !== null) {
-        window.clearTimeout(timelapseTimerRef.current);
-        timelapseTimerRef.current = null;
-      }
-      timelapseRecorderRef.current.clear();
-      setTimelapseFrames([]);
-      setThumbnailVersion((v) => v + 1);
-      fitCanvasToViewport(width, height);
-      scheduleComposite();
-      scheduleAutosave();
-      window.requestAnimationFrame(() => captureTimelapseRef.current?.(true));
-    },
-    [
-      clearHistoryStacks,
-      ensureDocumentBuffers,
-      fitCanvasToViewport,
-      resetSaveCache,
-      scheduleAutosave,
-      scheduleComposite,
-      syncHistoryMeta,
-    ]
-  );
-
-  const handleApplySyncedSwatches = useCallback((nextSwatches: string[]) => {
-    if (nextSwatches.length > 0) {
-      setSwatches(nextSwatches);
-    }
-  }, []);
-
-  // Phase 3: Layered PSD Export, Resolution-Independent SVG Export & Open Project Package Export
-  const handleExportPsd = useCallback(
-    async (filename: string, includeBg: boolean) => {
-      try {
-        const { width, height } = canvasSizeRef.current;
-        const flattened = renderFlattenedCanvas(includeBg);
-        const psdLayers: PsdExportLayerInput[] = [];
-        for (const layer of layersRef.current) {
-          if (layer.kind === 'adjustment') continue;
-          const c = layerCanvasesRef.current.get(layer.id);
-          if (!c) continue;
-          psdLayers.push({ meta: layer, canvas: c });
-        }
-        const { encodePsdDocument } = await import('./utils/psdCodec');
-        const blob = encodePsdDocument({
-          width,
-          height,
-          layers: psdLayers,
-          flattenedCanvas: flattened,
-          includeBackgroundAlpha: !includeBg || backgroundRef.current === 'transparent',
-        });
-        releaseCanvas(flattened);
-        const clean = (filename.trim() || artworkTitleRef.current || 'atelier-artwork').replace(
-          /\.psd$/i,
-          ''
-        );
-        downloadBlobFile(blob, `${clean}.psd`);
-        showToast(`Exported Layered PSD (${psdLayers.length} layers)`);
-      } catch {
-        showToast('Failed to export PSD');
-      }
-    },
-    [renderFlattenedCanvas, showToast]
-  );
-
-  const handleExportSvg = useCallback(
-    (filename?: string, includeBg = false, singleLayerId?: string) => {
-      const { width, height } = canvasSizeRef.current;
-      const targetLayers = singleLayerId
-        ? layersRef.current.filter((l) => l.id === singleLayerId)
-        : layersRef.current;
-      const hasStrokes = targetLayers.some(
-        (l) => l.kind === 'vector' && (l.vectorStrokes?.length ?? 0) > 0
-      );
-      if (!hasStrokes) {
-        showToast('Draw on a Vector Ink layer first to export SVG');
-        return;
-      }
-      const svgText = exportVectorLayersToSvg(
-        targetLayers,
-        width,
-        height,
-        includeBg ? backgroundRef.current : undefined
-      );
-      const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-      const baseName =
-        filename?.trim() ||
-        (singleLayerId
-          ? targetLayers[0]?.name || 'vector-ink'
-          : artworkTitleRef.current || 'atelier-vector');
-      const clean = baseName.replace(/\.svg$/i, '');
-      downloadBlobFile(blob, `${clean}.svg`);
-      showToast('Exported Vector SVG');
-    },
-    [showToast]
-  );
-
-  const handleExportOpenPackage = useCallback(
-    async (filename: string) => {
-      try {
-        const thumb = buildArtworkThumbnail();
-        const pkgInput: ProjectPackageExportInput = {
-          id: artworkIdRef.current,
-          title: artworkTitleRef.current,
-          width: canvasSizeRef.current.width,
-          height: canvasSizeRef.current.height,
-          background: backgroundRef.current,
-          paperTexture: paperTextureRef.current,
-          paperTextureStrength: paperTextureStrengthRef.current,
-          activeLayerId: activeLayerIdRef.current,
-          layers: layersRef.current,
-          layerCanvases: layerCanvasesRef.current,
-          layerGroups: layerGroupsRef.current,
-          groupMaskCanvases: groupMaskCanvasesRef.current,
-          thumbnailDataUrl: thumb,
-        };
-        const blob = await exportOpenProjectPackageZip(pkgInput);
-        const clean = (filename.trim() || artworkTitleRef.current || 'atelier-project').replace(
-          /(\.atelier)?\.zip$/i,
-          ''
-        );
-        downloadBlobFile(blob, `${clean}.atelier.zip`);
-        showToast('Saved Open Project Package (.atelier.zip)');
-      } catch {
-        showToast('Failed to export Open Project Package');
-      }
-    },
-    [buildArtworkThumbnail, showToast]
-  );
-
-  const handleUpscaleCanvas2x = useCallback(() => {
-    const { width, height } = canvasSizeRef.current;
-    if (Math.max(width, height) > 2200) {
-      showToast('Canvas is already ultra high-res');
-      return;
-    }
-    const nextW = width * 2;
-    const nextH = height * 2;
-    const upgradedMap = new Map<string, HTMLCanvasElement>();
-    const upgradedLayers: LayerMeta[] = [];
-
-    for (const layer of layersRef.current) {
-      if (layer.kind === 'adjustment') {
-        upgradedMap.set(layer.id, createOffscreenCanvas(1, 1));
-        upgradedLayers.push(layer);
-        continue;
-      }
-      const newC = createOffscreenCanvas(nextW, nextH);
-      if (layer.kind === 'vector') {
-        const scaledStrokes = rescaleVectorStrokeCoordinates(layer.vectorStrokes ?? [], 2, 2);
-        renderVectorLayerToCanvas(scaledStrokes, newC);
-        upgradedMap.set(layer.id, newC);
-        upgradedLayers.push({ ...layer, vectorStrokes: scaledStrokes });
-      } else {
-        const oldC = layerCanvasesRef.current.get(layer.id);
-        const nctx = newC.getContext('2d');
-        if (nctx && oldC) {
-          nctx.imageSmoothingEnabled = true;
-          nctx.imageSmoothingQuality = 'high';
-          nctx.drawImage(oldC, 0, 0, nextW, nextH);
-        }
-        upgradedMap.set(layer.id, newC);
-        upgradedLayers.push(layer);
-      }
-    }
-
-    for (const oldC of layerCanvasesRef.current.values()) {
-      releaseCanvas(oldC);
-    }
-    layerCanvasesRef.current = upgradedMap;
-    layersRef.current = upgradedLayers;
-    ensureDocumentBuffers(nextW, nextH);
-    clearHistoryStacks();
-    resetSaveCache();
-    canvasSizeRef.current = { width: nextW, height: nextH };
-
-    setLayers(upgradedLayers);
-    setCanvasSize({ width: nextW, height: nextH });
-    syncHistoryMeta();
-    setThumbnailVersion((v) => v + 1);
-    fitCanvasToViewport(nextW, nextH);
-    scheduleComposite();
-    scheduleAutosave();
-    showToast(`Upgraded to HD (${nextW}×${nextH})`);
-  }, [
-    clearHistoryStacks,
-    ensureDocumentBuffers,
-    fitCanvasToViewport,
-    resetSaveCache,
-    scheduleAutosave,
-    scheduleComposite,
-    showToast,
-    syncHistoryMeta,
-  ]);
-
-  const handleCreateNewCanvas = useCallback(
-    (preset: CanvasPreset) => {
-      const { width, height } = preset;
-      const newId = createId('layer');
-      const freshMap = new Map<string, HTMLCanvasElement>();
-      freshMap.set(newId, createOffscreenCanvas(width, height));
-
-      for (const oldC of layerCanvasesRef.current.values()) {
-        releaseCanvas(oldC);
-      }
-      for (const oldMask of groupMaskCanvasesRef.current.values()) {
-        releaseCanvas(oldMask);
-      }
-      groupMaskCanvasesRef.current.clear();
-      for (const rec of nonDestructiveTransformsRef.current.values()) {
-        releaseCanvas(rec.pristineCanvas);
-      }
-      nonDestructiveTransformsRef.current.clear();
-      layerCanvasesRef.current = freshMap;
-      layerGroupsRef.current = [];
-      ensureDocumentBuffers(width, height);
-      clearHistoryStacks();
-      resetSaveCache();
-
-      const freshLayer: LayerMeta = {
-        id: newId,
-        name: 'Layer 1',
-        visible: true,
-        opacity: 1,
-        blendMode: 'source-over',
-        alphaLock: false,
-      };
-
-      canvasSizeRef.current = { width, height };
-      layersRef.current = [freshLayer];
-      activeLayerIdRef.current = newId;
-      mirrorViewRef.current = false;
-      pageAssistEnabledRef.current = false;
-      pageAssistBgPinnedRef.current = false;
-      pageAssistFgPinnedRef.current = false;
-      pageAssistOnionSkinRef.current = false;
-      pageAssistSavedVisRef.current.clear();
-
-      setCanvasSize({ width, height });
-      setLayers([freshLayer]);
-      setLayerGroups([]);
-      setEditingGroupMaskId(null);
-      setEditingAdjustmentLayerId(null);
-      setActiveLayerId(newId);
-      setSoloLayerState(null);
-      setMirrorView(false);
-      setPageAssistEnabled(false);
-      setPageAssistBgPinned(false);
-      setPageAssistFgPinned(false);
-      setPageAssistOnionSkin(false);
-      setTransformState(null);
-      setRuler((prev) => ({
-        ...prev,
-        x1: Math.round(width * 0.2),
-        y1: Math.round(height * 0.5),
-        x2: Math.round(width * 0.8),
-        y2: Math.round(height * 0.5),
-      }));
-      syncHistoryMeta();
-      setThumbnailVersion((v) => v + 1);
-      fitCanvasToViewport(width, height);
-      scheduleComposite();
-      scheduleAutosave();
-      showToast(`New ${preset.label}`);
-    },
-    [
-      clearHistoryStacks,
-      ensureDocumentBuffers,
-      fitCanvasToViewport,
-      resetSaveCache,
-      scheduleAutosave,
-      scheduleComposite,
-      showToast,
-      syncHistoryMeta,
-    ]
   );
 
   const applyReferenceDataUrl = useCallback(
@@ -13454,6 +11111,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
     setPoseSession((prev) => (prev ? { ...prev, loadingNext: true } : null));
     try {
+      const { loadPoseImageAsDataUrl } = await import('./utils/poseLibrary');
       const loaded = await loadPoseImageAsDataUrl(nextPose.imageUrl, nextPose.thumbUrl);
       if (sess.mode === 'trace') {
         addPoseLayerUnderCurrent(loaded.dataUrl, nextPose.title, {
@@ -13653,457 +11311,49 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     });
   }, [closeAllPopovers]);
 
-  // Procreate Selection Tool handlers
-  const handleToggleSelectionTool = useCallback(() => {
-    if (!artistModeProfileRef.current.canUseSelection) return;
-    if (transformStateRef.current) {
-      handleCancelTransform();
-    }
-    setSelectionToolActive((prev) => {
-      const next = !prev;
-      if (next) closeAllPopovers();
-      return next;
-    });
-  }, [closeAllPopovers, handleCancelTransform]);
-
-  const handleInvertSelection = useCallback(() => {
-    setSelectionRegion((prev) => (prev ? { ...prev, inverted: !prev.inverted } : null));
-    showToast('Selection inverted');
-  }, [showToast]);
-
-  const handleDeselect = useCallback(() => {
-    setSelectionRegion(null);
-    setSelectionToolActive(false);
-    showToast('Selection cleared');
-  }, [showToast]);
-
-  const handleFillSelection = useCallback(() => {
-    const sel = selectionRegionRef.current;
-    const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
-    if (!sel || !activeLayer || !activeLayer.visible) return;
-    const canvas = layerCanvasesRef.current.get(activeLayer.id);
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
-
-    const { width, height } = canvasSizeRef.current;
-    const before = ctx.getImageData(0, 0, width, height);
-    ctx.save();
-    applySelectionClip(ctx, sel, width, height);
-    ctx.globalCompositeOperation = activeLayer.alphaLock ? 'source-atop' : 'source-over';
-    ctx.fillStyle = colorRef.current;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
-
-    const after = ctx.getImageData(0, 0, width, height);
-    pushHistory({
-      type: 'patch',
-      layerId: activeLayer.id,
-      rect: { x: 0, y: 0, w: width, h: height },
-      before,
-      after,
-    });
-    setThumbnailVersion((v) => v + 1);
-    scheduleComposite();
-    scheduleAutosave();
-    showToast('Filled selection');
-  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
-
-  const handleClearSelectionPixels = useCallback(() => {
-    const sel = selectionRegionRef.current;
-    const activeLayer = layersRef.current.find((l) => l.id === activeLayerIdRef.current);
-    if (!sel || !activeLayer) return;
-    const canvas = layerCanvasesRef.current.get(activeLayer.id);
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
-
-    const { width, height } = canvasSizeRef.current;
-    const before = ctx.getImageData(0, 0, width, height);
-    ctx.save();
-    applySelectionClip(ctx, sel, width, height);
-    ctx.clearRect(0, 0, width, height);
-    ctx.restore();
-
-    const after = ctx.getImageData(0, 0, width, height);
-    pushHistory({
-      type: 'patch',
-      layerId: activeLayer.id,
-      rect: { x: 0, y: 0, w: width, h: height },
-      before,
-      after,
-    });
-    setThumbnailVersion((v) => v + 1);
-    scheduleComposite();
-    scheduleAutosave();
-    showToast('Erased inside selection');
-  }, [pushHistory, scheduleAutosave, scheduleComposite, showToast]);
-
-  // Procreate Clipboard: Copy, Copy Canvas, Cut, Paste, Cut & Paste, Duplicate
-  const captureToClipboard = useCallback(
-    (source: 'layer' | 'canvas'): HTMLCanvasElement | null => {
-      const { width, height } = canvasSizeRef.current;
-      const clip = createOffscreenCanvas(width, height);
-      const cctx = clip.getContext('2d');
-      if (!cctx) {
-        releaseCanvas(clip);
-        return null;
-      }
-
-      const sel = selectionRegionRef.current;
-      cctx.save();
-      if (sel) {
-        applySelectionClip(cctx, sel, width, height);
-      }
-
-      if (source === 'canvas') {
-        const flat = renderFlattenedCanvas(true);
-        cctx.drawImage(flat, 0, 0);
-        releaseCanvas(flat);
-      } else {
-        const activeCanvas = layerCanvasesRef.current.get(activeLayerIdRef.current);
-        if (activeCanvas) {
-          cctx.drawImage(activeCanvas, 0, 0);
-        }
-      }
-      cctx.restore();
-
-      if (clipboardCanvasRef.current && clipboardCanvasRef.current !== clip) {
-        releaseCanvas(clipboardCanvasRef.current);
-      }
-      clipboardCanvasRef.current = clip;
-      setHasClipboard(true);
-      return clip;
-    },
-    [renderFlattenedCanvas]
-  );
-
-  const pasteCanvasAsNewLayer = useCallback(
-    (sourceCanvas: HTMLCanvasElement, layerLabel: string): string | null => {
-      const { width, height } = canvasSizeRef.current;
-      const maxRaster = getMaxRasterLayers(width, height);
-      if (
-        countRasterLayers(layersRef.current) >= maxRaster ||
-        layersRef.current.length >= MAX_TOTAL_LAYERS
-      ) {
-        showToast(`Max ${maxRaster} paint layers reached`);
-        return null;
-      }
-      const newId = createId('layer');
-      const fresh = createOffscreenCanvas(width, height);
-      const fctx = fresh.getContext('2d', { willReadFrequently: true });
-      if (!fctx) return null;
-      fctx.drawImage(sourceCanvas, 0, 0, width, height);
-      const imgData = fctx.getImageData(0, 0, width, height);
-
-      const prevActive = activeLayerIdRef.current;
-      const activeIdx = layersRef.current.findIndex((l) => l.id === prevActive);
-      const insertIndex = activeIdx >= 0 ? activeIdx + 1 : layersRef.current.length;
-      const newLayer: LayerMeta = {
-        id: newId,
-        name: layerLabel,
-        visible: true,
-        opacity: 1,
-        blendMode: 'source-over',
-        alphaLock: false,
-      };
-
-      layerCanvasesRef.current.set(newId, fresh);
-      const nextLayers = [...layersRef.current];
-      nextLayers.splice(insertIndex, 0, newLayer);
-      layersRef.current = nextLayers;
-      setLayers(nextLayers);
-      activeLayerIdRef.current = newId;
-      setActiveLayerId(newId);
-
-      pushHistory({
-        type: 'layer-add',
-        layer: newLayer,
-        index: insertIndex,
-        prevActiveId: prevActive,
-        imageData: imgData,
-      });
-      setThumbnailVersion((v) => v + 1);
-      scheduleComposite();
-      scheduleAutosave();
-      return newId;
-    },
-    [pushHistory, scheduleAutosave, scheduleComposite, showToast]
-  );
-
-  const handleCopy = useCallback(() => {
-    if (captureToClipboard('layer')) {
-      showToast(selectionRegionRef.current ? 'Copied selection' : 'Copied layer');
-    }
-  }, [captureToClipboard, showToast]);
-
-  const handleCopyCanvas = useCallback(() => {
-    if (captureToClipboard('canvas')) {
-      showToast('Copied flattened canvas');
-    }
-  }, [captureToClipboard, showToast]);
-
-  const handleCut = useCallback(() => {
-    if (!captureToClipboard('layer')) return;
-    if (selectionRegionRef.current) {
-      handleClearSelectionPixels();
-      showToast('Cut selection');
-    } else {
-      handleClearLayer(activeLayerIdRef.current);
-      showToast('Cut layer');
-    }
-  }, [captureToClipboard, handleClearLayer, handleClearSelectionPixels, showToast]);
-
-  const handlePaste = useCallback(() => {
-    const clip = clipboardCanvasRef.current;
-    if (!clip) {
-      showToast('Clipboard is empty');
-      return;
-    }
-    pasteCanvasAsNewLayer(clip, 'Pasted Layer');
-    showToast('Pasted to new layer');
-  }, [pasteCanvasAsNewLayer, showToast]);
-
-  const handleCutAndPaste = useCallback(() => {
-    const clip = captureToClipboard('layer');
-    if (!clip) return;
-    if (selectionRegionRef.current) {
-      handleClearSelectionPixels();
-      setSelectionRegion(null);
-      setSelectionToolActive(false);
-    } else {
-      handleClearLayer(activeLayerIdRef.current);
-    }
-    pasteCanvasAsNewLayer(clip, 'Cut & Pasted');
-    showToast('Cut & Pasted to new layer');
-  }, [
-    captureToClipboard,
-    handleClearLayer,
+  // Domain Hook: Selection Region, Clipboard & Photo Layer Insertion
+  const {
+    handleToggleSelectionTool,
+    handleInvertSelection,
+    handleDeselect,
+    handleFillSelection,
     handleClearSelectionPixels,
-    pasteCanvasAsNewLayer,
+    handleCopy,
+    handleCopyCanvas,
+    handleCut,
+    handlePaste,
+    handleCutAndPaste,
+    handleCopyPasteSelection,
+    handleDuplicateSelectionOrLayer,
+    handleTransformSelection,
+    handleInsertPhotoLayer,
+  } = useSelectionAndClipboard({
+    canvasSizeRef,
+    layersRef,
+    activeLayerIdRef,
+    layerCanvasesRef,
+    colorRef,
+    selectionRegionRef,
+    clipboardCanvasRef,
+    transformStateRef,
+    artistModeProfileRef,
+    setSelectionToolActive,
+    setSelectionRegion,
+    setHasClipboard,
+    setLayers,
+    setActiveLayerId,
+    setThumbnailVersion,
+    closeAllPopovers,
+    handleCancelTransform,
+    startTransformForLayer,
+    renderFlattenedCanvas,
+    handleClearLayer,
+    handleDuplicateLayer,
+    pushHistory,
+    scheduleComposite,
+    scheduleAutosave,
     showToast,
-  ]);
-
-  const handleCopyPasteSelection = useCallback(() => {
-    const clip = captureToClipboard('layer');
-    if (!clip) return;
-    pasteCanvasAsNewLayer(clip, 'Selection Copy');
-    setSelectionToolActive(false);
-    setSelectionRegion(null);
-    showToast('Copied selection to new layer');
-  }, [captureToClipboard, pasteCanvasAsNewLayer, showToast]);
-
-  const handleDuplicateSelectionOrLayer = useCallback(() => {
-    if (selectionRegionRef.current) {
-      handleCopyPasteSelection();
-    } else {
-      handleDuplicateLayer(activeLayerIdRef.current);
-    }
-  }, [handleCopyPasteSelection, handleDuplicateLayer]);
-
-  const handleTransformSelection = useCallback(
-    (initialMode: TransformSubMode) => {
-      const sel = selectionRegionRef.current;
-      const sourceLayerId = activeLayerIdRef.current;
-      const sourceLayer = layersRef.current.find((l) => l.id === sourceLayerId);
-      if (!sel || !sourceLayer) return;
-      if (!sourceLayer.visible) {
-        showToast('Active layer is hidden');
-        return;
-      }
-
-      const { width, height } = canvasSizeRef.current;
-      const maxRaster = getMaxRasterLayers(width, height);
-      if (
-        countRasterLayers(layersRef.current) >= maxRaster ||
-        layersRef.current.length >= MAX_TOTAL_LAYERS
-      ) {
-        showToast(`Max ${maxRaster} paint layers reached`);
-        return;
-      }
-
-      const srcCanvas = layerCanvasesRef.current.get(sourceLayerId);
-      if (!srcCanvas) return;
-
-      const extracted = createOffscreenCanvas(width, height);
-      const ectx = extracted.getContext('2d');
-      if (!ectx) {
-        releaseCanvas(extracted);
-        return;
-      }
-      ectx.save();
-      applySelectionClip(ectx, sel, width, height);
-      ectx.drawImage(srcCanvas, 0, 0);
-      ectx.restore();
-
-      if (findLayerContentBounds(extracted).isEmpty) {
-        releaseCanvas(extracted);
-        showToast('Nothing painted inside selection');
-        return;
-      }
-
-      // Lift pixels out of source layer cleanly (undoable)
-      handleClearSelectionPixels();
-      setSelectionRegion(null);
-      setSelectionToolActive(false);
-
-      const newLayerId = pasteCanvasAsNewLayer(extracted, 'Selection Transform');
-      releaseCanvas(extracted);
-      if (newLayerId) {
-        startTransformForLayer(newLayerId, sourceLayerId, initialMode);
-      }
-    },
-    [
-      handleClearSelectionPixels,
-      pasteCanvasAsNewLayer,
-      showToast,
-      startTransformForLayer,
-    ]
-  );
-
-  const handleInsertPhotoLayer = useCallback(
-    (file: File) => {
-      const { width, height } = canvasSizeRef.current;
-      const maxRaster = getMaxRasterLayers(width, height);
-      if (
-        countRasterLayers(layersRef.current) >= maxRaster ||
-        layersRef.current.length >= MAX_TOTAL_LAYERS
-      ) {
-        showToast(`Max ${maxRaster} paint layers reached`);
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-        if (!dataUrl) return;
-        const img = new Image();
-        img.onload = () => {
-          const { width, height } = canvasSizeRef.current;
-          const photoCanvas = createOffscreenCanvas(width, height);
-          const pctx = photoCanvas.getContext('2d');
-          if (!pctx) return;
-          const fitScale = Math.min(
-            (width * 0.9) / Math.max(1, img.naturalWidth),
-            (height * 0.9) / Math.max(1, img.naturalHeight)
-          );
-          const dw = img.naturalWidth * fitScale;
-          const dh = img.naturalHeight * fitScale;
-          pctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
-          pasteCanvasAsNewLayer(photoCanvas, file.name.replace(/\.[^.]+$/, '').slice(0, 18) || 'Inserted Photo');
-          releaseCanvas(photoCanvas);
-          showToast('Photo inserted as new layer');
-        };
-        img.src = dataUrl;
-      };
-      reader.readAsDataURL(file);
-    },
-    [pasteCanvasAsNewLayer, showToast]
-  );
-
-  const handleQuickExportPng = useCallback(async () => {
-    const flat = renderFlattenedCanvas(true);
-    const fileName = `${(artworkTitleRef.current || 'artwork').toLowerCase().replace(/\s+/g, '-')}.png`;
-    const dataUrl = flat.toDataURL('image/png');
-    if (isCapacitorNative()) {
-      const res = await exportNativePng(dataUrl, fileName, false);
-      if (res?.ok) {
-        showToast(res.shared ? 'Ready to save/share PNG' : 'Saved PNG to Documents/AtelierTouch');
-      }
-      return;
-    }
-    const link = document.createElement('a');
-    link.download = fileName;
-    link.href = dataUrl;
-    link.click();
-    showToast('Exported PNG');
-  }, [renderFlattenedCanvas, showToast]);
-
-  const handleQuickExportTransparentPng = useCallback(async () => {
-    const flat = renderFlattenedCanvas(false);
-    const fileName = `${(artworkTitleRef.current || 'artwork').toLowerCase().replace(/\s+/g, '-')}-transparent.png`;
-    const dataUrl = flat.toDataURL('image/png');
-    if (isCapacitorNative()) {
-      const res = await exportNativePng(dataUrl, fileName, false);
-      if (res?.ok) {
-        showToast(
-          res.shared ? 'Ready to save/share Transparent PNG' : 'Saved Transparent PNG to Documents/AtelierTouch'
-        );
-      }
-      return;
-    }
-    const link = document.createElement('a');
-    link.download = fileName;
-    link.href = dataUrl;
-    link.click();
-    showToast('Exported Transparent PNG');
-  }, [renderFlattenedCanvas, showToast]);
-
-  const handleQuickExportJpg = useCallback(async () => {
-    const flat = renderFlattenedCanvas(true);
-    const out = document.createElement('canvas');
-    out.width = flat.width;
-    out.height = flat.height;
-    const octx = out.getContext('2d');
-    if (octx) {
-      // White backing ensures transparent layers do not render black in JPG
-      octx.fillStyle = '#FFFFFF';
-      octx.fillRect(0, 0, out.width, out.height);
-      octx.drawImage(flat, 0, 0);
-    }
-    const fileName = `${(artworkTitleRef.current || 'artwork').toLowerCase().replace(/\s+/g, '-')}.jpg`;
-    const dataUrl = out.toDataURL('image/jpeg', 0.92);
-    if (isCapacitorNative()) {
-      const res = await exportNativePng(dataUrl, fileName, false);
-      if (res?.ok) {
-        showToast(res.shared ? 'Ready to save/share JPG' : 'Saved JPG to Documents/AtelierTouch');
-      }
-      return;
-    }
-    const link = document.createElement('a');
-    link.download = fileName;
-    link.href = dataUrl;
-    link.click();
-    showToast('Exported JPG');
-  }, [renderFlattenedCanvas, showToast]);
-
-  const handleShareArtworkImmediately = useCallback(async () => {
-    setTopMenuOpen(false);
-    const flat = renderFlattenedCanvas(true);
-    const title = artworkTitleRef.current || 'Atelier Touch Artwork';
-    const fileName = `${title.toLowerCase().replace(/\s+/g, '-')}.png`;
-
-    if (isCapacitorNative()) {
-      const dataUrl = flat.toDataURL('image/png');
-      const res = await exportNativePng(dataUrl, fileName, true);
-      if (res && !res.ok) {
-        showToast('Share cancelled');
-      }
-      return;
-    }
-
-    try {
-      const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, 'image/png'));
-      if (blob) {
-        const file = new File([blob], fileName, { type: 'image/png' });
-        const nav = navigator as Navigator & {
-          canShare?: (data?: ShareData) => boolean;
-        };
-        if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
-          await nav.share({
-            title,
-            files: [file],
-          });
-          return;
-        }
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        return;
-      }
-    }
-
-    // Desktop browsers without native file share: open Export modal
-    closeAllPopovers();
-    setExportOpen(true);
-  }, [closeAllPopovers, renderFlattenedCanvas, showToast]);
+  });
 
   const handleUpdateInterfacePrefs = useCallback((partial: Partial<InterfacePrefs>) => {
     setInterfacePrefs((prev) => ({ ...prev, ...partial }));
@@ -14151,627 +11401,100 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     });
   }, [showToast]);
 
-  // Procreate Multi-Artwork Gallery Handlers
-  const refreshGalleryList = useCallback(async () => {
-    await flushAutosave(true);
-    const list = await listGalleryArtworks();
-    setGalleryArtworks(list);
-  }, [flushAutosave]);
-
-  const handleOpenGallery = useCallback(async () => {
-    closeAllPopovers();
-    setSelectionToolActive(false);
-    await refreshGalleryList();
-    setGalleryInitialNewPresets(false);
-    setGalleryOpen(true);
-  }, [closeAllPopovers, refreshGalleryList]);
-
-  const handleOpenArtworkFromGallery = useCallback(
-    async (targetId: string) => {
-      if (targetId === artworkIdRef.current && !awaitingFirstCanvasSelectionRef.current) return;
-      if (!awaitingFirstCanvasSelectionRef.current) {
-        await flushAutosave(true);
-      }
-      awaitingFirstCanvasSelectionRef.current = false;
-      const saved = await loadProjectFromIndexedDB(targetId);
-      if (!saved || saved.layers.length === 0) return;
-
-      const { width, height } = saved;
-      const map = new Map<string, HTMLCanvasElement>();
-      const metas: LayerMeta[] = [];
-      resetSaveCache();
-
-      for (const rec of saved.layers) {
-        const c = createOffscreenCanvas(width, height);
-        try {
-          await drawBlobToCanvas(rec.blob, c);
-        } catch {
-          // Keep blank layer if decode fails
-        }
-        if (rec.blob) {
-          saveCacheRef.current.layerBlobs.set(rec.id, rec.blob);
-        }
-        if (rec.kind === 'vector' && Array.isArray(rec.vectorStrokes) && rec.vectorStrokes.length > 0) {
-          renderVectorLayerToCanvas(rec.vectorStrokes, c);
-        }
-        map.set(rec.id, c);
-        metas.push({
-          id: rec.id,
-          name: rec.name,
-          visible: rec.visible,
-          opacity: rec.opacity,
-          blendMode: rec.blendMode ?? 'source-over',
-          alphaLock: rec.alphaLock ?? false,
-          clipped: rec.clipped ?? false,
-          kind: rec.kind,
-          adjustment: rec.adjustment,
-          vectorStrokes: rec.vectorStrokes,
-          groupId: rec.groupId ?? null,
-        });
-      }
-
-      const hydratedGroups: LayerGroupMeta[] = [];
-      const hydratedMasks = new Map<string, HTMLCanvasElement>();
-      if (Array.isArray(saved.layerGroups)) {
-        for (const g of saved.layerGroups) {
-          hydratedGroups.push({
-            id: g.id,
-            name: g.name,
-            visible: g.visible,
-            opacity: g.opacity,
-            blendMode: g.blendMode ?? 'source-over',
-            collapsed: g.collapsed ?? false,
-            maskEnabled: g.maskEnabled ?? false,
-            maskInverted: g.maskInverted ?? false,
-          });
-          if (g.maskEnabled) {
-            const mc = createOffscreenCanvas(width, height);
-            const mctx = mc.getContext('2d');
-            if (g.maskBlob) {
-              try {
-                await drawBlobToCanvas(g.maskBlob, mc);
-              } catch {
-                if (mctx) {
-                  mctx.fillStyle = '#FFFFFF';
-                  mctx.fillRect(0, 0, width, height);
-                }
-              }
-            } else if (mctx) {
-              mctx.fillStyle = '#FFFFFF';
-              mctx.fillRect(0, 0, width, height);
-            }
-            hydratedMasks.set(g.id, mc);
-          }
-        }
-      }
-
-      for (const oldC of layerCanvasesRef.current.values()) {
-        releaseCanvas(oldC);
-      }
-      for (const oldMask of groupMaskCanvasesRef.current.values()) {
-        releaseCanvas(oldMask);
-      }
-      for (const rec of nonDestructiveTransformsRef.current.values()) {
-        releaseCanvas(rec.pristineCanvas);
-      }
-      nonDestructiveTransformsRef.current.clear();
-
-      setActiveArtworkId(targetId);
-      artworkIdRef.current = targetId;
-      setArtworkId(targetId);
-      setArtworkTitle(saved.title || 'Untitled Artwork');
-      layerCanvasesRef.current = map;
-      groupMaskCanvasesRef.current = hydratedMasks;
-      layerGroupsRef.current = hydratedGroups;
-      ensureDocumentBuffers(width, height);
-      clearHistoryStacks();
-      canvasSizeRef.current = { width, height };
-      layersRef.current = metas;
-      const validActive = metas.some((m) => m.id === saved.activeLayerId)
-        ? saved.activeLayerId
-        : metas[metas.length - 1].id;
-      activeLayerIdRef.current = validActive;
-      backgroundRef.current = saved.background;
-      const nextTexture: PaperTextureMode = saved.paperTexture ?? 'smooth';
-      const nextStrength = saved.paperTextureStrength ?? 0.75;
-      paperTextureRef.current = nextTexture;
-      paperTextureStrengthRef.current = nextStrength;
-      mirrorViewRef.current = false;
-      pageAssistEnabledRef.current = false;
-      pageAssistBgPinnedRef.current = false;
-      pageAssistFgPinnedRef.current = false;
-      pageAssistOnionSkinRef.current = false;
-      pageAssistSavedVisRef.current.clear();
-      animationAssistEnabledRef.current = false;
-      animationBgPinnedRef.current = false;
-      animationSavedVisRef.current.clear();
-
-      setCanvasSize({ width, height });
-      setBackground(saved.background);
-      setPaperTexture(nextTexture);
-      setPaperTextureStrength(nextStrength);
-      setMirrorView(false);
-      setPageAssistEnabled(false);
-      setPageAssistBgPinned(false);
-      setPageAssistFgPinned(false);
-      setPageAssistOnionSkin(false);
-      setAnimationAssistEnabled(false);
-      setAnimationBgPinned(false);
-      if (timelapseTimerRef.current !== null) {
-        window.clearTimeout(timelapseTimerRef.current);
-        timelapseTimerRef.current = null;
-      }
-      timelapseRecorderRef.current.clear();
-      setTimelapseFrames([]);
-      setLayers(metas);
-      setLayerGroups(hydratedGroups);
-      setEditingGroupMaskId(null);
-      setEditingAdjustmentLayerId(null);
-      setActiveLayerId(validActive);
-      setSoloLayerState(null);
-      setSelectionRegion(null);
-      setSelectionToolActive(false);
-      setTransformState(null);
-      setReference(null);
-      syncHistoryMeta();
-      setThumbnailVersion((v) => v + 1);
-      fitCanvasToViewport(width, height);
-      scheduleComposite();
-      showToast(`Opened ${saved.title || 'Artwork'}`);
-    },
-    [
-      clearHistoryStacks,
-      ensureDocumentBuffers,
-      fitCanvasToViewport,
-      flushAutosave,
-      resetSaveCache,
-      scheduleComposite,
-      showToast,
-      syncHistoryMeta,
-    ]
-  );
-
-  // Phase 3: Import Layered Photoshop (.PSD) & Open Project Packages (.atelier.zip) + Local/Cloud Folder Auto-Sync
-  const handleImportPsdFile = useCallback(
-    async (file: File) => {
-      try {
-        if (!awaitingFirstCanvasSelectionRef.current) {
-          await flushAutosave(true);
-        }
-        awaitingFirstCanvasSelectionRef.current = false;
-        const buf = await file.arrayBuffer();
-        const { decodePsdDocument } = await import('./utils/psdCodec');
-        const doc = decodePsdDocument(buf, file.name);
-        const newArtId = createId('art');
-        const map = new Map<string, HTMLCanvasElement>();
-        const metas: LayerMeta[] = [];
-
-        for (const l of doc.layers) {
-          const id = createId('layer');
-          map.set(id, l.canvas);
-          metas.push({
-            id,
-            name: l.name,
-            visible: l.visible,
-            opacity: l.opacity,
-            blendMode: l.blendMode,
-            alphaLock: false,
-            clipped: l.clipped,
-          });
-        }
-        if (metas.length === 0) {
-          const fallbackId = createId('layer');
-          map.set(fallbackId, createOffscreenCanvas(doc.width, doc.height));
-          metas.push({
-            id: fallbackId,
-            name: 'Layer 1',
-            visible: true,
-            opacity: 1,
-            blendMode: 'source-over',
-            alphaLock: false,
-          });
-        }
-
-        for (const oldC of layerCanvasesRef.current.values()) releaseCanvas(oldC);
-        for (const oldMask of groupMaskCanvasesRef.current.values()) releaseCanvas(oldMask);
-        for (const rec of nonDestructiveTransformsRef.current.values()) releaseCanvas(rec.pristineCanvas);
-        nonDestructiveTransformsRef.current.clear();
-
-        const nextActiveId = metas[metas.length - 1].id;
-        setActiveArtworkId(newArtId);
-        artworkIdRef.current = newArtId;
-        artworkTitleRef.current = doc.title;
-        setArtworkId(newArtId);
-        setArtworkTitle(doc.title);
-
-        layerCanvasesRef.current = map;
-        groupMaskCanvasesRef.current = new Map();
-        layerGroupsRef.current = [];
-        ensureDocumentBuffers(doc.width, doc.height);
-        clearHistoryStacks();
-        resetSaveCache();
-        canvasSizeRef.current = { width: doc.width, height: doc.height };
-        layersRef.current = metas;
-        activeLayerIdRef.current = nextActiveId;
-        backgroundRef.current = '#FFFFFF';
-        paperTextureRef.current = 'smooth';
-        paperTextureStrengthRef.current = 0.75;
-
-        setCanvasSize({ width: doc.width, height: doc.height });
-        setBackground('#FFFFFF');
-        setPaperTexture('smooth');
-        setPaperTextureStrength(0.75);
-        setLayers(metas);
-        setLayerGroups([]);
-        setEditingGroupMaskId(null);
-        setEditingAdjustmentLayerId(null);
-        setActiveLayerId(nextActiveId);
-        setSoloLayerState(null);
-        setSelectionRegion(null);
-        setSelectionToolActive(false);
-        setTransformState(null);
-        setReference(null);
-        setGalleryOpen(false);
-        syncHistoryMeta();
-        setThumbnailVersion((v) => v + 1);
-        fitCanvasToViewport(doc.width, doc.height);
-        scheduleComposite();
-        await flushAutosave(true);
-        const list = await listGalleryArtworks();
-        setGalleryArtworks(list);
-        showToast(
-          doc.trimmedCount && doc.trimmedCount > 0
-            ? `Imported PSD · ${metas.length} layers (${doc.trimmedCount} trimmed to fit memory limit)`
-            : `Imported PSD · ${metas.length} layers`
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to parse PSD file';
-        showToast(msg);
-      }
-    },
-    [
-      clearHistoryStacks,
-      ensureDocumentBuffers,
-      fitCanvasToViewport,
-      flushAutosave,
-      resetSaveCache,
-      scheduleComposite,
-      showToast,
-      syncHistoryMeta,
-    ]
-  );
-
-  const handleImportOpenPackageFile = useCallback(
-    async (file: File) => {
-      try {
-        if (!awaitingFirstCanvasSelectionRef.current) {
-          await flushAutosave(true);
-        }
-        awaitingFirstCanvasSelectionRef.current = false;
-        const buf = await file.arrayBuffer();
-        const { manifest, layerBlobs, maskBlobs } = await importOpenProjectPackageZip(buf);
-        const { width, height } = manifest;
-        const newArtId = createId('art');
-        const map = new Map<string, HTMLCanvasElement>();
-        const metas: LayerMeta[] = [];
-
-        for (const rec of manifest.layers.slice(0, 12)) {
-          const c =
-            rec.kind === 'adjustment'
-              ? createOffscreenCanvas(1, 1)
-              : createOffscreenCanvas(width, height);
-          if (rec.kind === 'vector' && Array.isArray(rec.vectorStrokes) && rec.vectorStrokes.length > 0) {
-            renderVectorLayerToCanvas(rec.vectorStrokes, c);
-          } else {
-            const blob = layerBlobs.get(rec.id);
-            if (blob && rec.kind !== 'adjustment') {
-              try {
-                await drawBlobToCanvas(blob, c);
-              } catch {
-                // Keep blank layer if PNG fails
-              }
-            }
-          }
-          map.set(rec.id, c);
-          metas.push({
-            id: rec.id,
-            name: rec.name,
-            visible: rec.visible,
-            opacity: rec.opacity,
-            blendMode: rec.blendMode ?? 'source-over',
-            alphaLock: rec.alphaLock ?? false,
-            clipped: rec.clipped ?? false,
-            kind: rec.kind,
-            adjustment: rec.adjustment,
-            vectorStrokes: rec.vectorStrokes,
-            groupId: rec.groupId ?? null,
-          });
-        }
-
-        const hydratedGroups: LayerGroupMeta[] = [];
-        const hydratedMasks = new Map<string, HTMLCanvasElement>();
-        for (const g of manifest.layerGroups ?? []) {
-          hydratedGroups.push({
-            id: g.id,
-            name: g.name,
-            visible: g.visible,
-            opacity: g.opacity,
-            blendMode: g.blendMode ?? 'source-over',
-            collapsed: g.collapsed ?? false,
-            maskEnabled: g.maskEnabled ?? false,
-            maskInverted: g.maskInverted ?? false,
-          });
-          if (g.maskEnabled) {
-            const mc = createOffscreenCanvas(width, height);
-            const mctx = mc.getContext('2d');
-            const mBlob = maskBlobs.get(g.id);
-            if (mBlob) {
-              try {
-                await drawBlobToCanvas(mBlob, mc);
-              } catch {
-                if (mctx) {
-                  mctx.fillStyle = '#FFFFFF';
-                  mctx.fillRect(0, 0, width, height);
-                }
-              }
-            } else if (mctx) {
-              mctx.fillStyle = '#FFFFFF';
-              mctx.fillRect(0, 0, width, height);
-            }
-            hydratedMasks.set(g.id, mc);
-          }
-        }
-
-        for (const oldC of layerCanvasesRef.current.values()) releaseCanvas(oldC);
-        for (const oldMask of groupMaskCanvasesRef.current.values()) releaseCanvas(oldMask);
-        for (const rec of nonDestructiveTransformsRef.current.values()) releaseCanvas(rec.pristineCanvas);
-        nonDestructiveTransformsRef.current.clear();
-
-        const validActive = metas.some((m) => m.id === manifest.activeLayerId)
-          ? manifest.activeLayerId
-          : metas[metas.length - 1]?.id ?? 'layer-base';
-
-        setActiveArtworkId(newArtId);
-        artworkIdRef.current = newArtId;
-        artworkTitleRef.current = manifest.title || 'Imported Project';
-        setArtworkId(newArtId);
-        setArtworkTitle(manifest.title || 'Imported Project');
-
-        layerCanvasesRef.current = map;
-        groupMaskCanvasesRef.current = hydratedMasks;
-        layerGroupsRef.current = hydratedGroups;
-        ensureDocumentBuffers(width, height);
-        clearHistoryStacks();
-        resetSaveCache();
-        canvasSizeRef.current = { width, height };
-        layersRef.current = metas;
-        activeLayerIdRef.current = validActive;
-        backgroundRef.current = manifest.background ?? '#FFFFFF';
-        paperTextureRef.current = manifest.paperTexture ?? 'smooth';
-        paperTextureStrengthRef.current = manifest.paperTextureStrength ?? 0.75;
-
-        setCanvasSize({ width, height });
-        setBackground(manifest.background ?? '#FFFFFF');
-        setPaperTexture(manifest.paperTexture ?? 'smooth');
-        setPaperTextureStrength(manifest.paperTextureStrength ?? 0.75);
-        setLayers(metas);
-        setLayerGroups(hydratedGroups);
-        setEditingGroupMaskId(null);
-        setEditingAdjustmentLayerId(null);
-        setActiveLayerId(validActive);
-        setSoloLayerState(null);
-        setSelectionRegion(null);
-        setSelectionToolActive(false);
-        setTransformState(null);
-        setReference(null);
-        setGalleryOpen(false);
-        syncHistoryMeta();
-        setThumbnailVersion((v) => v + 1);
-        fitCanvasToViewport(width, height);
-        scheduleComposite();
-        await flushAutosave(true);
-        const list = await listGalleryArtworks();
-        setGalleryArtworks(list);
-        showToast(`Imported ${manifest.title || 'Open Package'}`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to open project package';
-        showToast(msg);
-      }
-    },
-    [
-      clearHistoryStacks,
-      ensureDocumentBuffers,
-      fitCanvasToViewport,
-      flushAutosave,
-      resetSaveCache,
-      scheduleComposite,
-      showToast,
-      syncHistoryMeta,
-    ]
-  );
-
-  const handleSyncNowToFolder = useCallback(async () => {
-    const handle = syncDirHandleRef.current;
-    if (!handle) return;
-    const thumb = buildArtworkThumbnail();
-    const ok = await syncOpenProjectToDirectory(
-      handle,
-      {
-        id: artworkIdRef.current,
-        title: artworkTitleRef.current,
-        width: canvasSizeRef.current.width,
-        height: canvasSizeRef.current.height,
-        background: backgroundRef.current,
-        paperTexture: paperTextureRef.current,
-        paperTextureStrength: paperTextureStrengthRef.current,
-        activeLayerId: activeLayerIdRef.current,
-        layers: layersRef.current,
-        layerCanvases: layerCanvasesRef.current,
-        layerGroups: layerGroupsRef.current,
-        groupMaskCanvases: groupMaskCanvasesRef.current,
-        thumbnailDataUrl: thumb,
-      },
-      true
-    );
-    if (ok) {
-      setFolderSync((prev) => ({ ...prev, lastSyncedAt: Date.now() }));
-      showToast(`Synced to ${handle.name}`);
-    } else {
-      showToast('Folder write permission required — reconnect folder');
-    }
-  }, [buildArtworkThumbnail, showToast]);
-
-  const handleConnectSyncFolder = useCallback(async () => {
-    const handle = await pickLocalSyncDirectory();
-    if (!handle) return;
-    syncDirHandleRef.current = handle;
-    setFolderSync({
-      supported: true,
-      connected: true,
-      folderName: handle.name,
-      lastSyncedAt: null,
-    });
-    const thumb = buildArtworkThumbnail();
-    const ok = await syncOpenProjectToDirectory(
-      handle,
-      {
-        id: artworkIdRef.current,
-        title: artworkTitleRef.current,
-        width: canvasSizeRef.current.width,
-        height: canvasSizeRef.current.height,
-        background: backgroundRef.current,
-        paperTexture: paperTextureRef.current,
-        paperTextureStrength: paperTextureStrengthRef.current,
-        activeLayerId: activeLayerIdRef.current,
-        layers: layersRef.current,
-        layerCanvases: layerCanvasesRef.current,
-        layerGroups: layerGroupsRef.current,
-        groupMaskCanvases: groupMaskCanvasesRef.current,
-        thumbnailDataUrl: thumb,
-      },
-      true
-    );
-    if (ok) {
-      setFolderSync((prev) => ({ ...prev, lastSyncedAt: Date.now() }));
-      showToast(`Auto-syncing to ${handle.name}`);
-    }
-  }, [buildArtworkThumbnail, showToast]);
-
-  const handleDisconnectSyncFolder = useCallback(async () => {
-    syncDirHandleRef.current = null;
-    await saveSyncDirectoryHandle(null);
-    setFolderSync((prev) => ({
-      ...prev,
-      connected: false,
-      folderName: null,
-      lastSyncedAt: null,
-    }));
-    showToast('Folder sync disconnected');
-  }, [showToast]);
-
-  const handleCreateGalleryArtwork = useCallback(
-    async (preset: CanvasPreset) => {
-      if (!awaitingFirstCanvasSelectionRef.current) {
-        await flushAutosave(true);
-      }
-      awaitingFirstCanvasSelectionRef.current = false;
-      const activeCount = galleryArtworks.filter((a) => !a.deletedAt).length;
-      const nextArtId = createId('art');
-      const nextTitle = `Artwork ${activeCount + 1}`;
-      setActiveArtworkId(nextArtId);
-      artworkIdRef.current = nextArtId;
-      artworkTitleRef.current = nextTitle;
-      setArtworkId(nextArtId);
-      setArtworkTitle(nextTitle);
-      setSelectionRegion(null);
-      setSelectionToolActive(false);
-      setReference(null);
-      handleCreateNewCanvas(preset);
-      window.setTimeout(() => {
-        void flushAutosave(true).then(async () => {
-          const list = await listGalleryArtworks();
-          setGalleryArtworks(list);
-        });
-      }, 0);
-    },
-    [flushAutosave, galleryArtworks, handleCreateNewCanvas]
-  );
-
-  const handleDuplicateGalleryArtwork = useCallback(
-    async (sourceId: string) => {
-      if (sourceId === artworkIdRef.current) await flushAutosave(true);
-      const copyId = createId('art');
-      await duplicateProjectInIndexedDB(sourceId, copyId);
-      const list = await listGalleryArtworks();
-      setGalleryArtworks(list);
-      showToast('Artwork duplicated');
-    },
-    [flushAutosave, showToast]
-  );
-
-  const handleRenameGalleryArtwork = useCallback(
-    async (targetId: string, nextTitle: string) => {
-      const clean = nextTitle.trim() || 'Untitled Artwork';
-      if (targetId === artworkIdRef.current) {
-        setArtworkTitle(clean);
-        artworkTitleRef.current = clean;
-      }
-      await renameProjectInIndexedDB(targetId, clean);
-      const list = await listGalleryArtworks();
-      setGalleryArtworks(list);
-    },
-    []
-  );
-
-  const handleDeleteGalleryArtwork = useCallback(
-    async (targetId: string) => {
-      if (targetId === artworkIdRef.current) {
-        await flushAutosave(true);
-      }
-      await trashProjectInIndexedDB(targetId);
-      const list = await listGalleryArtworks();
-      setGalleryArtworks(list);
-      if (targetId === artworkIdRef.current) {
-        const nextActive = list.find((a) => !a.deletedAt);
-        if (nextActive) {
-          await handleOpenArtworkFromGallery(nextActive.id);
-        }
-      }
-      showToast('Moved to Recently Deleted (30 days)');
-    },
-    [flushAutosave, handleOpenArtworkFromGallery, showToast]
-  );
-
-  const handleRestoreGalleryArtwork = useCallback(
-    async (targetId: string) => {
-      const wasAwaitingFirst = awaitingFirstCanvasSelectionRef.current;
-      await restoreProjectFromTrashInIndexedDB(targetId);
-      const list = await listGalleryArtworks();
-      setGalleryArtworks(list);
-      if (wasAwaitingFirst) {
-        await handleOpenArtworkFromGallery(targetId);
-      }
-      showToast('Artwork restored');
-    },
-    [handleOpenArtworkFromGallery, showToast]
-  );
-
-  const handlePermanentlyDeleteGalleryArtwork = useCallback(
-    async (targetId: string) => {
-      await deleteProjectFromIndexedDB(targetId);
-      const list = await listGalleryArtworks();
-      setGalleryArtworks(list);
-      showToast('Artwork permanently deleted');
-    },
-    [showToast]
-  );
-
-  const handleEmptyGalleryTrash = useCallback(async () => {
-    await emptyTrashInIndexedDB();
-    const list = await listGalleryArtworks();
-    setGalleryArtworks(list);
-    showToast('Trash emptied');
-  }, [showToast]);
+  // Domain Hook: Cloud Sync, PSD/SVG/Package Export & Import, Quick Share, Gallery CRUD & Folder Auto-Sync
+  const {
+    handleSyncCurrentArtwork,
+    handleImportCloudArtwork,
+    handleApplySyncedSwatches,
+    handleExportPsd,
+    handleExportSvg,
+    handleExportOpenPackage,
+    handleUpscaleCanvas2x,
+    handleCreateNewCanvas,
+    handleQuickExportPng,
+    handleQuickExportTransparentPng,
+    handleQuickExportJpg,
+    handleShareArtworkImmediately,
+    handleOpenGallery,
+    handleOpenArtworkFromGallery,
+    handleImportPsdFile,
+    handleImportOpenPackageFile,
+    handleSyncNowToFolder,
+    handleConnectSyncFolder,
+    handleDisconnectSyncFolder,
+    handleCreateGalleryArtwork,
+    handleDuplicateGalleryArtwork,
+    handleRenameGalleryArtwork,
+    handleDeleteGalleryArtwork,
+    handleRestoreGalleryArtwork,
+    handlePermanentlyDeleteGalleryArtwork,
+    handleEmptyGalleryTrash,
+  } = useGalleryAndProjectIO({
+    cloudUser,
+    activeBrush,
+    swatches,
+    galleryArtworks,
+    artworkIdRef,
+    artworkTitleRef,
+    canvasSizeRef,
+    backgroundRef,
+    paperTextureRef,
+    paperTextureStrengthRef,
+    mirrorViewRef,
+    layersRef,
+    activeLayerIdRef,
+    layerCanvasesRef,
+    layerGroupsRef,
+    groupMaskCanvasesRef,
+    nonDestructiveTransformsRef,
+    saveCacheRef,
+    awaitingFirstCanvasSelectionRef,
+    animationAssistEnabledRef,
+    timelapseTimerRef,
+    timelapseRecorderRef,
+    captureTimelapseRef,
+    syncDirHandleRef,
+    setArtworkId,
+    setArtworkTitle,
+    setCanvasSize,
+    setBackground,
+    setPaperTexture,
+    setPaperTextureStrength,
+    setMirrorView,
+    setLayers,
+    setLayerGroups,
+    setActiveLayerId,
+    setEditingGroupMaskId,
+    setEditingAdjustmentLayerId,
+    setSoloLayerState,
+    setSelectionRegion,
+    setSelectionToolActive,
+    setTransformState,
+    setReference,
+    setRuler,
+    setSwatches,
+    setTimelapseFrames,
+    setThumbnailVersion,
+    setTopMenuOpen,
+    setExportOpen,
+    setGalleryOpen,
+    setGalleryInitialNewPresets,
+    setGalleryArtworks,
+    setFolderSync,
+    resetAssistModes,
+    closeAllPopovers,
+    renderFlattenedCanvas,
+    buildArtworkThumbnail,
+    flushAutosave,
+    ensureDocumentBuffers,
+    clearHistoryStacks,
+    syncHistoryMeta,
+    resetSaveCache,
+    fitCanvasToViewport,
+    scheduleComposite,
+    scheduleAutosave,
+    showToast,
+  });
 
   // Keep gesture/shortcut callbacks synced
   gestureCallbacksRef.current = {
@@ -14921,8 +11644,23 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     };
   }, [commitActiveStroke, restoreToolbarProximityNow]);
 
+  const appScreenCaptureModRef = useRef<typeof import('./utils/appScreenCapture') | null>(null);
+  useEffect(() => {
+    if (!feedbackOpen || appScreenCaptureModRef.current) return;
+    void import('./utils/appScreenCapture').then((mod) => {
+      appScreenCaptureModRef.current = mod;
+    });
+  }, [feedbackOpen]);
+
   const handleCaptureInAppFeedbackScreen = useCallback(
     (source: InAppCaptureSource, spotlight?: AppCaptureSpotlight | null) => {
+      const captureMod = appScreenCaptureModRef.current;
+      if (!captureMod) {
+        void import('./utils/appScreenCapture').then((mod) => {
+          appScreenCaptureModRef.current = mod;
+        });
+        return null;
+      }
       const darkMode =
         typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
       const toolLabel =
@@ -14940,12 +11678,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       if (source === 'canvas') {
         const flat = renderFlattenedCanvas(true);
         try {
-          return captureAtelierInAppCanvas(flat, meta, spotlight);
+          return captureMod.captureAtelierInAppCanvas(flat, meta, spotlight);
         } finally {
           releaseCanvas(flat);
         }
       }
-      return captureAtelierInAppCanvas(displayCanvasRef.current, meta, spotlight);
+      return captureMod.captureAtelierInAppCanvas(displayCanvasRef.current, meta, spotlight);
     },
     [
       activeTool,
@@ -15083,6 +11821,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         }`}
         style={{
           touchAction: 'none',
+          visibility: galleryOpen ? 'hidden' : 'visible',
           marginLeft: videoDockLeft > 0 ? `${videoDockLeft}px` : undefined,
           marginRight: videoDockRight > 0 ? `${videoDockRight}px` : undefined,
           width:
@@ -15440,6 +12179,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       />
 
       {/* Procreate Selection Mask & Interactive Lasso / Rectangle / Ellipse Overlay */}
+      <LazyPanelGate active={selectionToolActive || Boolean(selectionRegion)}>
       <SelectionOverlay
         active={selectionToolActive}
         mode={selectionMode}
@@ -15462,6 +12202,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onDoneEditing={() => setSelectionToolActive(false)}
         onDeselect={handleDeselect}
       />
+      </LazyPanelGate>
 
       {/* Active Selection Mask Banner while painting inside a Selection */}
       {!selectionToolActive && selectionRegion && !transformState && !eyedropperMode && (
@@ -15497,6 +12238,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       {/* Scale / Stretch / 4-Corner Perspective Warp Transform Overlay */}
       {transformState && (
+        <Suspense fallback={null}>
         <TransformOverlay
           bounds={transformState.bounds}
           quad={transformState.quad}
@@ -15511,6 +12253,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           onApply={handleApplyTransform}
           onCancel={handleCancelTransform}
         />
+        </Suspense>
       )}
 
       {/* Hold-to-Shape Radial Progress Ring & Live Readout */}
@@ -15727,6 +12470,18 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           </div>
         )}
 
+      {/* Zero-rerender QuickShape snap badge (updated via DOM ref so rapid shapes never re-render App) */}
+      <div
+        ref={quickShapeBadgeRef}
+        aria-hidden="true"
+        style={{
+          opacity: 0,
+          transform: 'translate3d(-50%, -6px, 0)',
+          transition: 'opacity 140ms ease-out, transform 140ms ease-out',
+        }}
+        className="pointer-events-none fixed top-16 left-1/2 z-[49] px-3.5 py-1.5 rounded-xl bg-white/95 border border-black/12 text-xs font-medium text-[#141418] shadow-lg will-change-transform"
+      />
+
       {/* Tappable Zoom Level Pill (Phone/Tablet) — shown when zoomed or rotated away from fit */}
       {isLoaded &&
         !adaptiveProfile.showDesktopSideRail &&
@@ -15923,6 +12678,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       {/* Calibrated Edge Rulers & Interactive Proportion Scale Caliper */}
       {isLoaded && !transformState && (
+        <LazyPanelGate active={ruler.showEdgeRulers || ruler.showProportionBar}>
         <ProportionRulerOverlay
           ruler={ruler}
           canvasSize={canvasSize}
@@ -15937,10 +12693,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           panelsHidden={panelsHidden}
           onUpdateRuler={(partial) => setRuler((prev) => ({ ...prev, ...partial }))}
         />
+        </LazyPanelGate>
       )}
 
       {/* Floating Side-by-Side Reference Compare Window */}
       {reference && reference.visible && reference.mode === 'compare' && (
+        <Suspense fallback={null}>
         <ReferenceCompareWindow
           reference={reference}
           onUpdateReference={handleUpdateReference}
@@ -15953,10 +12711,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             setPoseBrowserOpen(true);
           }}
         />
+        </Suspense>
       )}
 
       {/* Optional Timed Pose Study Countdown Bar */}
       {poseSession && (poseSession.mode === 'trace' || reference) && (
+        <Suspense fallback={null}>
         <PoseSessionTimerBar
           remainingSeconds={poseSession.remainingSeconds}
           totalSeconds={poseSession.totalSeconds}
@@ -15971,6 +12731,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }}
           onStopSession={() => setPoseSession(null)}
         />
+        </Suspense>
       )}
 
       {/* Floating / Dockable Art Inspiration Video Player (lazy-mounted to dispose decoders when closed) */}
@@ -16135,6 +12896,41 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           selectedLayoutWidget={selectedLayoutWidget}
           snapDockEnabled={snapDockEnabled}
           brushLibraryOpen={brushLibraryOpen}
+          activeTool={activeTool}
+          activeCustomBrushId={activeCustomBrushId}
+          brushLibraries={brushLibraries}
+          onQuickSelectBrush={(brush) => {
+            setEyedropperMode(false);
+            setActiveCustomBrushId(null);
+            setActiveVariantKey(null);
+            replaceActiveSlotTool(brush);
+            assignBrushToActivePencilSlot({
+              label: TOOL_DESCRIPTIONS[brush]?.label ?? brush,
+              kind: 'brush',
+              brushTool: brush,
+            });
+            triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 8);
+          }}
+          onQuickSelectCustomBrush={(preset) => {
+            setEyedropperMode(false);
+            setActiveVariantKey(null);
+            if (preset.settings.shaderParams?.tipImageDataUrl) {
+              preloadCustomBrushTip(preset.settings.shaderParams.tipImageDataUrl);
+            }
+            setActiveCustomBrushId(preset.id);
+            replaceActiveSlotTool(preset.baseTool);
+            assignBrushToActivePencilSlot({
+              label: preset.name,
+              kind: 'custom',
+              brushTool: preset.baseTool,
+              customBrushId: preset.id,
+            });
+            triggerSPenHaptic(interfacePrefsRef.current.sPenHaptics, 8);
+          }}
+          onOpenBrushLibrary={() => {
+            closeAllPopovers();
+            setBrushLibraryOpen(true);
+          }}
           colorOpen={colorOpen}
           layersOpen={layersOpen}
           layersCount={layers.length}
@@ -16295,6 +13091,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       {/* Interactive Arrange, Dock & Size Editor for Floating Controls */}
       {!transformState && !selectionToolActive && !panelsHidden && (
+        <LazyPanelGate active={layoutEditMode}>
         <FloatingLayoutEditor
           open={layoutEditMode}
           layout={floatingLayout}
@@ -16314,9 +13111,11 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           onResetLayout={handleResetFloatingLayout}
           onDone={() => setLayoutEditMode(false)}
         />
+        </LazyPanelGate>
       )}
 
       {/* Procreate-Style Brush Library (Libraries, Sets, Custom Brushes, Pin/Recent, Import/Export) */}
+      <LazyPanelGate active={brushLibraryOpen}>
       <BrushLibraryPopover
         open={brushLibraryOpen}
         onClose={() => {
@@ -16606,6 +13405,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         detectedBrushCount={detectedBrushFiles.length}
         onShowToast={showToast}
       />
+      </LazyPanelGate>
 
       {photoTipCreatorOpen && (
         <Suspense fallback={null}>
@@ -16668,6 +13468,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       )}
 
       {/* Color Wheel, Recent Colors, Color Naming & Accessible Color Cards */}
+      <LazyPanelGate active={colorOpen}>
       <ColorPickerPopover
         open={colorOpen}
         onClose={() => setColorOpen(false)}
@@ -16691,8 +13492,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         multiColors={currentToolSetting.multiColors}
         onUpdateMultiColor={(patch) => handleUpdateToolDynamics(patch)}
       />
+      </LazyPanelGate>
 
       {/* Drawing Settings (Brush Studio) */}
+      <LazyPanelGate active={dynamicsOpen}>
       <ToolDynamicsPopover
         open={dynamicsOpen}
         onClose={() => setDynamicsOpen(false)}
@@ -16714,10 +13517,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           closeAllPopovers();
           setBrushStudioOpen(true);
         }}
+        onSaveAsPreset={handleSaveBrushStudioPreset}
         onUpdateSettings={handleUpdateToolDynamics}
         onResetTool={handleResetActiveTool}
         onResetAllTools={handleResetAllTools}
       />
+      </LazyPanelGate>
 
       {/* Phase 4: Interactive Brush Shader Studio (Live Test Pad, Tip Shapes, Grain/Pigment & .ABR) */}
       {brushStudioOpen && (
@@ -16738,6 +13543,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       )}
 
       {/* Dedicated StreamLine & Rope Stabilization Quick-Access Popover */}
+      <LazyPanelGate active={stabilizerOpen}>
       <StabilizerPopover
         open={stabilizerOpen}
         onClose={() => setStabilizerOpen(false)}
@@ -16790,8 +13596,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           showToast('Stabilizer reset for current brush');
         }}
       />
+      </LazyPanelGate>
 
       {/* Finger Offset Pointer Settings Popover */}
+      <LazyPanelGate active={offsetOpen}>
       <FingerOffsetPopover
         open={offsetOpen}
         onClose={() => setOffsetOpen(false)}
@@ -16801,8 +13609,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           setFingerPointer((prev) => ({ ...prev, ...partial }))
         }
       />
+      </LazyPanelGate>
 
       {/* Reference Picture Popover (Trace on Top or Compare Window) */}
+      <LazyPanelGate active={referenceOpen}>
       <ReferencePopover
         open={referenceOpen}
         onClose={() => setReferenceOpen(false)}
@@ -16817,6 +13627,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onStampReferenceToLayer={handleStampReferenceToLayer}
         onRemoveReference={handleRemoveReference}
       />
+      </LazyPanelGate>
 
       {/* Online Pose Archive & Model Settings Browser */}
       {poseBrowserOpen && (
@@ -16835,6 +13646,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       )}
 
       {/* Canvas & Layer Effects */}
+      <LazyPanelGate active={effectsOpen}>
       <EffectsPopover
         open={effectsOpen}
         onClose={() => {
@@ -16856,8 +13668,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onChangeBlendMode={handleChangeBlendMode}
         onOpenLiquify={handleOpenLiquify}
       />
+      </LazyPanelGate>
 
       {/* Dedicated Canvas & Paper Setup Sheet */}
+      <LazyPanelGate active={canvasSetupOpen}>
       <CanvasSetupPopover
         open={canvasSetupOpen}
         initialTab={canvasSetupInitialTab}
@@ -16945,8 +13759,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onOpenExportModal={() => setExportOpen(true)}
         onUpscaleCanvas2x={handleUpscaleCanvas2x}
       />
+      </LazyPanelGate>
 
       {/* Guides, Proportion Ruler & Perspective */}
+      <LazyPanelGate active={assistOpen}>
       <CanvasActionsPopover
         open={assistOpen}
         cleanMode={cleanMode}
@@ -17003,8 +13819,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           });
         }}
       />
+      </LazyPanelGate>
 
       {/* Layers Panel */}
+      <LazyPanelGate active={layersOpen}>
       <LayersPanel
         open={layersOpen}
         onClose={() => setLayersOpen(false)}
@@ -17063,8 +13881,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onRasterizeVectorLayer={handleRasterizeVectorLayer}
         onExportVectorSvg={(layerId) => handleExportSvg(undefined, false, layerId)}
       />
+      </LazyPanelGate>
 
       {/* Phase 2: Live GPU-Shader Adjustment Layer Editor */}
+      <LazyPanelGate active={editingAdjustmentLayerId !== null}>
       <AdjustmentLayerEditor
         open={editingAdjustmentLayerId !== null}
         layer={layers.find((l) => l.id === editingAdjustmentLayerId) ?? null}
@@ -17077,6 +13897,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           layers.findIndex((l) => l.id === editingAdjustmentLayerId) > 0
         }
       />
+      </LazyPanelGate>
 
       {/* Phase 2: Floating True Group Mask Painting Mode Banner */}
       <AnimatePresence>
@@ -17145,6 +13966,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       </AnimatePresence>
 
       {/* Streamlined 4-Tab Studio Settings (Layout, Gestures, S Pen, Access) */}
+      <LazyPanelGate active={actionsOpen}>
       <ActionsPopover
         open={actionsOpen}
         initialTab={actionsInitialTab}
@@ -17182,6 +14004,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           void runUpdateCheck(true, repoOverride);
         }}
       />
+      </LazyPanelGate>
 
       {/* Complete Searchable Help Guide Covering Every Studio Function */}
       {helpGuideOpen && (
@@ -17282,6 +14105,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
 
       {/* Interactive Text Tool Overlay (Live Preview, Drag Placement & Typography Controls) */}
       {textToolOpen && (
+        <Suspense fallback={null}>
         <TextToolOverlay
           open={textToolOpen}
           activeColor={color}
@@ -17298,10 +14122,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           onStampText={handleStampText}
           onCancel={() => setTextToolOpen(false)}
         />
+        </Suspense>
       )}
 
       {/* Photoshop-Style Precision Tools (Line, Curvature Pen/Curve, Rect, Ellipse, Polygon/Star, Gradient) */}
       {precisionToolsOpen && (
+        <Suspense fallback={null}>
         <PrecisionToolsOverlay
           open={precisionToolsOpen}
           initialMode={precisionInitialMode}
@@ -17323,6 +14149,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           onUndo={handleUndo}
           onClose={() => setPrecisionToolsOpen(false)}
         />
+        </Suspense>
       )}
 
       {/* Time-Lapse Replay Theater & MP4 Video Export (lazy-mounted) */}
@@ -17477,6 +14304,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       )}
 
       {/* Procreate Radial QuickMenu */}
+      <LazyPanelGate active={quickMenu.open}>
       <QuickMenuOverlay
         open={quickMenu.open}
         anchor={quickMenu.anchor}
@@ -17572,8 +14400,10 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           handleToggleAnimationAssist();
         }}
       />
+      </LazyPanelGate>
 
       {/* Procreate Three-Finger Swipe Down Copy & Paste Menu */}
+      <LazyPanelGate active={copyPasteOpen}>
       <CopyPasteMenuOverlay
         open={copyPasteOpen}
         hasClipboard={hasClipboard}
@@ -17586,6 +14416,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onCutAndPaste={handleCutAndPaste}
         onPaste={handlePaste}
       />
+      </LazyPanelGate>
 
       {/* Procreate Multi-Artwork Gallery */}
       {galleryOpen && (
@@ -17620,6 +14451,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       )}
 
       {/* Procreate Single Touch Gestures Companion (Accessibility Floating Window) */}
+      <LazyPanelGate active={interfacePrefs.singleTouchCompanion}>
       <SingleTouchCompanion
         open={interfacePrefs.singleTouchCompanion}
         panModeActive={singleTouchPanMode}
@@ -17664,6 +14496,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           handleUpdateInterfacePrefs({ singleTouchCompanion: false });
         }}
       />
+      </LazyPanelGate>
 
       {/* Floating Quick-Access Room & Chat Bar while connected */}
       {collabRoomCode &&
@@ -17801,12 +14634,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       )}
 
       {/* Non-blocking prompt when downloaded brushes are detected outside the app */}
+      <LazyPanelGate active={!galleryOpen && detectedBrushFiles.length > 0}>
       <BrushWatchPrompt
         files={galleryOpen ? [] : detectedBrushFiles}
         busy={importingDetectedBrushes}
         onAddSelected={handleAddDetectedBrushes}
         onDismissAll={handleDismissDetectedBrushes}
       />
+      </LazyPanelGate>
 
       {/* Confirm Erase Layer dialog triggered by double-tapping the Eraser */}
       <AnimatePresence>
