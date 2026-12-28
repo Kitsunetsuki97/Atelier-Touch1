@@ -8,7 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(atelier_native SHARED
     atelier_engine.cpp
     native_platform.cpp
-    native_bridge.cpp
+    jni_surface_bridge.cpp
 )
 
 target_include_directories(atelier_native PRIVATE

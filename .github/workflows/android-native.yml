@@ -1,4 +1,4 @@
-name: Build Android NDK APK
+name: Build Pure Native Android NDK APK
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-ndk-build-${{ github.ref }}
+  group: android-native-ndk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -35,8 +35,8 @@ jobs:
         BUILT_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
         SHORT_SHA="${COMMIT_SHA:0:7}"
         VERSION_CODE="$(( RUN_NUMBER + 10 ))"
-        VERSION_NAME="1.0.${RUN_NUMBER}"
-        APK_NAME="atelier-touch-ndk-version-${VERSION_NAME}.apk"
+        VERSION_NAME="2.0.${RUN_NUMBER}"
+        APK_NAME="atelier-touch-native-${VERSION_NAME}.apk"
         COMMIT_MSG="$(git log -1 --pretty=%s | tr '\r\n' ' ')"
         DELIM="EOF_MSG_$(date +%s%N)"
         echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
@@ -50,36 +50,18 @@ jobs:
           echo "${DELIM}"
         } >> "$GITHUB_OUTPUT"
 
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@v2
-      with:
-        bun-version: latest
-
-    - name: Install web dependencies
-      run: bun install --frozen-lockfile
-
-    - name: Build web bundle
-      env:
-        VITE_GITHUB_REPO: ${{ github.repository }}
-        VITE_APP_COMMIT_SHA: ${{ github.sha }}
-        VITE_APP_BUILD_NUMBER: ${{ steps.meta.outputs.version_code }}
-        VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-        VITE_APP_BUILT_AT: ${{ steps.meta.outputs.built_at }}
+    - name: Verify zero WebView / Capacitor / Cordova / dist staging in Android host
       run: |
-        rm -rf dist
-        bun run build
-        test -f dist/index.html
-
-    - name: Stage web assets into Android NDK project (1:1)
-      run: |
-        rm -rf android/app/src/main/assets/public \
-               android/app/src/main/assets/capacitor.config.json \
-               android/app/src/main/assets/capacitor.plugins.json
-        mkdir -p android/app/src/main/assets
-        cp -r dist android/app/src/main/assets/public
-        test -f android/app/src/main/assets/public/index.html
-        diff -ru dist android/app/src/main/assets/public
-        echo "Verified exact 1:1 asset sync: dist <-> android/app/src/main/assets/public (zero Capacitor files)"
+        if [ -d android/app/src/main/assets/public ]; then
+          echo "ERROR: Found staged dist/ directory at android/app/src/main/assets/public"
+          exit 1
+        fi
+        if grep -rnIE 'android\.webkit|WebView|WebViewAssetLoader|JavascriptInterface|capacitor|cordova' \
+          android/app/src/main/java android/app/src/main/cpp android/app/build.gradle android/app/proguard-rules.pro; then
+          echo "ERROR: Found forbidden WebView/Capacitor/Cordova reference in native Android host"
+          exit 1
+        fi
+        echo "Verified zero WebView, Capacitor, Cordova, and dist/ staging."
 
     - name: Set up JDK 21
       uses: actions/setup-java@v5
@@ -125,10 +107,6 @@ jobs:
         fi
         ls -ld "${RESOLVED_SDK_ROOT}/ndk/${NDK_VERSION}" "${RESOLVED_SDK_ROOT}/cmake/${CMAKE_VERSION}"
 
-    # WARNING: actions/cache@v4 evicts unused cache entries after 7 days, which
-    # resets ~/.android/debug.keystore and breaks in-place APK upgrades.
-    # Configure ANDROID_KEYSTORE_BASE64 (plus password/alias secrets) for
-    # permanently consistent signing keys across runs.
     - name: Cache persistent debug keystore
       uses: actions/cache@v4
       with:
@@ -161,14 +139,11 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "Created cached debug keystore (~/.android/debug.keystore)."
-          else
-            echo "Restored cached debug keystore (~/.android/debug.keystore)."
           fi
           echo "use_secret=false" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Build Debug NDK APK
+    - name: Build Debug Native APK
       working-directory: ./android
       env:
         USE_SECRET: ${{ steps.signing.outputs.use_secret }}
@@ -180,7 +155,7 @@ jobs:
         VERSION_NAME: ${{ steps.meta.outputs.version_name }}
       run: |
         chmod +x ./gradlew
-        rm -rf app/build/intermediates/assets app/build/outputs/apk/debug/app-debug.apk
+        rm -rf app/build/outputs/apk/debug/app-debug.apk
         if [ "$USE_SECRET" = "true" ]; then
           ACTUAL_KEY_PASS="${KEY_PASS:-$STORE_PASS}"
           ./gradlew assembleDebug \
@@ -200,7 +175,7 @@ jobs:
             -PcmakeVersion="$CMAKE_VERSION"
         fi
 
-    - name: Verify Release NDK APK build (non-publishing)
+    - name: Verify Release Native APK build
       working-directory: ./android
       env:
         VERSION_CODE: ${{ steps.meta.outputs.version_code }}
@@ -219,24 +194,44 @@ jobs:
         cp "android/app/build/outputs/apk/debug/app-debug.apk" "${APK_NAME}"
         ls -lh "${APK_NAME}"
 
-    - name: Verify C++/NDK binaries & zero Capacitor leftovers in APK
+    - name: Verify libatelier_native.so ABIs, 16 KB ELF page alignment, and zero leftovers
       env:
         APK_NAME: ${{ steps.meta.outputs.apk_name }}
       run: |
-        echo "Checking packaged C++20/NDK libraries in ${APK_NAME}:"
-        unzip -l "$APK_NAME" | grep 'libatelier_native.so'
+        READELF="${RESOLVED_SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+        if [ ! -x "$READELF" ]; then
+          READELF="$(command -v readelf)"
+        fi
+        WORKDIR="$(mktemp -d)"
+        trap 'rm -rf "$WORKDIR"' EXIT
+        unzip -q "$APK_NAME" "lib/*" -d "$WORKDIR"
+
         IFS=',' read -ra ABIS <<< "$NATIVE_ABIS"
         for ABI in "${ABIS[@]}"; do
-          if ! unzip -l "$APK_NAME" | grep -q "lib/${ABI}/libatelier_native.so"; then
+          SO_PATH="${WORKDIR}/lib/${ABI}/libatelier_native.so"
+          if [ ! -f "$SO_PATH" ]; then
             echo "ERROR: Missing lib/${ABI}/libatelier_native.so in ${APK_NAME}"
             exit 1
           fi
+          ALIGN_HEX="$("$READELF" -lW "$SO_PATH" | awk '/LOAD/ {print $NF}' | head -n 1)"
+          ALIGN_DEC="$(( ALIGN_HEX ))"
+          echo "lib/${ABI}/libatelier_native.so LOAD alignment: ${ALIGN_HEX} (${ALIGN_DEC} bytes)"
+          if [ "$ALIGN_DEC" -lt 16384 ]; then
+            echo "ERROR: lib/${ABI}/libatelier_native.so is NOT 16 KB page-aligned (got ${ALIGN_HEX})"
+            exit 1
+          fi
         done
-        if unzip -l "$APK_NAME" | grep -iE 'capacitor|cordova'; then
-          echo "ERROR: Found unexpected Capacitor/Cordova files inside ${APK_NAME}"
+
+        if unzip -l "$APK_NAME" | grep -iE 'capacitor|cordova|assets/public/|webview'; then
+          echo "ERROR: Found forbidden Capacitor/Cordova/assets/public/WebView files inside ${APK_NAME}"
           exit 1
         fi
-        echo "Verified pure C++20/NDK APK (no Capacitor/Cordova) across ABIs: ${NATIVE_ABIS}"
+
+        ZIPALIGN="$(find "${RESOLVED_SDK_ROOT}/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)"
+        if [ -n "$ZIPALIGN" ] && [ -x "$ZIPALIGN" ]; then
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK_NAME" | tail -n 5
+        fi
+        echo "Verified pure native C++20/NDK APK across ABIs (${NATIVE_ABIS}) with 16 KB ELF alignment."
 
     - name: Generate version.json
       env:
@@ -249,32 +244,34 @@ jobs:
         BUILT_AT: ${{ steps.meta.outputs.built_at }}
         RELEASE_NOTES: ${{ steps.meta.outputs.commit_msg }}
       run: |
-        bun -e '
-          const fs = require("fs");
-          const repo = process.env.REPO;
-          const apkName = process.env.APK_NAME;
-          const assetSizeBytes = fs.statSync(apkName).size;
-          const payload = {
-            repo,
-            commitSha: process.env.COMMIT_SHA,
-            shortSha: process.env.SHORT_SHA,
-            buildNumber: Number(process.env.BUILD_NUMBER),
-            versionName: process.env.VERSION_NAME,
-            builtAt: process.env.BUILT_AT,
-            apkFileName: apkName,
-            assetSizeBytes,
-            runtime: "cpp-ndk",
-            nativeEngine: "atelier_native",
-            cppStandard: "C++20",
-            ndkVersion: process.env.NDK_VERSION,
-            cmakeVersion: process.env.CMAKE_VERSION,
-            nativeAbis: (process.env.NATIVE_ABIS || "").split(",").filter(Boolean),
-            releaseNotes: (process.env.RELEASE_NOTES || "").trim() || "Latest C++/NDK build from main.",
-            apkUrl: `https://github.com/${repo}/releases/download/latest/${apkName}`,
-            releaseUrl: `https://github.com/${repo}/releases/tag/latest`,
-          };
-          fs.writeFileSync("version.json", JSON.stringify(payload, null, 2));
-        '
+        python3 - <<'PY'
+        import json, os
+        repo = os.environ["REPO"]
+        apk_name = os.environ["APK_NAME"]
+        payload = {
+            "repo": repo,
+            "commitSha": os.environ["COMMIT_SHA"],
+            "shortSha": os.environ["SHORT_SHA"],
+            "buildNumber": int(os.environ["BUILD_NUMBER"]),
+            "versionName": os.environ["VERSION_NAME"],
+            "builtAt": os.environ["BUILT_AT"],
+            "apkFileName": apk_name,
+            "assetSizeBytes": os.path.getsize(apk_name),
+            "runtime": "pure-native-android-gles3",
+            "ui": "jetpack-compose",
+            "nativeEngine": "atelier_native",
+            "cppStandard": "C++20",
+            "ndkVersion": os.environ["NDK_VERSION"],
+            "cmakeVersion": os.environ["CMAKE_VERSION"],
+            "nativeAbis": [a for a in os.environ["NATIVE_ABIS"].split(",") if a],
+            "elfPageAlignment": 16384,
+            "releaseNotes": os.environ.get("RELEASE_NOTES", "").strip() or "Pure native Android C++20/NDK build from main.",
+            "apkUrl": f"https://github.com/{repo}/releases/download/latest/{apk_name}",
+            "releaseUrl": f"https://github.com/{repo}/releases/tag/latest",
+        }
+        with open("version.json", "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        PY
 
     - name: Move latest tag to current commit
       env:
@@ -283,24 +280,23 @@ jobs:
         git tag -f latest "$COMMIT_SHA"
         git push origin refs/tags/latest --force
 
-    - name: Publish APK & update metadata to GitHub Releases
+    - name: Publish APK & version.json to GitHub Releases
       uses: softprops/action-gh-release@v2
       with:
         tag_name: latest
         target_commitish: ${{ github.sha }}
-        name: Atelier Touch v${{ steps.meta.outputs.version_name }} (C++/NDK)
+        name: Atelier Touch v${{ steps.meta.outputs.version_name }} (Native GLES3 + NDK)
         body: |
           ${{ steps.meta.outputs.commit_msg }}
 
           - **Version:** `${{ steps.meta.outputs.version_name }}`
           - **Build:** `#${{ steps.meta.outputs.version_code }}`
-          - **Runtime:** Pure Android + C++20/NDK (`atelier_native`, zero Capacitor)
+          - **Runtime:** Pure Native Android (`SurfaceView` + `EGL14`/GLES 3.x + Jetpack Compose + C++20/NDK)
+          - **WebView / Capacitor:** None (removed)
           - **NDK / CMake:** `${{ env.NDK_VERSION }}` / `${{ env.CMAKE_VERSION }}`
-          - **ABIs:** `${{ env.NATIVE_ABIS }}`
+          - **ABIs & Alignment:** `${{ env.NATIVE_ABIS }}` (16 KB ELF page-aligned)
           - **Commit:** `${{ github.sha }}`
           - **Built:** `${{ steps.meta.outputs.built_at }}`
-
-          Download `${{ steps.meta.outputs.apk_name }}` below to update Atelier Touch on Android.
         files: |
           ${{ steps.meta.outputs.apk_name }}
           version.json

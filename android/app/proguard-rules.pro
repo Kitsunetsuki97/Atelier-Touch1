@@ -1,13 +1,10 @@
-# ProGuard / R8 rules for Atelier Touch (pure Android + C++20/NDK)
+# ProGuard / R8 rules for Atelier Touch (pure native Android + C++20/NDK)
 
 -keepattributes *Annotation*,EnclosingMethod,InnerClasses,Signature
 
-# Preserve WebView JavascriptInterface and native JNI entry points
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
+# Preserve native JNI entry points
 -keepclasseswithmembernames class * {
     native <methods>;
 }
 -keep public class com.ateliertouch.studio.MainActivity { *; }
--keep public class com.ateliertouch.studio.AtelierNativeBridge { *; }
+-keep public class com.ateliertouch.studio.NativeEngineBridge { *; }
