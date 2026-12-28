@@ -8841,7 +8841,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       const persp = perspectiveRef.current;
       const isPen = e.pointerType === 'pen';
       const moveBudgetStart = performance.now();
-      const moveBudgetMs = isPen ? 6 : 4;
+      const moveBudgetMs = isPen ? 20 : 14;
       const minCoalescedDistSq = isPen ? 0.56 : 2.25;
       let lastEvX = Number.NaN;
       let lastEvY = Number.NaN;
@@ -8855,8 +8855,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           const edy = sampleEv.clientY - lastEvY;
           if (edx * edx + edy * edy < minCoalescedDistSq) continue;
         }
-        if (!isLast && performance.now() - moveBudgetStart > moveBudgetMs) {
-          i = eventsToProcess.length - 2;
+        // Only thin out alternate intermediate points under extreme frame spikes so curves
+        // stay smooth instead of collapsing into jagged straight polygon segments.
+        if (!isLast && (i & 1) === 1 && performance.now() - moveBudgetStart > moveBudgetMs) {
           continue;
         }
         lastEvX = sampleEv.clientX;

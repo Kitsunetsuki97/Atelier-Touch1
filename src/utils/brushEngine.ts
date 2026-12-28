@@ -884,7 +884,8 @@ function renderDab(
   segAngle: number,
   velocity: number,
   distance: number,
-  dwellBoost = 1
+  dwellBoost = 1,
+  alphaComp = 1
 ): void {
   const sp = session.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
   const isEraser = session.tool === 'eraser';
@@ -1199,40 +1200,56 @@ function renderDab(
   // Note: Eraser strokes always accumulate their alpha mask onto a blank live/mask buffer via
   // source-over; the layer compositor applies `destination-out` when subtracting the stroke mask.
   if (!useGrain && !useDual && !useOilImpasto) {
-    const fastTip = tipCanvas ?? getCachedRadialTip(radius, hardness, activeHex, rgb);
+    const useSolidTinyDot = !tipCanvas && radius <= 4 && hardness >= 0.9 && roundness >= 0.995;
+    const fastTip = useSolidTinyDot
+      ? null
+      : tipCanvas ?? getCachedRadialTip(radius, hardness, activeHex, rgb);
+    const drawAlpha =
+      alphaComp > 1.02 && dabDrawAlpha < 0.999
+        ? clamp(1 - Math.pow(1 - dabDrawAlpha, Math.min(6, alphaComp)), 0.01, 1)
+        : dabDrawAlpha;
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'medium';
-    ctx.globalAlpha = dabDrawAlpha;
-    const directHalfExtent = fastTip
-      ? Math.max(radius, radius * (fastTip.height / Math.max(1, fastTip.width)))
-      : radius;
-    const useSolidTinyDot = !fastTip && radius <= 4 && hardness >= 0.9;
+    ctx.globalAlpha = drawAlpha;
+    const tipAspect = fastTip ? fastTip.height / Math.max(1, fastTip.width) : 1;
+    const directHalfExtent = fastTip ? Math.max(radius, radius * tipAspect) : radius;
+    const tipW = radius * 2;
+    const tipH = tipW * tipAspect;
+    const dotR = Math.max(0.45, radius);
     if (useSolidTinyDot) {
       ctx.fillStyle = activeHex;
     }
+    const needsTransform = roundness < 0.995;
     for (let i = 0; i < symCount; i++) {
       const ptx = symPoints ? symPoints[i].x : dabX;
       const pty = symPoints ? symPoints[i].y : dabY;
       const ang = symAngles ? symAngles[i] : baseAngle;
       expandBoundsForPoint(session, ptx, pty, directHalfExtent + 4);
-      ctx.save();
-      ctx.translate(ptx, pty);
-      if (ang !== 0) ctx.rotate(ang);
-      if (roundness < 0.995) ctx.scale(1, roundness);
-      if (fastTip) {
-        const aspect = fastTip.height / Math.max(1, fastTip.width);
-        const w = radius * 2;
-        const h = w * aspect;
-        ctx.drawImage(fastTip, -w * 0.5, -h * 0.5, w, h);
-      } else if (useSolidTinyDot) {
+      if (useSolidTinyDot) {
         ctx.beginPath();
-        ctx.arc(0, 0, Math.max(0.45, radius), 0, Math.PI * 2);
+        ctx.arc(ptx, pty, dotR, 0, Math.PI * 2);
         ctx.fill();
+      } else if (ang === 0 && !needsTransform) {
+        if (fastTip) {
+          ctx.drawImage(fastTip, ptx - radius, pty - tipH * 0.5, tipW, tipH);
+        } else {
+          ctx.translate(ptx, pty);
+          drawRadialTip(ctx, radius, hardness, rgb);
+          ctx.translate(-ptx, -pty);
+        }
       } else {
-        drawRadialTip(ctx, radius, hardness, rgb);
+        ctx.save();
+        ctx.translate(ptx, pty);
+        if (ang !== 0) ctx.rotate(ang);
+        if (needsTransform) ctx.scale(1, roundness);
+        if (fastTip) {
+          ctx.drawImage(fastTip, -radius, -tipH * 0.5, tipW, tipH);
+        } else {
+          drawRadialTip(ctx, radius, hardness, rgb);
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
     ctx.restore();
     session.stampIndex++;
@@ -1332,10 +1349,14 @@ function renderDab(
   const jV = session.grainOffsetY * fSize;
   const patScale = 1 / grainStep;
 
+  const scratchAlpha =
+    alphaComp > 1.02 && dabDrawAlpha < 0.999
+      ? clamp(1 - Math.pow(1 - dabDrawAlpha, Math.min(6, alphaComp)), 0.01, 1)
+      : dabDrawAlpha;
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'medium';
-  ctx.globalAlpha = dabDrawAlpha;
+  ctx.globalAlpha = scratchAlpha;
 
   for (let i = 0; i < symCount; i++) {
     const ptx = symPoints ? symPoints[i].x : dabX;
@@ -1624,9 +1645,26 @@ export function renderStrokeSegment(
   }
 
   const segAngle = Math.atan2(dy, dx);
+  const sp = session.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
+  const isScatter = Math.max(sp.scatter ?? 0, session.scatterRandomness) > 0.02;
   const spacing = getStepSpacing(session);
-  const maxSteps = spacing < 0.75 ? 56 : 48;
-  const steps = Math.max(1, Math.min(maxSteps, Math.ceil(dist / spacing)));
+  const rawSteps = Math.max(1, Math.ceil(dist / spacing));
+  let steps: number;
+  if (session.smoothInkActive) {
+    steps = Math.max(1, Math.min(16, rawSteps));
+  } else if (isScatter) {
+    steps = Math.max(1, Math.min(96, rawSteps));
+  } else {
+    // Preserve >=72% dab overlap on fast flicks so strokes never break into dotted beads.
+    const maxContinuousGap = Math.max(0.55, session.size * 0.28);
+    const minSolidSteps = Math.ceil(dist / maxContinuousGap);
+    const preferredSteps = Math.min(rawSteps, 96);
+    steps = Math.max(1, Math.min(360, Math.max(minSolidSteps, preferredSteps)));
+  }
+  const alphaComp =
+    !session.smoothInkActive && !isScatter && steps < rawSteps
+      ? (dist / steps) / spacing
+      : 1;
 
   const startX = session.lastPoint.x;
   const startY = session.lastPoint.y;
@@ -1722,7 +1760,8 @@ export function renderStrokeSegment(
       dabAngle,
       session.smoothedVelocity,
       startDist + dist * t,
-      1
+      1,
+      alphaComp
     );
   }
 
