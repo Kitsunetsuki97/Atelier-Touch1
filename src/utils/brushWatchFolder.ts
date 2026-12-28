@@ -1,6 +1,5 @@
-import { Directory, Filesystem } from '@capacitor/filesystem';
 import { getBrushFormatLabel, isSupportedBrushFilename } from './brushFormatUtils';
-import { isCapacitorNative } from './nativeAndroid';
+import { getAtelierNativeBridge, isCapacitorNative } from './nativeAndroid';
 
 /**
  * Downloaded Brushes Folder Watcher
@@ -193,11 +192,7 @@ export async function getBrushWatchStatus(): Promise<BrushWatchStatus> {
 export async function connectDownloadedBrushesFolder(): Promise<BrushWatchStatus> {
   if (isCapacitorNative()) {
     try {
-      await Filesystem.mkdir({
-        path: 'AtelierTouch/Brushes',
-        directory: Directory.Documents,
-        recursive: true,
-      });
+      getAtelierNativeBridge()?.ensureDocumentsDir('AtelierTouch/Brushes');
     } catch {
       // Folder may already exist
     }
@@ -261,47 +256,41 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 }
 
 async function scanNativeBrushFolders(handled: Set<string>): Promise<DetectedBrushFile[]> {
+  const bridge = getAtelierNativeBridge();
+  if (!bridge) return [];
+
   const folders = ['AtelierTouch/Brushes', 'Brushes'];
   const detected: DetectedBrushFile[] = [];
 
   for (const rel of folders) {
     try {
-      await Filesystem.mkdir({
-        path: rel,
-        directory: Directory.Documents,
-        recursive: true,
-      }).catch(() => {});
+      bridge.ensureDocumentsDir(rel);
+      const rawJson = bridge.listDocumentsDir(rel);
+      const listing = JSON.parse(rawJson) as Array<{ name?: string; size?: number; mtime?: number }>;
+      if (!Array.isArray(listing)) continue;
 
-      const listing = await Filesystem.readdir({
-        path: rel,
-        directory: Directory.Documents,
-      });
-
-      for (const entry of listing.files) {
-        if (entry.type !== 'file') continue;
-        if (!isSupportedBrushFilename(entry.name)) continue;
+      for (const entry of listing) {
+        const name = typeof entry.name === 'string' ? entry.name : '';
+        if (!name || !isSupportedBrushFilename(name)) continue;
         const size = Number(entry.size || 0);
         const mtime = Number(entry.mtime || 0);
-        const fp = makeBrushFingerprint(entry.name, size, mtime);
+        const fp = makeBrushFingerprint(name, size, mtime);
         if (handled.has(fp)) continue;
 
-        const filePath = `${rel}/${entry.name}`;
+        const filePath = `${rel}/${name}`;
         detected.push({
           fingerprint: fp,
-          name: entry.name,
-          formatLabel: getBrushFormatLabel(entry.name),
+          name,
+          formatLabel: getBrushFormatLabel(name),
           size,
           lastModified: mtime,
           sourcePath: `Documents/${filePath}`,
           loadBuffer: async () => {
-            const read = await Filesystem.readFile({
-              path: filePath,
-              directory: Directory.Documents,
-            });
-            if (typeof read.data === 'string') {
-              return base64ToArrayBuffer(read.data);
+            const b64 = bridge.readDocumentsFileBase64(filePath, 40 * 1024 * 1024);
+            if (!b64) {
+              throw new Error(`Failed to read native brush file: ${filePath}`);
             }
-            return read.data.arrayBuffer();
+            return base64ToArrayBuffer(b64);
           },
         });
       }

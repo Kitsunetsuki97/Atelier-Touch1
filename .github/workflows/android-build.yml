@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android NDK APK
 
 on:
   push:
@@ -9,12 +9,16 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-build-${{ github.ref }}
+  group: android-ndk-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: '27.2.12479018'
+      CMAKE_VERSION: '3.22.1'
+      NATIVE_ABIS: 'arm64-v8a,armeabi-v7a,x86_64'
 
     steps:
     - name: Checkout code
@@ -32,7 +36,7 @@ jobs:
         SHORT_SHA="${COMMIT_SHA:0:7}"
         VERSION_CODE="$(( RUN_NUMBER + 10 ))"
         VERSION_NAME="1.0.${RUN_NUMBER}"
-        APK_NAME="atelier-touch-version-${VERSION_NAME}.apk"
+        APK_NAME="atelier-touch-ndk-version-${VERSION_NAME}.apk"
         COMMIT_MSG="$(git log -1 --pretty=%s | tr '\r\n' ' ')"
         DELIM="EOF_MSG_$(date +%s%N)"
         echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
@@ -51,15 +55,10 @@ jobs:
       with:
         bun-version: latest
 
-    - name: Setup Node 24
-      uses: actions/setup-node@v4
-      with:
-        node-version: '24'
-
-    - name: Install dependencies
+    - name: Install web dependencies
       run: bun install --frozen-lockfile
 
-    - name: Build web app
+    - name: Build web bundle
       env:
         VITE_GITHUB_REPO: ${{ github.repository }}
         VITE_APP_COMMIT_SHA: ${{ github.sha }}
@@ -71,27 +70,16 @@ jobs:
         bun run build
         test -f dist/index.html
 
-    - name: Sync Capacitor Android
+    - name: Stage web assets into Android NDK project (1:1)
       run: |
-        node -v
         rm -rf android/app/src/main/assets/public \
                android/app/src/main/assets/capacitor.config.json \
                android/app/src/main/assets/capacitor.plugins.json
-        ./node_modules/.bin/cap sync android
+        mkdir -p android/app/src/main/assets
+        cp -r dist android/app/src/main/assets/public
         test -f android/app/src/main/assets/public/index.html
-        diff -ru \
-          --exclude='cordova.js' \
-          --exclude='cordova_plugins.js' \
-          --exclude='cordova-js-src' \
-          dist android/app/src/main/assets/public
-        node -e '
-          const fs = require("fs");
-          const assert = require("assert");
-          const src = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
-          const synced = JSON.parse(fs.readFileSync("android/app/src/main/assets/capacitor.config.json", "utf8"));
-          assert.deepStrictEqual(synced, src);
-          console.log("Verified 1:1 sync: dist <-> android/app/src/main/assets/public and capacitor.config.json");
-        '
+        diff -ru dist android/app/src/main/assets/public
+        echo "Verified exact 1:1 asset sync: dist <-> android/app/src/main/assets/public (zero Capacitor files)"
 
     - name: Set up JDK 21
       uses: actions/setup-java@v5
@@ -101,6 +89,41 @@ jobs:
 
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v4
+
+    - name: Resolve Android SDK path
+      run: |
+        SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        echo "RESOLVED_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+        echo "Android SDK root: ${SDK_ROOT}"
+
+    - name: Cache Android NDK & CMake
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ env.RESOLVED_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+          ${{ env.RESOLVED_SDK_ROOT }}/cmake/${{ env.CMAKE_VERSION }}
+        key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}-cmake-${{ env.CMAKE_VERSION }}
+
+    - name: Ensure Android NDK & CMake are installed
+      run: |
+        SDKMANAGER="${RESOLVED_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -x "$SDKMANAGER" ]; then
+          SDKMANAGER="$(command -v sdkmanager)"
+        fi
+        NEED_INSTALL=()
+        if [ ! -d "${RESOLVED_SDK_ROOT}/ndk/${NDK_VERSION}" ]; then
+          NEED_INSTALL+=("ndk;${NDK_VERSION}")
+        fi
+        if [ ! -d "${RESOLVED_SDK_ROOT}/cmake/${CMAKE_VERSION}" ]; then
+          NEED_INSTALL+=("cmake;${CMAKE_VERSION}")
+        fi
+        if [ "${#NEED_INSTALL[@]}" -gt 0 ]; then
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "${NEED_INSTALL[@]}"
+        else
+          echo "NDK ${NDK_VERSION} and CMake ${CMAKE_VERSION} already present."
+        fi
+        ls -ld "${RESOLVED_SDK_ROOT}/ndk/${NDK_VERSION}" "${RESOLVED_SDK_ROOT}/cmake/${CMAKE_VERSION}"
 
     # WARNING: actions/cache@v4 evicts unused cache entries after 7 days, which
     # resets ~/.android/debug.keystore and breaks in-place APK upgrades.
@@ -145,7 +168,7 @@ jobs:
           echo "use_secret=false" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Build Debug APK
+    - name: Build Debug NDK APK
       working-directory: ./android
       env:
         USE_SECRET: ${{ steps.signing.outputs.use_secret }}
@@ -163,6 +186,8 @@ jobs:
           ./gradlew assembleDebug \
             -PappVersionCode="$VERSION_CODE" \
             -PappVersionName="$VERSION_NAME" \
+            -PndkVersion="$NDK_VERSION" \
+            -PcmakeVersion="$CMAKE_VERSION" \
             -PsigningStoreFile="$KEYSTORE_PATH" \
             -PsigningStorePassword="$STORE_PASS" \
             -PsigningKeyAlias="$KEY_ALIAS" \
@@ -170,10 +195,12 @@ jobs:
         else
           ./gradlew assembleDebug \
             -PappVersionCode="$VERSION_CODE" \
-            -PappVersionName="$VERSION_NAME"
+            -PappVersionName="$VERSION_NAME" \
+            -PndkVersion="$NDK_VERSION" \
+            -PcmakeVersion="$CMAKE_VERSION"
         fi
 
-    - name: Verify Release APK build (non-publishing)
+    - name: Verify Release NDK APK build (non-publishing)
       working-directory: ./android
       env:
         VERSION_CODE: ${{ steps.meta.outputs.version_code }}
@@ -181,7 +208,9 @@ jobs:
       run: |
         ./gradlew assembleRelease \
           -PappVersionCode="$VERSION_CODE" \
-          -PappVersionName="$VERSION_NAME"
+          -PappVersionName="$VERSION_NAME" \
+          -PndkVersion="$NDK_VERSION" \
+          -PcmakeVersion="$CMAKE_VERSION"
 
     - name: Package versioned APK
       env:
@@ -189,6 +218,25 @@ jobs:
       run: |
         cp "android/app/build/outputs/apk/debug/app-debug.apk" "${APK_NAME}"
         ls -lh "${APK_NAME}"
+
+    - name: Verify C++/NDK binaries & zero Capacitor leftovers in APK
+      env:
+        APK_NAME: ${{ steps.meta.outputs.apk_name }}
+      run: |
+        echo "Checking packaged C++20/NDK libraries in ${APK_NAME}:"
+        unzip -l "$APK_NAME" | grep 'libatelier_native.so'
+        IFS=',' read -ra ABIS <<< "$NATIVE_ABIS"
+        for ABI in "${ABIS[@]}"; do
+          if ! unzip -l "$APK_NAME" | grep -q "lib/${ABI}/libatelier_native.so"; then
+            echo "ERROR: Missing lib/${ABI}/libatelier_native.so in ${APK_NAME}"
+            exit 1
+          fi
+        done
+        if unzip -l "$APK_NAME" | grep -iE 'capacitor|cordova'; then
+          echo "ERROR: Found unexpected Capacitor/Cordova files inside ${APK_NAME}"
+          exit 1
+        fi
+        echo "Verified pure C++20/NDK APK (no Capacitor/Cordova) across ABIs: ${NATIVE_ABIS}"
 
     - name: Generate version.json
       env:
@@ -201,7 +249,7 @@ jobs:
         BUILT_AT: ${{ steps.meta.outputs.built_at }}
         RELEASE_NOTES: ${{ steps.meta.outputs.commit_msg }}
       run: |
-        node -e '
+        bun -e '
           const fs = require("fs");
           const repo = process.env.REPO;
           const apkName = process.env.APK_NAME;
@@ -215,7 +263,13 @@ jobs:
             builtAt: process.env.BUILT_AT,
             apkFileName: apkName,
             assetSizeBytes,
-            releaseNotes: (process.env.RELEASE_NOTES || "").trim() || "Latest build from main.",
+            runtime: "cpp-ndk",
+            nativeEngine: "atelier_native",
+            cppStandard: "C++20",
+            ndkVersion: process.env.NDK_VERSION,
+            cmakeVersion: process.env.CMAKE_VERSION,
+            nativeAbis: (process.env.NATIVE_ABIS || "").split(",").filter(Boolean),
+            releaseNotes: (process.env.RELEASE_NOTES || "").trim() || "Latest C++/NDK build from main.",
             apkUrl: `https://github.com/${repo}/releases/download/latest/${apkName}`,
             releaseUrl: `https://github.com/${repo}/releases/tag/latest`,
           };
@@ -234,12 +288,15 @@ jobs:
       with:
         tag_name: latest
         target_commitish: ${{ github.sha }}
-        name: Atelier Touch v${{ steps.meta.outputs.version_name }}
+        name: Atelier Touch v${{ steps.meta.outputs.version_name }} (C++/NDK)
         body: |
           ${{ steps.meta.outputs.commit_msg }}
 
           - **Version:** `${{ steps.meta.outputs.version_name }}`
           - **Build:** `#${{ steps.meta.outputs.version_code }}`
+          - **Runtime:** Pure Android + C++20/NDK (`atelier_native`, zero Capacitor)
+          - **NDK / CMake:** `${{ env.NDK_VERSION }}` / `${{ env.CMAKE_VERSION }}`
+          - **ABIs:** `${{ env.NATIVE_ABIS }}`
           - **Commit:** `${{ github.sha }}`
           - **Built:** `${{ steps.meta.outputs.built_at }}`
 
