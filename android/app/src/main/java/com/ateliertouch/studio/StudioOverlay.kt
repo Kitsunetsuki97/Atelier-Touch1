@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -46,7 +48,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -1439,6 +1445,7 @@ fun StudioOverlay(
                 onSetSymmetryMode = onSetSymmetryMode,
                 onSetPerspectiveGuide = onSetPerspectiveGuide,
                 onResizeCanvas = onResizeCanvas,
+                onUpscaleCanvas2x = onUpscaleCanvas2x,
                 onFitCanvas = onFitCanvas,
                 onToggleViewFlipX = onToggleViewFlipX,
                 onOpenEffects = { onSetModal(ActiveModal.EFFECTS) },
@@ -1554,6 +1561,10 @@ fun StudioOverlay(
                 onExportAtelier = ext.onExportAtelierPackage,
                 onImportAtelier = {
                     ext.onImportAtelierPackage()
+                    onSetModal(ActiveModal.NONE)
+                },
+                onImportPsd = {
+                    onImportPsd()
                     onSetModal(ActiveModal.NONE)
                 },
             )
@@ -1877,7 +1888,10 @@ fun StudioOverlay(
 
         // --- ANIMATED OPENING SPLASH SCREEN (overlays full studio on launch) ---
         if (state.showSplash) {
-            OpeningSplashScreen(onFinished = onSplashFinished)
+            OpeningSplashScreen(
+                isDark = palette.isDark,
+                onFinished = onSplashFinished,
+            )
         }
     }
     }
@@ -2634,6 +2648,7 @@ private fun RightStudioDrawer(
     onSetSymmetryMode: (Int) -> Unit,
     onSetPerspectiveGuide: (Int, Float) -> Unit,
     onResizeCanvas: (Int, Int) -> Unit,
+    onUpscaleCanvas2x: () -> Unit = {},
     onFitCanvas: () -> Unit,
     onToggleViewFlipX: () -> Unit,
     onOpenEffects: () -> Unit,
@@ -2830,73 +2845,380 @@ private fun RightStudioDrawer(
                 }
             }
             DrawerTab.PAPER -> {
-                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paper Stock", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    StudioCatalog.PAPER_STOCKS.forEach { stock ->
-                        val sel = state.snapshot.paperPreset == stock.id
-                        Column(
+                val activePaperBgLabel = remember(state.snapshot.bgArgb, state.snapshot.bgTransparent) {
+                    if (state.snapshot.bgTransparent) "Transparent"
+                    else StudioCatalog.CANVAS_BG_SWATCHES.firstOrNull {
+                        !it.isTransparent && (it.argb and 0xFFFFFF) == (state.snapshot.bgArgb and 0xFFFFFF)
+                    }?.label ?: String.format("#%06X", state.snapshot.bgArgb and 0xFFFFFF)
+                }
+                val activeStockLabel = remember(state.snapshot.paperPreset) {
+                    StudioCatalog.PAPER_STOCKS.firstOrNull { it.id == state.snapshot.paperPreset }?.label
+                        ?: "Plain Smooth"
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Live Paper Summary Card + 1-Tap Watercolor Paper Preset (matches CanvasSetupPopover.tsx)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) palette.accentSoft else palette.surfaceMuted)
-                                .border(1.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(10.dp))
-                                .clickable { onSetPaperPreset(stock.id) }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
                         ) {
-                            Text(stock.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                            Text(stock.subtitle, fontSize = 10.sp, color = palette.textSecondary)
+                            if (state.snapshot.bgTransparent) {
+                                CheckerboardSwatchCanvas(modifier = Modifier.fillMaxSize(), cellDp = 5f)
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize().background(Color(state.snapshot.bgArgb)))
+                            }
                         }
-                    }
-                    LabeledSlider("Tooth Strength", "${(state.snapshot.paperStrength * 100).roundToInt()}%", state.snapshot.paperStrength, 0f..1.5f, palette, onSetPaperStrength)
-                    Text("Background Tone", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioChip("Transp", state.snapshot.bgTransparent, palette) { onSetBackground(state.snapshot.bgArgb, !state.snapshot.bgTransparent) }
-                        StudioCatalog.BG_SWATCHES.forEach { sw ->
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(sw))
-                                    .border(if (state.snapshot.bgArgb == sw && !state.snapshot.bgTransparent) 2.dp else 1.dp, if (state.snapshot.bgArgb == sw) palette.accent else palette.border, CircleShape)
-                                    .clickable { onSetBackground(sw, false) },
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                activePaperBgLabel,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "$activeStockLabel surface",
+                                fontSize = 10.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (palette.isDark) palette.accent else Color(0xFF141418))
+                                .clickable {
+                                    onSetBackground(0xFFF7F3EA.toInt(), false)
+                                    onSetPaperPreset(NativeEngineBridge.PAPER_COLD_PRESS)
+                                    onSetPaperStrength(0.75f)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            Text("Watercolor", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
+                    }
+
+                    // Paper Color: Header + Use Brush + 6x2 Web Swatch Grid (11 grounds + Clear checkerboard)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Paper Color", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                .clickable { onSetBackground(state.colorArgb, false) }
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(state.colorArgb))
+                                    .border(0.75.dp, palette.border, CircleShape),
+                            )
+                            Text("Use Brush", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioCatalog.CANVAS_BG_SWATCHES.chunked(6).forEach { rowSwatches ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                rowSwatches.forEach { sw ->
+                                    val selected = if (sw.isTransparent) {
+                                        state.snapshot.bgTransparent
+                                    } else {
+                                        !state.snapshot.bgTransparent &&
+                                            (state.snapshot.bgArgb and 0xFFFFFF) == (sw.argb and 0xFFFFFF)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(
+                                                width = if (selected) 2.dp else 1.dp,
+                                                color = if (selected) palette.accent else palette.border,
+                                                shape = RoundedCornerShape(8.dp),
+                                            )
+                                            .clickable {
+                                                if (sw.isTransparent) onSetBackground(state.snapshot.bgArgb, true)
+                                                else onSetBackground(sw.argb, false)
+                                            },
+                                    ) {
+                                        if (sw.isTransparent) {
+                                            CheckerboardSwatchCanvas(modifier = Modifier.fillMaxSize(), cellDp = 5f)
+                                        } else {
+                                            Box(modifier = Modifier.fillMaxSize().background(Color(sw.argb)))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Paper Texture list matching CanvasSetupPopover.tsx PaperTextureRow
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Paper Texture", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Text(activeStockLabel, fontSize = 10.5.sp, color = palette.textSecondary)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        StudioCatalog.PAPER_STOCKS.forEach { stock ->
+                            val sel = state.snapshot.paperPreset == stock.id
+                            PaperTextureStockRow(
+                                stock = stock,
+                                selected = sel,
+                                isDark = palette.isDark,
+                                onClick = { onSetPaperPreset(stock.id) },
+                            )
+                        }
+                    }
+
+                    if (state.snapshot.paperPreset != NativeEngineBridge.PAPER_SMOOTH) {
+                        LabeledSlider(
+                            label = "Paper Tooth Depth",
+                            valueText = "${((state.snapshot.paperStrength / 1.35f) * 100f).roundToInt().coerceIn(0, 100)}%",
+                            value = state.snapshot.paperStrength,
+                            range = 0.15f..1.35f,
+                            palette = palette,
+                            onValueChange = onSetPaperStrength,
+                        )
                     }
                 }
             }
             DrawerTab.CANVAS -> {
-                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${state.snapshot.canvasWidth} × ${state.snapshot.canvasHeight} px", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                var customW by remember(state.snapshot.canvasWidth) { mutableStateOf(state.snapshot.canvasWidth.toString()) }
+                var customH by remember(state.snapshot.canvasHeight) { mutableStateOf(state.snapshot.canvasHeight.toString()) }
+                val canUpscale = state.snapshot.canvasWidth < 3200 && state.snapshot.canvasHeight < 3200
+
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    // Canvas Dimensions & 2x HD Upscale Banner
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                "${state.snapshot.canvasWidth} × ${state.snapshot.canvasHeight} px",
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                "${state.layers.size} layer${if (state.layers.size == 1) "" else "s"}",
+                                fontSize = 10.sp,
+                                color = palette.textSecondary,
+                            )
+                        }
+                        if (canUpscale) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(palette.accentSoft)
+                                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                                    .clickable(onClick = onUpscaleCanvas2x)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            ) {
+                                Text("✦ 2× HD", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
+                            }
+                        }
+                    }
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         StudioChip("Fit View", false, palette, onFitCanvas, Modifier.weight(1f))
-                        StudioChip(if (state.viewFlipX) "Flipped" else "Flip View", state.viewFlipX, palette, onToggleViewFlipX, Modifier.weight(1f))
+                        StudioChip(if (state.viewFlipX) "Mirror On" else "Mirror View", state.viewFlipX, palette, onToggleViewFlipX, Modifier.weight(1f))
                     }
+
                     Text("Symmetry", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         StudioCatalog.SYMMETRY_LABELS.forEachIndexed { idx, label ->
                             StudioChip(label, state.snapshot.symmetryMode == idx, palette) { onSetSymmetryMode(idx) }
                         }
                     }
+
                     Text("Perspective", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         StudioCatalog.PERSPECTIVE_LABELS.forEachIndexed { idx, label ->
                             StudioChip(label, state.perspectiveMode == idx, palette) { onSetPerspectiveGuide(idx, state.perspectiveHorizonY) }
                         }
                     }
+
+                    // Visual 2-Column Proportional Canvas Presets (Web Parity)
                     Text("Canvas Presets", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-                    StudioCatalog.CANVAS_PRESETS.forEach { preset ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioCatalog.CANVAS_PRESETS.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                pair.forEach { preset ->
+                                    val isCurrent = state.snapshot.canvasWidth == preset.width &&
+                                        state.snapshot.canvasHeight == preset.height
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isCurrent) palette.accentSoft else palette.surfaceMuted)
+                                            .border(
+                                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                                color = if (isCurrent) palette.accent else palette.border,
+                                                shape = RoundedCornerShape(12.dp),
+                                            )
+                                            .clickable { onResizeCanvas(preset.width, preset.height) }
+                                            .padding(horizontal = 6.dp, vertical = 9.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        CanvasProportionPreviewBox(
+                                            width = preset.width,
+                                            height = preset.height,
+                                            maxBoxDp = 24f,
+                                            selected = isCurrent,
+                                            palette = palette,
+                                        )
+                                        Text(
+                                            preset.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "${preset.width}×${preset.height}",
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Custom Pixel Dimensions Resize
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Custom Size (512–4096)", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.panelStrong)
+                                    .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                            ) {
+                                BasicTextField(
+                                    value = customW,
+                                    onValueChange = { raw -> customW = raw.filter { it.isDigit() }.take(4) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.panelStrong)
+                                    .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val tmp = customW
+                                        customW = customH
+                                        customH = tmp
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                            ) {
+                                Text("⇄", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.panelStrong)
+                                    .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                            ) {
+                                BasicTextField(
+                                    value = customH,
+                                    onValueChange = { raw -> customH = raw.filter { it.isDigit() }.take(4) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.surfaceMuted)
-                                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                                .clickable { onResizeCanvas(preset.width, preset.height) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(palette.accent)
+                                .clickable {
+                                    val w = (customW.toIntOrNull() ?: state.snapshot.canvasWidth).coerceIn(512, 4096)
+                                    val h = (customH.toIntOrNull() ?: state.snapshot.canvasHeight).coerceIn(512, 4096)
+                                    customW = w.toString()
+                                    customH = h.toString()
+                                    onResizeCanvas(w, h)
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                            Text(preset.subtitle, fontSize = 10.sp, color = palette.textSecondary)
+                            Text("Apply Custom Size", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
                 }
@@ -2918,6 +3240,164 @@ private fun RightStudioDrawer(
                     }
                     Text("C++20/NDK GLES 3.x • ${state.abi}\n12 W3C blend modes • 256px sparse tiles", fontSize = 10.sp, color = palette.textSecondary)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaperTextureStockRow(
+    stock: PaperStockInfo,
+    selected: Boolean,
+    isDark: Boolean,
+    onClick: () -> Unit,
+) {
+    val activeBarColor = if (isDark) Color(0xFFE85D3F) else Color(0xFF141418)
+    val borderColor = if (selected) Color(0x55141418) else Color(0x22141418)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color(0xFFF7F3EA))
+            .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick),
+    ) {
+        // Tactile procedural paper grain preview matching CanvasSetupPopover PaperTextureRow
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            when (stock.id) {
+                NativeEngineBridge.PAPER_SMOOTH -> Unit
+                NativeEngineBridge.PAPER_SKETCH -> {
+                    val step = 5.dp.toPx()
+                    var y = step
+                    while (y < h) {
+                        drawLine(Color(0x123A3024), Offset(0f, y), Offset(w, y), strokeWidth = 0.7f)
+                        y += step
+                    }
+                }
+                NativeEngineBridge.PAPER_HOT_PRESS -> {
+                    val step = 7.dp.toPx()
+                    var x = 0f
+                    var idx = 0
+                    while (x < w) {
+                        var y = 0f
+                        while (y < h) {
+                            if ((idx % 3) == 0) {
+                                drawCircle(Color(0x104A3D2E), radius = 1.6f, center = Offset(x, y))
+                            }
+                            y += step; idx++
+                        }
+                        x += step
+                    }
+                }
+                NativeEngineBridge.PAPER_COLD_PRESS -> {
+                    val step = 6.dp.toPx()
+                    var x = 0f
+                    var idx = 0
+                    while (x < w) {
+                        var y = 0f
+                        while (y < h) {
+                            val dark = ((idx * 7 + (x.toInt() xor y.toInt())) and 3) == 0
+                            drawCircle(
+                                color = if (dark) Color(0x1C3A2E20) else Color(0x16FFFFFF),
+                                radius = 2.6f,
+                                center = Offset(x + (idx % 3), y + ((idx * 5) % 3)),
+                            )
+                            y += step; idx++
+                        }
+                        x += step
+                    }
+                }
+                NativeEngineBridge.PAPER_ROUGH_TORCHON -> {
+                    val step = 8.dp.toPx()
+                    var x = 0f
+                    var idx = 0
+                    while (x < w) {
+                        var y = 0f
+                        while (y < h) {
+                            val shade = ((idx * 13 + x.toInt()) % 5)
+                            drawCircle(
+                                color = if (shade < 2) Color(0x24382A1A) else Color(0x18FFFFFF),
+                                radius = 3.8f,
+                                center = Offset(x + (shade * 1.4f), y),
+                            )
+                            y += step; idx++
+                        }
+                        x += step
+                    }
+                }
+                NativeEngineBridge.PAPER_CANVAS_WEAVE -> {
+                    val step = 5.5.dp.toPx()
+                    var x = 0f
+                    while (x < w) {
+                        drawLine(Color(0x18423424), Offset(x, 0f), Offset(x, h), strokeWidth = 1.1f)
+                        x += step
+                    }
+                    var y = 0f
+                    while (y < h) {
+                        drawLine(Color(0x18423424), Offset(0f, y), Offset(w, y), strokeWidth = 1.1f)
+                        y += step
+                    }
+                }
+                NativeEngineBridge.PAPER_LAID_CHARCOAL -> {
+                    val rib = 3.5.dp.toPx()
+                    var y = 0f
+                    while (y < h) {
+                        drawLine(Color(0x1F3E3022), Offset(0f, y), Offset(w, y), strokeWidth = 1.0f)
+                        y += rib
+                    }
+                    val chain = 26.dp.toPx()
+                    var x = chain * 0.5f
+                    while (x < w) {
+                        drawLine(Color(0x1E3E3022), Offset(x, 0f), Offset(x, h), strokeWidth = 1.2f)
+                        x += chain
+                    }
+                }
+            }
+            // Soft left-to-right readability veil matching web PaperTextureRow
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0.0f to Color(0xC8F7F3EA),
+                    0.55f to Color(0x66F7F3EA),
+                    1.0f to Color.Transparent,
+                )
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(if (selected) activeBarColor else Color.Transparent),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = stock.label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF141418),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stock.subtitle,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFF3F3F48),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

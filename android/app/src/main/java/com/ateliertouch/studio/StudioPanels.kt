@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -46,7 +47,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -1600,7 +1603,63 @@ fun GuidesModal(
     }
 }
 
-// ---------- 5. Gallery Modal ----------
+// ---------- 5. Full-Screen Studio Gallery & Choose Canvas Size (Web App Parity) ----------
+@Composable
+fun CanvasProportionPreviewBox(
+    width: Int,
+    height: Int,
+    maxBoxDp: Float,
+    selected: Boolean,
+    palette: StudioPalette,
+) {
+    val safeW = width.coerceAtLeast(1).toFloat()
+    val safeH = height.coerceAtLeast(1).toFloat()
+    val scale = maxBoxDp / maxOf(safeW, safeH)
+    val boxW = (safeW * scale).coerceAtLeast(10f).dp
+    val boxH = (safeH * scale).coerceAtLeast(10f).dp
+
+    Box(
+        modifier = Modifier.size((maxBoxDp + 8f).dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = boxW, height = boxH)
+                .shadow(if (selected) 4.dp else 1.dp, RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (palette.isDark) Color(0xFF2B2E3B) else Color.White)
+                .border(
+                    width = if (selected) 2.dp else 1.5.dp,
+                    color = if (selected) palette.accent else Color(0x99E85D3F),
+                    shape = RoundedCornerShape(4.dp),
+                ),
+        )
+    }
+}
+
+@Composable
+fun CheckerboardSwatchCanvas(
+    modifier: Modifier = Modifier,
+    cellDp: Float = 5f,
+) {
+    Canvas(modifier = modifier) {
+        val cellPx = cellDp.dp.toPx().coerceAtLeast(4f)
+        val cols = (size.width / cellPx).toInt() + 1
+        val rows = (size.height / cellPx).toInt() + 1
+        val light = Color(0xFFF3F4F6)
+        val dark = Color(0xFFD2D5DC)
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                drawRect(
+                    color = if ((r + c) % 2 == 0) light else dark,
+                    topLeft = Offset(c * cellPx, r * cellPx),
+                    size = Size(cellPx, cellPx),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun GalleryModal(
     state: StudioUiState,
@@ -1612,153 +1671,620 @@ fun GalleryModal(
     onClose: () -> Unit,
     onExportAtelier: () -> Unit = {},
     onImportAtelier: () -> Unit = {},
+    onImportPsd: () -> Unit = {},
 ) {
+    var showNewSelector by remember { mutableStateOf(false) }
     var titleInput by remember(state.currentProjectTitle) { mutableStateOf(state.currentProjectTitle) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortByName by remember { mutableStateOf(false) }
+    var customWidthText by remember { mutableStateOf("2400") }
+    var customHeightText by remember { mutableStateOf("3200") }
 
-    StudioModalBackdrop(onDismiss = onClose) {
-        Column(
+    val galleryBackdrop = if (palette.isDark) Color(0xFF121215) else Color(0xFFF3F4F6)
+    val headerBg = if (palette.isDark) Color(0xFF1B1D24) else Color.White
+    val cardBg = if (palette.isDark) Color(0xFF1D2028) else Color.White
+
+    val filteredProjects = remember(state.projects, searchQuery, sortByName) {
+        val q = searchQuery.trim().lowercase()
+        val list = if (q.isEmpty()) state.projects else {
+            state.projects.filter { it.title.lowercase().contains(q) }
+        }
+        if (sortByName) list.sortedBy { it.title.lowercase() }
+        else list.sortedByDescending { it.updatedAtMs }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(galleryBackdrop)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) {},
+    ) {
+        // --- Top Bar matching web GalleryModal.tsx ---
+        Row(
             modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.80f)
-                .shadow(20.dp, RoundedCornerShape(22.dp))
-                .clip(RoundedCornerShape(22.dp))
-                .background(palette.panelStrong)
-                .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
+                .fillMaxWidth()
+                .background(headerBg)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            StudioModalHeader("Studio Gallery", "${state.projects.size} saved locally", palette, onClose)
-
-            // Save current artwork row
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.surfaceMuted)
-                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    BasicTextField(
-                        value = titleInput,
-                        onValueChange = { titleInput = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                StudioChip("Save", true, palette) {
-                    onSaveCurrent(titleInput.ifBlank { "Untitled Sketch" })
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StudioChip("Export .atelier", false, palette, onExportAtelier, Modifier.weight(1f))
-                StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
-            }
-
-            // New canvas presets row
-            Text("New Canvas", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StudioCatalog.CANVAS_PRESETS.forEach { preset ->
-                    StudioChip("${preset.label} (${preset.width}×${preset.height})", false, palette) {
-                        onNewProject(preset)
+                Text(
+                    text = if (showNewSelector) "New Canvas" else "Gallery",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                )
+                if (!showNewSelector) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "All (${state.projects.size})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textSecondary,
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
-            if (state.projects.isEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showNewSelector) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .clickable { showNewSelector = false }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "← Gallery",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .shadow(4.dp, RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accent)
+                            .clickable { showNewSelector = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "+ New Canvas",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        "Tap Save to keep your first artwork in the local gallery.",
+                        "✕ Canvas",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                }
+            }
+        }
+
+        // Hairline divider under top bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(palette.border),
+        )
+
+        if (showNewSelector) {
+            // --- Choose Canvas Size View (1:1 parity with GalleryModal.tsx lines 315-465) ---
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "Choose Canvas Size",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        "Select a preset proportion or set custom pixel dimensions to start drawing.",
                         fontSize = 12.sp,
                         color = palette.textSecondary,
                         textAlign = TextAlign.Center,
                     )
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+
+                // 2-column visual proportion preset grid
+                Column(
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f),
                 ) {
-                    items(state.projects, key = { it.id }) { proj ->
-                        val bmp = remember(proj.thumbPath, proj.updatedAtMs) {
-                            proj.thumbPath?.let { path ->
-                                if (File(path).exists()) BitmapFactory.decodeFile(path) else null
+                    StudioCatalog.CANVAS_PRESETS.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pair.forEach { preset ->
+                                val isCurrent = state.snapshot.canvasWidth == preset.width &&
+                                    state.snapshot.canvasHeight == preset.height
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .shadow(if (isCurrent) 6.dp else 2.dp, RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (isCurrent) palette.accentSoft else cardBg)
+                                        .border(
+                                            width = if (isCurrent) 1.5.dp else 1.dp,
+                                            color = if (isCurrent) palette.accent else palette.border,
+                                            shape = RoundedCornerShape(18.dp),
+                                        )
+                                        .clickable {
+                                            showNewSelector = false
+                                            onNewProject(preset)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CanvasProportionPreviewBox(
+                                        width = preset.width,
+                                        height = preset.height,
+                                        maxBoxDp = 34f,
+                                        selected = isCurrent,
+                                        palette = palette,
+                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = preset.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (preset.ratio.isNotEmpty()) {
+                                                "${preset.ratio} · ${preset.width}×${preset.height}"
+                                            } else preset.subtitle,
+                                            fontSize = 10.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
+                    }
+                }
+
+                // Custom Size Card matching GalleryModal.tsx
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .shadow(2.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardBg)
+                        .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Custom Size",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            "512–4096 px",
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = palette.textSecondary,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // Width input
                         Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.surfaceMuted)
-                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                                .clickable { onOpenProject(proj) }
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
+                            Text("Width (px)", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(104.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White),
-                                contentAlignment = Alignment.Center,
+                                    .background(palette.surfaceMuted)
+                                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
                             ) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = proj.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
+                                BasicTextField(
+                                    value = customWidthText,
+                                    onValueChange = { raw -> customWidthText = raw.filter { it.isDigit() }.take(4) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = TextStyle(
+                                        color = palette.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+
+                        // Swap W <-> H button
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 15.dp)
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val tmp = customWidthText
+                                    customWidthText = customHeightText
+                                    customHeightText = tmp
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("⇄", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                        }
+
+                        // Height input
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("Height (px)", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surfaceMuted)
+                                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                            ) {
+                                BasicTextField(
+                                    value = customHeightText,
+                                    onValueChange = { raw -> customHeightText = raw.filter { it.isDigit() }.take(4) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = TextStyle(
+                                        color = palette.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (palette.isDark) palette.accent else Color(0xFF141418))
+                            .clickable {
+                                val w = (customWidthText.toIntOrNull() ?: 2400).coerceIn(512, 4096)
+                                val h = (customHeightText.toIntOrNull() ?: 3200).coerceIn(512, 4096)
+                                customWidthText = w.toString()
+                                customHeightText = h.toString()
+                                showNewSelector = false
+                                onNewProject(
+                                    CanvasPresetInfo(
+                                        id = "custom-${w}x${h}",
+                                        label = "Custom ${w}×${h}",
+                                        subtitle = "Custom · ${w}×${h}",
+                                        width = w,
+                                        height = h,
+                                        ratio = "Custom",
                                     )
+                                )
+                            }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Create Custom Canvas",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+
+                // Quick Import Row under Custom Size
+                Row(
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StudioChip("Import .PSD", false, palette, onImportPsd, Modifier.weight(1f))
+                    StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
+                }
+            }
+        } else {
+            // --- Main Gallery Grid View ---
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Save Current Canvas bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cardBg)
+                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        BasicTextField(
+                            value = titleInput,
+                            onValueChange = { titleInput = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accent)
+                            .clickable { onSaveCurrent(titleInput.ifBlank { "Untitled Sketch" }) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text("Save", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                }
+
+                // Search + Sort + Import/Export row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cardBg)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text("Search artworks…", fontSize = 12.sp, color = palette.textSecondary)
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    StudioChip(if (sortByName) "A–Z" else "Recent", false, palette) {
+                        sortByName = !sortByName
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StudioChip("Import .PSD", false, palette, onImportPsd, Modifier.weight(1f))
+                    StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
+                    StudioChip("Export .atelier", false, palette, onExportAtelier, Modifier.weight(1f))
+                }
+
+                if (filteredProjects.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = if (state.projects.isEmpty()) {
+                                    "No saved artworks yet"
                                 } else {
-                                    Text("Preview", fontSize = 10.sp, color = Color.Gray)
+                                    "No matching artworks"
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = if (state.projects.isEmpty()) {
+                                    "Save your current sketch above or start a fresh canvas."
+                                } else {
+                                    "Try clearing your search filter."
+                                },
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (state.projects.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.accent)
+                                        .clickable { showNewSelector = true }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        "+ Choose Canvas Size",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(proj.title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${proj.width}×${proj.height}", fontSize = 9.sp, color = palette.textSecondary)
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        items(filteredProjects, key = { it.id }) { proj ->
+                            val bmp = remember(proj.thumbPath, proj.updatedAtMs) {
+                                proj.thumbPath?.let { path ->
+                                    if (File(path).exists()) BitmapFactory.decodeFile(path) else null
                                 }
-                                Text(
-                                    "Del",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.danger,
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .shadow(2.dp, RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                                    .clickable { onOpenProject(proj) }
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { onDeleteProject(proj) }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                )
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.85f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(if (palette.isDark) Color(0xFF282B36) else Color(0xFFECEEF2)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = proj.title,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(6.dp)
+                                                .shadow(3.dp, RoundedCornerShape(4.dp))
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color.White),
+                                        )
+                                    } else {
+                                        CanvasProportionPreviewBox(
+                                            width = proj.width,
+                                            height = proj.height,
+                                            maxBoxDp = 42f,
+                                            selected = false,
+                                            palette = palette,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            proj.title,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "${proj.width}×${proj.height}",
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = palette.textSecondary,
+                                        )
+                                    }
+                                    Text(
+                                        "Del",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.danger,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { onDeleteProject(proj) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    )
+                                }
                             }
                         }
                     }

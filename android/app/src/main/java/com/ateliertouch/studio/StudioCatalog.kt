@@ -92,12 +92,19 @@ data class GradientPresetInfo(
 
 data class PaperStockInfo(val id: Int, val label: String, val subtitle: String)
 
+data class CanvasBgSwatch(
+    val argb: Int,
+    val label: String,
+    val isTransparent: Boolean = false,
+)
+
 data class CanvasPresetInfo(
     val id: String,
     val label: String,
     val subtitle: String,
     val width: Int,
     val height: Int,
+    val ratio: String = "",
 )
 
 data class EffectDescriptor(
@@ -345,31 +352,45 @@ object StudioCatalog {
         ),
     )
 
+    // Exact 7 web app paper stocks (src/types/canvasTypes.ts PAPER_TEXTURE_PRESETS)
     val PAPER_STOCKS: List<PaperStockInfo> = listOf(
         PaperStockInfo(NativeEngineBridge.PAPER_SMOOTH, "Plain Smooth", "Zero grain digital surface"),
-        PaperStockInfo(NativeEngineBridge.PAPER_SKETCH, "Fine Sketch", "Light tooth & subtle laid lines"),
-        PaperStockInfo(NativeEngineBridge.PAPER_HOT_PRESS, "Hot-Press", "Silky cotton rag sheet"),
-        PaperStockInfo(NativeEngineBridge.PAPER_COLD_PRESS, "Cold-Press", "Classic watercolor block"),
-        PaperStockInfo(NativeEngineBridge.PAPER_ROUGH_TORCHON, "Rough Torchon", "Deep heavy watercolor tooth"),
-        PaperStockInfo(NativeEngineBridge.PAPER_CANVAS_WEAVE, "Canvas Weave", "Interlocking linen threads"),
-        PaperStockInfo(NativeEngineBridge.PAPER_LAID_CHARCOAL, "Laid Charcoal", "Ribbed pastel & charcoal sheet"),
+        PaperStockInfo(NativeEngineBridge.PAPER_SKETCH, "Fine Grain", "Subtle sketch paper tooth"),
+        PaperStockInfo(NativeEngineBridge.PAPER_HOT_PRESS, "Hot-Press Cotton", "Silky smooth cotton rag"),
+        PaperStockInfo(NativeEngineBridge.PAPER_COLD_PRESS, "Cold-Press Block", "Classic watercolor paper tooth"),
+        PaperStockInfo(NativeEngineBridge.PAPER_ROUGH_TORCHON, "Rough Torchon", "Deep granulated watercolor grain"),
+        PaperStockInfo(NativeEngineBridge.PAPER_CANVAS_WEAVE, "Linen Canvas", "Interlocking woven canvas threads"),
+        PaperStockInfo(NativeEngineBridge.PAPER_LAID_CHARCOAL, "Laid Charcoal", "Classic ribbed charcoal & pastel paper"),
     )
 
-    val BG_SWATCHES: List<Int> = listOf(
-        0xFFFFFFFF.toInt(), 0xFFF7F3EA.toInt(), 0xFFF2E8D5.toInt(), 0xFFE6E1D6.toInt(),
-        0xFFDCE4EC.toInt(), 0xFFE4EBE2.toInt(), 0xFFF3E2E2.toInt(), 0xFFEBE4F0.toInt(),
-        0xFF33363B.toInt(), 0xFF1F232B.toInt(), 0xFF16181F.toInt(), 0xFF0E0F12.toInt(),
+    // Exact 12 web app canvas background presets (src/types/canvasTypes.ts CANVAS_BG_PRESETS)
+    val CANVAS_BG_SWATCHES: List<CanvasBgSwatch> = listOf(
+        CanvasBgSwatch(0xFFFFFFFF.toInt(), "White"),
+        CanvasBgSwatch(0xFFF7F3EA.toInt(), "Warm Paper"),
+        CanvasBgSwatch(0xFFE6DEC8.toInt(), "Linen Ground"),
+        CanvasBgSwatch(0xFFE4D7C5.toInt(), "Kraft Tan"),
+        CanvasBgSwatch(0xFF9C8268.toInt(), "Raw Umber"),
+        CanvasBgSwatch(0xFFA36246.toInt(), "Burnt Sienna"),
+        CanvasBgSwatch(0xFFE4ECF5.toInt(), "Cool Mist"),
+        CanvasBgSwatch(0xFFDCE7DC.toInt(), "Sage"),
+        CanvasBgSwatch(0xFF383C47.toInt(), "Slate"),
+        CanvasBgSwatch(0xFF18181C.toInt(), "Charcoal"),
+        CanvasBgSwatch(0xFF09090B.toInt(), "Midnight"),
+        CanvasBgSwatch(0x00000000, "Clear", isTransparent = true),
     )
 
+    val BG_SWATCHES: List<Int> = CANVAS_BG_SWATCHES
+        .filter { !it.isTransparent }
+        .map { it.argb }
+
+    // Exact 6 web app canvas presets (src/types/canvasTypes.ts CANVAS_PRESETS)
     val CANVAS_PRESETS: List<CanvasPresetInfo> = listOf(
-        CanvasPresetInfo("screen", "Studio 3:4", "1536 × 2048", 1536, 2048),
-        CanvasPresetInfo("square", "Square 1:1", "2048 × 2048", 2048, 2048),
-        CanvasPresetInfo("hd_port", "HD Portrait", "1800 × 2400", 1800, 2400),
-        CanvasPresetInfo("hd_land", "HD Landscape", "2400 × 1800", 2400, 1800),
-        CanvasPresetInfo("screen_tall", "4K Print 3:4", "2400 × 3200", 2400, 3200),
-        CanvasPresetInfo("widescreen", "Cinema 16:9", "2560 × 1440", 2560, 1440),
-        CanvasPresetInfo("a4", "A4 300 DPI", "2480 × 3508", 2480, 3508),
-        CanvasPresetInfo("letter", "US Letter", "2550 × 3300", 2550, 3300),
+        CanvasPresetInfo("portrait-hd", "Portrait", "3:4 · 2400×3200", 2400, 3200, "3:4"),
+        CanvasPresetInfo("square-hd", "Square", "1:1 · 2400×2400", 2400, 2400, "1:1"),
+        CanvasPresetInfo("landscape-wide", "Landscape", "16:9 · 3200×1800", 3200, 1800, "16:9"),
+        CanvasPresetInfo("phone-wallpaper", "Phone Wallpaper", "9:16 · 1440×3200", 1440, 3200, "9:16"),
+        CanvasPresetInfo("landscape-hd", "Classic Print", "4:3 · 3200×2400", 3200, 2400, "4:3"),
+        CanvasPresetInfo("ultra-hd", "Ultra HD Poster", "3:4 · 3000×4000", 3000, 4000, "3:4"),
     )
 
     val SYMMETRY_LABELS = listOf("Off", "Vertical", "Horizontal", "Quadrant", "Radial 8")

@@ -4,4 +4,5 @@
     <color name="colorPrimaryDark">#121215</color>
     <color name="colorAccent">#E85D3F</color>
     <color name="studioBackground">#121215</color>
+    <color name="splashBackground">#FFFFFF</color>
 </resources>

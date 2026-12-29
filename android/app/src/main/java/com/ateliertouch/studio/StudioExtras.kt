@@ -1,8 +1,12 @@
 package com.ateliertouch.studio
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -14,6 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -39,19 +45,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -65,63 +76,126 @@ import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 
+// Exact sRGB conversions of web app --rainbow-1..7 OKLCH palette (src/index.css)
 private val SPLASH_RAINBOW = listOf(
-    Color(0xFFE45245), // coral red
-    Color(0xFFEE8E37), // amber orange
-    Color(0xFFE9C938), // sun gold
-    Color(0xFF48B86A), // emerald green
-    Color(0xFF3BA9CC), // sky cyan
-    Color(0xFF516BD9), // cobalt indigo
-    Color(0xFFBD58BF), // orchid magenta
+    Color(0xFFE65345), // oklch(64% 0.21 25)  coral red
+    Color(0xFFF18F2D), // oklch(72% 0.19 55)  amber orange
+    Color(0xFFE7C836), // oklch(80% 0.17 95)  sun gold
+    Color(0xFF42B76E), // oklch(70% 0.17 152) emerald green
+    Color(0xFF3AA9CD), // oklch(68% 0.15 220) sky cyan
+    Color(0xFF546AE0), // oklch(58% 0.20 272) cobalt indigo
+    Color(0xFFC256C2), // oklch(60% 0.20 322) orchid magenta
 )
 
+private val SplashEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val SplashBarEase = CubicBezierEasing(0.25f, 0.85f, 0.35f, 1f)
+
 /**
- * Pure Jetpack Compose animated opening splash screen matching src/components/OpeningSplash.tsx:
- * 14 logarithmic rainbow spiral arms drawing in + slow rotation + soft aura + rainbow progress bar.
- * Tap anywhere to skip immediately.
+ * Pure Jetpack Compose animated opening splash screen matching src/components/OpeningSplash.tsx 1:1:
+ * Full-bleed 640dp (40rem) 14-arm logarithmic rainbow spiral with radial edge feathering,
+ * continuous 14s smooth spin, ambient rainbow aura glow, serif "Atelier Touch" wordmark fade-in,
+ * and width-matched rainbow progress bar. Tap anywhere to skip immediately.
  */
 @Composable
 fun OpeningSplashScreen(
+    isDark: Boolean = false,
     onFinished: () -> Unit,
 ) {
-    val drawProgress = remember { Animatable(0f) }
-    val spinDeg = remember { Animatable(0f) }
+    val elapsedMs = remember { Animatable(0f) }
+    val auraAlpha = remember { Animatable(0f) }
+    val titleFade = remember { Animatable(0f) }
     val barProgress = remember { Animatable(0f) }
     val exitAlpha = remember { Animatable(1f) }
     var exiting by remember { mutableStateOf(false) }
+
+    // Continuous 14-second smooth 360-degree spin matching CSS .splash-spin
+    val infiniteSpin = rememberInfiniteTransition(label = "splashSpin")
+    val spinDeg by infiniteSpin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "splashSpinDeg",
+    )
 
     val triggerFinish: () -> Unit = {
         if (!exiting) exiting = true
     }
 
     LaunchedEffect(Unit) {
-        launch { drawProgress.animateTo(1f, tween(1150, easing = FastOutSlowInEasing)) }
-        launch { spinDeg.animateTo(26f, tween(2100, easing = LinearEasing)) }
-        launch { barProgress.animateTo(1f, tween(1750, easing = FastOutSlowInEasing)) }
-        delay(1950L)
+        launch {
+            // Drives staggered per-arm draw-in: 14 * 20ms stagger + 1100ms arm draw = 1380ms
+            elapsedMs.animateTo(1450f, tween(durationMillis = 1450, easing = LinearEasing))
+        }
+        launch {
+            delay(80L)
+            auraAlpha.animateTo(0.36f, tween(durationMillis = 700, easing = SplashEaseOut))
+        }
+        launch {
+            titleFade.animateTo(1f, tween(durationMillis = 500, easing = SplashEaseOut))
+        }
+        launch {
+            barProgress.animateTo(1f, tween(durationMillis = 1950, easing = SplashBarEase))
+        }
+        delay(2050L)
         exiting = true
     }
 
     LaunchedEffect(exiting) {
         if (exiting) {
-            exitAlpha.animateTo(0f, tween(420, easing = FastOutSlowInEasing))
+            exitAlpha.animateTo(0f, tween(durationMillis = 420, easing = SplashEaseOut))
             onFinished()
         }
     }
 
-    val title = remember {
+    val bgColor = if (isDark) Color(0xFF121215) else Color(0xFFFFFFFF)
+    val inkColor = if (isDark) Color(0xFFF2F3F7) else Color(0xFF221F1D)
+    val trackColor = if (isDark) Color(0x24FFFFFF) else Color(0x1F221F1D)
+
+    val title = remember(inkColor) {
         buildAnnotatedString {
-            withStyle(SpanStyle(color = Color(0xFF22201E), fontWeight = FontWeight.Light)) {
+            withStyle(
+                SpanStyle(
+                    color = inkColor,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Light,
+                )
+            ) {
                 append("Atelier ")
             }
             withStyle(
                 SpanStyle(
                     brush = Brush.linearGradient(SPLASH_RAINBOW),
+                    fontFamily = FontFamily.Serif,
                     fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.Normal,
                 )
             ) {
-                append("Touch")
+                append("Touch ")
+            }
+        }
+    }
+
+    // Precompute unit spiral arm geometry (viewBox 0..600, center 300, inner 138, outer 296, 0.9 turns)
+    val spiralPoints = remember {
+        val arms = 14
+        val segs = 72
+        val innerR = 138f
+        val outerR = 296f
+        val turns = 0.9
+        val ratio = (outerR / innerR).toDouble()
+        Array(arms) { arm ->
+            val startAngle = (arm.toDouble() / arms) * 2.0 * PI
+            FloatArray((segs + 1) * 2).also { pts ->
+                for (s in 0..segs) {
+                    val t = s.toDouble() / segs.toDouble()
+                    val angle = startAngle + t * turns * 2.0 * PI
+                    val r = innerR * ratio.pow(t)
+                    pts[s * 2] = (cos(angle) * r).toFloat()
+                    pts[s * 2 + 1] = (sin(angle) * r).toFloat()
+                }
             }
         }
     }
@@ -129,79 +203,144 @@ fun OpeningSplashScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .alpha(exitAlpha.value)
-            .background(Color.White)
+            .clipToBounds()
+            .graphicsLayer { alpha = exitAlpha.value }
+            .background(bgColor)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
             ) { triggerFinish() },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(380.dp)) {
+        // 1. Soft radial rainbow aura matching CSS .splash-aura (40rem = 640dp)
+        Canvas(
+            modifier = Modifier
+                .requiredSize(640.dp)
+                .graphicsLayer { alpha = auraAlpha.value },
+        ) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val radius = size.minDimension * 0.5f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.00f to Color.Transparent,
+                    0.34f to Color.Transparent,
+                    0.48f to Color(0x38F18F2D),
+                    0.60f to Color(0x333AA9CD),
+                    0.68f to Color(0x26C256C2),
+                    0.74f to Color.Transparent,
+                    1.00f to Color.Transparent,
+                    center = Offset(cx, cy),
+                    radius = radius,
+                ),
+                radius = radius,
+                center = Offset(cx, cy),
+            )
+        }
+
+        // 2. Full-bleed 640dp (40rem) 14-arm logarithmic rainbow spiral with radial edge feather mask
+        Canvas(
+            modifier = Modifier
+                .requiredSize(640.dp)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
+        ) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val scale = size.minDimension / 600f
-            val innerR = 138f * scale
-            val outerR = 296f * scale
-            val arms = 14
             val segs = 72
-            val turns = 0.9f
-            val ratio = (outerR / innerR).toDouble()
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x14E45245), Color(0x0D516BD9), Color.Transparent),
-                    center = Offset(cx, cy),
-                    radius = outerR * 1.08f,
-                ),
-                radius = outerR * 1.08f,
-                center = Offset(cx, cy),
+            val nowMs = elapsedMs.value
+            val strokeStyle = Stroke(
+                width = 5f * scale,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
             )
 
-            rotate(degrees = spinDeg.value, pivot = Offset(cx, cy)) {
-                val p = drawProgress.value
-                for (arm in 0 until arms) {
-                    val delayFrac = arm * 0.018f
-                    val armProg = ((p - delayFrac) / (1f - arms * 0.018f)).coerceIn(0f, 1f)
-                    if (armProg <= 0.005f) continue
-                    val maxSeg = (segs * armProg).toInt().coerceAtLeast(1)
-                    val startAngle = (arm.toDouble() / arms) * 2.0 * PI
+            rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
+                for (arm in spiralPoints.indices) {
+                    val delayMs = arm * 20f
+                    val rawT = ((nowMs - delayMs) / 1100f).coerceIn(0f, 1f)
+                    val easedT = SplashEaseOut.transform(rawT)
+                    if (easedT <= 0.002f) continue
+
+                    val exactSeg = easedT * segs
+                    val wholeSeg = exactSeg.toInt().coerceAtMost(segs)
+                    val frac = exactSeg - wholeSeg
+                    val pts = spiralPoints[arm]
+
                     val path = Path()
-                    for (s in 0..maxSeg) {
-                        val t = s.toFloat() / segs.toFloat()
-                        val angle = startAngle + t * turns * 2.0 * PI
-                        val r = innerR * ratio.pow(t.toDouble()).toFloat()
-                        val x = cx + cos(angle).toFloat() * r
-                        val y = cy + sin(angle).toFloat() * r
-                        if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    path.moveTo(cx + pts[0] * scale, cy + pts[1] * scale)
+                    for (s in 1..wholeSeg) {
+                        path.lineTo(cx + pts[s * 2] * scale, cy + pts[s * 2 + 1] * scale)
                     }
+                    if (wholeSeg < segs && frac > 0.001f) {
+                        val x0 = pts[wholeSeg * 2]
+                        val y0 = pts[wholeSeg * 2 + 1]
+                        val x1 = pts[(wholeSeg + 1) * 2]
+                        val y1 = pts[(wholeSeg + 1) * 2 + 1]
+                        path.lineTo(
+                            cx + (x0 + (x1 - x0) * frac) * scale,
+                            cy + (y0 + (y1 - y0) * frac) * scale,
+                        )
+                    }
+
                     drawPath(
                         path = path,
                         color = SPLASH_RAINBOW[arm % SPLASH_RAINBOW.size],
-                        style = Stroke(width = 5f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        style = strokeStyle,
                     )
                 }
             }
+
+            // Apply CSS .splash-spiral-mask radial-gradient(circle, #000 50%, #0000 72%)
+            val maskRadius = size.minDimension * 0.5f
+            drawRect(
+                brush = Brush.radialGradient(
+                    0.00f to Color.Black,
+                    0.70f to Color.Black,
+                    0.99f to Color.Transparent,
+                    1.00f to Color.Transparent,
+                    center = Offset(cx, cy),
+                    radius = maskRadius,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // 3. Centered wordmark + width-matched rainbow progress bar (.splash-fade)
+        val fadeScale = 0.92f + 0.08f * titleFade.value
+        Column(
+            modifier = Modifier
+                .width(IntrinsicSize.Max)
+                .graphicsLayer {
+                    alpha = titleFade.value
+                    scaleX = fadeScale
+                    scaleY = fadeScale
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = title,
-                style = TextStyle(fontSize = 44.sp, letterSpacing = (-0.8).sp),
+                style = TextStyle(
+                    fontSize = 48.sp,
+                    lineHeight = 52.sp,
+                    letterSpacing = (-1.1).sp,
+                ),
+                maxLines = 1,
+                softWrap = false,
             )
             Spacer(Modifier.height(14.dp))
             Box(
                 modifier = Modifier
-                    .width(210.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0x1F22201E)),
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(trackColor),
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(barProgress.value.coerceIn(0.02f, 1f))
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .fillMaxWidth(barProgress.value.coerceIn(0.01f, 1f))
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(99.dp))
                         .background(Brush.horizontalGradient(SPLASH_RAINBOW)),
                 )
             }
