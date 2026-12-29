@@ -1,6 +1,10 @@
 package com.ateliertouch.studio
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -27,6 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +40,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -189,6 +197,7 @@ fun StudioOverlay(
     val profile = remember(state.artistMode, state.cleanMode) {
         StudioCatalog.getModeProfile(state.artistMode, state.cleanMode)
     }
+    var draggingSlider by remember { mutableStateOf<String?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Optional Reference Image Trace overlay
@@ -216,82 +225,110 @@ fun StudioOverlay(
             EdgeRulersOverlay(palette)
         }
 
-        // --- ULTRA-MINIMAL TOP EDGE BAR (matches screenshot exactly) ---
+        // --- ULTRA-MINIMAL TOP EDGE BAR (matches web screenshot) ---
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Left: Undo + Redo bare crisp icons
+            // Left: Undo + Redo bare crisp icons + inline rotation reset chip
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .clickable(enabled = state.snapshot.undoCount > 0, onClick = onUndo),
                     contentAlignment = Alignment.Center,
                 ) {
                     UndoRedoGlyph(
                         isRedo = false,
-                        color = if (state.snapshot.undoCount > 0) palette.textPrimary else palette.textSecondary.copy(alpha = 0.35f),
+                        color = if (state.snapshot.undoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .clickable(enabled = state.snapshot.redoCount > 0, onClick = onRedo),
                     contentAlignment = Alignment.Center,
                 ) {
                     UndoRedoGlyph(
                         isRedo = true,
-                        color = if (state.snapshot.redoCount > 0) palette.textPrimary else palette.textSecondary.copy(alpha = 0.35f),
+                        color = if (state.snapshot.redoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
                     )
+                }
+                if (kotlin.math.abs(state.canvasRotationDeg) >= 1f) {
+                    Box(
+                        modifier = Modifier
+                            .shadow(4.dp, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.panelStrong)
+                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                            .clickable(onClick = onResetRotation)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "↺ ${state.canvasRotationDeg.roundToInt()}°",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
                 }
             }
 
-            // Center: ••• (opens full Actions, Tools, Share, Effects, Guides, Settings)
+            // Center: Drawn 3-dot ••• menu (switches to coral X circle when Actions sheet is open)
+            val actionsOpen = state.activeModal == ActiveModal.ACTIONS
             Box(
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onSetModal(ActiveModal.ACTIONS) }
-                    .padding(horizontal = 14.dp),
+                    .size(40.dp)
+                    .then(
+                        if (actionsOpen) {
+                            Modifier
+                                .shadow(6.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(palette.accent)
+                        } else {
+                            Modifier.clip(CircleShape)
+                        }
+                    )
+                    .clickable {
+                        onSetModal(if (actionsOpen) ActiveModal.NONE else ActiveModal.ACTIONS)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "•••",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
-                    color = palette.textPrimary,
-                )
-                if (state.availableUpdate != null) {
+                if (actionsOpen) {
+                    CloseGlyph(Color.White, Modifier.size(16.dp))
+                } else {
+                    MoreDotsGlyph(palette.textPrimary)
+                }
+                if (state.availableUpdate != null && !actionsOpen) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = (-6).dp, y = 4.dp)
+                            .offset(x = (-6).dp, y = 7.dp)
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(palette.accent),
+                            .background(palette.accent)
+                            .border(1.dp, palette.panelStrong, CircleShape),
                     )
                 }
             }
 
-            // Right: Gallery (2x2 grid) + Layers (stack with count badge)
+            // Right: Gallery (2x2 grid) + Layers (stack with crisp ringed count badge)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .clickable { onSetModal(ActiveModal.GALLERY) },
                     contentAlignment = Alignment.Center,
@@ -300,54 +337,35 @@ fun StudioOverlay(
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(if (state.showRightDrawer) palette.accentSoft else Color.Transparent)
                         .clickable(onClick = onToggleRightDrawer),
                     contentAlignment = Alignment.Center,
                 ) {
                     LayersGlyph(if (state.showRightDrawer) palette.accent else palette.textPrimary)
-                    // Circular layer count badge (top-right corner like screenshot)
+                    // Circular layer count badge (top-right corner matching screenshot)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = (-1).dp, y = 2.dp)
-                            .size(16.dp)
+                            .offset(x = (-1).dp, y = 3.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
-                            .background(palette.textPrimary),
+                            .background(
+                                if (state.showRightDrawer) palette.accent
+                                else if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
+                            )
+                            .border(1.5.dp, palette.panelStrong, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "${state.layers.size}",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = if (state.showRightDrawer) Color.White else if (palette.isDark) Color(0xFF141418) else Color.White,
                         )
                     }
                 }
-            }
-        }
-
-        // --- FLOATING ROTATION RESET BADGE (appears when canvas is rotated >= 1 deg) ---
-        if (kotlin.math.abs(state.canvasRotationDeg) >= 1f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, start = 14.dp)
-                    .shadow(6.dp, RoundedCornerShape(14.dp))
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.panelStrong)
-                    .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onResetRotation)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            ) {
-                Text(
-                    text = "${state.canvasRotationDeg.roundToInt()}° ↺",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
             }
         }
 
@@ -396,19 +414,19 @@ fun StudioOverlay(
             }
         }
 
-        // --- LEFT-EDGE COLLAPSIBLE VERTICAL RAIL (matches screenshot!) ---
+        // --- LEFT-EDGE COLLAPSIBLE VERTICAL RAIL (matches web StudioRailSliders) ---
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 10.dp),
+                .padding(start = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Circular collapse/expand chevron button
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .shadow(6.dp, CircleShape)
+                    .size(36.dp)
+                    .shadow(8.dp, CircleShape)
                     .clip(CircleShape)
                     .background(palette.panelStrong)
                     .border(1.dp, palette.border, CircleShape)
@@ -418,21 +436,24 @@ fun StudioOverlay(
                 ChevronGlyph(
                     direction = if (state.showSliders) "left" else "right",
                     color = palette.textPrimary,
+                    modifier = Modifier.size(14.dp),
                 )
             }
 
             if (state.showSliders) {
-                // Vertical Size Slider (white rounded pill with floating circle thumb)
+                // Vertical Size Slider (146dp capsule with bottom dark fill & crisp ring thumb)
+                val sizeNorm = ((state.activeBrush.size - 2f) / 498f).coerceIn(0f, 1f)
                 ScreenshotSizeSlider(
-                    value = ((state.activeBrush.size - 2f) / 498f).coerceIn(0f, 1f),
+                    value = sizeNorm,
                     palette = palette,
+                    onDragActive = { active -> draggingSlider = if (active) "size" else null },
                     onChange = { onUpdateBrush(state.activeBrush.copy(size = 2f + it * 498f)) },
                 )
 
                 // Sparkle Brush Studio icon button (✦)
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .clickable { onSetModal(ActiveModal.BRUSH_STUDIO) },
                     contentAlignment = Alignment.Center,
@@ -440,21 +461,111 @@ fun StudioOverlay(
                     SparkleGlyph(palette.textPrimary)
                 }
 
-                // Subtle divider dash
+                // Tactile reposition pill handle (matching web screenshot)
                 Box(
                     modifier = Modifier
-                        .width(18.dp)
-                        .height(3.dp)
+                        .width(16.dp)
+                        .height(3.5.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(palette.textSecondary.copy(alpha = 0.25f)),
+                        .background(palette.textSecondary.copy(alpha = 0.36f)),
                 )
 
-                // Vertical Opacity Slider with Checkerboard Transparency Track
+                // Vertical Opacity Slider (132dp pill-clipped checkerboard + gradient + crisp ring thumb)
+                val opNorm = ((state.activeBrush.opacity - 0.05f) / 0.95f).coerceIn(0f, 1f)
                 ScreenshotOpacitySlider(
-                    value = ((state.activeBrush.opacity - 0.05f) / 0.95f).coerceIn(0f, 1f),
+                    value = opNorm,
                     palette = palette,
+                    onDragActive = { active -> draggingSlider = if (active) "opacity" else null },
                     onChange = { onUpdateBrush(state.activeBrush.copy(opacity = 0.05f + it * 0.95f)) },
                 )
+            }
+        }
+
+        // Floating pill readout beside active rail slider (decoupled from rail Column for zero layout shift)
+        if (draggingSlider == "size" || draggingSlider == "opacity") {
+            val isSize = draggingSlider == "size"
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 52.dp)
+                    .offset(y = if (isSize) (-66).dp else 94.dp)
+                    .shadow(8.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xE8141418))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = if (isSize) {
+                        "${state.activeBrush.size.roundToInt()} px"
+                    } else {
+                        "${(state.activeBrush.opacity * 100).roundToInt()}%"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+            }
+        }
+
+        // --- LIVE CENTERED ON-CANVAS BRUSH RING PREVIEW WHILE DRAGGING SLIDER ---
+        if (draggingSlider != null) {
+            val previewDiameterDp = (state.activeBrush.size * 0.42f).coerceIn(18f, 118f).dp
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(previewDiameterDp)
+                        .shadow(10.dp, CircleShape)
+                        .clip(CircleShape)
+                        .border(2.dp, Color.White, CircleShape)
+                        .border(1.dp, Color(0x55141418), CircleShape),
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cell = 6.dp.toPx()
+                        var y = 0f
+                        var row = 0
+                        while (y < size.height) {
+                            var x = 0f
+                            var col = 0
+                            while (x < size.width) {
+                                drawRect(
+                                    color = if ((row + col) % 2 == 0) Color(0xFFD5D9E0) else Color.White,
+                                    topLeft = Offset(x, y),
+                                    size = Size(cell, cell),
+                                )
+                                x += cell
+                                col++
+                            }
+                            y += cell
+                            row++
+                        }
+                        drawCircle(
+                            color = Color(state.colorArgb).copy(alpha = state.activeBrush.opacity.coerceIn(0.05f, 1f)),
+                            radius = size.minDimension / 2f,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .shadow(8.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xE8141418))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = if (draggingSlider == "size") {
+                            "Size · ${state.activeBrush.size.roundToInt()} px"
+                        } else {
+                            "Opacity · ${(state.activeBrush.opacity * 100).roundToInt()}%"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                }
             }
         }
 
@@ -507,33 +618,41 @@ fun StudioOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                // Bottom-left Color Swatch button with mini ^ chevron & previous-color dot
+                // Bottom-left Color Swatch button with mini ^ chevron & clickable previous-color swap badge
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ChevronGlyph("up", palette.textSecondary.copy(alpha = 0.7f), Modifier.size(12.dp).padding(bottom = 2.dp))
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clickable(onClick = onToggleColorPopover),
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleColorPopover)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        ChevronGlyph("up", palette.textPrimary.copy(alpha = 0.65f), Modifier.size(12.dp))
+                    }
+                    Box(
+                        modifier = Modifier.size(50.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .shadow(8.dp, CircleShape)
+                                .size(46.dp)
+                                .shadow(10.dp, CircleShape)
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(if (palette.isDark) Color(0xFF252833) else Color.White)
+                                .border(1.dp, palette.border, CircleShape)
+                                .clickable(onClick = onToggleColorPopover)
                                 .padding(3.dp)
                                 .clip(CircleShape)
                                 .background(Color(state.colorArgb)),
                         )
-                        // Overlapping mini previous-color swatch badge (matching screenshot)
+                        // Clickable overlapping mini previous-color swatch badge (swaps directly to previous color!)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .size(17.dp)
-                                .shadow(3.dp, CircleShape)
+                                .size(19.dp)
+                                .shadow(4.dp, CircleShape)
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(if (palette.isDark) Color(0xFF252833) else Color.White)
+                                .clickable { onPickColor(state.previousColorArgb) }
                                 .padding(2.dp)
                                 .clip(CircleShape)
                                 .background(Color(state.previousColorArgb)),
@@ -541,43 +660,61 @@ fun StudioOverlay(
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(0.45f))
 
-                // Bottom-center Frosted Pill Dock: 5 vertical tools + Eyedropper
+                // Bottom-center Frosted Pill Dock: 5 vertical studio tools + Eyedropper
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(onClick = onToggleDockCollapsed)
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
                     ) {
                         ChevronGlyph(
-                            direction = if (state.dockCollapsed) "up" else "down",
-                            color = palette.textSecondary.copy(alpha = 0.65f),
+                            direction = if (state.dockCollapsed) "down" else "up",
+                            color = palette.textPrimary.copy(alpha = 0.65f),
                             modifier = Modifier.size(13.dp),
                         )
                     }
                     if (!state.dockCollapsed) {
                         Row(
                             modifier = Modifier
-                                .shadow(12.dp, RoundedCornerShape(30.dp))
-                                .clip(RoundedCornerShape(30.dp))
+                                .shadow(16.dp, RoundedCornerShape(32.dp))
+                                .clip(RoundedCornerShape(32.dp))
                                 .background(palette.panelBg)
-                                .border(1.dp, palette.border, RoundedCornerShape(30.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .border(1.dp, palette.border, RoundedCornerShape(32.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             state.dockSlots.forEachIndexed { idx, brushId ->
                                 val isActive = state.toolMode == ToolMode.BRUSH && state.activeDockSlot == idx
+                                val liftY by animateDpAsState(
+                                    targetValue = if (isActive) (-4).dp else 0.dp,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                    label = "dockLift",
+                                )
+                                val toolScale by animateFloatAsState(
+                                    targetValue = if (isActive) 1.08f else 1.0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                    label = "dockScale",
+                                )
+                                val activeHighlightBg = if (palette.isDark) Color(0x1EFFFFFF) else Color(0x11141418)
+                                val activeHighlightBorder = if (palette.isDark) Color(0x30FFFFFF) else Color(0x20141418)
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 40.dp, height = 46.dp)
+                                        .size(width = 43.dp, height = 50.dp)
                                         .clip(CircleShape)
-                                        .background(if (isActive) palette.surfaceMuted else Color.Transparent)
+                                        .background(if (isActive) activeHighlightBg else Color.Transparent)
                                         .border(
-                                            if (isActive) 1.5.dp else 0.dp,
-                                            if (isActive) palette.textSecondary.copy(alpha = 0.35f) else Color.Transparent,
+                                            if (isActive) 1.dp else 0.dp,
+                                            if (isActive) activeHighlightBorder else Color.Transparent,
                                             CircleShape,
                                         )
                                         .clickable {
@@ -586,20 +723,48 @@ fun StudioOverlay(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    VerticalDockToolGlyph(
-                                        brushId = brushId,
-                                        slotIndex = idx,
-                                        color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.78f),
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(y = liftY)
+                                            .graphicsLayer {
+                                                scaleX = toolScale
+                                                scaleY = toolScale
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        VerticalDockToolGlyph(
+                                            brushId = brushId,
+                                            color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.78f),
+                                            activePigment = Color(state.colorArgb),
+                                            isActive = isActive,
+                                            isDark = palette.isDark,
+                                        )
+                                    }
+                                    if (isActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 3.dp)
+                                                .width(14.dp)
+                                                .height(2.5.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(if (brushId == "eraser") palette.textPrimary else Color(state.colorArgb)),
+                                        )
+                                    }
                                 }
                             }
                             // Eyedropper right inside the pill (matching screenshot!)
                             val dropperActive = state.toolMode == ToolMode.EYEDROPPER
                             Box(
                                 modifier = Modifier
-                                    .size(width = 38.dp, height = 46.dp)
+                                    .size(width = 40.dp, height = 50.dp)
                                     .clip(CircleShape)
                                     .background(if (dropperActive) palette.accentSoft else Color.Transparent)
+                                    .border(
+                                        if (dropperActive) 1.dp else 0.dp,
+                                        if (dropperActive) palette.accent.copy(alpha = 0.45f) else Color.Transparent,
+                                        CircleShape,
+                                    )
                                     .clickable { onSelectToolMode(if (dropperActive) ToolMode.BRUSH else ToolMode.EYEDROPPER) },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -609,9 +774,7 @@ fun StudioOverlay(
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
-                // Balance spacer to center the dock cleanly
-                Spacer(Modifier.width(44.dp))
+                Spacer(Modifier.weight(0.55f))
             }
         }
 
@@ -951,19 +1114,30 @@ fun StudioOverlay(
 private fun ScreenshotSizeSlider(
     value: Float,
     palette: StudioPalette,
+    onDragActive: (Boolean) -> Unit,
     onChange: (Float) -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .width(26.dp)
-            .height(118.dp)
+            .width(30.dp)
+            .height(146.dp)
             .pointerInput(Unit) {
-                detectTapGestures { p -> onChange((1f - p.y / size.height).coerceIn(0f, 1f)) }
+                detectTapGestures { p ->
+                    val pad = 11.dp.toPx()
+                    val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                    onChange((1f - (p.y - pad) / usable).coerceIn(0f, 1f))
+                }
             }
             .pointerInput(Unit) {
-                detectDragGestures { ch, _ ->
+                detectDragGestures(
+                    onDragStart = { onDragActive(true) },
+                    onDragEnd = { onDragActive(false) },
+                    onDragCancel = { onDragActive(false) },
+                ) { ch, _ ->
                     ch.consume()
-                    onChange((1f - ch.position.y / size.height).coerceIn(0f, 1f))
+                    val pad = 11.dp.toPx()
+                    val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                    onChange((1f - (ch.position.y - pad) / usable).coerceIn(0f, 1f))
                 }
             },
         contentAlignment = Alignment.Center,
@@ -971,23 +1145,60 @@ private fun ScreenshotSizeSlider(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = 10.dp.toPx()
             val x = (size.width - w) / 2f
+            val top = 9.dp.toPx()
+            val trackH = size.height - 18.dp.toPx()
+            val clamped = value.coerceIn(0f, 1f)
+            val usable = (trackH - 4.dp.toPx()).coerceAtLeast(1f)
+            val ty = top + 2.dp.toPx() + (1f - clamped) * usable
+            val trackBg = if (palette.isDark) Color(0xFF252833) else Color(0xF8FFFFFF)
+
+            // Subtle drop shadow behind track capsule
             drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(x, 6.dp.toPx()),
-                size = Size(w, size.height - 12.dp.toPx()),
+                color = Color(0x16000000),
+                topLeft = Offset(x, top + 1.5.dp.toPx()),
+                size = Size(w, trackH),
                 cornerRadius = CornerRadius(w / 2f),
             )
+
+            // Clip inner fill cleanly inside rounded pill
+            val pillPath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect = Rect(x, top, x + w, top + trackH),
+                        cornerRadius = CornerRadius(w / 2f, w / 2f),
+                    )
+                )
+            }
+            clipPath(pillPath) {
+                drawRect(trackBg, Offset(x, top), Size(w, trackH))
+                // Active dark bottom fill up to thumb
+                val fillTop = ty.coerceIn(top, top + trackH)
+                drawRect(
+                    color = palette.textPrimary.copy(alpha = 0.88f),
+                    topLeft = Offset(x, fillTop),
+                    size = Size(w, (top + trackH - fillTop).coerceAtLeast(0f)),
+                )
+            }
+
+            // Crisp hairline border
             drawRoundRect(
                 color = palette.border,
-                topLeft = Offset(x, 6.dp.toPx()),
-                size = Size(w, size.height - 12.dp.toPx()),
+                topLeft = Offset(x, top),
+                size = Size(w, trackH),
                 cornerRadius = CornerRadius(w / 2f),
                 style = Stroke(1.dp.toPx()),
             )
-            val usable = size.height - 20.dp.toPx()
-            val ty = 10.dp.toPx() + (1f - value.coerceIn(0f, 1f)) * usable
-            drawCircle(Color.White, 9.dp.toPx(), Offset(size.width / 2f, ty))
-            drawCircle(palette.textPrimary, 9.dp.toPx(), Offset(size.width / 2f, ty), style = Stroke(1.8.dp.toPx()))
+
+            // Crisp circular thumb with shadow + bold #141418 ring
+            val thumbR = 9.dp.toPx()
+            drawCircle(Color(0x22000000), thumbR + 1.dp.toPx(), Offset(size.width / 2f, ty + 1.5.dp.toPx()))
+            drawCircle(Color.White, thumbR, Offset(size.width / 2f, ty))
+            drawCircle(
+                color = if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418),
+                radius = thumbR,
+                center = Offset(size.width / 2f, ty),
+                style = Stroke(2.2.dp.toPx()),
+            )
         }
     }
 }
@@ -996,19 +1207,30 @@ private fun ScreenshotSizeSlider(
 private fun ScreenshotOpacitySlider(
     value: Float,
     palette: StudioPalette,
+    onDragActive: (Boolean) -> Unit,
     onChange: (Float) -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .width(26.dp)
-            .height(118.dp)
+            .width(30.dp)
+            .height(132.dp)
             .pointerInput(Unit) {
-                detectTapGestures { p -> onChange((1f - p.y / size.height).coerceIn(0f, 1f)) }
+                detectTapGestures { p ->
+                    val pad = 11.dp.toPx()
+                    val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                    onChange((1f - (p.y - pad) / usable).coerceIn(0f, 1f))
+                }
             }
             .pointerInput(Unit) {
-                detectDragGestures { ch, _ ->
+                detectDragGestures(
+                    onDragStart = { onDragActive(true) },
+                    onDragEnd = { onDragActive(false) },
+                    onDragCancel = { onDragActive(false) },
+                ) { ch, _ ->
                     ch.consume()
-                    onChange((1f - ch.position.y / size.height).coerceIn(0f, 1f))
+                    val pad = 11.dp.toPx()
+                    val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                    onChange((1f - (ch.position.y - pad) / usable).coerceIn(0f, 1f))
                 }
             },
         contentAlignment = Alignment.Center,
@@ -1016,126 +1238,292 @@ private fun ScreenshotOpacitySlider(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = 10.dp.toPx()
             val x = (size.width - w) / 2f
-            val top = 6.dp.toPx()
-            val h = size.height - 12.dp.toPx()
-            // Subtle checkerboard transparency track
-            val cell = 5.dp.toPx()
-            var cy = top
-            var row = 0
-            while (cy < top + h) {
-                val ch = minOf(cell, top + h - cy)
-                drawRect(if (row % 2 == 0) Color(0xFFD5D8DC) else Color(0xFFF2F3F5), Offset(x, cy), Size(w / 2f, ch))
-                drawRect(if (row % 2 == 1) Color(0xFFD5D8DC) else Color(0xFFF2F3F5), Offset(x + w / 2f, cy), Size(w / 2f, ch))
-                cy += cell; row++
-            }
-            // Dark gradient fade over top representing opacity
+            val top = 9.dp.toPx()
+            val trackH = size.height - 18.dp.toPx()
+            val clamped = value.coerceIn(0f, 1f)
+            val usable = (trackH - 4.dp.toPx()).coerceAtLeast(1f)
+            val ty = top + 2.dp.toPx() + (1f - clamped) * usable
+
+            // Subtle drop shadow behind track capsule
             drawRoundRect(
-                brush = Brush.verticalGradient(listOf(palette.textPrimary.copy(alpha = 0.85f), Color.Transparent)),
-                topLeft = Offset(x, top),
-                size = Size(w, h),
+                color = Color(0x16000000),
+                topLeft = Offset(x, top + 1.5.dp.toPx()),
+                size = Size(w, trackH),
                 cornerRadius = CornerRadius(w / 2f),
             )
+
+            // Strictly pill-clipped checkerboard + opacity gradient + top veil
+            val pillPath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect = Rect(x, top, x + w, top + trackH),
+                        cornerRadius = CornerRadius(w / 2f, w / 2f),
+                    )
+                )
+            }
+            val cLight = if (palette.isDark) Color(0xFF1E212B) else Color(0xFFFFFFFF)
+            val cDark = if (palette.isDark) Color(0xFF323747) else Color(0xFFCDD2DA)
+            clipPath(pillPath) {
+                val cell = 5.dp.toPx()
+                var cy = top
+                var row = 0
+                while (cy < top + trackH) {
+                    val ch = minOf(cell, top + trackH - cy)
+                    drawRect(if (row % 2 == 0) cDark else cLight, Offset(x, cy), Size(w / 2f, ch))
+                    drawRect(if (row % 2 == 1) cDark else cLight, Offset(x + w / 2f, cy), Size(w / 2f, ch))
+                    cy += cell
+                    row++
+                }
+                // Vertical pigment opacity gradient (opaque charcoal top -> clear bottom)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            if (palette.isDark) Color(0xE8F5F6F8) else Color(0xE0141418),
+                            if (palette.isDark) Color(0x55F5F6F8) else Color(0x55141418),
+                            Color.Transparent,
+                        ),
+                        startY = top,
+                        endY = top + trackH,
+                    ),
+                    topLeft = Offset(x, top),
+                    size = Size(w, trackH),
+                )
+                // Soft veil above thumb showing unused opacity headroom
+                val veilH = (ty - top).coerceAtLeast(0f)
+                if (veilH > 0.5f) {
+                    drawRect(
+                        color = if (palette.isDark) Color(0x881B1D24) else Color(0x99FFFFFF),
+                        topLeft = Offset(x, top),
+                        size = Size(w, veilH),
+                    )
+                }
+            }
+
+            // Crisp outer hairline border
             drawRoundRect(
                 color = palette.border,
                 topLeft = Offset(x, top),
-                size = Size(w, h),
+                size = Size(w, trackH),
                 cornerRadius = CornerRadius(w / 2f),
                 style = Stroke(1.dp.toPx()),
             )
-            val usable = size.height - 20.dp.toPx()
-            val ty = 10.dp.toPx() + (1f - value.coerceIn(0f, 1f)) * usable
-            drawCircle(Color.White, 9.dp.toPx(), Offset(size.width / 2f, ty))
-            drawCircle(palette.textPrimary, 9.dp.toPx(), Offset(size.width / 2f, ty), style = Stroke(1.8.dp.toPx()))
+
+            // Crisp circular thumb with shadow + bold #141418 ring
+            val thumbR = 9.dp.toPx()
+            drawCircle(Color(0x22000000), thumbR + 1.dp.toPx(), Offset(size.width / 2f, ty + 1.5.dp.toPx()))
+            drawCircle(Color.White, thumbR, Offset(size.width / 2f, ty))
+            drawCircle(
+                color = if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418),
+                radius = thumbR,
+                center = Offset(size.width / 2f, ty),
+                style = Stroke(2.2.dp.toPx()),
+            )
         }
     }
 }
 
 @Composable
-private fun VerticalDockToolGlyph(brushId: String, slotIndex: Int, color: Color) {
-    Canvas(modifier = Modifier.size(width = 20.dp, height = 34.dp)) {
-        val w = size.width; val h = size.height; val cx = w / 2f
-        val sw = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when {
-            brushId == "pencil" || slotIndex == 0 && brushId == "pencil" -> {
-                val p = Path().apply {
+private fun VerticalDockToolGlyph(
+    brushId: String,
+    color: Color,
+    activePigment: Color,
+    isActive: Boolean,
+    isDark: Boolean,
+) {
+    Canvas(modifier = Modifier.size(width = 22.dp, height = 38.dp)) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val sw = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val thinSw = 0.95.dp.toPx()
+        val bodyFill = if (isDark) Color(0xFF2D313F) else Color(0xFFF3F5F8)
+        val collarFill = if (isDark) Color(0xFF3E4457) else Color(0xFFE3E7EE)
+        val tipTint = if (isActive) activePigment.copy(alpha = 0.85f) else color.copy(alpha = 0.55f)
+
+        when (brushId) {
+            "pencil" -> {
+                // Wooden pencil with cone, graphite point & spiral grip stripes (matches screenshot slot 1)
+                val body = Path().apply {
                     moveTo(cx, h * 0.08f)
-                    lineTo(w * 0.82f, h * 0.34f)
-                    lineTo(w * 0.82f, h * 0.94f)
-                    lineTo(w * 0.18f, h * 0.94f)
-                    lineTo(w * 0.18f, h * 0.34f)
+                    lineTo(w * 0.78f, h * 0.34f)
+                    lineTo(w * 0.78f, h * 0.95f)
+                    lineTo(w * 0.22f, h * 0.95f)
+                    lineTo(w * 0.22f, h * 0.34f)
                     close()
                 }
-                drawPath(p, color, style = sw)
-                drawLine(color, Offset(w * 0.18f, h * 0.56f), Offset(w * 0.82f, h * 0.44f), strokeWidth = 1.dp.toPx())
-                drawLine(color, Offset(w * 0.18f, h * 0.72f), Offset(w * 0.82f, h * 0.60f), strokeWidth = 1.dp.toPx())
-            }
-            brushId == "pen" -> {
-                drawLine(color, Offset(cx, h * 0.06f), Offset(cx, h * 0.24f), strokeWidth = 1.3.dp.toPx())
-                drawRect(color, Offset(w * 0.32f, h * 0.24f), Size(w * 0.36f, h * 0.14f), style = sw)
-                drawRect(color, Offset(w * 0.22f, h * 0.38f), Size(w * 0.56f, h * 0.56f), style = sw)
-                drawLine(color, Offset(w * 0.22f, h * 0.60f), Offset(w * 0.78f, h * 0.60f), strokeWidth = 1.dp.toPx())
-            }
-            brushId == "brush" -> {
+                drawPath(body, bodyFill)
                 val tip = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    cubicTo(w * 0.90f, h * 0.26f, w * 0.85f, h * 0.48f, w * 0.68f, h * 0.56f)
-                    lineTo(w * 0.32f, h * 0.56f)
-                    cubicTo(w * 0.15f, h * 0.48f, w * 0.10f, h * 0.26f, cx, h * 0.06f)
-                }
-                drawPath(tip, color, style = sw)
-                drawLine(color, Offset(w * 0.36f, h * 0.56f), Offset(w * 0.32f, h * 0.94f), strokeWidth = 1.3.dp.toPx())
-                drawLine(color, Offset(w * 0.64f, h * 0.56f), Offset(w * 0.68f, h * 0.94f), strokeWidth = 1.3.dp.toPx())
-            }
-            brushId == "eraser" -> {
-                val p = Path().apply {
-                    moveTo(w * 0.22f, h * 0.24f)
-                    lineTo(cx, h * 0.12f)
-                    lineTo(w * 0.78f, h * 0.24f)
-                    lineTo(w * 0.78f, h * 0.94f)
-                    lineTo(w * 0.22f, h * 0.94f)
+                    moveTo(cx, h * 0.08f)
+                    lineTo(w * 0.62f, h * 0.20f)
+                    lineTo(w * 0.38f, h * 0.20f)
                     close()
                 }
-                drawPath(p, color, style = sw)
-                drawLine(color, Offset(w * 0.22f, h * 0.44f), Offset(w * 0.78f, h * 0.44f), strokeWidth = 1.2.dp.toPx())
+                drawPath(tip, tipTint)
+                drawPath(body, color, style = sw)
+                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.48f), Offset(w * 0.78f, h * 0.39f), strokeWidth = thinSw)
+                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.65f), Offset(w * 0.78f, h * 0.56f), strokeWidth = thinSw)
+                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.73f), strokeWidth = thinSw)
+            }
+            "pen", "ink" -> {
+                // Technical drafting pen: needle nib + stepped collar + pocket clip (matches screenshot slot 2)
+                drawLine(tipTint, Offset(cx, h * 0.05f), Offset(cx, h * 0.22f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                val nose = Path().apply {
+                    moveTo(w * 0.36f, h * 0.22f)
+                    lineTo(w * 0.64f, h * 0.22f)
+                    lineTo(w * 0.72f, h * 0.36f)
+                    lineTo(w * 0.28f, h * 0.36f)
+                    close()
+                }
+                drawPath(nose, collarFill)
+                drawPath(nose, color, style = sw)
+                drawRect(bodyFill, Offset(w * 0.26f, h * 0.36f), Size(w * 0.48f, h * 0.59f))
+                drawRect(color, Offset(w * 0.26f, h * 0.36f), Size(w * 0.48f, h * 0.59f), style = sw)
+                drawLine(color, Offset(w * 0.26f, h * 0.50f), Offset(w * 0.74f, h * 0.50f), strokeWidth = thinSw)
+                // Technical pen side pocket clip
+                val clip = Path().apply {
+                    moveTo(w * 0.74f, h * 0.54f)
+                    lineTo(w * 0.87f, h * 0.54f)
+                    lineTo(w * 0.87f, h * 0.82f)
+                }
+                drawPath(clip, color, style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            "marker", "pastel", "charcoal", "crayon" -> {
+                // Chisel-tip marker: beveled nib + collar + clean cylindrical body (matches screenshot slot 3)
+                val nib = Path().apply {
+                    moveTo(w * 0.32f, h * 0.19f)
+                    lineTo(w * 0.68f, h * 0.10f)
+                    lineTo(w * 0.68f, h * 0.30f)
+                    lineTo(w * 0.32f, h * 0.30f)
+                    close()
+                }
+                drawPath(nib, if (isActive) activePigment.copy(alpha = 0.75f) else collarFill)
+                drawPath(nib, color, style = sw)
+                drawRect(collarFill, Offset(w * 0.26f, h * 0.30f), Size(w * 0.48f, h * 0.11f))
+                drawRect(color, Offset(w * 0.26f, h * 0.30f), Size(w * 0.48f, h * 0.11f), style = sw)
+                drawRect(bodyFill, Offset(w * 0.22f, h * 0.41f), Size(w * 0.56f, h * 0.54f))
+                drawRect(color, Offset(w * 0.22f, h * 0.41f), Size(w * 0.56f, h * 0.54f), style = sw)
+            }
+            "eraser" -> {
+                // Studio block eraser with beveled top & protective sleeve (matches screenshot slot 5!)
+                val rubber = Path().apply {
+                    moveTo(w * 0.24f, h * 0.16f)
+                    lineTo(w * 0.54f, h * 0.08f)
+                    lineTo(w * 0.76f, h * 0.18f)
+                    lineTo(w * 0.76f, h * 0.38f)
+                    lineTo(w * 0.24f, h * 0.38f)
+                    close()
+                }
+                drawPath(rubber, collarFill)
+                drawPath(rubber, color, style = sw)
+                // Center bevel crease
+                drawLine(color.copy(alpha = 0.6f), Offset(w * 0.54f, h * 0.08f), Offset(w * 0.54f, h * 0.38f), strokeWidth = thinSw)
+                // Crisp protective paper sleeve
+                drawRect(bodyFill, Offset(w * 0.21f, h * 0.38f), Size(w * 0.58f, h * 0.57f))
+                drawRect(color, Offset(w * 0.21f, h * 0.38f), Size(w * 0.58f, h * 0.57f), style = sw)
+                drawLine(color, Offset(w * 0.21f, h * 0.49f), Offset(w * 0.79f, h * 0.49f), strokeWidth = thinSw)
+            }
+            "blend" -> {
+                // Rolled paper tortillon blending stump
+                val stump = Path().apply {
+                    moveTo(cx, h * 0.08f)
+                    lineTo(w * 0.76f, h * 0.44f)
+                    lineTo(w * 0.72f, h * 0.95f)
+                    lineTo(w * 0.28f, h * 0.95f)
+                    lineTo(w * 0.24f, h * 0.44f)
+                    close()
+                }
+                drawPath(stump, bodyFill)
+                drawPath(stump, color, style = sw)
+                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.28f, h * 0.55f), Offset(w * 0.74f, h * 0.45f), strokeWidth = thinSw)
+                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.28f, h * 0.74f), Offset(w * 0.72f, h * 0.64f), strokeWidth = thinSw)
             }
             else -> {
-                // Chisel marker / blend body
-                drawRect(color, Offset(w * 0.28f, h * 0.12f), Size(w * 0.44f, h * 0.22f), style = sw)
-                drawRect(color, Offset(w * 0.18f, h * 0.34f), Size(w * 0.64f, h * 0.60f), style = sw)
+                // Calligraphic artist brush: teardrop bristle tuft + ferrule + handle (matches screenshot slot 4)
+                val tuft = Path().apply {
+                    moveTo(cx, h * 0.06f)
+                    cubicTo(w * 0.86f, h * 0.24f, w * 0.84f, h * 0.46f, w * 0.67f, h * 0.55f)
+                    lineTo(w * 0.33f, h * 0.55f)
+                    cubicTo(w * 0.16f, h * 0.46f, w * 0.14f, h * 0.24f, cx, h * 0.06f)
+                    close()
+                }
+                drawPath(tuft, if (isActive) activePigment.copy(alpha = 0.24f) else bodyFill)
+                drawPath(tuft, color, style = sw)
+                // Metallic ferrule
+                drawRect(collarFill, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f))
+                drawRect(color, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f), style = sw)
+                // Tapered handle
+                val handle = Path().apply {
+                    moveTo(w * 0.33f, h * 0.67f)
+                    lineTo(w * 0.67f, h * 0.67f)
+                    lineTo(w * 0.62f, h * 0.95f)
+                    lineTo(w * 0.38f, h * 0.95f)
+                    close()
+                }
+                drawPath(handle, bodyFill)
+                drawPath(handle, color, style = sw)
             }
         }
+    }
+}
+
+@Composable
+private fun MoreDotsGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(width = 24.dp, height = 12.dp)) {
+        val r = 2.1.dp.toPx()
+        val cy = size.height / 2f
+        drawCircle(color, r, Offset(size.width * 0.20f, cy))
+        drawCircle(color, r, Offset(size.width * 0.50f, cy))
+        drawCircle(color, r, Offset(size.width * 0.80f, cy))
     }
 }
 
 @Composable
 private fun EyedropperGlyph(color: Color) {
-    Canvas(modifier = Modifier.size(19.dp)) {
-        val w = size.width; val h = size.height
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val w = size.width
+        val h = size.height
         val sw = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawLine(color, Offset(w * 0.22f, h * 0.78f), Offset(w * 0.64f, h * 0.36f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(color, w * 0.16f, Offset(w * 0.74f, h * 0.26f), style = sw)
-        drawLine(color, Offset(w * 0.14f, h * 0.86f), Offset(w * 0.26f, h * 0.74f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        // Diagonal glass dropper barrel
+        val barrel = Path().apply {
+            moveTo(w * 0.16f, h * 0.84f)
+            lineTo(w * 0.26f, h * 0.64f)
+            lineTo(w * 0.62f, h * 0.28f)
+            lineTo(w * 0.72f, h * 0.38f)
+            lineTo(w * 0.36f, h * 0.74f)
+            close()
+        }
+        drawPath(barrel, color, style = sw)
+        // Collar ring
+        drawLine(color, Offset(w * 0.56f, h * 0.22f), Offset(w * 0.78f, h * 0.44f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        // Rubber bulb at top-right
+        drawCircle(color, w * 0.13f, Offset(w * 0.77f, h * 0.23f), style = sw)
     }
 }
 
 @Composable
 private fun SparkleGlyph(color: Color) {
-    Canvas(modifier = Modifier.size(20.dp)) {
-        val w = size.width; val h = size.height
-        val sw = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round)
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val sw = Stroke(width = 1.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Main 4-point sparkle
         val star = Path().apply {
-            moveTo(w * 0.56f, h * 0.14f)
-            lineTo(w * 0.65f, h * 0.45f)
-            lineTo(w * 0.94f, h * 0.54f)
-            lineTo(w * 0.65f, h * 0.63f)
-            lineTo(w * 0.56f, h * 0.92f)
-            lineTo(w * 0.47f, h * 0.63f)
-            lineTo(w * 0.18f, h * 0.54f)
-            lineTo(w * 0.47f, h * 0.45f)
+            moveTo(w * 0.48f, h * 0.14f)
+            lineTo(w * 0.57f, h * 0.44f)
+            lineTo(w * 0.86f, h * 0.52f)
+            lineTo(w * 0.57f, h * 0.60f)
+            lineTo(w * 0.48f, h * 0.88f)
+            lineTo(w * 0.39f, h * 0.60f)
+            lineTo(w * 0.12f, h * 0.52f)
+            lineTo(w * 0.39f, h * 0.44f)
             close()
         }
         drawPath(star, color, style = sw)
-        drawCircle(color, 1.8.dp.toPx(), Offset(w * 0.22f, h * 0.24f))
+        // Small upper-right + glint
+        drawLine(color, Offset(w * 0.80f, h * 0.12f), Offset(w * 0.80f, h * 0.28f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.72f, h * 0.20f), Offset(w * 0.88f, h * 0.20f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+        // Tiny lower-left dot
+        drawCircle(color, 1.5.dp.toPx(), Offset(w * 0.20f, h * 0.78f))
     }
 }
 
@@ -1158,18 +1546,18 @@ private fun ChevronGlyph(direction: String, color: Color, modifier: Modifier = M
 
 @Composable
 private fun UndoRedoGlyph(isRedo: Boolean, color: Color) {
-    Canvas(modifier = Modifier.size(21.dp)) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val w = size.width; val h = size.height
-        val sw = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val sw = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val path = Path().apply {
             if (!isRedo) {
-                moveTo(w * 0.34f, h * 0.22f); lineTo(w * 0.14f, h * 0.42f); lineTo(w * 0.34f, h * 0.62f)
+                moveTo(w * 0.36f, h * 0.20f); lineTo(w * 0.14f, h * 0.42f); lineTo(w * 0.36f, h * 0.64f)
                 moveTo(w * 0.16f, h * 0.42f); lineTo(w * 0.62f, h * 0.42f)
-                cubicTo(w * 0.86f, h * 0.42f, w * 0.86f, h * 0.80f, w * 0.62f, h * 0.80f)
+                cubicTo(w * 0.88f, h * 0.42f, w * 0.88f, h * 0.82f, w * 0.60f, h * 0.82f)
             } else {
-                moveTo(w * 0.66f, h * 0.22f); lineTo(w * 0.86f, h * 0.42f); lineTo(w * 0.66f, h * 0.62f)
+                moveTo(w * 0.64f, h * 0.20f); lineTo(w * 0.86f, h * 0.42f); lineTo(w * 0.64f, h * 0.64f)
                 moveTo(w * 0.84f, h * 0.42f); lineTo(w * 0.38f, h * 0.42f)
-                cubicTo(w * 0.14f, h * 0.42f, w * 0.14f, h * 0.80f, w * 0.38f, h * 0.80f)
+                cubicTo(w * 0.12f, h * 0.42f, w * 0.12f, h * 0.82f, w * 0.40f, h * 0.82f)
             }
         }
         drawPath(path, color, style = sw)
@@ -1178,20 +1566,20 @@ private fun UndoRedoGlyph(isRedo: Boolean, color: Color) {
 
 @Composable
 private fun LayersGlyph(color: Color) {
-    Canvas(modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = Modifier.size(21.dp)) {
         val w = size.width; val h = size.height
-        val sw = Stroke(width = 1.7.dp.toPx(), join = StrokeJoin.Round)
+        val sw = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val top = Path().apply {
-            moveTo(w * 0.50f, h * 0.16f); lineTo(w * 0.88f, h * 0.36f)
-            lineTo(w * 0.50f, h * 0.56f); lineTo(w * 0.12f, h * 0.36f); close()
+            moveTo(w * 0.50f, h * 0.14f); lineTo(w * 0.88f, h * 0.35f)
+            lineTo(w * 0.50f, h * 0.56f); lineTo(w * 0.12f, h * 0.35f); close()
         }
         drawPath(top, color, style = sw)
         val mid = Path().apply {
-            moveTo(w * 0.14f, h * 0.56f); lineTo(w * 0.50f, h * 0.76f); lineTo(w * 0.86f, h * 0.56f)
+            moveTo(w * 0.13f, h * 0.56f); lineTo(w * 0.50f, h * 0.76f); lineTo(w * 0.87f, h * 0.56f)
         }
         drawPath(mid, color, style = sw)
         val bot = Path().apply {
-            moveTo(w * 0.14f, h * 0.72f); lineTo(w * 0.50f, h * 0.90f); lineTo(w * 0.86f, h * 0.72f)
+            moveTo(w * 0.13f, h * 0.73f); lineTo(w * 0.50f, h * 0.92f); lineTo(w * 0.87f, h * 0.73f)
         }
         drawPath(bot, color, style = sw)
     }
@@ -1199,13 +1587,14 @@ private fun LayersGlyph(color: Color) {
 
 @Composable
 private fun GridGlyph(color: Color) {
-    Canvas(modifier = Modifier.size(19.dp)) {
-        val s = size.width * 0.36f; val g = size.width * 0.10f
-        val sw = Stroke(width = 1.7.dp.toPx())
-        drawRoundRect(color, Offset(g, g), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
-        drawRoundRect(color, Offset(size.width - g - s, g), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
-        drawRoundRect(color, Offset(g, size.height - g - s), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
-        drawRoundRect(color, Offset(size.width - g - s, size.height - g - s), Size(s, s), CornerRadius(2.dp.toPx()), style = sw)
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val s = size.width * 0.35f; val g = size.width * 0.10f
+        val sw = Stroke(width = 1.75.dp.toPx(), join = StrokeJoin.Round)
+        val cr = CornerRadius(2.2.dp.toPx())
+        drawRoundRect(color, Offset(g, g), Size(s, s), cr, style = sw)
+        drawRoundRect(color, Offset(size.width - g - s, g), Size(s, s), cr, style = sw)
+        drawRoundRect(color, Offset(g, size.height - g - s), Size(s, s), cr, style = sw)
+        drawRoundRect(color, Offset(size.width - g - s, size.height - g - s), Size(s, s), cr, style = sw)
     }
 }
 

@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(if (uiState.value.themeMode == StudioThemeMode.LIGHT) 0xFFF1F3F6.toInt() else 0xFF121216.toInt())
+            setBackgroundColor(if (uiState.value.themeMode == StudioThemeMode.LIGHT) 0xFFECEEF2.toInt() else 0xFF121215.toInt())
         }
 
         surfaceView = SurfaceView(this).apply {
@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val next = if (uiState.value.themeMode == StudioThemeMode.LIGHT) StudioThemeMode.DARK else StudioThemeMode.LIGHT
                         val isDark = next == StudioThemeMode.DARK
                         uiState.update { it.copy(themeMode = next) }
-                        root.setBackgroundColor(if (isDark) 0xFF121216.toInt() else 0xFFF1F3F6.toInt())
+                        root.setBackgroundColor(if (isDark) 0xFF121215.toInt() else 0xFFECEEF2.toInt())
                         glHandler.post { bridge.setBackdropDark(isDark); requestRender() }
                         applyImmersiveFullscreen()
                         savePreferences()
@@ -1728,9 +1728,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private fun fitCanvasToViewport() {
         val snap = bridge.readSnapshot()
-        val pad = 0.88f
-        val fitX = (viewportWidth * pad) / snap.canvasWidth.coerceAtLeast(1)
-        val fitY = (viewportHeight * pad) / snap.canvasHeight.coerceAtLeast(1)
+        val padX = 0.78f
+        val padY = 0.80f
+        val fitX = (viewportWidth * padX) / snap.canvasWidth.coerceAtLeast(1)
+        val fitY = (viewportHeight * padY) / snap.canvasHeight.coerceAtLeast(1)
         zoom = minOf(fitX, fitY).coerceIn(0.08f, 4f)
         panX = 0f; panY = 0f; rotationRad = 0f
         lastReportedRotationDeg = 0f
@@ -1900,9 +1901,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private fun applySavedEngineSettings() {
         bridge.setBackdropDark(uiState.value.themeMode == StudioThemeMode.DARK)
-        bridge.setPaperPreset(prefs.getInt(KEY_PAPER_PRESET, NativeEngineBridge.PAPER_COLD_PRESS))
-        bridge.setPaperStrength(prefs.getFloat(KEY_PAPER_STRENGTH, 0.72f))
-        bridge.setBackground(prefs.getInt(KEY_BG_ARGB, 0xFFF7F3EA.toInt()), prefs.getBoolean(KEY_BG_TRANSPARENT, false))
+        bridge.setPaperPreset(prefs.getInt(KEY_PAPER_PRESET, NativeEngineBridge.PAPER_SMOOTH))
+        bridge.setPaperStrength(prefs.getFloat(KEY_PAPER_STRENGTH, 0.25f))
+        bridge.setBackground(prefs.getInt(KEY_BG_ARGB, 0xFFFFFFFF.toInt()), prefs.getBoolean(KEY_BG_TRANSPARENT, false))
         bridge.setSymmetryMode(prefs.getInt(KEY_SYMMETRY, NativeEngineBridge.SYMMETRY_OFF))
         bridge.setStabilizer(prefs.getFloat(KEY_STABILIZER, 0.25f))
         bridge.setPressureGamma(prefs.getFloat(KEY_PRESSURE_GAMMA, 1.0f))

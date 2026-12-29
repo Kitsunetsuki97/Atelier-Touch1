@@ -131,6 +131,74 @@ void main() {
 }
 )";
 
+constexpr const char* kBackdropFragSrc = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform vec2 uViewport;
+uniform vec2 uCanvasSize;
+uniform vec2 uPan;
+uniform float uZoom;
+uniform float uRotation;
+uniform int uFlipX;
+uniform int uDarkBackdrop;
+out vec4 fragColor;
+
+float sdCanvasBoxScreen(vec2 sp, vec2 halfCanvas) {
+    float safeZ = max(0.05, uZoom);
+    vec2 rel = (sp - uViewport * 0.5 - uPan) / safeZ;
+    float c = cos(-uRotation);
+    float s = sin(-uRotation);
+    vec2 p = vec2(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
+    if (uFlipX != 0) p.x = -p.x;
+    vec2 d = abs(p) - halfCanvas;
+    float canvasDist = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+    return canvasDist * safeZ;
+}
+
+void main() {
+    vec2 screenPos = vUv * uViewport;
+    bool isDark = (uDarkBackdrop != 0);
+
+    // Base studio desk tone (#ECEEF2 light / #121215 dark)
+    vec3 deskCol = isDark ? vec3(0.0706, 0.0706, 0.0824) : vec3(0.9255, 0.9333, 0.9490);
+
+    // Subtle regular studio desk dot grid (~20dp spacing)
+    float minDim = min(uViewport.x, uViewport.y);
+    float dotSpacing = clamp(minDim / 20.0, 42.0, 68.0);
+    vec2 gridUv = fract(screenPos / dotSpacing) - 0.5;
+    float dotDist = length(gridUv * dotSpacing);
+    float dotR = max(2.1, dotSpacing * 0.048);
+    float dotMask = 1.0 - smoothstep(dotR - 0.9, dotR + 0.9, dotDist);
+    vec3 dotTarget = isDark ? vec3(1.0) : vec3(0.078, 0.078, 0.094);
+    float dotAlpha = isDark ? 0.068 : 0.092;
+    vec3 col = mix(deskCol, dotTarget, dotMask * dotAlpha);
+
+    // Soft realistic layered drop shadow + subtle 1px border around the canvas sheet
+    vec2 halfCanvas = uCanvasSize * 0.5;
+    float scaleRef = clamp(minDim / 1080.0, 0.75, 2.2);
+    float sdNear = sdCanvasBoxScreen(screenPos - vec2(0.0, 5.0 * scaleRef), halfCanvas);
+    float sdWide = sdCanvasBoxScreen(screenPos - vec2(0.0, 14.0 * scaleRef), halfCanvas);
+    float sdEdge = sdCanvasBoxScreen(screenPos, halfCanvas);
+
+    float nearAlpha = exp(-max(0.0, sdNear) / (11.0 * scaleRef)) * smoothstep(-6.0, 1.0, sdNear);
+    float wideAlpha = exp(-max(0.0, sdWide) / (36.0 * scaleRef)) * smoothstep(-6.0, 1.0, sdWide);
+    float shadowA = clamp(
+        nearAlpha * (isDark ? 0.34 : 0.085) + wideAlpha * (isDark ? 0.42 : 0.080),
+        0.0,
+        0.65
+    );
+    col = mix(col, vec3(0.0), shadowA);
+
+    // Crisp hairline sheet border right outside the paper quad
+    float borderMask = smoothstep(0.0, 0.8, sdEdge) * (1.0 - smoothstep(1.2 * scaleRef, 2.4 * scaleRef, sdEdge));
+    vec3 borderCol = isDark ? vec3(1.0) : vec3(0.08, 0.08, 0.11);
+    float borderA = isDark ? 0.10 : 0.11;
+    col = mix(col, borderCol, borderMask * borderA);
+
+    fragColor = vec4(col, 1.0);
+}
+)";
+
 constexpr const char* kTileFragSrc = R"(#version 300 es
 precision mediump float;
 in vec2 vUv;
@@ -446,10 +514,12 @@ public:
             eglMakeCurrent(display_, surface_, surface_, context_);
             clearTileTextures();
             releaseOffscreenFbos();
+            if (backdropProgram_) { glDeleteProgram(backdropProgram_); backdropProgram_ = 0; }
             if (tileProgram_) { glDeleteProgram(tileProgram_); tileProgram_ = 0; }
             if (paperProgram_) { glDeleteProgram(paperProgram_); paperProgram_ = 0; }
             if (blendProgram_) { glDeleteProgram(blendProgram_); blendProgram_ = 0; }
             if (guideProgram_) { glDeleteProgram(guideProgram_); guideProgram_ = 0; }
+            if (desatProgram_) { glDeleteProgram(desatProgram_); desatProgram_ = 0; }
             if (quadVbo_) { glDeleteBuffers(1, &quadVbo_); quadVbo_ = 0; }
             if (quadVao_) { glDeleteVertexArrays(1, &quadVao_); quadVao_ = 0; }
             if (guideVbo_) { glDeleteBuffers(1, &guideVbo_); guideVbo_ = 0; }
@@ -543,6 +613,20 @@ public:
         const float bgB = static_cast<float>(stats.bgArgb & 0xFFu) / 255.0f;
         const float safeZoom = std::max(0.05f, zoom);
 
+        const auto drawBackdropPass = [&]() {
+            if (!backdropProgram_) return;
+            glDisable(GL_BLEND);
+            glUseProgram(backdropProgram_);
+            glUniform2f(backdropLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+            glUniform2f(backdropLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            glUniform2f(backdropLocPan_, panX, panY);
+            glUniform1f(backdropLocZoom_, safeZoom);
+            glUniform1f(backdropLocRotation_, rotationRad);
+            glUniform1i(backdropLocFlipX_, viewFlipX ? 1 : 0);
+            glUniform1i(backdropLocDark_, darkBackdrop ? 1 : 0);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        };
+
         const auto drawPaperPass = [&]() {
             glDisable(GL_BLEND);
             glUseProgram(paperProgram_);
@@ -585,9 +669,9 @@ public:
             }
         };
 
-        const float clrR = darkBackdrop ? 0.071f : 0.945f;
-        const float clrG = darkBackdrop ? 0.071f : 0.953f;
-        const float clrB = darkBackdrop ? 0.082f : 0.965f;
+        const float clrR = darkBackdrop ? 0.0706f : 0.9255f;
+        const float clrG = darkBackdrop ? 0.0706f : 0.9333f;
+        const float clrB = darkBackdrop ? 0.0824f : 0.9490f;
 
         if (!needsBlendFbo) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -595,6 +679,7 @@ public:
             glClearColor(clrR, clrG, clrB, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             glBindVertexArray(quadVao_);
+            drawBackdropPass();
             drawPaperPass();
             glEnable(GL_BLEND);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -606,11 +691,12 @@ public:
             ensureOffscreenFbos(vpW, vpH);
             glBindVertexArray(quadVao_);
 
-            // Start scene in FBO A with paper background
+            // Start scene in FBO A with dotted studio desk + canvas drop shadow + paper background
             glBindFramebuffer(GL_FRAMEBUFFER, sceneFboA_);
             glViewport(0, 0, vpW, vpH);
             glClearColor(clrR, clrG, clrB, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
+            drawBackdropPass();
             drawPaperPass();
 
             GLuint curFbo = sceneFboA_;
@@ -869,6 +955,7 @@ private:
     }
 
     bool initGlResources() {
+        backdropProgram_ = linkProgram(kScreenVertSrc, kBackdropFragSrc);
         paperProgram_ = linkProgram(kQuadVertSrc, kPaperFragSrc);
         tileProgram_ = linkProgram(kQuadVertSrc, kTileFragSrc);
         blendProgram_ = linkProgram(kScreenVertSrc, kBlendFragSrc);
@@ -876,6 +963,15 @@ private:
         desatProgram_ = linkProgram(kScreenVertSrc, kDesatFragSrc);
         if (!paperProgram_ || !tileProgram_ || !blendProgram_ || !guideProgram_) return false;
         if (desatProgram_) desatLocTex_ = glGetUniformLocation(desatProgram_, "uTex");
+        if (backdropProgram_) {
+            backdropLocViewport_ = glGetUniformLocation(backdropProgram_, "uViewport");
+            backdropLocCanvas_ = glGetUniformLocation(backdropProgram_, "uCanvasSize");
+            backdropLocPan_ = glGetUniformLocation(backdropProgram_, "uPan");
+            backdropLocZoom_ = glGetUniformLocation(backdropProgram_, "uZoom");
+            backdropLocRotation_ = glGetUniformLocation(backdropProgram_, "uRotation");
+            backdropLocFlipX_ = glGetUniformLocation(backdropProgram_, "uFlipX");
+            backdropLocDark_ = glGetUniformLocation(backdropProgram_, "uDarkBackdrop");
+        }
 
         paperLocViewport_ = glGetUniformLocation(paperProgram_, "uViewport");
         paperLocCanvas_ = glGetUniformLocation(paperProgram_, "uCanvasSize");
@@ -954,6 +1050,7 @@ private:
     int32_t surfaceHeight_ = 0;
     uint64_t knownGeneration_ = 0;
 
+    GLuint backdropProgram_ = 0;
     GLuint paperProgram_ = 0;
     GLuint tileProgram_ = 0;
     GLuint blendProgram_ = 0;
@@ -968,6 +1065,7 @@ private:
     GLuint layerFbo_ = 0, layerTex_ = 0;
     int32_t fboW_ = 0, fboH_ = 0;
 
+    GLint backdropLocViewport_ = -1, backdropLocCanvas_ = -1, backdropLocPan_ = -1, backdropLocZoom_ = -1, backdropLocRotation_ = -1, backdropLocFlipX_ = -1, backdropLocDark_ = -1;
     GLint paperLocViewport_ = -1, paperLocCanvas_ = -1, paperLocPan_ = -1, paperLocZoom_ = -1, paperLocRotation_ = -1, paperLocFlipX_ = -1, paperLocRect_ = -1;
     GLint paperLocPreset_ = -1, paperLocStrength_ = -1, paperLocBgColor_ = -1, paperLocTransparent_ = -1;
     GLuint desatProgram_ = 0;

@@ -283,7 +283,7 @@ object StudioCatalog {
         )
     }
 
-    val DEFAULT_DOCK_SLOTS = listOf("pencil", "pen", "brush", "blend", "eraser")
+    val DEFAULT_DOCK_SLOTS = listOf("pencil", "pen", "marker", "brush", "eraser")
 
     // Exact 6 Gradient Map Presets from src/types/layerTypes.ts
     val GRADIENT_PRESETS: List<GradientPresetInfo> = listOf(

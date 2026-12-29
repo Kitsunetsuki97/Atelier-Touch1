@@ -207,8 +207,8 @@ struct EngineStats {
     int32_t undoCount = 0;
     int32_t redoCount = 0;
     int32_t paperPreset = 0;
-    float paperStrength = 0.72f;
-    uint32_t bgArgb = 0xFFF7F3EAu;
+    float paperStrength = 0.25f;
+    uint32_t bgArgb = 0xFFFFFFFFu;
     bool bgTransparent = false;
     int32_t symmetryMode = 0;
     float stabilizer = 0.25f;
@@ -471,9 +471,9 @@ private:
     std::vector<int32_t> layerOrder_;
     int64_t totalDabsStamped_ = 0;
 
-    int32_t paperPreset_ = static_cast<int32_t>(PaperPreset::ColdPress);
-    float paperStrength_ = 0.72f;
-    uint32_t bgArgb_ = 0xFFF7F3EAu;
+    int32_t paperPreset_ = static_cast<int32_t>(PaperPreset::Smooth);
+    float paperStrength_ = 0.25f;
+    uint32_t bgArgb_ = 0xFFFFFFFFu;
     bool bgTransparent_ = false;
     int32_t symmetryMode_ = static_cast<int32_t>(SymmetryMode::Off);
     float stabilizer_ = 0.25f;

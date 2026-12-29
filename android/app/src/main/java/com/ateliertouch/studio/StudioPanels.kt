@@ -105,12 +105,12 @@ fun StudioChip(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (selected) palette.accent else palette.surfaceMuted)
             .border(
                 1.dp,
                 if (selected) palette.accent else palette.border,
-                RoundedCornerShape(10.dp),
+                RoundedCornerShape(12.dp),
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1190,7 +1190,7 @@ fun ActionsSettingsSheet(
         ) {
             StudioModalHeader(
                 title = "Studio Actions",
-                subtitle = "Atelier Touch v1.0.35 Native (${state.abi})",
+                subtitle = "Atelier Touch v${state.appVersionName} Native (${state.abi})",
                 palette = palette,
                 onClose = onClose,
             )
