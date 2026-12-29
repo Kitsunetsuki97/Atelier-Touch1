@@ -209,7 +209,7 @@ object StudioCatalog {
 
         // --- UTILITIES (for dock slot assignment) ---
         BrushCatalogEntry("eraser", "Eraser", "Eraser", BrushCategory.SKETCH, "Clean active-layer eraser.", NativeEngineBridge.BRUSH_ERASER, NativeEngineBridge.KERNEL_ROUND, 36f, 1.0f, 0.82f, 0.12f, 0f, 0.20f, 1.0f, 0.0f, isUtility = true),
-        BrushCatalogEntry("blend", "Smudge / Blend", "Blend", BrushCategory.PAINT, "Smudge & diffuse underlying pigment.", NativeEngineBridge.BRUSH_SMUDGE, NativeEngineBridge.KERNEL_ROUND, 38f, 0.75f, 0.38f, 0.14f, 0f, 0.20f, 0.72f, 0.10f, wetMix = 0.8f, isUtility = true),
+        BrushCatalogEntry("blend", "Smudge / Blend", "Blend", BrushCategory.PAINT, "Smudge & diffuse underlying pigment.", NativeEngineBridge.BRUSH_SMUDGE, NativeEngineBridge.KERNEL_ROUND, 38f, 0.75f, 0.38f, 0.14f, 0f, 0.20f, 0.72f, 0.10f, defaultWetMix = 0.8f, isUtility = true),
     )
 
     val BRUSH_BY_ID: Map<String, BrushCatalogEntry> = ALL_BRUSHES.associateBy { it.id }

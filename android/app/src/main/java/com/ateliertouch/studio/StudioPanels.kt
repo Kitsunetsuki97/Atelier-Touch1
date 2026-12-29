@@ -85,7 +85,23 @@ fun StudioChip(
     selected: Boolean,
     palette: StudioPalette,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+) {
+    StudioChip(
+        label = label,
+        selected = selected,
+        palette = palette,
+        onClick = onClick,
+        modifier = Modifier,
+    )
+}
+
+@Composable
+fun StudioChip(
+    label: String,
+    selected: Boolean,
+    palette: StudioPalette,
+    onClick: () -> Unit,
+    modifier: Modifier,
 ) {
     Box(
         modifier = modifier

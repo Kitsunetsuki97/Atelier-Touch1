@@ -904,7 +904,7 @@ fun StudioOverlay(
                 )
             }
             ActiveModal.FEEDBACK -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
-                val brushName = StudioCatalog.BRUSH_BY_ID[state.activeBrush.brushId]?.name ?: state.activeBrush.brushId
+                val brushName = StudioCatalog.BRUSH_BY_ID[state.activeBrush.brushId]?.label ?: state.activeBrush.brushId
                 val ctxSummary = "v${state.appVersionName} (#${state.appVersionCode}) · ${state.abi} · ${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${state.layers.size} layers · $brushName"
                 StudioFeedbackModal(
                     state = state,
