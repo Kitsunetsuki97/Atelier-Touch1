@@ -2118,9 +2118,9 @@ JNIEXPORT jint JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCop
     std::vector<jfloat> p2s(static_cast<std::size_t>(count));
     for (jsize i = 0; i < count; ++i) {
         gids[i] = summaries[i].groupId;
-        p0s[i] = summaries[i].adjP0;
-        p1s[i] = summaries[i].adjP1;
-        p2s[i] = summaries[i].adjP2;
+        p0s[i] = summaries[i].adjustment.p0;
+        p1s[i] = summaries[i].adjustment.p1;
+        p2s[i] = summaries[i].adjustment.p2;
     }
     if (count > 0) {
         env->SetIntArrayRegion(outGroupIds, 0, count, gids.data());
