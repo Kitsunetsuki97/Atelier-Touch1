@@ -9,6 +9,7 @@
 
 #include "atelier_fx.h"
 #include "atelier_studio_ext.h"
+#include "atelier_watercolor_sim.h"
 
 namespace atelier {
 
@@ -33,6 +34,8 @@ enum class BrushMode : int32_t {
     Acrylic = 12,
     Airbrush = 13,
     Splatter = 14,
+    ClearWater = 15,
+    WaterLift = 16,
 };
 
 enum class BlendMode : int32_t {
@@ -99,14 +102,28 @@ struct TileData {
     explicit TileData(const std::vector<uint8_t>& src) : pixels(src) {}
 };
 
+struct AdjustmentConfig {
+    int32_t kind = 0; // 0=None, 1=HSL, 2=BrightnessContrast, 3=ColorBalance, 4=Curves, 5=Vignette
+    float p0 = 0.0f;
+    float p1 = 0.0f;
+    float p2 = 0.0f;
+};
+
 struct Layer {
     int32_t id = 0;
+    int32_t kind = 0; // 0=Raster, 1=Adjustment, 2=Group
+    int32_t groupId = -1;
+    bool groupExpanded = true;
     bool visible = true;
     float opacity = 1.0f;
     int32_t blendMode = 0;
     bool alphaLock = false;
     bool clipped = false;
+    bool maskEnabled = false;
+    bool maskEditing = false;
+    AdjustmentConfig adjustment;
     std::unordered_map<TileKey, TileData, TileKeyHash> tiles;
+    std::unordered_map<TileKey, std::vector<uint8_t>, TileKeyHash> maskTiles;
     std::unordered_set<TileKey, TileKeyHash> dirtyTiles;
     std::unordered_set<TileKey, TileKeyHash> clearedTiles;
 };
@@ -145,6 +162,7 @@ struct StrokeState {
     float lastAzimuth = 0.0f;
     double lastTimestampMs = 0.0;
     int64_t dabCount = 0;
+    float strokeDist = 0.0f;
     uint32_t rngState = 0x9E3779B9u;
 
     // Carryover pigment for Smudge / Oil modes (linear premultiplied RGBA)
@@ -157,12 +175,26 @@ struct StrokeState {
 
 struct BrushParams {
     StampKernel kernel = StampKernel::Round;
-    float scatter = 0.0f;     // 0..1
-    float taper = 0.3f;       // 0..1
-    float flow = 1.0f;        // 0.05..1
-    float grainAmount = 0.5f; // 0..1
-    float wetMix = 0.0f;      // 0..1
+    float scatter = 0.0f;       // 0..1
+    float taper = 0.3f;         // 0..1
+    float flow = 1.0f;          // 0.05..1
+    float grainAmount = 0.5f;   // 0..1
+    float wetMix = 0.0f;        // 0..1
     bool kmMix = false;
+    int32_t eraserStyle = 0;    // 0=HardClean, 1=SoftAirbrush, 2=KneadedRubber, 3=TexturedGrain
+    int32_t blendSubMode = 0;   // 0=Smudge, 1=SoftenBlur, 2=WaterBlend, 3=GrainRub, 4=Stipple
+    float bristleSpread = 0.0f; // 0..1
+    bool sampleAllLayers = false;
+};
+
+struct MultiColorState {
+    bool enabled = false;
+    int32_t mode = 0;           // 0=Gradient, 1=Ribbon, 2=OrderStep/Cycle
+    int32_t count = 3;
+    uint32_t colors[8] = {
+        0xFFE85D3Fu, 0xFFF2C12Eu, 0xFF2142A6u, 0xFF2D7D5Bu,
+        0xFF6E2C59u, 0xFF0EA5E9u, 0xFF141418u, 0xFFF43F5Eu,
+    };
 };
 
 struct SelectionState {
@@ -188,11 +220,17 @@ struct PerspectiveState {
 
 struct LayerSummary {
     int32_t id = 0;
+    int32_t kind = 0;
+    int32_t groupId = -1;
+    bool groupExpanded = true;
     bool visible = true;
     float opacity = 1.0f;
     int32_t blendMode = 0;
     bool alphaLock = false;
     bool clipped = false;
+    bool maskEnabled = false;
+    bool maskEditing = false;
+    AdjustmentConfig adjustment;
     int32_t allocatedTiles = 0;
 };
 
@@ -244,6 +282,19 @@ public:
     bool setLayerAlphaLock(int32_t layerId, bool alphaLock);
     bool setLayerClipped(int32_t layerId, bool clipped);
 
+    // Non-Destructive Adjustment Layers, Layer Groups & Per-Layer Alpha Masks
+    int32_t createAdjustmentLayer(int32_t adjKind, float p0, float p1, float p2);
+    bool setLayerAdjustment(int32_t layerId, int32_t adjKind, float p0, float p1, float p2);
+    int32_t createLayerGroup();
+    bool setLayerGroup(int32_t layerId, int32_t groupId, bool expanded);
+    bool setLayerMaskMode(int32_t layerId, bool enabled, bool editing);
+    bool clearOrInvertLayerMask(int32_t layerId, bool invert);
+
+    // Custom Bitmap Brush Tip & Grain Texture Engine
+    void setCustomTipAlpha(const uint8_t* alpha, int32_t w, int32_t h);
+    void setCustomGrainAlpha(const uint8_t* alpha, int32_t w, int32_t h);
+    void clearCustomTipGrain(bool clearTip, bool clearGrain);
+
     void setPaperPreset(int32_t preset);
     void setPaperStrength(float strength);
     void setBackground(uint32_t argb, bool transparent);
@@ -251,6 +302,8 @@ public:
     void setStabilizer(float amount);
     void setPressureGamma(float gamma);
     void setBrushParams(const BrushParams& params);
+    void setBrushExtraDynamics(int32_t eraserStyle, int32_t blendSubMode, float bristleSpread, bool sampleAllLayers);
+    void setMultiColorBrush(bool enabled, int32_t mode, const uint32_t* colors, int32_t count);
     void setPerspectiveGuide(const PerspectiveState& state);
     int32_t getPaperPreset() const;
 
@@ -371,11 +424,23 @@ public:
     bool applyColorBalanceAdjust(int32_t layerId, float cyanRed, float magentaGreen, float yellowBlue, float opacity);
     bool applyCurvesPreset(int32_t layerId, int32_t presetId, float opacity);
 
-    // Wet-on-wet watercolor moisture field
+    // Real-time anisotropic wet-on-wet watercolor physics engine
     void wetPaperSpot(float x, float y, float radius, float amount);
     void wetPaperAll(float amount);
     void dryPaperAll();
     bool applyWatercolorBloom(int32_t layerId, float wetness);
+    bool stepWatercolorSim(int32_t substeps);
+    void setWatercolorFlowPaused(bool paused);
+    bool isWatercolorFlowActive() const;
+    bool hasWatercolorWater() const;
+    bool bakeAndDryWatercolor(int32_t layerId);
+    bool copyWatercolorOverlayIfDirty(
+        uint64_t& lastVersion,
+        int32_t& outW,
+        int32_t& outH,
+        std::vector<uint8_t>& outRgba,
+        bool& outHasContent
+    );
 
     // Vector ink layer recording & SVG export
     int32_t addVectorStroke(uint32_t argb, float size, float opacity, float taper, float streamline, const std::vector<VectorInkPoint>& pts);
@@ -427,6 +492,8 @@ private:
     const Layer* findLayerLocked(int32_t layerId) const;
     void captureTileBeforeStrokeLocked(Layer& layer, const TileKey& key);
     void sampleRegionLocked(const Layer& layer, float cx, float cy, float radius, float& outR, float& outG, float& outB, float& outA) const;
+    void sampleCompositeRegionLocked(float cx, float cy, float radius, float& outR, float& outG, float& outB, float& outA) const;
+    void sampleMultiColorKmLocked(float u, uint8_t& outR, uint8_t& outG, uint8_t& outB) const noexcept;
     void commitUndoEntryLocked(UndoEntry entry);
     void finishPendingDeltasLocked(Layer& layer);
     float nextRandLocked() noexcept;
@@ -483,6 +550,7 @@ private:
     std::unordered_map<int32_t, Layer> layers_;
     StrokeState stroke_;
     BrushParams brushParams_;
+    MultiColorState multiColor_;
     SelectionState selection_;
     PerspectiveState perspective_;
 
@@ -495,8 +563,16 @@ private:
     int32_t clipboardW_ = 0;
     int32_t clipboardH_ = 0;
     WatercolorField watercolorField_;
+    WatercolorFluidSim watercolorSim_;
     std::vector<VectorInkStroke> vectorStrokes_;
     int32_t nextVectorId_ = 1;
+
+    std::vector<uint8_t> customTipAlpha_;
+    int32_t customTipW_ = 0;
+    int32_t customTipH_ = 0;
+    std::vector<uint8_t> customGrainAlpha_;
+    int32_t customGrainW_ = 0;
+    int32_t customGrainH_ = 0;
 };
 
 } // namespace atelier

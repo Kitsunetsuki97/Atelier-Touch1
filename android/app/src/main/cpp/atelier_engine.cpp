@@ -160,19 +160,7 @@ inline void compositePixel(int32_t mode, float lOp, const uint8_t* srcPx, uint8_
 } // namespace
 
 uint32_t AtelierEngine::mixColorsKubelkaMunk(uint32_t argbA, uint32_t argbB, float t) noexcept {
-    const float wB = clampf(t, 0.0f, 1.0f);
-    const float wA = 1.0f - wB;
-    const float aR = clampf(srgbToLinear(static_cast<float>((argbA >> 16) & 0xFFu) / 255.0f), 0.04f, 0.99f);
-    const float aG = clampf(srgbToLinear(static_cast<float>((argbA >> 8) & 0xFFu) / 255.0f), 0.04f, 0.99f);
-    const float aB = clampf(srgbToLinear(static_cast<float>(argbA & 0xFFu) / 255.0f), 0.04f, 0.99f);
-    const float bR = clampf(srgbToLinear(static_cast<float>((argbB >> 16) & 0xFFu) / 255.0f), 0.04f, 0.99f);
-    const float bG = clampf(srgbToLinear(static_cast<float>((argbB >> 8) & 0xFFu) / 255.0f), 0.04f, 0.99f);
-    const float bB = clampf(srgbToLinear(static_cast<float>(argbB & 0xFFu) / 255.0f), 0.04f, 0.99f);
-
-    const uint32_t outR = floatToByte(linearToSrgb(ksToReflectance(reflectanceToKS(aR) * wA + reflectanceToKS(bR) * wB)));
-    const uint32_t outG = floatToByte(linearToSrgb(ksToReflectance(reflectanceToKS(aG) * wA + reflectanceToKS(bG) * wB)));
-    const uint32_t outB = floatToByte(linearToSrgb(ksToReflectance(reflectanceToKS(aB) * wA + reflectanceToKS(bB) * wB)));
-    return 0xFF000000u | (outR << 16) | (outG << 8) | outB;
+    return mixKubelkaMunk7BandArgb(argbA, argbB, t);
 }
 
 float AtelierEngine::nextRandLocked() noexcept {
@@ -203,6 +191,7 @@ void AtelierEngine::initCanvas(int32_t width, int32_t height) {
     clipboardH_ = 0;
     vectorStrokes_.clear();
     watercolorField_.init(canvasWidth_, canvasHeight_, 4);
+    watercolorSim_.init(canvasWidth_, canvasHeight_, paperPreset_);
     ++canvasGeneration_;
 }
 
@@ -441,6 +430,7 @@ bool AtelierEngine::setLayerClipped(int32_t layerId, bool clipped) {
 void AtelierEngine::setPaperPreset(int32_t preset) {
     std::lock_guard<std::mutex> lock(mutex_);
     paperPreset_ = clampi(preset, 0, 6);
+    watercolorSim_.setPaperPreset(paperPreset_);
 }
 
 void AtelierEngine::setPaperStrength(float strength) {
@@ -472,6 +462,55 @@ void AtelierEngine::setPressureGamma(float gamma) {
 int32_t AtelierEngine::getPaperPreset() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return paperPreset_;
+}
+
+void AtelierEngine::setBrushExtraDynamics(int32_t eraserStyle, int32_t blendSubMode, float bristleSpread, bool sampleAllLayers) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    brushParams_.eraserStyle = clampi(eraserStyle, 0, 3);
+    brushParams_.blendSubMode = clampi(blendSubMode, 0, 4);
+    brushParams_.bristleSpread = clampf(bristleSpread, 0.0f, 1.0f);
+    brushParams_.sampleAllLayers = sampleAllLayers;
+}
+
+void AtelierEngine::setMultiColorBrush(bool enabled, int32_t mode, const uint32_t* colors, int32_t count) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    multiColor_.enabled = enabled;
+    multiColor_.mode = clampi(mode, 0, 2);
+    if (colors && count > 0) {
+        const int32_t n = clampi(count, 1, 8);
+        multiColor_.count = n;
+        for (int32_t i = 0; i < n; ++i) {
+            multiColor_.colors[i] = colors[i] | 0xFF000000u;
+        }
+    }
+}
+
+void AtelierEngine::sampleMultiColorKmLocked(float u, uint8_t& outR, uint8_t& outG, uint8_t& outB) const noexcept {
+    const int32_t n = clampi(multiColor_.count, 1, 8);
+    if (n <= 1) {
+        const uint32_t c = multiColor_.colors[0];
+        outR = static_cast<uint8_t>((c >> 16) & 0xFFu);
+        outG = static_cast<uint8_t>((c >> 8) & 0xFFu);
+        outB = static_cast<uint8_t>(c & 0xFFu);
+        return;
+    }
+    const float clamped = clampf(u, 0.0f, 1.0f);
+    const float scaled = clamped * static_cast<float>(n - 1);
+    const int32_t idx0 = clampi(static_cast<int32_t>(std::floor(scaled)), 0, n - 1);
+    const int32_t idx1 = std::min(n - 1, idx0 + 1);
+    const float frac = clampf(scaled - static_cast<float>(idx0), 0.0f, 1.0f);
+    const uint32_t c0 = multiColor_.colors[idx0];
+    const uint32_t c1 = multiColor_.colors[idx1];
+    mixKubelkaMunk7BandRgb(
+        static_cast<uint8_t>((c0 >> 16) & 0xFFu),
+        static_cast<uint8_t>((c0 >> 8) & 0xFFu),
+        static_cast<uint8_t>(c0 & 0xFFu),
+        static_cast<uint8_t>((c1 >> 16) & 0xFFu),
+        static_cast<uint8_t>((c1 >> 8) & 0xFFu),
+        static_cast<uint8_t>(c1 & 0xFFu),
+        frac,
+        outR, outG, outB
+    );
 }
 
 Layer* AtelierEngine::findLayerLocked(int32_t layerId) {
@@ -577,6 +616,67 @@ void AtelierEngine::sampleRegionLocked(
     }
 }
 
+void AtelierEngine::sampleCompositeRegionLocked(
+    float cx,
+    float cy,
+    float radius,
+    float& outR,
+    float& outG,
+    float& outB,
+    float& outA
+) const {
+    const float sampleR = std::max(1.0f, radius * 0.65f);
+    const int32_t x0 = clampi(static_cast<int32_t>(std::floor(cx - sampleR)), 0, canvasWidth_ - 1);
+    const int32_t y0 = clampi(static_cast<int32_t>(std::floor(cy - sampleR)), 0, canvasHeight_ - 1);
+    const int32_t x1 = clampi(static_cast<int32_t>(std::ceil(cx + sampleR)), 0, canvasWidth_ - 1);
+    const int32_t y1 = clampi(static_cast<int32_t>(std::ceil(cy + sampleR)), 0, canvasHeight_ - 1);
+    const int32_t stride = std::max(2, static_cast<int32_t>(sampleR * 0.55f));
+
+    float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f, sumA = 0.0f;
+    int32_t count = 0;
+
+    for (int32_t py = y0; py <= y1; py += stride) {
+        const int32_t ty = py / kTileSize;
+        const int32_t ly = py - ty * kTileSize;
+        for (int32_t px = x0; px <= x1; px += stride) {
+            const int32_t tx = px / kTileSize;
+            const int32_t lx = px - tx * kTileSize;
+            float compR = 0.0f, compG = 0.0f, compB = 0.0f, compA = 0.0f;
+            for (int32_t lid : layerOrder_) {
+                const Layer* lyr = findLayerLocked(lid);
+                if (!lyr || !lyr->visible || lyr->kind != 0 || lyr->opacity <= 0.001f) continue;
+                auto it = lyr->tiles.find(TileKey{tx, ty});
+                if (it == lyr->tiles.end()) continue;
+                const uint8_t* p = it->second.pixels.data() + (ly * kTileSize + lx) * 4;
+                const float a = (static_cast<float>(p[3]) * (1.0f / 255.0f)) * lyr->opacity;
+                if (a <= 0.001f) continue;
+                const float r = srgbToLinear(static_cast<float>(p[0]) * (1.0f / 255.0f)) * lyr->opacity;
+                const float g = srgbToLinear(static_cast<float>(p[1]) * (1.0f / 255.0f)) * lyr->opacity;
+                const float b = srgbToLinear(static_cast<float>(p[2]) * (1.0f / 255.0f)) * lyr->opacity;
+                const float invA = 1.0f - a;
+                compR = r + compR * invA;
+                compG = g + compG * invA;
+                compB = b + compB * invA;
+                compA = a + compA * invA;
+            }
+            sumR += compR;
+            sumG += compG;
+            sumB += compB;
+            sumA += compA;
+            ++count;
+        }
+    }
+    if (count > 0) {
+        const float inv = 1.0f / static_cast<float>(count);
+        outR = sumR * inv;
+        outG = sumG * inv;
+        outB = sumB * inv;
+        outA = sumA * inv;
+    } else {
+        outR = outG = outB = outA = 0.0f;
+    }
+}
+
 void AtelierEngine::stampWithSymmetryLocked(
     Layer& layer,
     float cx,
@@ -663,6 +763,11 @@ void AtelierEngine::stampDabLocked(
     const float aspectY = (mode == BrushMode::Calligraphy) ? 0.34f : (mode == BrushMode::Marker ? 0.45f : 1.0f);
 
     const float pad = radius + 1.5f;
+    // Dec 28 Outside-Canvas Entry Guard: never stamp edge artifacts or empty undo deltas when outside document bounds
+    if (cx + pad < 0.0f || cx - pad >= static_cast<float>(canvasWidth_) ||
+        cy + pad < 0.0f || cy - pad >= static_cast<float>(canvasHeight_)) {
+        return;
+    }
     const int32_t x0 = clampi(static_cast<int32_t>(std::floor(cx - pad)), 0, canvasWidth_ - 1);
     const int32_t y0 = clampi(static_cast<int32_t>(std::floor(cy - pad)), 0, canvasHeight_ - 1);
     const int32_t x1 = clampi(static_cast<int32_t>(std::ceil(cx + pad)), 0, canvasWidth_ - 1);
@@ -671,8 +776,15 @@ void AtelierEngine::stampDabLocked(
 
     const float invR = 1.0f / radius;
     const float radius2 = radius * radius;
+    float effectiveHardness = hardness;
+    if (mode == BrushMode::Eraser) {
+        if (brushParams_.eraserStyle == 0) effectiveHardness = std::max(0.86f, hardness);
+        else if (brushParams_.eraserStyle == 1) effectiveHardness = 0.05f;
+        else if (brushParams_.eraserStyle == 2) effectiveHardness = 0.25f;
+        else if (brushParams_.eraserStyle == 3) effectiveHardness = 0.45f;
+    }
     const float innerEdge = clampf(
-        mode == BrushMode::Airbrush ? 0.0f : (mode == BrushMode::Rotring ? 0.92f : hardness),
+        mode == BrushMode::Airbrush ? 0.0f : (mode == BrushMode::Rotring ? 0.92f : effectiveHardness),
         0.0f,
         0.99f
     );
@@ -683,23 +795,72 @@ void AtelierEngine::stampDabLocked(
         mode == BrushMode::Watercolor ||
         mode == BrushMode::Acrylic
     );
-    const bool useBristle = (mode == BrushMode::Oil || mode == BrushMode::Acrylic);
+    const bool useBristle = (mode == BrushMode::Oil || mode == BrushMode::Acrylic || brushParams_.bristleSpread > 0.12f);
     const bool useKM = brushParams_.kmMix || (mode == BrushMode::PigmentKM || mode == BrushMode::Oil || mode == BrushMode::Watercolor);
+
+    // Multi-Color Brush (Dec 28 v0.6): Gradient along stroke distance or Order Step/Cycle per dab
+    const bool multiActive = multiColor_.enabled && multiColor_.count >= 2 &&
+        mode != BrushMode::Eraser && mode != BrushMode::Smudge &&
+        mode != BrushMode::ClearWater && mode != BrushMode::WaterLift;
+    const bool multiRibbon = multiActive && (multiColor_.mode == 1);
+    if (multiActive && !multiRibbon) {
+        if (multiColor_.mode == 0) {
+            const float cycleLen = std::max(110.0f, stroke_.baseSize * 6.0f);
+            const float phase = std::fmod(stroke_.strokeDist / cycleLen, 2.0f);
+            const float pingPong = (phase <= 1.0f) ? phase : (2.0f - phase);
+            sampleMultiColorKmLocked(pingPong, srcR, srcG, srcB);
+        } else {
+            const int32_t stopIdx = static_cast<int32_t>((stroke_.dabCount / 2) % multiColor_.count);
+            const uint32_t c = multiColor_.colors[stopIdx];
+            srcR = static_cast<uint8_t>((c >> 16) & 0xFFu);
+            srcG = static_cast<uint8_t>((c >> 8) & 0xFFu);
+            srcB = static_cast<uint8_t>(c & 0xFFu);
+        }
+    }
+
+    // Real-time Watercolor Physics Hooks:
+    // 1. Clear Water Brush: paints pure water puddles & reactivates wet pigment without depositing color
+    if (mode == BrushMode::ClearWater) {
+        watercolorSim_.depositWaterDab(cx, cy, radius * 1.15f, clampf(alpha * 0.58f, 0.14f, 0.85f), 0.72f);
+        watercolorField_.wetSpot(cx, cy, radius * 1.15f, clampf(alpha * 0.55f, 0.14f, 0.85f));
+        ++totalDabsStamped_;
+        ++stroke_.dabCount;
+        return;
+    }
+    // 2. Thirsty Lift Sponge: lifts mobile/settled watercolor pigment preferentially off paper peaks
+    if (mode == BrushMode::WaterLift) {
+        watercolorSim_.liftPigmentDab(cx, cy, radius * 1.05f, clampf(alpha * 0.65f, 0.12f, 0.90f));
+    }
+    // 3. Watercolor brush: inject live fluid pigment into WatercolorFluidSim for real-time capillary blooming
+    if (mode == BrushMode::Watercolor) {
+        const float localWater = watercolorSim_.sampleWaterAtDoc(cx, cy);
+        const float wetness = clampf(std::max(brushParams_.wetMix, localWater > 0.045f ? 0.85f : 0.48f), 0.25f, 1.0f);
+        watercolorSim_.injectPigmentDab(cx, cy, radius * 1.02f, srcR, srcG, srcB, alpha * clampf(brushParams_.flow, 0.15f, 1.0f), wetness);
+        // When painting wet-on-wet over damp paper, let the live physics engine own the flowing wash completely
+        if (localWater > 0.045f || brushParams_.wetMix >= 0.35f) {
+            ++totalDabsStamped_;
+            ++stroke_.dabCount;
+            return;
+        }
+    }
 
     const float srcRf = static_cast<float>(srcR) * (1.0f / 255.0f);
     const float srcGf = static_cast<float>(srcG) * (1.0f / 255.0f);
     const float srcBf = static_cast<float>(srcB) * (1.0f / 255.0f);
 
-    const float srcRLin = srgbToLinear(srcRf);
-    const float srcGLin = srgbToLinear(srcGf);
-    const float srcBLin = srgbToLinear(srcBf);
-    const float srcKSR = reflectanceToKS(srcRLin);
-    const float srcKSG = reflectanceToKS(srcGLin);
-    const float srcKSB = reflectanceToKS(srcBLin);
-
     float smudgeR = 0.0f, smudgeG = 0.0f, smudgeB = 0.0f, smudgeA = 0.0f;
     if (mode == BrushMode::Smudge) {
-        sampleRegionLocked(layer, cx, cy, radius, smudgeR, smudgeG, smudgeB, smudgeA);
+        if (brushParams_.sampleAllLayers) {
+            sampleCompositeRegionLocked(cx, cy, radius, smudgeR, smudgeG, smudgeB, smudgeA);
+        } else {
+            sampleRegionLocked(layer, cx, cy, radius, smudgeR, smudgeG, smudgeB, smudgeA);
+        }
+        // Water Blend subtly hydrates paper under the blend stroke
+        if (brushParams_.blendSubMode == 2) {
+            watercolorSim_.depositWaterDab(cx, cy, radius * 0.9f, clampf(alpha * 0.25f, 0.06f, 0.40f), 0.55f);
+        }
+        const float pickup = (brushParams_.blendSubMode == 1) ? 0.88f
+            : (brushParams_.blendSubMode == 2 ? 0.52f : 0.28f);
         if (!stroke_.carryInitialized) {
             stroke_.carryR = smudgeR;
             stroke_.carryG = smudgeG;
@@ -707,7 +868,6 @@ void AtelierEngine::stampDabLocked(
             stroke_.carryA = smudgeA;
             stroke_.carryInitialized = true;
         } else {
-            const float pickup = 0.28f;
             stroke_.carryR += (smudgeR - stroke_.carryR) * pickup;
             stroke_.carryG += (smudgeG - stroke_.carryG) * pickup;
             stroke_.carryB += (smudgeB - stroke_.carryB) * pickup;
@@ -745,7 +905,7 @@ void AtelierEngine::stampDabLocked(
             const TileKey key{tx, ty};
             auto it = layer.tiles.find(key);
             if (it == layer.tiles.end()) {
-                if (mode == BrushMode::Eraser || layer.alphaLock) continue;
+                if (mode == BrushMode::Eraser || mode == BrushMode::WaterLift || layer.alphaLock) continue;
                 captureTileBeforeStrokeLocked(layer, key);
                 it = layer.tiles.emplace(key, TileData{}).first;
                 layer.clearedTiles.erase(key);
@@ -780,7 +940,27 @@ void AtelierEngine::stampDabLocked(
                     }
 
                     float falloff = 0.0f;
-                    if (hasCustomKernel) {
+                    if (customTipW_ > 0 && customTipH_ > 0 && !customTipAlpha_.empty()) {
+                        const float rotC = std::cos(-dirAngle);
+                        const float rotS = std::sin(-dirAngle);
+                        const float lx = (dx * rotC - dy * rotS) * invR;
+                        const float ly = (dx * rotS + dy * rotC) * invR;
+                        const float u = (lx * 0.5f + 0.5f) * static_cast<float>(customTipW_ - 1);
+                        const float v = (ly * 0.5f + 0.5f) * static_cast<float>(customTipH_ - 1);
+                        if (u >= 0.0f && v >= 0.0f && u <= static_cast<float>(customTipW_ - 1) && v <= static_cast<float>(customTipH_ - 1)) {
+                            const int32_t ix0 = clampi(static_cast<int32_t>(u), 0, customTipW_ - 1);
+                            const int32_t iy0 = clampi(static_cast<int32_t>(v), 0, customTipH_ - 1);
+                            const int32_t ix1 = std::min(ix0 + 1, customTipW_ - 1);
+                            const int32_t iy1 = std::min(iy0 + 1, customTipH_ - 1);
+                            const float fx = u - static_cast<float>(ix0);
+                            const float fy = v - static_cast<float>(iy0);
+                            const float a00 = static_cast<float>(customTipAlpha_[static_cast<std::size_t>(iy0) * customTipW_ + ix0]) * (1.0f / 255.0f);
+                            const float a10 = static_cast<float>(customTipAlpha_[static_cast<std::size_t>(iy0) * customTipW_ + ix1]) * (1.0f / 255.0f);
+                            const float a01 = static_cast<float>(customTipAlpha_[static_cast<std::size_t>(iy1) * customTipW_ + ix0]) * (1.0f / 255.0f);
+                            const float a11 = static_cast<float>(customTipAlpha_[static_cast<std::size_t>(iy1) * customTipW_ + ix1]) * (1.0f / 255.0f);
+                            falloff = (a00 * (1.0f - fx) + a10 * fx) * (1.0f - fy) + (a01 * (1.0f - fx) + a11 * fx) * fy;
+                        }
+                    } else if (hasCustomKernel) {
                         const float rotC = std::cos(-dirAngle);
                         const float rotS = std::sin(-dirAngle);
                         const float lx = (dx * rotC - dy * rotS) * invR;
@@ -795,14 +975,23 @@ void AtelierEngine::stampDabLocked(
                         const float edgeRing = 1.0f + 0.42f * smoothstep(0.62f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
                         falloff *= edgeRing;
                     }
-                    // Directional bristle modulation for Oil & Acrylic
-                    if (useBristle && !hasCustomKernel) {
+                    // Directional bristle modulation for Oil, Acrylic & Bristle Spread fan
+                    if (useBristle && !hasCustomKernel && customTipAlpha_.empty()) {
                         const float br = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
-                        const float streak = 0.65f + 0.35f * std::sin(br * 1.45f);
+                        const float spread = std::max(0.35f, brushParams_.bristleSpread);
+                        const float freq = 1.25f + spread * 1.45f;
+                        const float depth = 0.28f + spread * 0.42f;
+                        const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(br * freq));
                         falloff *= streak;
                     }
-                    // Paper tooth interaction scaled by Brush Studio grainAmount
-                    if (useGrain || brushParams_.grainAmount > 0.05f) {
+                    // Custom Bitmap Grain or Paper Tooth interaction
+                    if (customGrainW_ > 0 && customGrainH_ > 0 && !customGrainAlpha_.empty()) {
+                        const int32_t gx = ((px % customGrainW_) + customGrainW_) % customGrainW_;
+                        const int32_t gy = ((py % customGrainH_) + customGrainH_) % customGrainH_;
+                        const float gVal = static_cast<float>(customGrainAlpha_[static_cast<std::size_t>(gy) * customGrainW_ + gx]) * (1.0f / 255.0f);
+                        const float gMix = clampf(brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : 0.65f, 0.0f, 1.0f);
+                        falloff *= (1.0f - gMix) + gVal * gMix;
+                    } else if (useGrain || brushParams_.grainAmount > 0.05f) {
                         const float tooth = samplePaperTooth(paperPreset_, px, py);
                         const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
                             ? (0.28f + 0.42f * (1.0f - effAlpha))
@@ -817,51 +1006,107 @@ void AtelierEngine::stampDabLocked(
                     const float a = clampf(effAlpha * falloff, 0.0f, 1.0f);
                     if (a <= 0.001f) continue;
 
+                    // Multi-Color Ribbon mode: sample 7-band KM stop perpendicular across brush width
+                    uint8_t pixSrcR = srcR, pixSrcG = srcG, pixSrcB = srcB;
+                    float pixSrcRf = srcRf, pixSrcGf = srcGf, pixSrcBf = srcBf;
+                    if (multiRibbon) {
+                        const float perp = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
+                        const float uRibbon = clampf((perp * invR) * 0.5f + 0.5f, 0.0f, 1.0f);
+                        sampleMultiColorKmLocked(uRibbon, pixSrcR, pixSrcG, pixSrcB);
+                        pixSrcRf = static_cast<float>(pixSrcR) * (1.0f / 255.0f);
+                        pixSrcGf = static_cast<float>(pixSrcG) * (1.0f / 255.0f);
+                        pixSrcBf = static_cast<float>(pixSrcB) * (1.0f / 255.0f);
+                    }
+
+                    // Non-destructive Layer Mask Painting (when maskEditing is active on this layer)
+                    if (layer.maskEnabled && layer.maskEditing) {
+                        auto mit = layer.maskTiles.find(key);
+                        if (mit == layer.maskTiles.end()) {
+                            mit = layer.maskTiles.emplace(key, std::vector<uint8_t>(static_cast<std::size_t>(kTileSize) * kTileSize, 255)).first;
+                        }
+                        const std::size_t mIdx = static_cast<std::size_t>(ly) * kTileSize + static_cast<std::size_t>(px - tileOriginX);
+                        const float curM = static_cast<float>(mit->second[mIdx]) * (1.0f / 255.0f);
+                        const float lum = (0.299f * pixSrcR + 0.587f * pixSrcG + 0.114f * pixSrcB) * (1.0f / 255.0f);
+                        const bool hideMask = (mode == BrushMode::Eraser) || (lum < 0.35f);
+                        const float targetM = hideMask ? 0.0f : 1.0f;
+                        mit->second[mIdx] = floatToByte(curM + (targetM - curM) * a);
+                        modified = true;
+                        continue;
+                    }
+
                     uint8_t* p = rowPtr + ((px - tileOriginX) * 4);
                     const float dA = static_cast<float>(p[3]) * (1.0f / 255.0f);
                     if (layer.alphaLock && dA <= 0.001f) continue;
 
                     const float invA = 1.0f - a;
 
-                    if (mode == BrushMode::Eraser) {
+                    if (mode == BrushMode::Eraser || mode == BrushMode::WaterLift) {
                         if (layer.alphaLock) continue;
-                        p[0] = floatToByte((static_cast<float>(p[0]) * (1.0f / 255.0f)) * invA);
-                        p[1] = floatToByte((static_cast<float>(p[1]) * (1.0f / 255.0f)) * invA);
-                        p[2] = floatToByte((static_cast<float>(p[2]) * (1.0f / 255.0f)) * invA);
-                        p[3] = floatToByte(dA * invA);
+                        float liftFactor = a;
+                        if (mode == BrushMode::WaterLift) {
+                            liftFactor = clampf(a * (0.28f + 0.42f * samplePaperTooth(paperPreset_, px, py)), 0.0f, 0.72f);
+                        } else if (brushParams_.eraserStyle == 2) {
+                            // Kneaded Rubber: gentle pressure-sensitive graphite lifting
+                            liftFactor = clampf(a * (0.18f + 0.44f * stroke_.smoothedPressure), 0.0f, 0.68f);
+                        } else if (brushParams_.eraserStyle == 3) {
+                            // Textured Grain: erases along paper tooth ridges
+                            const float tooth = samplePaperTooth(paperPreset_, px, py);
+                            liftFactor = clampf(a * (0.30f + 0.70f * tooth), 0.0f, 1.0f);
+                        }
+                        const float keep = 1.0f - liftFactor;
+                        p[0] = floatToByte((static_cast<float>(p[0]) * (1.0f / 255.0f)) * keep);
+                        p[1] = floatToByte((static_cast<float>(p[1]) * (1.0f / 255.0f)) * keep);
+                        p[2] = floatToByte((static_cast<float>(p[2]) * (1.0f / 255.0f)) * keep);
+                        p[3] = floatToByte(dA * keep);
                     } else if (mode == BrushMode::Smudge) {
                         const float dR = static_cast<float>(p[0]) * (1.0f / 255.0f);
                         const float dG = static_cast<float>(p[1]) * (1.0f / 255.0f);
                         const float dB = static_cast<float>(p[2]) * (1.0f / 255.0f);
-                        const float blend = a * 0.65f;
+                        float blend = a * 0.65f;
+                        if (brushParams_.blendSubMode == 1) {
+                            blend = a * 0.42f; // Soften / Blur
+                        } else if (brushParams_.blendSubMode == 2) {
+                            // Water Blend: preserve transparency cleanly without opaque smears
+                            if (dA <= 0.005f) continue;
+                            blend = a * 0.48f;
+                        } else if (brushParams_.blendSubMode == 3) {
+                            // Grain Rub: tooth-modulated pastel/charcoal smudge
+                            blend = a * (0.28f + 0.56f * samplePaperTooth(paperPreset_, px, py));
+                        } else if (brushParams_.blendSubMode == 4) {
+                            // Stipple blend: fine hash noise modulation
+                            const uint32_t h = (static_cast<uint32_t>(px) * 73856093u) ^ (static_cast<uint32_t>(py) * 19349663u);
+                            const float stip = static_cast<float>(h & 0xFFu) * (1.0f / 255.0f);
+                            if (stip < 0.36f) continue;
+                            blend = a * 0.58f;
+                        }
                         const float invBlend = 1.0f - blend;
-                        const float nextA = layer.alphaLock ? dA : (smudgeA * blend + dA * invBlend);
-                        p[0] = floatToByte((smudgeR * smudgeA) * blend + dR * invBlend);
-                        p[1] = floatToByte((smudgeG * smudgeA) * blend + dG * invBlend);
-                        p[2] = floatToByte((smudgeB * smudgeA) * blend + dB * invBlend);
+                        const bool keepAlpha = layer.alphaLock || (brushParams_.blendSubMode == 2);
+                        const float nextA = keepAlpha ? dA : (smudgeA * blend + dA * invBlend);
+                        const float targetA = keepAlpha ? dA : smudgeA;
+                        p[0] = floatToByte((smudgeR * targetA) * blend + dR * invBlend);
+                        p[1] = floatToByte((smudgeG * targetA) * blend + dG * invBlend);
+                        p[2] = floatToByte((smudgeB * targetA) * blend + dB * invBlend);
                         p[3] = floatToByte(nextA);
                     } else if (useKM) {
                         if (dA <= 0.005f) {
-                            p[0] = floatToByte(srcRf * a);
-                            p[1] = floatToByte(srcGf * a);
-                            p[2] = floatToByte(srcBf * a);
+                            p[0] = floatToByte(pixSrcRf * a);
+                            p[1] = floatToByte(pixSrcGf * a);
+                            p[2] = floatToByte(pixSrcBf * a);
                             p[3] = floatToByte(a);
                         } else {
                             const float invDA = 1.0f / dA;
-                            const float dstRLin = srgbToLinear(clampf((static_cast<float>(p[0]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f));
-                            const float dstGLin = srgbToLinear(clampf((static_cast<float>(p[1]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f));
-                            const float dstBLin = srgbToLinear(clampf((static_cast<float>(p[2]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f));
+                            const uint8_t dR8 = floatToByte(clampf((static_cast<float>(p[0]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f));
+                            const uint8_t dG8 = floatToByte(clampf((static_cast<float>(p[1]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f));
+                            const uint8_t dB8 = floatToByte(clampf((static_cast<float>(p[2]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f));
 
                             const float outA = layer.alphaLock ? dA : (a + dA * invA);
                             const float mixW = a / std::max(0.001f, a + dA * invA);
-                            const float dstW = 1.0f - mixW;
-                            const float mR = linearToSrgb(ksToReflectance(srcKSR * mixW + reflectanceToKS(dstRLin) * dstW));
-                            const float mG = linearToSrgb(ksToReflectance(srcKSG * mixW + reflectanceToKS(dstGLin) * dstW));
-                            const float mB = linearToSrgb(ksToReflectance(srcKSB * mixW + reflectanceToKS(dstBLin) * dstW));
+                            uint8_t mR8 = pixSrcR, mG8 = pixSrcG, mB8 = pixSrcB;
+                            mixKubelkaMunk7BandRgb(dR8, dG8, dB8, pixSrcR, pixSrcG, pixSrcB, mixW, mR8, mG8, mB8);
 
-                            p[0] = floatToByte(mR * outA);
-                            p[1] = floatToByte(mG * outA);
-                            p[2] = floatToByte(mB * outA);
+                            p[0] = floatToByte((static_cast<float>(mR8) * (1.0f / 255.0f)) * outA);
+                            p[1] = floatToByte((static_cast<float>(mG8) * (1.0f / 255.0f)) * outA);
+                            p[2] = floatToByte((static_cast<float>(mB8) * (1.0f / 255.0f)) * outA);
                             p[3] = floatToByte(outA);
                         }
                     } else {
@@ -872,14 +1117,14 @@ void AtelierEngine::stampDabLocked(
                         if (layer.alphaLock) {
                             const float k = a;
                             const float invK = 1.0f - k;
-                            p[0] = floatToByte(srcRf * outA * k + dR * invK);
-                            p[1] = floatToByte(srcGf * outA * k + dG * invK);
-                            p[2] = floatToByte(srcBf * outA * k + dB * invK);
+                            p[0] = floatToByte(pixSrcRf * outA * k + dR * invK);
+                            p[1] = floatToByte(pixSrcGf * outA * k + dG * invK);
+                            p[2] = floatToByte(pixSrcBf * outA * k + dB * invK);
                             p[3] = floatToByte(outA);
                         } else {
-                            p[0] = floatToByte(srcRf * a + dR * invA);
-                            p[1] = floatToByte(srcGf * a + dG * invA);
-                            p[2] = floatToByte(srcBf * a + dB * invA);
+                            p[0] = floatToByte(pixSrcRf * a + dR * invA);
+                            p[1] = floatToByte(pixSrcGf * a + dG * invA);
+                            p[2] = floatToByte(pixSrcBf * a + dB * invA);
                             p[3] = floatToByte(outA);
                         }
                     }
@@ -1003,6 +1248,7 @@ int32_t AtelierEngine::moveStroke(
     const float startP = stroke_.smoothedPressure;
     const float startTilt = stroke_.lastTilt;
 
+    const float stepTravel = dist / static_cast<float>(steps);
     for (int32_t i = 1; i <= steps; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(steps);
         const float px = startX + dx * t;
@@ -1013,6 +1259,7 @@ int32_t AtelierEngine::moveStroke(
             ? (1.0f + tt * 1.15f)
             : (1.0f + tt * 0.35f);
         const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * pp) * tiltBoost);
+        stroke_.strokeDist += stepTravel;
         stampWithSymmetryLocked(*layer, px, py, radius, stroke_.baseOpacity, stroke_.hardness, srcR, srcG, srcB, dirAngle, tt, stroke_.mode);
     }
 
@@ -1354,6 +1601,28 @@ std::vector<AtelierEngine::DirtyTileUpload> AtelierEngine::consumeDirtyTileUploa
             if (it != layer->tiles.end()) {
                 u.exists = true;
                 u.pixels = it->second.pixels;
+                if (layer->maskEnabled) {
+                    auto mit = layer->maskTiles.find(key);
+                    if (mit != layer->maskTiles.end() && mit->second.size() == static_cast<std::size_t>(kTileSize) * kTileSize) {
+                        const uint8_t* m = mit->second.data();
+                        uint8_t* px = u.pixels.data();
+                        const std::size_t count = static_cast<std::size_t>(kTileSize) * kTileSize;
+                        for (std::size_t i = 0; i < count; ++i) {
+                            const uint8_t mv = m[i];
+                            if (mv == 255) continue;
+                            const std::size_t o = i * 4;
+                            if (mv == 0) {
+                                px[o] = px[o + 1] = px[o + 2] = px[o + 3] = 0;
+                            } else {
+                                const float mf = static_cast<float>(mv) * (1.0f / 255.0f);
+                                px[o + 0] = static_cast<uint8_t>(px[o + 0] * mf + 0.5f);
+                                px[o + 1] = static_cast<uint8_t>(px[o + 1] * mf + 0.5f);
+                                px[o + 2] = static_cast<uint8_t>(px[o + 2] * mf + 0.5f);
+                                px[o + 3] = static_cast<uint8_t>(px[o + 3] * mf + 0.5f);
+                            }
+                        }
+                    }
+                }
             }
             uploads.push_back(std::move(u));
         }
@@ -1371,11 +1640,17 @@ std::vector<LayerSummary> AtelierEngine::getLayerSummaries() const {
         if (!layer) continue;
         LayerSummary s;
         s.id = layer->id;
+        s.kind = layer->kind;
+        s.groupId = layer->groupId;
+        s.groupExpanded = layer->groupExpanded;
         s.visible = layer->visible;
         s.opacity = layer->opacity;
         s.blendMode = layer->blendMode;
         s.alphaLock = layer->alphaLock;
         s.clipped = layer->clipped;
+        s.maskEnabled = layer->maskEnabled;
+        s.maskEditing = layer->maskEditing;
+        s.adjustment = layer->adjustment;
         s.allocatedTiles = static_cast<int32_t>(layer->tiles.size());
         out.push_back(s);
     }
@@ -1436,11 +1711,105 @@ bool AtelierEngine::exportFlattenedRgba(std::vector<uint8_t>& outRgba, int32_t& 
     for (int32_t id : layerOrder_) {
         const Layer* layer = findLayerLocked(id);
         if (!layer || !layer->visible || layer->opacity <= 0.001f) continue;
+        if (layer->kind == 2) continue; // Group folder header
+        if (layer->groupId > 0) {
+            const Layer* parent = findLayerLocked(layer->groupId);
+            if (parent && !parent->visible) continue;
+        }
+
+        if (layer->kind == 1 && layer->adjustment.kind != 0) {
+            // Non-destructive Adjustment Layer applied across accumulated composite
+            const AdjustmentConfig& adj = layer->adjustment;
+            const float op = clampf(layer->opacity, 0.0f, 1.0f);
+            for (int32_t py = 0; py < outH; ++py) {
+                const float ny = (static_cast<float>(py) / static_cast<float>(std::max(1, outH))) - 0.5f;
+                uint8_t* row = outRgba.data() + static_cast<std::size_t>(py) * outW * 4;
+                for (int32_t px = 0; px < outW; ++px) {
+                    uint8_t* p = row + px * 4;
+                    const float a = static_cast<float>(p[3]) * (1.0f / 255.0f);
+                    if (a <= 0.001f) continue;
+                    float r = clampf(static_cast<float>(p[0]) / std::max(1.0f, static_cast<float>(p[3])), 0.0f, 1.0f);
+                    float g = clampf(static_cast<float>(p[1]) / std::max(1.0f, static_cast<float>(p[3])), 0.0f, 1.0f);
+                    float b = clampf(static_cast<float>(p[2]) / std::max(1.0f, static_cast<float>(p[3])), 0.0f, 1.0f);
+                    float or_ = r, og = g, ob = b;
+                    if (adj.kind == 1) {
+                        // HSL shift (p0=hue deg, p1=sat delta -1..1, p2=light delta -1..1)
+                        const float maxC = std::max(r, std::max(g, b));
+                        const float minC = std::min(r, std::min(g, b));
+                        float h = 0.0f, s = 0.0f, l = (maxC + minC) * 0.5f;
+                        const float d = maxC - minC;
+                        if (d > 1e-5f) {
+                            s = l > 0.5f ? d / (2.0f - maxC - minC) : d / (maxC + minC);
+                            if (maxC == r) h = (g - b) / d + (g < b ? 6.0f : 0.0f);
+                            else if (maxC == g) h = (b - r) / d + 2.0f;
+                            else h = (r - g) / d + 4.0f;
+                            h /= 6.0f;
+                        }
+                        h = std::fmod(h + adj.p0 / 360.0f + 10.0f, 1.0f);
+                        s = clampf(s + adj.p1, 0.0f, 1.0f);
+                        l = clampf(l + adj.p2, 0.0f, 1.0f);
+                        const auto hue2rgb = [](float p_, float q_, float t_) -> float {
+                            if (t_ < 0.0f) t_ += 1.0f;
+                            if (t_ > 1.0f) t_ -= 1.0f;
+                            if (t_ < 1.0f / 6.0f) return p_ + (q_ - p_) * 6.0f * t_;
+                            if (t_ < 0.5f) return q_;
+                            if (t_ < 2.0f / 3.0f) return p_ + (q_ - p_) * (2.0f / 3.0f - t_) * 6.0f;
+                            return p_;
+                        };
+                        const float q = l < 0.5f ? l * (1.0f + s) : l + s - l * s;
+                        const float pp = 2.0f * l - q;
+                        or_ = hue2rgb(pp, q, h + 1.0f / 3.0f);
+                        og = hue2rgb(pp, q, h);
+                        ob = hue2rgb(pp, q, h - 1.0f / 3.0f);
+                    } else if (adj.kind == 2) {
+                        // Brightness / Contrast (p0=-0.5..0.5, p1=0.2..2.2)
+                        const float ctr = clampf(1.0f + adj.p1, 0.2f, 2.5f);
+                        or_ = clampf((r + adj.p0 - 0.5f) * ctr + 0.5f, 0.0f, 1.0f);
+                        og = clampf((g + adj.p0 - 0.5f) * ctr + 0.5f, 0.0f, 1.0f);
+                        ob = clampf((b + adj.p0 - 0.5f) * ctr + 0.5f, 0.0f, 1.0f);
+                    } else if (adj.kind == 3) {
+                        // Color Balance (p0=cyan-red, p1=magenta-green, p2=yellow-blue)
+                        or_ = clampf(r + adj.p0 * 0.45f, 0.0f, 1.0f);
+                        og = clampf(g + adj.p1 * 0.45f, 0.0f, 1.0f);
+                        ob = clampf(b + adj.p2 * 0.45f, 0.0f, 1.0f);
+                    } else if (adj.kind == 4) {
+                        // Curves (p0=S-contrast -0.6..0.6, p1=gamma 0.4..2.2, p2=lift -0.25..0.25)
+                        const float gam = clampf(1.0f / std::max(0.25f, 1.0f + adj.p1), 0.35f, 2.8f);
+                        const auto curve = [&](float c) {
+                            float v = std::pow(clampf(c + adj.p2, 0.0f, 1.0f), gam);
+                            float sCurve = v * v * (3.0f - 2.0f * v);
+                            return clampf(v + (sCurve - v) * adj.p0, 0.0f, 1.0f);
+                        };
+                        or_ = curve(r); og = curve(g); ob = curve(b);
+                    } else if (adj.kind == 5) {
+                        // Vignette (p0=strength 0..1, p1=radius 0.2..0.95)
+                        const float nx = (static_cast<float>(px) / static_cast<float>(std::max(1, outW))) - 0.5f;
+                        const float dist = std::hypot(nx, ny) * 1.414f;
+                        const float vig = 1.0f - clampf(adj.p0, 0.0f, 1.0f) * smoothstep(clampf(adj.p1, 0.15f, 0.9f), 1.05f, dist);
+                        or_ = r * vig; og = g * vig; ob = b * vig;
+                    }
+                    r = r + (or_ - r) * op;
+                    g = g + (og - g) * op;
+                    b = b + (ob - b) * op;
+                    p[0] = floatToByte(r * a);
+                    p[1] = floatToByte(g * a);
+                    p[2] = floatToByte(b * a);
+                }
+            }
+            continue;
+        }
 
         for (const auto& kv : layer->tiles) {
             const int32_t ox = kv.first.tx * kTileSize;
             const int32_t oy = kv.first.ty * kTileSize;
             const uint8_t* src = kv.second.pixels.data();
+            const uint8_t* maskData = nullptr;
+            if (layer->maskEnabled) {
+                auto mit = layer->maskTiles.find(kv.first);
+                if (mit != layer->maskTiles.end() && mit->second.size() == static_cast<std::size_t>(kTileSize) * kTileSize) {
+                    maskData = mit->second.data();
+                }
+            }
             const int32_t maxY = std::min(kTileSize, outH - oy);
             const int32_t maxX = std::min(kTileSize, outW - ox);
 
@@ -1448,9 +1817,12 @@ bool AtelierEngine::exportFlattenedRgba(std::vector<uint8_t>& outRgba, int32_t& 
                 if (oy + ly < 0) continue;
                 uint8_t* dstRow = outRgba.data() + (static_cast<std::size_t>(oy + ly) * outW + ox) * 4;
                 const uint8_t* srcRow = src + static_cast<std::size_t>(ly) * kTileSize * 4;
+                const uint8_t* mRow = maskData ? (maskData + static_cast<std::size_t>(ly) * kTileSize) : nullptr;
                 for (int32_t lx = 0; lx < maxX; ++lx) {
                     if (ox + lx < 0) continue;
-                    compositePixel(layer->blendMode, layer->opacity, srcRow + lx * 4, dstRow + lx * 4);
+                    const float mOp = mRow ? (static_cast<float>(mRow[lx]) * (1.0f / 255.0f)) : 1.0f;
+                    if (mOp <= 0.001f) continue;
+                    compositePixel(layer->blendMode, layer->opacity * mOp, srcRow + lx * 4, dstRow + lx * 4);
                 }
             }
         }
@@ -1460,7 +1832,13 @@ bool AtelierEngine::exportFlattenedRgba(std::vector<uint8_t>& outRgba, int32_t& 
 
 void AtelierEngine::setBrushParams(const BrushParams& params) {
     std::lock_guard<std::mutex> lock(mutex_);
-    brushParams_ = params;
+    brushParams_.kernel = params.kernel;
+    brushParams_.scatter = params.scatter;
+    brushParams_.taper = params.taper;
+    brushParams_.flow = params.flow;
+    brushParams_.grainAmount = params.grainAmount;
+    brushParams_.wetMix = params.wetMix;
+    brushParams_.kmMix = params.kmMix;
 }
 
 void AtelierEngine::setPerspectiveGuide(const PerspectiveState& state) {
@@ -2217,16 +2595,19 @@ bool AtelierEngine::applyCurvesPreset(int32_t layerId, int32_t presetId, float o
 void AtelierEngine::wetPaperSpot(float x, float y, float radius, float amount) {
     std::lock_guard<std::mutex> lock(mutex_);
     watercolorField_.wetSpot(x, y, radius, amount);
+    watercolorSim_.depositWaterDab(x, y, radius, amount, 0.75f);
 }
 
 void AtelierEngine::wetPaperAll(float amount) {
     std::lock_guard<std::mutex> lock(mutex_);
     watercolorField_.wetAll(amount);
+    watercolorSim_.wetAll(amount);
 }
 
 void AtelierEngine::dryPaperAll() {
     std::lock_guard<std::mutex> lock(mutex_);
     watercolorField_.dryAll();
+    watercolorSim_.clearAll();
 }
 
 bool AtelierEngine::applyWatercolorBloom(int32_t layerId, float wetness) {
@@ -2238,6 +2619,75 @@ bool AtelierEngine::applyWatercolorBloom(int32_t layerId, float wetness) {
     extractLayerBufferLocked(*layer, buf);
     watercolorField_.applyBloomToLayerRgba(buf, canvasWidth_, canvasHeight_, wetness);
     writeLayerBufferLocked(*layer, buf, true);
+    return true;
+}
+
+bool AtelierEngine::stepWatercolorSim(int32_t substeps) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return watercolorSim_.step(substeps);
+}
+
+void AtelierEngine::setWatercolorFlowPaused(bool paused) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    watercolorSim_.setPaused(paused);
+}
+
+bool AtelierEngine::isWatercolorFlowActive() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return watercolorSim_.isFlowActive();
+}
+
+bool AtelierEngine::hasWatercolorWater() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return watercolorSim_.hasWater() || watercolorSim_.hasPigment();
+}
+
+bool AtelierEngine::bakeAndDryWatercolor(int32_t layerId) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    watercolorField_.dryAll();
+    if (!watercolorSim_.hasPigment()) {
+        watercolorSim_.clearAll();
+        return false;
+    }
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer) {
+        watercolorSim_.clearAll();
+        return false;
+    }
+    std::vector<uint8_t> buf;
+    extractLayerBufferLocked(*layer, buf);
+    const bool baked = watercolorSim_.bakeAndClearIntoLayerRgba(buf, canvasWidth_, canvasHeight_);
+    if (baked) {
+        writeLayerBufferLocked(*layer, buf, true);
+    }
+    return baked;
+}
+
+bool AtelierEngine::copyWatercolorOverlayIfDirty(
+    uint64_t& lastVersion,
+    int32_t& outW,
+    int32_t& outH,
+    std::vector<uint8_t>& outRgba,
+    bool& outHasContent
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    outHasContent = watercolorSim_.hasWater() || watercolorSim_.hasPigment();
+    const uint64_t ver = watercolorSim_.overlayVersion();
+    if (ver == lastVersion && !watercolorSim_.isOverlayDirty()) {
+        outW = watercolorSim_.gridWidth();
+        outH = watercolorSim_.gridHeight();
+        return false;
+    }
+    lastVersion = ver;
+    outW = watercolorSim_.gridWidth();
+    outH = watercolorSim_.gridHeight();
+    if (outW <= 0 || outH <= 0) {
+        outHasContent = false;
+        return false;
+    }
+    const uint8_t* ptr = watercolorSim_.buildOverlayRgba();
+    const std::size_t bytes = static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH) * 4u;
+    outRgba.assign(ptr, ptr + bytes);
     return true;
 }
 
@@ -2394,6 +2844,131 @@ int32_t AtelierEngine::importPsdBytes(const uint8_t* data, std::size_t size) {
         ++imported;
     }
     return imported;
+}
+
+int32_t AtelierEngine::createAdjustmentLayer(int32_t adjKind, float p0, float p1, float p2) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Layer layer;
+    layer.id = nextLayerId_++;
+    layer.kind = 1;
+    layer.visible = true;
+    layer.opacity = 1.0f;
+    layer.adjustment.kind = clampi(adjKind, 1, 5);
+    layer.adjustment.p0 = p0;
+    layer.adjustment.p1 = p1;
+    layer.adjustment.p2 = p2;
+    const int32_t id = layer.id;
+    layers_.emplace(id, std::move(layer));
+    layerOrder_.push_back(id);
+    return id;
+}
+
+bool AtelierEngine::setLayerAdjustment(int32_t layerId, int32_t adjKind, float p0, float p1, float p2) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer) return false;
+    layer->kind = 1;
+    layer->adjustment.kind = clampi(adjKind, 0, 5);
+    layer->adjustment.p0 = p0;
+    layer->adjustment.p1 = p1;
+    layer->adjustment.p2 = p2;
+    return true;
+}
+
+int32_t AtelierEngine::createLayerGroup() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Layer layer;
+    layer.id = nextLayerId_++;
+    layer.kind = 2;
+    layer.groupExpanded = true;
+    layer.visible = true;
+    layer.opacity = 1.0f;
+    const int32_t id = layer.id;
+    layers_.emplace(id, std::move(layer));
+    layerOrder_.push_back(id);
+    return id;
+}
+
+bool AtelierEngine::setLayerGroup(int32_t layerId, int32_t groupId, bool expanded) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer) return false;
+    if (layer->kind == 2) {
+        layer->groupExpanded = expanded;
+    } else {
+        layer->groupId = (groupId == layerId) ? -1 : groupId;
+    }
+    return true;
+}
+
+bool AtelierEngine::setLayerMaskMode(int32_t layerId, bool enabled, bool editing) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer || layer->kind != 0) return false;
+    layer->maskEnabled = enabled;
+    layer->maskEditing = enabled && editing;
+    for (const auto& kv : layer->tiles) {
+        layer->dirtyTiles.insert(kv.first);
+    }
+    return true;
+}
+
+bool AtelierEngine::clearOrInvertLayerMask(int32_t layerId, bool invert) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer || layer->kind != 0) return false;
+    if (!invert) {
+        layer->maskTiles.clear();
+    } else {
+        for (const auto& kv : layer->tiles) {
+            auto mit = layer->maskTiles.find(kv.first);
+            if (mit == layer->maskTiles.end()) {
+                layer->maskTiles.emplace(kv.first, std::vector<uint8_t>(static_cast<std::size_t>(kTileSize) * kTileSize, 0));
+            } else {
+                for (uint8_t& v : mit->second) v = static_cast<uint8_t>(255 - v);
+            }
+        }
+    }
+    for (const auto& kv : layer->tiles) {
+        layer->dirtyTiles.insert(kv.first);
+    }
+    return true;
+}
+
+void AtelierEngine::setCustomTipAlpha(const uint8_t* alpha, int32_t w, int32_t h) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!alpha || w <= 0 || h <= 0 || w > 512 || h > 512) {
+        customTipAlpha_.clear();
+        customTipW_ = customTipH_ = 0;
+        return;
+    }
+    customTipW_ = w;
+    customTipH_ = h;
+    customTipAlpha_.assign(alpha, alpha + static_cast<std::size_t>(w) * h);
+}
+
+void AtelierEngine::setCustomGrainAlpha(const uint8_t* alpha, int32_t w, int32_t h) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!alpha || w <= 0 || h <= 0 || w > 512 || h > 512) {
+        customGrainAlpha_.clear();
+        customGrainW_ = customGrainH_ = 0;
+        return;
+    }
+    customGrainW_ = w;
+    customGrainH_ = h;
+    customGrainAlpha_.assign(alpha, alpha + static_cast<std::size_t>(w) * h);
+}
+
+void AtelierEngine::clearCustomTipGrain(bool clearTip, bool clearGrain) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (clearTip) {
+        customTipAlpha_.clear();
+        customTipW_ = customTipH_ = 0;
+    }
+    if (clearGrain) {
+        customGrainAlpha_.clear();
+        customGrainW_ = customGrainH_ = 0;
+    }
 }
 
 } // namespace atelier

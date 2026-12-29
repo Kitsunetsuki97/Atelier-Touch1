@@ -414,8 +414,8 @@ fun BrushLibraryModal(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 14.sp,
+                                maxLines = 2,
                             )
                         }
                         Text(
@@ -444,6 +444,9 @@ fun BrushStudioModal(
     onSetPressureGamma: (Float) -> Unit,
     onResetDefaults: () -> Unit,
     onClose: () -> Unit,
+    onOpenTipGrain: () -> Unit = {},
+    onOpenSmoothingCurve: () -> Unit = {},
+    onOpenBrushFamily: () -> Unit = {},
 ) {
     val b = state.activeBrush
     val meta = StudioCatalog.getBrush(b.brushId)
@@ -453,7 +456,7 @@ fun BrushStudioModal(
             modifier = Modifier
                 .widthIn(max = 400.dp)
                 .fillMaxWidth(0.90f)
-                .fillMaxHeight(0.80f)
+                .fillMaxHeight(0.84f)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
@@ -471,8 +474,17 @@ fun BrushStudioModal(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                BrushStudioTestPad(tuning = b, colorArgb = state.colorArgb, palette = palette)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StudioChip("Tip & Grain", state.customTipActive || state.customGrainActive, palette, onOpenTipGrain, Modifier.weight(1f))
+                    StudioChip("Smooth Curve", false, palette, onOpenSmoothingCurve, Modifier.weight(1f))
+                    StudioChip("Dock / .ABR", false, palette, onOpenBrushFamily, Modifier.weight(1f))
+                }
                 // v0.6 Quick Brush Sizes (4, 12, 28, 64 px)
                 Text("Quick Size", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                 Row(
@@ -835,6 +847,8 @@ fun GalleryModal(
     onDeleteProject: (ProjectEntry) -> Unit,
     onNewProject: (CanvasPresetInfo) -> Unit,
     onClose: () -> Unit,
+    onExportAtelier: () -> Unit = {},
+    onImportAtelier: () -> Unit = {},
 ) {
     var titleInput by remember(state.currentProjectTitle) { mutableStateOf(state.currentProjectTitle) }
 
@@ -856,7 +870,7 @@ fun GalleryModal(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp),
+                    .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -879,6 +893,16 @@ fun GalleryModal(
                 StudioChip("Save", true, palette) {
                     onSaveCurrent(titleInput.ifBlank { "Untitled Sketch" })
                 }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StudioChip("Export .atelier", false, palette, onExportAtelier, Modifier.weight(1f))
+                StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
             }
 
             // New canvas presets row
@@ -1175,6 +1199,25 @@ fun ActionsSettingsSheet(
     onOpenFeedback: () -> Unit,
     onExport: (ExportFormat, Boolean) -> Unit,
     onClose: () -> Unit,
+    onTogglePrecisionDrafting: () -> Unit = {},
+    onOpenInteractiveText: () -> Unit = {},
+    onOpenTipGrain: () -> Unit = {},
+    onOpenBrushFamily: () -> Unit = {},
+    onOpenOnlineBrushes: () -> Unit = {},
+    onOpenSmoothingCurve: () -> Unit = {},
+    onOpenLayoutEditor: () -> Unit = {},
+    onToggleQuickBrushStrip: () -> Unit = {},
+    onTogglePencilCase: () -> Unit = {},
+    onTogglePageAssist: () -> Unit = {},
+    onToggleSingleTouch: () -> Unit = {},
+    onToggleAudioFeedback: () -> Unit = {},
+    onOpenOnlinePoses: () -> Unit = {},
+    onToggleVideoWindow: () -> Unit = {},
+    onExportAtelier: () -> Unit = {},
+    onImportAtelier: () -> Unit = {},
+    onOpenCloudSync: () -> Unit = {},
+    onOpenCollabRoom: () -> Unit = {},
+    onSetUiScale: (UiScaleMode, Float) -> Unit = { _, _ -> },
 ) {
     StudioModalBackdrop(onDismiss = onClose) {
         Column(
@@ -1217,6 +1260,31 @@ fun ActionsSettingsSheet(
                     }
                 }
                 Text(state.artistMode.summary, fontSize = 10.sp, color = palette.textSecondary)
+
+                // Dec 28 v0.6 Auto Device UI Overlay Scale (80% - 125%)
+                Text("Interface Scale (Canvas stays 1:1 native)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    UiScaleMode.values().forEach { mode ->
+                        StudioChip(
+                            label = mode.label,
+                            selected = state.uiScaleMode == mode,
+                            palette = palette,
+                            onClick = { onSetUiScale(mode, mode.scale) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                LabeledSlider(
+                    label = "Overlay Scale",
+                    valueText = "${(state.uiScaleFactor * 100f).roundToInt()}%",
+                    value = state.uiScaleFactor,
+                    range = 0.80f..1.25f,
+                    palette = palette,
+                    onValueChange = { v -> onSetUiScale(UiScaleMode.BALANCED, v) },
+                )
 
                 // Toggles
                 Row(
@@ -1441,6 +1509,60 @@ fun ActionsSettingsSheet(
                         StudioChip("Share ${fmt.label}", true, palette, { onExport(fmt, true) }, Modifier.weight(1f))
                     }
                 }
+
+                Spacer(Modifier.height(6.dp))
+                Text("Drafting, Brush & Layout Studio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip(
+                        if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) "Ruler / Arc" else "Drafting ON",
+                        state.precisionDrafting.mode != PrecisionDraftingMode.OFF,
+                        palette,
+                        onTogglePrecisionDrafting,
+                        Modifier.weight(1f),
+                    )
+                    StudioChip("Live Text", state.textDraft.active, palette, onOpenInteractiveText, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Tip & Grain", state.customTipActive || state.customGrainActive, palette, onOpenTipGrain, Modifier.weight(1f))
+                    StudioChip("Dock & .ABR", false, palette, onOpenBrushFamily, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Brush Packs", false, palette, onOpenOnlineBrushes, Modifier.weight(1f))
+                    StudioChip("Smooth Curve", false, palette, onOpenSmoothingCurve, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Layout & S Pen", false, palette, onOpenLayoutEditor, Modifier.weight(1f))
+                    StudioChip("Page Assist", state.pageAssist.enabled, palette, onTogglePageAssist, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Quick Strip", state.layoutConfig.showQuickBrushStrip, palette, onToggleQuickBrushStrip, Modifier.weight(1f))
+                    StudioChip("Pencil Case", state.layoutConfig.showPencilCase, palette, onTogglePencilCase, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("1-Touch Nav", state.singleTouchCompanion, palette, onToggleSingleTouch, Modifier.weight(1f))
+                    StudioChip(if (state.audioFeedbackEnabled) "Audio ON" else "Audio OFF", state.audioFeedbackEnabled, palette, onToggleAudioFeedback, Modifier.weight(1f))
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text("Study, Packages, Cloud & Live Collab", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Pose Browser", false, palette, onOpenOnlinePoses, Modifier.weight(1f))
+                    StudioChip("Video Window", state.videoInspiration.visible, palette, onToggleVideoWindow, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Export .atelier", false, palette, onExportAtelier, Modifier.weight(1f))
+                    StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip("Cloud Sync", state.cloudSync.idToken != null, palette, onOpenCloudSync, Modifier.weight(1f))
+                    StudioChip(
+                        if (state.collabRoom.connected) "Collab LIVE" else "Live Collab",
+                        state.collabRoom.connected,
+                        palette,
+                        onOpenCollabRoom,
+                        Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -1462,52 +1584,136 @@ fun AnimationAssistBar(
 ) {
     Column(
         modifier = modifier
-            .shadow(10.dp, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.panelBg)
-            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .shadow(14.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.panelStrong)
+            .border(1.dp, palette.border, RoundedCornerShape(18.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
-            StudioChip(if (state.animPlaying) "Pause" else "Play", state.animPlaying, palette, onTogglePlay)
-            StudioChip("+ Frame", false, palette, onAddFrame)
-            StudioChip("Dup", false, palette, onDuplicateFrame)
-            StudioChip("Del", false, palette, onDeleteFrame)
+            // Play / Pause primary pill with drawn glyph
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (state.animPlaying) palette.accent else palette.surfaceMuted)
+                    .border(1.dp, if (state.animPlaying) palette.accent else palette.border, RoundedCornerShape(11.dp))
+                    .clickable(onClick = onTogglePlay)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (state.animPlaying) {
+                    PauseGlyph(Color.White, Modifier.size(13.dp))
+                } else {
+                    PlayGlyph(palette.textPrimary, Modifier.size(13.dp))
+                }
+                Text(
+                    if (state.animPlaying) "Pause" else "Play",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (state.animPlaying) Color.White else palette.textPrimary,
+                )
+            }
+            // Add Frame (+)
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.accentSoft)
+                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable(onClick = onAddFrame),
+                contentAlignment = Alignment.Center,
+            ) {
+                PlusGlyph(palette.accent, Modifier.size(13.dp))
+            }
+            // Duplicate Frame
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDuplicateFrame),
+                contentAlignment = Alignment.Center,
+            ) {
+                CopyGlyph(palette.textPrimary, Modifier.size(13.dp))
+            }
+            // Delete Frame
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDeleteFrame),
+                contentAlignment = Alignment.Center,
+            ) {
+                TrashGlyph(palette.danger, Modifier.size(13.dp))
+            }
             StudioChip("${state.animFps} FPS", false, palette) {
                 val next = when (state.animFps) { 4 -> 8; 8 -> 12; 12 -> 24; else -> 4 }
                 onSetFps(next)
             }
-            Text("Onion ${(state.animOnionSkin * 100).roundToInt()}%", fontSize = 10.sp, color = palette.textSecondary, modifier = Modifier.clickable {
-                val next = if (state.animOnionSkin >= 0.6f) 0f else state.animOnionSkin + 0.2f
-                onSetOnionSkin(next)
-            })
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (state.animOnionSkin > 0.01f) palette.accentSoft else palette.surfaceMuted)
+                    .border(1.dp, if (state.animOnionSkin > 0.01f) palette.accent.copy(alpha = 0.45f) else palette.border, RoundedCornerShape(10.dp))
+                    .clickable {
+                        val next = if (state.animOnionSkin >= 0.6f) 0f else state.animOnionSkin + 0.2f
+                        onSetOnionSkin(next)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    "Onion ${(state.animOnionSkin * 100).roundToInt()}%",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.animOnionSkin > 0.01f) palette.accent else palette.textSecondary,
+                )
+            }
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
-            state.animFrames.forEachIndexed { idx, frame ->
+            state.animFrames.forEachIndexed { idx, _ ->
                 val sel = idx == state.animActiveFrame
                 Box(
                     modifier = Modifier
-                        .size(width = 46.dp, height = 34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(width = 48.dp, height = 36.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(if (sel) palette.accentSoft else palette.surfaceMuted)
-                        .border(1.5.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                        .border(if (sel) 1.7.dp else 1.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(9.dp))
                         .clickable { onSelectFrame(idx) },
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("${idx + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (sel) palette.accent else palette.textPrimary)
+                    if (sel) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(palette.accent),
+                        )
+                    }
+                    Text(
+                        "F${idx + 1}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (sel) palette.accent else palette.textPrimary,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                 }
             }
         }
     }
 }
+
 
 // ---------- 10. Reference Image Overlay (Compare / Trace) ----------
 @Composable
@@ -1597,6 +1803,7 @@ fun TimelapseModal(
     state: StudioUiState,
     palette: StudioPalette,
     onClose: () -> Unit,
+    onExportMp4: () -> Unit = {},
 ) {
     val frames = state.timelapseFrames
     var frameIdx by remember { mutableIntStateOf((frames.size - 1).coerceAtLeast(0)) }
@@ -1656,6 +1863,13 @@ fun TimelapseModal(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioChip(if (playing) "Pause" else "Play", playing, palette, { playing = !playing }, Modifier.weight(1f))
+                StudioChip(
+                    if (state.mp4Exporting) "MP4 ${(state.mp4ExportProgress * 100f).roundToInt()}%" else "Export MP4",
+                    !state.mp4Exporting && frames.isNotEmpty(),
+                    palette,
+                    { if (!state.mp4Exporting && frames.isNotEmpty()) onExportMp4() },
+                    Modifier.weight(1f),
+                )
                 StudioChip("Close", false, palette, onClose, Modifier.weight(1f))
             }
         }

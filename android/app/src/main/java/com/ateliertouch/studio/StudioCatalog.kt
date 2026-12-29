@@ -141,7 +141,9 @@ object StudioCatalog {
 
         // --- PAINT ---
         BrushCatalogEntry("brush", "Brush", "Brush", BrushCategory.PAINT, "Smooth studio round brush with pressure taper.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ROUND, 26f, 0.92f, 0.68f, 0.14f, 0f, 0.55f, 0.90f, 0.12f),
-        BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with cold-press grain.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.58f, 0.32f, 0.18f, 0.04f, 0.30f, 0.55f, 0.50f, 0.45f, true),
+        BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with live capillary physics.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.58f, 0.32f, 0.18f, 0.04f, 0.30f, 0.55f, 0.50f, 0.58f, true),
+        BrushCatalogEntry("clear_water", "Clear Water", "H2O", BrushCategory.PAINT, "Pre-wet puddles & reactivate settled watercolor pigment.", NativeEngineBridge.BRUSH_CLEAR_WATER, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 58f, 0.72f, 0.24f, 0.16f, 0.02f, 0.20f, 0.70f, 0.30f, 0.95f, false),
+        BrushCatalogEntry("water_lift", "Thirsty Lift", "Lift", BrushCategory.PAINT, "Blot & lift soft highlights off paper peaks.", NativeEngineBridge.BRUSH_WATER_LIFT, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 40f, 0.65f, 0.30f, 0.16f, 0.02f, 0.25f, 0.65f, 0.55f, 0.45f, false),
         BrushCatalogEntry("oil", "Oil", "Oil", BrushCategory.PAINT, "Wet bristle brush with Kubelka-Munk pigment mixing.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_OIL_BRISTLE, 34f, 0.88f, 0.58f, 0.14f, 0.02f, 0.40f, 0.85f, 0.38f, 0.62f, true),
         BrushCatalogEntry("acrylic", "Acrylic", "Acrylic", BrushCategory.PAINT, "Thick opaque acrylic flat with bristle coverage.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_ACRYLIC_FLAT, 32f, 0.95f, 0.78f, 0.14f, 0f, 0.35f, 0.95f, 0.25f, 0.22f, true),
         BrushCatalogEntry("gouache", "Gouache Matte", "Gouache", BrushCategory.PAINT, "Velvety opaque matte flat poster paint.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_GOUACHE_MATTE, 30f, 0.96f, 0.80f, 0.13f, 0f, 0.30f, 0.96f, 0.28f, 0.10f, true),
@@ -216,7 +218,7 @@ object StudioCatalog {
 
     fun getBrush(id: String): BrushCatalogEntry = BRUSH_BY_ID[id] ?: ALL_BRUSHES.first()
 
-    private val BEGINNER_IDS = setOf("pencil", "pen", "marker", "ink", "pastel", "charcoal", "brush", "water", "acrylic", "oil", "airbrush", "eraser")
+    private val BEGINNER_IDS = setOf("pencil", "pen", "marker", "ink", "pastel", "charcoal", "brush", "water", "clear_water", "water_lift", "acrylic", "oil", "airbrush", "eraser")
     private val CASUAL_IDS = BEGINNER_IDS + setOf("gouache", "hair", "fur", "foliage", "clouds", "light", "blend")
     private val PRO_IDS = CASUAL_IDS + setOf(
         "paletteKnife", "waterSurface", "grass", "leaves", "flowers", "bark", "sand", "snow", "rain",

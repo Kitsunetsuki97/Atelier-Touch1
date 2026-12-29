@@ -98,6 +98,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private val lassoPts = ArrayList<Float>(128)
     private val strokeGeoPts = ArrayList<Float>(256)
     private val strokeXypPts = ArrayList<Float>(384)
+    private var singlePanActive = false
+    private var lastSinglePanX = 0f
+    private var lastSinglePanY = 0f
+
 
     // 2-finger pinch/pan/rotate & 2/3-finger tap undo/redo
     private var twoFingerActive = false
@@ -168,6 +172,110 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private var collabClient: NativeCollabSocketClient? = null
+    private var lastCollabStrokeX = 0f
+    private var lastCollabStrokeY = 0f
+    private var lastCollabCursorMs = 0L
+
+    private val pickAtelierLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            ioExecutor.execute {
+                try {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        glHandler.post {
+                            val result = AtelierPackageCodec.importProject(stream, bridge)
+                            if (result != null) {
+                                fittedOnce = false
+                                requestRender()
+                                emitSnapshot()
+                                mainHandler.post {
+                                    uiState.update { it.copy(currentProjectTitle = result.first) }
+                                    showToast("Opened \"${result.first}\" (${result.second} layers)")
+                                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                                }
+                            } else {
+                                mainHandler.post { showToast("Invalid .atelier package") }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, ".atelier import failed", t)
+                    mainHandler.post { showToast("Could not open .atelier file") }
+                }
+            }
+        }
+    }
+
+    private val pickTipPngLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            ioExecutor.execute {
+                try {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        val bmp = BitmapFactory.decodeStream(stream)
+                        if (bmp != null) {
+                            val alpha = ProceduralTipGrainFactory.extractAlphaFromBitmap(bmp, 96)
+                            bmp.recycle()
+                            glHandler.post { bridge.setCustomTipAlpha(alpha, 96, 96) }
+                            mainHandler.post {
+                                uiState.update { it.copy(customTipActive = true, customTipName = "Custom PNG") }
+                                showToast("Applied custom PNG brush tip")
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    mainHandler.post { showToast("Could not read PNG tip") }
+                }
+            }
+        }
+    }
+
+    private val pickGrainPngLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            ioExecutor.execute {
+                try {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        val bmp = BitmapFactory.decodeStream(stream)
+                        if (bmp != null) {
+                            val alpha = ProceduralTipGrainFactory.extractAlphaFromBitmap(bmp, 96)
+                            bmp.recycle()
+                            glHandler.post { bridge.setCustomGrainAlpha(alpha, 96, 96) }
+                            mainHandler.post {
+                                uiState.update { it.copy(customGrainActive = true, customGrainName = "Custom PNG") }
+                                showToast("Applied custom PNG paper grain")
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    mainHandler.post { showToast("Could not read PNG grain") }
+                }
+            }
+        }
+    }
+
+    private val pickLocalVideoLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            uiState.update {
+                it.copy(
+                    videoInspiration = it.videoInspiration.copy(
+                        visible = true,
+                        minimized = false,
+                        uriString = uri.toString(),
+                        title = "Local Study Clip",
+                    ),
+                )
+            }
+            showToast("Loaded study video")
+        }
+    }
+
     private val pickReferenceLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -206,6 +314,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private val frameCallback = Choreographer.FrameCallback {
         frameScheduled = false
         if (!activityResumed || !surfaceReady) return@FrameCallback
+        val wcFlowing = bridge.stepWatercolorSim(2)
+        if (wcFlowing) {
+            needsFrame = true
+        }
         if (needsFrame) {
             needsFrame = false
             bridge.renderFrame(viewportWidth, viewportHeight, panX, panY, zoom, rotationRad)
@@ -213,9 +325,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             if (nowMs - lastSnapshotEmitMs >= 120L) {
                 lastSnapshotEmitMs = nowMs
                 emitSnapshot()
+                val cur = uiState.value
+                val hasWater = bridge.hasWatercolorWater()
+                if (cur.watercolorFlowActive != wcFlowing || cur.paperWet != hasWater) {
+                    uiState.update { it.copy(watercolorFlowActive = wcFlowing, paperWet = hasWater) }
+                }
             }
         }
-        if (strokeActive || twoFingerActive) {
+        if (strokeActive || twoFingerActive || wcFlowing) {
             scheduleFrame()
         }
     }
@@ -254,6 +371,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             )
             holder.addCallback(this@MainActivity)
             setOnTouchListener { v, event -> handleCanvasTouch(v, event) }
+            setOnHoverListener { _, event -> handleCanvasHover(event) }
         }
 
         val composeOverlay = ComposeView(this).apply {
@@ -308,11 +426,17 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         performSubtleHaptic(this)
                         uiState.update { cur ->
                             val id = cur.dockSlots.getOrElse(idx) { "pencil" }
+                            val prevId = if (cur.activeBrush.brushId != id) cur.activeBrush.brushId else cur.pencilCasePrevBrushId
+                            val recents = (listOf(id) + cur.recentBrushIds.filter { it != id }).take(10)
                             cur.copy(
                                 activeDockSlot = idx,
                                 toolMode = ToolMode.BRUSH,
                                 activeBrush = brushDefaultsFor(id),
+                                recentBrushIds = recents,
+                                pencilCasePrevBrushId = prevId,
                                 showColorPopover = false,
+                                showQuickColors = false,
+                                showValueRamp = false,
                             )
                         }
                         savePreferences()
@@ -322,14 +446,19 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         uiState.update { cur ->
                             val slots = cur.dockSlots.toMutableList()
                             if (cur.activeDockSlot in slots.indices) slots[cur.activeDockSlot] = brushId
+                            val prevId = if (cur.activeBrush.brushId != brushId) cur.activeBrush.brushId else cur.pencilCasePrevBrushId
+                            val recents = (listOf(brushId) + cur.recentBrushIds.filter { it != brushId }).take(10)
                             cur.copy(
                                 dockSlots = slots,
                                 toolMode = ToolMode.BRUSH,
                                 activeBrush = brushDefaultsFor(brushId),
+                                recentBrushIds = recents,
+                                pencilCasePrevBrushId = prevId,
                             )
                         }
                         savePreferences()
                     },
+
                     onUpdateBrush = { updated -> uiState.update { it.copy(activeBrush = updated) } },
                     onResetBrushDefaults = {
                         val id = uiState.value.activeBrush.brushId
@@ -356,11 +485,19 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     },
                     onMixPigmentKM = { a, b, t -> bridge.mixColorsKM(a, b, t) },
                     onSavePalette = { pal ->
-                        uiState.update { it.copy(savedPalettes = listOf(pal) + it.savedPalettes) }
+                        uiState.update { cur ->
+                            val filtered = cur.savedPalettes.filterNot { it.id == pal.id }
+                            cur.copy(savedPalettes = listOf(pal) + filtered)
+                        }
                         showToast("Saved palette \"${pal.name}\"")
                     },
                     onUpdateDishColor = { argb -> uiState.update { it.copy(dishMixedArgb = argb) } },
-                    onToggleColorPopover = { uiState.update { it.copy(showColorPopover = !it.showColorPopover) } },
+                    onToggleColorPopover = {
+                        uiState.update {
+                            val next = !it.showColorPopover
+                            it.copy(showColorPopover = next, showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover)
+                        }
+                    },
                     onSetFillTolerance = { tol -> uiState.update { it.copy(fillTolerance = tol) } },
                     onUpdatePrecisionShape = { ps -> uiState.update { it.copy(precisionShape = ps) } },
                     onSetLiquify = { mode, radius, strength ->
@@ -639,14 +776,24 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         }
                     },
                     onWetPaperAll = {
-                        glHandler.post { bridge.wetPaperAll(0.85f) }
-                        uiState.update { it.copy(paperWet = true) }
+                        glHandler.post {
+                            bridge.wetPaperAll(0.85f)
+                            requestRender()
+                        }
+                        uiState.update { it.copy(paperWet = true, watercolorFlowActive = !it.watercolorFlowPaused) }
                         showToast("Paper dampened for Wet-on-Wet")
                     },
                     onDryPaperAll = {
-                        glHandler.post { bridge.dryPaperAll() }
-                        uiState.update { it.copy(paperWet = false) }
-                        showToast("Paper dried")
+                        val lid = uiState.value.snapshot.activeLayerId
+                        glHandler.post {
+                            val baked = bridge.bakeAndDryWatercolor(lid)
+                            requestRender()
+                            emitSnapshot()
+                            mainHandler.post {
+                                uiState.update { it.copy(paperWet = false, watercolorFlowActive = false) }
+                                showToast(if (baked) "Watercolor wash baked & dried" else "Paper dried")
+                            }
+                        }
                     },
                     onApplyWatercolorBloom = {
                         val lid = uiState.value.snapshot.activeLayerId
@@ -755,6 +902,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         showToast("Feedback saved locally")
                     },
                     onDeleteFeedbackEntry = { id -> deleteFeedbackHistoryItem(id) },
+                    ext = buildExtendedCallbacks(),
                 )
             }
         }
@@ -768,14 +916,19 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val cur = uiState.value
                 when {
                     cur.showSplash -> uiState.update { it.copy(showSplash = false) }
+                    cur.showTopMenuDrop -> uiState.update { it.copy(showTopMenuDrop = false) }
+                    cur.showQuickColors || cur.showValueRamp -> uiState.update { it.copy(showQuickColors = false, showValueRamp = false) }
                     cur.activeModal != ActiveModal.NONE -> uiState.update { it.copy(activeModal = ActiveModal.NONE) }
+                    cur.showToolDynamicsPopover -> uiState.update { it.copy(showToolDynamicsPopover = false) }
                     cur.showColorPopover -> uiState.update { it.copy(showColorPopover = false) }
                     cur.showRightDrawer -> uiState.update { it.copy(showRightDrawer = false) }
+                    cur.singleTouchPanMode -> uiState.update { it.copy(singleTouchPanMode = false) }
                     cur.toolMode != ToolMode.BRUSH -> uiState.update { it.copy(toolMode = ToolMode.BRUSH) }
                     else -> moveTaskToBack(true)
                 }
             }
         })
+
 
         applyImmersiveFullscreen()
         glHandler.post {
@@ -797,6 +950,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         viewportWidth = width.coerceAtLeast(1)
         viewportHeight = height.coerceAtLeast(1)
+        uiState.update { it.copy(viewportW = viewportWidth, viewportH = viewportHeight, viewZoom = zoom) }
         glHandler.post {
             bridge.onSurfaceChanged(viewportWidth, viewportHeight)
             if (!fittedOnce) {
@@ -844,24 +998,63 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         when (actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val cur = uiState.value
-                if (cur.showColorPopover) {
-                    uiState.update { it.copy(showColorPopover = false) }
+                if (cur.showColorPopover || cur.showTopMenuDrop || cur.showQuickColors || cur.showValueRamp) {
+                    uiState.update {
+                        it.copy(
+                            showColorPopover = false,
+                            showTopMenuDrop = false,
+                            showQuickColors = false,
+                            showValueRamp = false,
+                        )
+                    }
                 }
                 multiTapMaxPointers = 0
                 multiTapMoved = false
                 twoFingerActive = false
 
+                // 1-Finger Pan Mode (Single-Touch Companion Move toggle)
+                if (cur.singleTouchPanMode) {
+                    singlePanActive = true
+                    strokePointerId = event.getPointerId(actionIndex)
+                    lastSinglePanX = event.getX(actionIndex)
+                    lastSinglePanY = event.getY(actionIndex)
+                    return true
+                }
+                singlePanActive = false
+
                 val pointerId = event.getPointerId(actionIndex)
                 val toolType = event.getToolType(actionIndex)
                 val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+                val barrelPressed = isStylus && ((event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
+                if (barrelPressed && cur.sPenBarrelAction == SPenBarrelAction.UNDO) {
+                    performUndo(view)
+                    return true
+                }
+                if (barrelPressed && cur.sPenBarrelAction == SPenBarrelAction.QUICK_MENU) {
+                    uiState.update { it.copy(activeModal = ActiveModal.QUICK_MENU) }
+                    return true
+                }
+
                 strokePointerId = pointerId
                 strokeIsStylus = isStylus
 
-                val sx = event.getX(actionIndex)
-                val sy = event.getY(actionIndex)
-                val cx = screenToCanvasX(sx, sy)
-                val cy = screenToCanvasY(sx, sy)
-                activeGestureToolMode = if (toolType == MotionEvent.TOOL_TYPE_ERASER) ToolMode.BRUSH else cur.toolMode
+                val rawSx = event.getX(actionIndex)
+                val rawSy = event.getY(actionIndex)
+                val (sx, sy) = applyFingerOffsetScreen(rawSx, rawSy, isStylus, cur.fingerOffset)
+                if (!isStylus && cur.fingerOffset.offsetDp > 0) {
+                    uiState.update { it.copy(fingerTouchActive = true, fingerTouchX = rawSx, fingerTouchY = rawSy) }
+                }
+
+                val rawCx = screenToCanvasX(sx, sy)
+                val rawCy = screenToCanvasY(sx, sy)
+                val (cx, cy) = snapPointToPrecisionTool(
+                    rawCx, rawCy, cur.snapshot.canvasWidth, cur.snapshot.canvasHeight, cur.precisionDrafting,
+                )
+                activeGestureToolMode = when {
+                    toolType == MotionEvent.TOOL_TYPE_ERASER -> ToolMode.BRUSH
+                    barrelPressed && cur.sPenBarrelAction == SPenBarrelAction.EYEDROPPER -> ToolMode.EYEDROPPER
+                    else -> cur.toolMode
+                }
 
                 when (activeGestureToolMode) {
                     ToolMode.EYEDROPPER -> {
@@ -882,6 +1075,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     ToolMode.LIQUIFY -> {
                         lastLiquifyCanvasX = cx
                         lastLiquifyCanvasY = cy
+                        uiState.update { it.copy(liquifyCursorActive = true, liquifyCursorX = sx, liquifyCursorY = sy, viewZoom = zoom) }
                         return true
                     }
                     ToolMode.TRANSFORM -> {
@@ -894,6 +1088,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         strokeGeoPts.clear()
                         strokeXypPts.clear()
                         strokeGeoPts.add(cx); strokeGeoPts.add(cy)
+                        lastCollabStrokeX = cx; lastCollabStrokeY = cy
                         val pressure = normalizePressure(event.getPressure(actionIndex), isStylus)
                         val tilt = normalizeTilt(event.getAxisValue(MotionEvent.AXIS_TILT, actionIndex))
                         val azimuth = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, actionIndex)
@@ -902,19 +1097,28 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val brushState = cur.activeBrush
                         val meta = StudioCatalog.getBrush(brushState.brushId)
                         if (isStylus) sawStylusThisSession = true
+                        val barrelErase = barrelPressed && cur.sPenBarrelAction == SPenBarrelAction.ERASE
                         val fingerBlendOverride = !isStylus && sawStylusThisSession && cur.fingerBlendsWithStylus
                         val brushMode = when {
-                            toolType == MotionEvent.TOOL_TYPE_ERASER -> NativeEngineBridge.BRUSH_ERASER
+                            toolType == MotionEvent.TOOL_TYPE_ERASER || barrelErase -> NativeEngineBridge.BRUSH_ERASER
                             fingerBlendOverride -> NativeEngineBridge.BRUSH_SMUDGE
                             else -> meta.engineMode
                         }
                         val kernelId = when {
-                            toolType == MotionEvent.TOOL_TYPE_ERASER || fingerBlendOverride -> NativeEngineBridge.KERNEL_ROUND
+                            toolType == MotionEvent.TOOL_TYPE_ERASER || barrelErase || fingerBlendOverride -> NativeEngineBridge.KERNEL_ROUND
                             else -> meta.kernelId
                         }
                         val layerId = cur.snapshot.activeLayerId
                         val argb = cur.colorArgb
                         strokeXypPts.add(cx); strokeXypPts.add(cy); strokeXypPts.add(pressure)
+
+                        val eraserStyle = cur.eraserStyle
+                        val blendSubMode = cur.blendSubMode
+                        val bristleSpread = cur.bristleSpread
+                        val sampleAllLayers = cur.sampleAllLayers
+                        val multiEnabled = cur.multiColorEnabled
+                        val multiMode = cur.multiColorMode
+                        val multiColors = cur.multiColorStops.toIntArray()
 
                         glHandler.post {
                             bridge.setBrushParams(
@@ -926,6 +1130,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 wetMix = brushState.wetMix,
                                 kmMix = brushState.kmMix,
                             )
+                            bridge.setBrushExtraDynamics(eraserStyle, blendSubMode, bristleSpread, sampleAllLayers)
+                            bridge.setMultiColorBrush(multiEnabled, multiMode, multiColors)
                             bridge.beginStroke(
                                 layerId = layerId,
                                 argb = argb,
@@ -950,10 +1156,31 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_MOVE -> {
                 val pIndex = event.findPointerIndex(strokePointerId)
                 if (pIndex < 0) return false
-                val sx = event.getX(pIndex)
-                val sy = event.getY(pIndex)
-                val cx = screenToCanvasX(sx, sy)
-                val cy = screenToCanvasY(sx, sy)
+                if (singlePanActive) {
+                    val nx = event.getX(pIndex)
+                    val ny = event.getY(pIndex)
+                    panX += (nx - lastSinglePanX)
+                    panY += (ny - lastSinglePanY)
+                    lastSinglePanX = nx
+                    lastSinglePanY = ny
+                    glHandler.post { requestRender() }
+                    return true
+                }
+                val curMove = uiState.value
+                val rawSx = event.getX(pIndex)
+                val rawSy = event.getY(pIndex)
+                val toolTypeMove = event.getToolType(pIndex)
+                val isStylusMove = toolTypeMove == MotionEvent.TOOL_TYPE_STYLUS || toolTypeMove == MotionEvent.TOOL_TYPE_ERASER
+                val (sx, sy) = applyFingerOffsetScreen(rawSx, rawSy, isStylusMove, curMove.fingerOffset)
+                if (!isStylusMove && curMove.fingerOffset.offsetDp > 0) {
+                    uiState.update { it.copy(fingerTouchActive = true, fingerTouchX = rawSx, fingerTouchY = rawSy) }
+                }
+
+                val rawCx = screenToCanvasX(sx, sy)
+                val rawCy = screenToCanvasY(sx, sy)
+                val (cx, cy) = snapPointToPrecisionTool(
+                    rawCx, rawCy, curMove.snapshot.canvasWidth, curMove.snapshot.canvasHeight, curMove.precisionDrafting,
+                )
 
                 when (activeGestureToolMode) {
                     ToolMode.EYEDROPPER -> {
@@ -961,6 +1188,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         return true
                     }
                     ToolMode.LIQUIFY -> {
+                        uiState.update { it.copy(liquifyCursorActive = true, liquifyCursorX = sx, liquifyCursorY = sy, viewZoom = zoom) }
                         val dx = cx - lastLiquifyCanvasX
                         val dy = cy - lastLiquifyCanvasY
                         if (hypot(dx, dy) > 1.5f) {
@@ -1012,12 +1240,23 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
                         for (h in 0 until historyCount) {
                             if (writeCount >= NativeEngineBridge.MOTION_BATCH_CAPACITY) break
-                            val hx = event.getHistoricalX(pIndex, h)
-                            val hy = event.getHistoricalY(pIndex, h)
+                            val (hxOff, hyOff) = applyFingerOffsetScreen(
+                                event.getHistoricalX(pIndex, h),
+                                event.getHistoricalY(pIndex, h),
+                                isStylus,
+                                curMove.fingerOffset,
+                            )
+                            val (hcx, hcy) = snapPointToPrecisionTool(
+                                screenToCanvasX(hxOff, hyOff),
+                                screenToCanvasY(hxOff, hyOff),
+                                curMove.snapshot.canvasWidth,
+                                curMove.snapshot.canvasHeight,
+                                curMove.precisionDrafting,
+                            )
                             bridge.writeMotionSample(
                                 index = writeCount,
-                                x = screenToCanvasX(hx, hy),
-                                y = screenToCanvasY(hx, hy),
+                                x = hcx,
+                                y = hcy,
                                 pressure = normalizePressure(event.getHistoricalPressure(pIndex, h), isStylus),
                                 tilt = normalizeTilt(event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pIndex, h)),
                                 azimuth = event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pIndex, h),
@@ -1049,6 +1288,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                             strokeXypPts.add(cx); strokeXypPts.add(cy)
                             strokeXypPts.add(normalizePressure(event.getPressure(pIndex), isStylus))
                         }
+                        collabClient?.let { cc ->
+                            if (cc.isConnected) {
+                                cc.sendLiveStrokeSegment(
+                                    curMove.colorArgb, curMove.activeBrush.size, curMove.activeBrush.opacity,
+                                    lastCollabStrokeX, lastCollabStrokeY, cx, cy,
+                                )
+                                val now = System.currentTimeMillis()
+                                if (now - lastCollabCursorMs > 75L) {
+                                    lastCollabCursorMs = now
+                                    cc.sendCursor(cx, cy)
+                                }
+                            }
+                        }
+                        lastCollabStrokeX = cx
+                        lastCollabStrokeY = cy
                         val count = writeCount
                         glHandler.post {
                             bridge.pushMotionBatch(count, baseTs)
@@ -1060,6 +1314,15 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (singlePanActive) {
+                    singlePanActive = false
+                    strokePointerId = MotionEvent.INVALID_POINTER_ID
+                    return true
+                }
+
+                if (uiState.value.liquifyCursorActive || uiState.value.fingerTouchActive) {
+                    uiState.update { it.copy(liquifyCursorActive = false, fingerTouchActive = false) }
+                }
                 if (actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2 && !multiTapMoved) {
                     val elapsed = event.eventTime - multiTapStartMs
                     if (elapsed in 1..280) {
@@ -1264,6 +1527,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     mainHandler.post { showToast("QuickShape: $label") }
                 }
             }
+            val wcHasWater = bridge.hasWatercolorWater()
+            val wcActive = bridge.isWatercolorFlowActive()
+            if (wcHasWater || wcActive) {
+                uiState.update { it.copy(paperWet = wcHasWater, watercolorFlowActive = wcActive) }
+            }
             requestRender()
             emitSnapshot()
             maybeCaptureTimelapse()
@@ -1377,6 +1645,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
         }
         performSubtleHaptic(view)
+        StudioAudioEngine.play(StudioAudioEngine.Cue.UNDO, uiState.value.audioFeedbackEnabled)
     }
 
     private fun performRedo(view: View) {
@@ -1387,6 +1656,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
         }
         performSubtleHaptic(view)
+        StudioAudioEngine.play(StudioAudioEngine.Cue.REDO, uiState.value.audioFeedbackEnabled)
     }
 
     // ---------- Animation Assist ----------
@@ -1611,24 +1881,37 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         }
     }
 
-    // ---------- Export (PNG / JPEG / WebP) ----------
-    private fun exportArtwork(format: ExportFormat, share: Boolean) {
+    // ---------- Export (PNG / Transparent PNG / JPEG / WebP / PSD) ----------
+    private fun exportArtwork(format: ExportFormat, share: Boolean, transparentOverride: Boolean = false) {
         glHandler.post {
             val snap = bridge.readSnapshot()
+            val prevBgArgb = prefs.getInt(KEY_BG_ARGB, 0xFFFFFFFF.toInt())
+            val prevBgTrans = prefs.getBoolean(KEY_BG_TRANSPARENT, false)
+            if (transparentOverride && format == ExportFormat.PNG && !prevBgTrans) {
+                bridge.setBackground(prevBgArgb, true)
+            }
             val psdBytes = if (format == ExportFormat.PSD) bridge.exportPsdBytes() else null
             val bmp = if (format == ExportFormat.PSD) null else {
                 Bitmap.createBitmap(snap.canvasWidth, snap.canvasHeight, Bitmap.Config.ARGB_8888).also {
                     if (!bridge.exportToBitmap(it)) {
                         it.recycle()
+                        if (transparentOverride && format == ExportFormat.PNG && !prevBgTrans) {
+                            bridge.setBackground(prevBgArgb, false)
+                        }
                         mainHandler.post { showToast("Export failed") }
                         return@post
                     }
                 }
             }
+            if (transparentOverride && format == ExportFormat.PNG && !prevBgTrans) {
+                bridge.setBackground(prevBgArgb, false)
+                requestRender()
+            }
             if (format == ExportFormat.PSD && (psdBytes == null || psdBytes.isEmpty())) {
                 mainHandler.post { showToast("PSD export failed") }
                 return@post
             }
+
             ioExecutor.execute {
                 val fileName = "atelier_${System.currentTimeMillis()}.${format.ext}"
                 val writePayload: (java.io.OutputStream) -> Unit = { os ->
@@ -1876,6 +2159,29 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val p2x = prefs.getFloat(KEY_CURVE_P2X, 0.75f)
         val p2y = prefs.getFloat(KEY_CURVE_P2Y, 0.75f)
         val preset = prefs.getString(KEY_CURVE_PRESET, "Linear") ?: "Linear"
+        val sizeNotchesRaw = prefs.getString(KEY_SIZE_NOTCHES, null)
+        val sizeNotches = sizeNotchesRaw?.split(",")?.mapNotNull { it.toFloatOrNull() }?.take(4)?.ifEmpty { null }
+            ?: listOf(8f, 24f, 64f)
+        val opNotchesRaw = prefs.getString(KEY_OPACITY_NOTCHES, null)
+        val opNotches = opNotchesRaw?.split(",")?.mapNotNull { it.toFloatOrNull() }?.take(4)?.ifEmpty { null }
+            ?: listOf(0.25f, 0.50f, 0.85f)
+        val favsRaw = prefs.getString(KEY_FAV_BRUSHES, null)
+        val favs = favsRaw?.split(",")?.map { it.trim() }?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.ifEmpty { null }
+            ?: listOf("pencil", "rotring", "marker", "watercolor", "oil_paint", "eraser")
+        val pcRaw = prefs.getString(KEY_PENCIL_CASE_SLOTS, null)
+        val pcSlots = pcRaw?.split(",")?.map { it.trim() }?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.take(6)?.takeIf { it.size == 6 }
+            ?: listOf("pencil", "rotring", "marker", "calligraphy", "watercolor", "eraser")
+        val railOffsetY = prefs.getFloat(KEY_RAIL_OFFSET_Y, 0f).coerceIn(-130f, 110f)
+        val uiScaleModeName = prefs.getString(KEY_UI_SCALE_MODE, UiScaleMode.AUTO.name)
+        val uiScaleMode = try { UiScaleMode.valueOf(uiScaleModeName ?: "AUTO") } catch (_: Throwable) { UiScaleMode.AUTO }
+        val uiScaleFactor = prefs.getFloat(KEY_UI_SCALE_FACTOR, 1.0f).coerceIn(0.80f, 1.25f)
+        val savedSwatchesRaw = prefs.getString(KEY_SAVED_SWATCHES, null)
+        val savedSwatches = savedSwatchesRaw?.split(",")?.mapNotNull { it.toIntOrNull() }?.ifEmpty { null }
+            ?: uiState.value.savedSwatches
+        val eraserStyle = prefs.getInt(KEY_ERASER_STYLE, NativeEngineBridge.ERASER_HARD_CLEAN).coerceIn(0, 3)
+        val blendSubMode = prefs.getInt(KEY_BLEND_SUB_MODE, NativeEngineBridge.BLEND_SUB_SMUDGE).coerceIn(0, 4)
+        val bristleSpread = prefs.getFloat(KEY_BRISTLE_SPREAD, 0.0f).coerceIn(0f, 1f)
+        val sampleAllLayers = prefs.getBoolean(KEY_SAMPLE_ALL_LAYERS, false)
         uiState.update {
             it.copy(
                 dockSlots = slots,
@@ -1895,18 +2201,33 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 sPenCurveP2X = p2x,
                 sPenCurveP2Y = p2y,
                 sPenCurvePreset = preset,
+                savedSizeNotches = sizeNotches,
+                savedOpacityNotches = opNotches,
+                favoriteBrushIds = favs,
+                pencilCaseSlots = pcSlots,
+                sliderRailOffsetYDp = railOffsetY,
+                uiScaleMode = uiScaleMode,
+                uiScaleFactor = uiScaleFactor,
+                savedSwatches = savedSwatches,
+                eraserStyle = eraserStyle,
+                blendSubMode = blendSubMode,
+                bristleSpread = bristleSpread,
+                sampleAllLayers = sampleAllLayers,
             )
         }
     }
 
     private fun applySavedEngineSettings() {
-        bridge.setBackdropDark(uiState.value.themeMode == StudioThemeMode.DARK)
+        val cur = uiState.value
+        bridge.setBackdropDark(cur.themeMode == StudioThemeMode.DARK)
         bridge.setPaperPreset(prefs.getInt(KEY_PAPER_PRESET, NativeEngineBridge.PAPER_SMOOTH))
         bridge.setPaperStrength(prefs.getFloat(KEY_PAPER_STRENGTH, 0.25f))
         bridge.setBackground(prefs.getInt(KEY_BG_ARGB, 0xFFFFFFFF.toInt()), prefs.getBoolean(KEY_BG_TRANSPARENT, false))
         bridge.setSymmetryMode(prefs.getInt(KEY_SYMMETRY, NativeEngineBridge.SYMMETRY_OFF))
         bridge.setStabilizer(prefs.getFloat(KEY_STABILIZER, 0.25f))
         bridge.setPressureGamma(prefs.getFloat(KEY_PRESSURE_GAMMA, 1.0f))
+        bridge.setBrushExtraDynamics(cur.eraserStyle, cur.blendSubMode, cur.bristleSpread, cur.sampleAllLayers)
+        bridge.setMultiColorBrush(cur.multiColorEnabled, cur.multiColorMode, cur.multiColorStops.toIntArray())
         val pm = prefs.getInt(KEY_PERSPECTIVE, NativeEngineBridge.PERSPECTIVE_OFF)
         val hy = prefs.getFloat(KEY_HORIZON_Y, 0.45f)
         bridge.setPerspectiveGuide(pm, hy, 0.5f, hy, 0.12f, hy, 0.5f, 0.92f)
@@ -1929,8 +2250,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             .putFloat(KEY_CURVE_P2X, s.sPenCurveP2X)
             .putFloat(KEY_CURVE_P2Y, s.sPenCurveP2Y)
             .putString(KEY_CURVE_PRESET, s.sPenCurvePreset)
+            .putString(KEY_SIZE_NOTCHES, s.savedSizeNotches.joinToString(","))
+            .putString(KEY_OPACITY_NOTCHES, s.savedOpacityNotches.joinToString(","))
+            .putString(KEY_FAV_BRUSHES, s.favoriteBrushIds.joinToString(","))
+            .putString(KEY_PENCIL_CASE_SLOTS, s.pencilCaseSlots.joinToString(","))
+            .putFloat(KEY_RAIL_OFFSET_Y, s.sliderRailOffsetYDp)
+            .putString(KEY_UI_SCALE_MODE, s.uiScaleMode.name)
+            .putFloat(KEY_UI_SCALE_FACTOR, s.uiScaleFactor)
+            .putString(KEY_SAVED_SWATCHES, s.savedSwatches.joinToString(","))
+            .putInt(KEY_ERASER_STYLE, s.eraserStyle)
+            .putInt(KEY_BLEND_SUB_MODE, s.blendSubMode)
+            .putFloat(KEY_BRISTLE_SPREAD, s.bristleSpread)
+            .putBoolean(KEY_SAMPLE_ALL_LAYERS, s.sampleAllLayers)
             .apply()
     }
+
 
     private fun applyImmersiveFullscreen() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -1976,6 +2310,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onDestroy() {
         stopAnimationPlayback()
         stopPoseTimer()
+        collabClient?.disconnect()
+        collabClient = null
         toastClearRunnable?.let { mainHandler.removeCallbacks(it) }
         glHandler.post { bridge.destroy() }
         glThread.quitSafely()
@@ -2208,6 +2544,951 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         uiState.update { it.copy(feedbackCaptureBitmap = null) }
     }
 
+    // ---------- Full Native Parity Extensions (Hover, Offsets, Overlays, Media, Cloud, Live Collab) ----------
+
+    private fun handleCanvasHover(event: MotionEvent): Boolean {
+        val barrel = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                uiState.update {
+                    it.copy(
+                        hoverActive = true,
+                        hoverX = event.x,
+                        hoverY = event.y,
+                        hoverTilt = event.getAxisValue(MotionEvent.AXIS_TILT),
+                        sPenBarrelHeld = barrel,
+                        viewZoom = zoom,
+                    )
+                }
+                true
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                uiState.update { it.copy(hoverActive = false, sPenBarrelHeld = false) }
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun applyFingerOffsetScreen(
+        x: Float,
+        y: Float,
+        isStylus: Boolean,
+        offset: FingerOffsetState,
+    ): Pair<Float, Float> {
+        if (isStylus || offset.offsetDp <= 0) return x to y
+        val offPx = offset.offsetDp * resources.displayMetrics.density
+        val ox = if (offset.leftHanded) offPx * 0.45f else -offPx * 0.45f
+        return (x + ox) to (y - offPx)
+    }
+
+    private fun buildExtendedCallbacks(): StudioExtendedCallbacks = StudioExtendedCallbacks(
+        onCreateAdjustmentLayer = { kind ->
+            glHandler.post {
+                val id = bridge.createAdjustmentLayer(kind, 0f, 0f, 0f)
+                if (id > 0) {
+                    bridge.setActiveLayer(id)
+                    requestRender(); emitSnapshot()
+                    mainHandler.post { showToast("Added GPU Adjustment Layer") }
+                }
+            }
+            StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, uiState.value.audioFeedbackEnabled)
+        },
+        onUpdateLayerAdjustment = { layerId, adjKind, p0, p1, p2 ->
+            glHandler.post {
+                if (bridge.setLayerAdjustment(layerId, adjKind, p0, p1, p2)) {
+                    requestRender(); emitSnapshot()
+                }
+            }
+        },
+        onCreateLayerGroup = {
+            glHandler.post {
+                val gid = bridge.createLayerGroup()
+                if (gid > 0) {
+                    requestRender(); emitSnapshot()
+                    mainHandler.post { showToast("Created Layer Group") }
+                }
+            }
+            StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, uiState.value.audioFeedbackEnabled)
+        },
+        onToggleLayerGroup = { layerId, groupId, expanded ->
+            glHandler.post {
+                if (bridge.setLayerGroup(layerId, groupId, expanded)) {
+                    requestRender(); emitSnapshot()
+                }
+            }
+        },
+        onSetLayerMaskMode = { layerId, enabled, editing ->
+            glHandler.post {
+                if (bridge.setLayerMaskMode(layerId, enabled, editing)) {
+                    requestRender(); emitSnapshot()
+                    mainHandler.post {
+                        showToast(
+                            when {
+                                !enabled -> "Layer mask disabled"
+                                editing -> "Painting layer mask (draw to reveal/erase)"
+                                else -> "Mask active (painting layer color)"
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        onClearOrInvertLayerMask = { layerId, invert ->
+            glHandler.post {
+                if (bridge.clearOrInvertLayerMask(layerId, invert)) {
+                    requestRender(); emitSnapshot()
+                    mainHandler.post { showToast(if (invert) "Inverted mask" else "Cleared mask") }
+                }
+            }
+        },
+        onUpdatePrecisionDrafting = { next ->
+            uiState.update { it.copy(precisionDrafting = next) }
+            StudioAudioEngine.play(StudioAudioEngine.Cue.SNAP, uiState.value.audioFeedbackEnabled)
+        },
+        onUpdatePerspectivePoints = { hy, x1, y1, x2, y2, x3, y3 ->
+            val mode = uiState.value.perspectiveMode
+            uiState.update {
+                it.copy(
+                    perspectiveHorizonY = hy,
+                    perspectiveVp1X = x1, perspectiveVp1Y = y1,
+                    perspectiveVp2X = x2, perspectiveVp2Y = y2,
+                    perspectiveVp3X = x3, perspectiveVp3Y = y3,
+                )
+            }
+            glHandler.post {
+                bridge.setPerspectiveGuide(mode, hy, x1, y1, x2, y2, x3, y3)
+                requestRender()
+            }
+        },
+        onCommitInteractiveTransform = { commitInteractiveTransform() },
+        onCancelInteractiveTransform = {
+            uiState.update {
+                it.copy(toolMode = ToolMode.BRUSH, transformDraft = TransformDraftState())
+            }
+        },
+        onUpdateTextDraft = { next -> uiState.update { it.copy(textDraft = next) } },
+        onStampInteractiveText = { stampInteractiveText() },
+        onApplyCustomTip = { alpha, w, h, name ->
+            glHandler.post { bridge.setCustomTipAlpha(alpha, w, h) }
+            uiState.update { it.copy(customTipActive = true, customTipName = name) }
+            showToast("Tip applied: $name")
+        },
+        onApplyCustomGrain = { alpha, w, h, name ->
+            glHandler.post { bridge.setCustomGrainAlpha(alpha, w, h) }
+            uiState.update { it.copy(customGrainActive = true, customGrainName = name) }
+            showToast("Grain applied: $name")
+        },
+        onClearCustomTipGrain = { tip, grain ->
+            glHandler.post { bridge.clearCustomTipGrain(tip, grain) }
+            uiState.update {
+                it.copy(
+                    customTipActive = if (tip) false else it.customTipActive,
+                    customTipName = if (tip) "Default" else it.customTipName,
+                    customGrainActive = if (grain) false else it.customGrainActive,
+                    customGrainName = if (grain) "Default" else it.customGrainName,
+                )
+            }
+            showToast("Reset custom texture")
+        },
+        onPickTipPng = { pickTipPngLauncher.launch("image/*") },
+        onPickGrainPng = { pickGrainPngLauncher.launch("image/*") },
+        onAssignDockSlot = { slotIdx, brushId ->
+            uiState.update { cur ->
+                val list = cur.dockSlots.toMutableList()
+                if (slotIdx in list.indices) list[slotIdx] = brushId
+                cur.copy(dockSlots = list)
+            }
+            savePreferences()
+            showToast("Updated Dock Slot ${slotIdx + 1}")
+        },
+        onExportAbrPack = { exportBrushPackFile(asAbr = true) },
+        onExportJsonPack = { exportBrushPackFile(asAbr = false) },
+        onInstallCommunityBrush = { packId, tuning, tipAlpha, packName ->
+            glHandler.post { bridge.setCustomTipAlpha(tipAlpha, 96, 96) }
+            uiState.update { cur ->
+                cur.copy(
+                    activeBrush = tuning,
+                    customTipActive = true,
+                    customTipName = packName,
+                    customBrushIds = (cur.customBrushIds + packId).distinct(),
+                )
+            }
+            showToast("Installed \"$packName\"")
+            StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+        },
+        onUpdateSmoothingCurve = { curve, stab ->
+            uiState.update { it.copy(smoothingCurve = curve) }
+            glHandler.post { bridge.setStabilizer(stab); emitSnapshot() }
+        },
+        onUpdateLayoutConfig = { cfg -> uiState.update { it.copy(layoutConfig = cfg) } },
+        onUpdateFingerOffset = { off -> uiState.update { it.copy(fingerOffset = off) } },
+        onUpdateBarrelAction = { act ->
+            uiState.update { it.copy(sPenBarrelAction = act) }
+            showToast("S Pen Barrel: ${act.label}")
+        },
+        onToggleSingleTouchCompanion = {
+            uiState.update { it.copy(singleTouchCompanion = !it.singleTouchCompanion) }
+        },
+        onToggleAudioFeedback = {
+            val next = !uiState.value.audioFeedbackEnabled
+            uiState.update { it.copy(audioFeedbackEnabled = next) }
+            if (next) StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, true)
+        },
+        onPanCanvasDelta = { dx, dy ->
+            panX += dx
+            panY += dy
+            glHandler.post { requestRender() }
+        },
+        onZoomCanvasFactor = { factor ->
+            zoom = (zoom * factor).coerceIn(0.12f, 12f)
+            uiState.update { it.copy(viewZoom = zoom) }
+            glHandler.post { requestRender() }
+        },
+        onRotateCanvasDeltaDeg = { deg ->
+            rotationRad += deg * PI.toFloat() / 180f
+            uiState.update { it.copy(canvasRotationDeg = rotationRad * 180f / PI.toFloat()) }
+            glHandler.post { requestRender() }
+        },
+        onTogglePageAssist = {
+            uiState.update { it.copy(pageAssist = it.pageAssist.copy(enabled = !it.pageAssist.enabled)) }
+        },
+        onSelectPage = { idx -> switchSketchPage(idx) },
+        onAddPage = { addOrDuplicateSketchPage(duplicate = false) },
+        onDuplicatePage = { addOrDuplicateSketchPage(duplicate = true) },
+        onDeletePage = { deleteActiveSketchPage() },
+        onSendPoseToReference = { bmp, startTimer ->
+            uiState.update {
+                it.copy(
+                    reference = it.reference.copy(visible = true, traceMode = false, bitmap = bmp),
+                )
+            }
+            if (startTimer) {
+                setPoseTimerDuration(60)
+                if (!uiState.value.poseTimerActive) startPoseTimer()
+            }
+            showToast(if (startTimer) "Pose loaded + 60s timer started" else "Pose sent to Reference Window")
+        },
+        onUpdateVideoWindow = { next -> uiState.update { it.copy(videoInspiration = next) } },
+        onPickLocalVideo = { pickLocalVideoLauncher.launch("video/*") },
+        onExportMp4Timelapse = { exportMp4TimelapseVideo() },
+        onExportAtelierPackage = { exportAtelierPackageFile() },
+        onImportAtelierPackage = { pickAtelierLauncher.launch("*/*") },
+        onCloudSignIn = { email, pwd, create -> performCloudSignIn(email, pwd, create) },
+        onCloudSignOut = {
+            uiState.update { it.copy(cloudSync = CloudSyncState()) }
+            showToast("Signed out of Atelier Cloud")
+        },
+        onCloudUploadCurrent = { performCloudUploadCurrent() },
+        onCloudRefresh = { performCloudRefresh() },
+        onCloudRestoreArtwork = { art -> performCloudRestore(art) },
+        onCloudDeleteArtwork = { id -> performCloudDelete(id) },
+        onCollabUpdateConfig = { url, code, name ->
+            uiState.update { it.copy(collabRoom = it.collabRoom.copy(serverUrl = url, roomCode = code, selfName = name)) }
+        },
+        onCollabConnect = { url, code, name -> connectCollabRoom(url, code, name) },
+        onCollabDisconnect = {
+            collabClient?.disconnect()
+            uiState.update {
+                it.copy(
+                    collabRoom = it.collabRoom.copy(
+                        connected = false,
+                        connecting = false,
+                        participants = emptyList(),
+                        statusNote = "Disconnected from room",
+                    ),
+                )
+            }
+        },
+        onCollabSendChat = { msg ->
+            val name = uiState.value.collabRoom.selfName.ifBlank { "Artist" }
+            collabClient?.sendChat(name, msg)
+            uiState.update { cur ->
+                val list = (cur.collabRoom.messages + CollabChatMessage(name, msg, System.currentTimeMillis())).takeLast(40)
+                cur.copy(collabRoom = cur.collabRoom.copy(messages = list))
+            }
+        },
+        // Toolbar Parity Handlers
+        onToggleTopBarCollapsed = {
+            uiState.update { it.copy(topBarCollapsed = !it.topBarCollapsed, showTopMenuDrop = false) }
+            performSubtleHaptic(surfaceView)
+        },
+        onToggleTopDropdown = {
+            uiState.update {
+                it.copy(
+                    showTopMenuDrop = !it.showTopMenuDrop,
+                    showColorPopover = false,
+                    showQuickColors = false,
+                    showValueRamp = false,
+                )
+            }
+            performSubtleHaptic(surfaceView)
+        },
+        onDismissTopDropdown = { uiState.update { it.copy(showTopMenuDrop = false) } },
+        onQuickExport = { fmt, share, transparent -> exportArtwork(fmt, share, transparent) },
+        onToggleQuickColors = {
+            uiState.update { it.copy(showQuickColors = !it.showQuickColors, showValueRamp = false, showColorPopover = false) }
+            performSubtleHaptic(surfaceView)
+        },
+        onToggleValueRamp = {
+            uiState.update { it.copy(showValueRamp = !it.showValueRamp, showQuickColors = false, showColorPopover = false) }
+            performSubtleHaptic(surfaceView)
+        },
+        onUpdateSliderRailOffsetY = { nextY ->
+            uiState.update { it.copy(sliderRailOffsetYDp = nextY) }
+            prefs.edit().putFloat(KEY_RAIL_OFFSET_Y, nextY).apply()
+        },
+        onToggleSizeNotch = { curSize ->
+            val rounded = curSize.coerceIn(2f, 500f)
+            var removed = false
+            uiState.update { cur ->
+                val existing = cur.savedSizeNotches.firstOrNull { kotlin.math.abs(it - rounded) <= 6f }
+                val nextList = if (existing != null) {
+                    removed = true
+                    cur.savedSizeNotches.filter { it != existing }
+                } else {
+                    (cur.savedSizeNotches + rounded).sorted().takeLast(4)
+                }
+                cur.copy(savedSizeNotches = nextList)
+            }
+            savePreferences()
+            performSubtleHaptic(surfaceView)
+            StudioAudioEngine.play(StudioAudioEngine.Cue.SNAP, uiState.value.audioFeedbackEnabled)
+            showToast(if (removed) "Removed size mark" else "Pinned ${rounded.toInt()}px size mark")
+        },
+        onToggleOpacityNotch = { curOp ->
+            val clamped = curOp.coerceIn(0.05f, 1f)
+            var removed = false
+            uiState.update { cur ->
+                val existing = cur.savedOpacityNotches.firstOrNull { kotlin.math.abs(it - clamped) <= 0.04f }
+                val nextList = if (existing != null) {
+                    removed = true
+                    cur.savedOpacityNotches.filter { it != existing }
+                } else {
+                    (cur.savedOpacityNotches + clamped).sorted().takeLast(4)
+                }
+                cur.copy(savedOpacityNotches = nextList)
+            }
+            savePreferences()
+            performSubtleHaptic(surfaceView)
+            StudioAudioEngine.play(StudioAudioEngine.Cue.SNAP, uiState.value.audioFeedbackEnabled)
+            showToast(if (removed) "Removed opacity mark" else "Pinned ${(clamped * 100).toInt()}% opacity mark")
+        },
+        onNotchSnapHaptic = {
+            performSubtleHaptic(surfaceView)
+            StudioAudioEngine.play(StudioAudioEngine.Cue.SNAP, uiState.value.audioFeedbackEnabled)
+        },
+        onToggleFavoriteBrush = { brushId ->
+            var added = false
+            uiState.update { cur ->
+                val next = if (cur.favoriteBrushIds.contains(brushId)) {
+                    cur.favoriteBrushIds.filter { it != brushId }
+                } else {
+                    added = true
+                    (listOf(brushId) + cur.favoriteBrushIds).take(16)
+                }
+                cur.copy(favoriteBrushIds = next)
+            }
+            savePreferences()
+            performSubtleHaptic(surfaceView)
+            val label = StudioCatalog.getBrush(brushId).label
+            showToast(if (added) "Pinned $label to Favorites" else "Removed $label from Favorites")
+        },
+        onSelectPencilCaseSlot = { slotIdx ->
+            performSubtleHaptic(surfaceView)
+            uiState.update { cur ->
+                val targetId = cur.pencilCaseSlots.getOrElse(slotIdx) { "pencil" }
+                val prevId = if (cur.activeBrush.brushId != targetId) cur.activeBrush.brushId else cur.pencilCasePrevBrushId
+                val recents = (listOf(targetId) + cur.recentBrushIds.filter { it != targetId }).take(10)
+                cur.copy(
+                    toolMode = ToolMode.BRUSH,
+                    activeBrush = brushDefaultsFor(targetId),
+                    pencilCasePrevBrushId = prevId,
+                    recentBrushIds = recents,
+                )
+            }
+            StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, uiState.value.audioFeedbackEnabled)
+        },
+        onAssignCurrentToPencilCaseSlot = { slotIdx ->
+            val curId = uiState.value.activeBrush.brushId
+            uiState.update { cur ->
+                val next = cur.pencilCaseSlots.toMutableList()
+                if (slotIdx in next.indices) next[slotIdx] = curId
+                cur.copy(pencilCaseSlots = next)
+            }
+            savePreferences()
+            performSubtleHaptic(surfaceView)
+            StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+            showToast("Saved ${StudioCatalog.getBrush(curId).label} to Pencil Case #${slotIdx + 1}")
+        },
+        onSwapPencilCasePrevious = {
+            performSubtleHaptic(surfaceView)
+            uiState.update { cur ->
+                val target = cur.pencilCasePrevBrushId
+                val nextPrev = cur.activeBrush.brushId
+                cur.copy(
+                    toolMode = ToolMode.BRUSH,
+                    activeBrush = brushDefaultsFor(target),
+                    pencilCasePrevBrushId = nextPrev,
+                )
+            }
+            StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, uiState.value.audioFeedbackEnabled)
+        },
+        onTogglePencilCaseCollapsed = {
+            uiState.update { it.copy(pencilCaseCollapsed = !it.pencilCaseCollapsed) }
+            performSubtleHaptic(surfaceView)
+        },
+        onMoveSingleTouchCard = { dx, dy ->
+            uiState.update { cur ->
+                val maxX = (cur.viewportW - 140).coerceAtLeast(100).toFloat()
+                val maxY = (cur.viewportH - 160).coerceAtLeast(140).toFloat()
+                cur.copy(
+                    singleTouchOffsetX = (cur.singleTouchOffsetX + dx).coerceIn(8f, maxX),
+                    singleTouchOffsetY = (cur.singleTouchOffsetY + dy).coerceIn(52f, maxY),
+                )
+            }
+        },
+        onToggleSingleTouchCollapsed = {
+            uiState.update { it.copy(singleTouchCollapsed = !it.singleTouchCollapsed) }
+        },
+        onToggleSingleTouchPanMode = {
+            val next = !uiState.value.singleTouchPanMode
+            uiState.update { it.copy(singleTouchPanMode = next) }
+            performSubtleHaptic(surfaceView)
+            showToast(if (next) "1-Finger Move Mode ON" else "1-Finger Draw Mode")
+        },
+        onToggleWatercolorFlowPaused = {
+            val nextPaused = !uiState.value.watercolorFlowPaused
+            glHandler.post {
+                bridge.setWatercolorFlowPaused(nextPaused)
+                if (!nextPaused && bridge.isWatercolorFlowActive()) {
+                    requestRender()
+                }
+            }
+            uiState.update { it.copy(watercolorFlowPaused = nextPaused, watercolorFlowActive = !nextPaused && it.paperWet) }
+            performSubtleHaptic(surfaceView)
+            showToast(if (nextPaused) "Watercolor flow paused" else "Watercolor flow resumed")
+        },
+        onSelectClearWater = {
+            val target = if (uiState.value.activeBrush.brushId == "clear_water") "water" else "clear_water"
+            uiState.update { cur ->
+                cur.copy(
+                    toolMode = ToolMode.BRUSH,
+                    activeBrush = brushDefaultsFor(target),
+                )
+            }
+            performSubtleHaptic(surfaceView)
+            showToast(if (target == "clear_water") "Clear Water brush active" else "Watercolor wash brush active")
+        },
+        onDeletePalette = { palId ->
+            uiState.update { cur -> cur.copy(savedPalettes = cur.savedPalettes.filterNot { it.id == palId }) }
+            showToast("Removed palette")
+        },
+        onUpdateMultiColor = { enabled, mode, stops ->
+            val cleanStops = stops.take(8).ifEmpty { listOf(0xFF1E46B8.toInt(), 0xFFF7D12E.toInt()) }
+            uiState.update { it.copy(multiColorEnabled = enabled, multiColorMode = mode, multiColorStops = cleanStops) }
+            glHandler.post { bridge.setMultiColorBrush(enabled, mode, cleanStops.toIntArray()) }
+        },
+        onToggleSavedSwatch = { argb ->
+            var added = true
+            uiState.update { cur ->
+                val exists = cur.savedSwatches.any { (it and 0x00FFFFFF) == (argb and 0x00FFFFFF) }
+                val next = if (exists) {
+                    added = false
+                    cur.savedSwatches.filterNot { (it and 0x00FFFFFF) == (argb and 0x00FFFFFF) }
+                } else {
+                    (listOf(argb) + cur.savedSwatches).take(24)
+                }
+                cur.copy(savedSwatches = next)
+            }
+            savePreferences()
+            val name = StudioColorNaming.describe(argb).name
+            showToast(if (added) "Saved swatch: $name" else "Removed swatch: $name")
+        },
+        onToggleColorCardsView = {
+            uiState.update { it.copy(colorCardsView = !it.colorCardsView) }
+        },
+        onToggleToolDynamicsPopover = {
+            uiState.update { cur ->
+                val next = !cur.showToolDynamicsPopover
+                cur.copy(showToolDynamicsPopover = next, showColorPopover = if (next) false else cur.showColorPopover)
+            }
+        },
+        onUpdateBrushExtraDynamics = { eraserStyle, blendSubMode, bristleSpread, sampleAllLayers ->
+            uiState.update {
+                it.copy(
+                    eraserStyle = eraserStyle,
+                    blendSubMode = blendSubMode,
+                    bristleSpread = bristleSpread,
+                    sampleAllLayers = sampleAllLayers,
+                )
+            }
+            glHandler.post { bridge.setBrushExtraDynamics(eraserStyle, blendSubMode, bristleSpread, sampleAllLayers) }
+            savePreferences()
+        },
+        onSaveCustomBrushPreset = { name, tuning ->
+            uiState.update { cur ->
+                val next = (listOf(name to tuning) + cur.customBrushPresets.filterNot { it.first == name }).take(12)
+                cur.copy(customBrushPresets = next)
+            }
+            showToast("Saved brush preset \"$name\"")
+        },
+        onSetUiScale = { mode, factor ->
+            uiState.update { it.copy(uiScaleMode = mode, uiScaleFactor = factor.coerceIn(0.80f, 1.25f)) }
+            savePreferences()
+        },
+    )
+
+
+    private fun commitInteractiveTransform() {
+        val cur = uiState.value
+        val d = cur.transformDraft
+        val lid = cur.snapshot.activeLayerId
+        val cw = cur.snapshot.canvasWidth.coerceAtLeast(1).toFloat()
+        val ch = cur.snapshot.canvasHeight.coerceAtLeast(1).toFloat()
+        glHandler.post {
+            val ok = if (d.perspectiveMode) {
+                val sxRatio = cw / viewportWidth.coerceAtLeast(1)
+                val syRatio = ch / viewportHeight.coerceAtLeast(1)
+                val q = floatArrayOf(
+                    d.tx + d.cornerTlX * sxRatio, d.ty + d.cornerTlY * syRatio,
+                    cw + d.tx + d.cornerTrX * sxRatio, d.ty + d.cornerTrY * syRatio,
+                    cw + d.tx + d.cornerBrX * sxRatio, ch + d.ty + d.cornerBrY * syRatio,
+                    d.tx + d.cornerBlX * sxRatio, ch + d.ty + d.cornerBlY * syRatio,
+                )
+                bridge.warpLayerHomography(lid, q)
+            } else {
+                bridge.transformLayer(lid, d.tx, d.ty, d.scaleX, d.scaleY, d.rotationDeg * PI.toFloat() / 180f)
+            }
+            if (ok) {
+                requestRender(); emitSnapshot()
+            }
+            mainHandler.post {
+                uiState.update { it.copy(toolMode = ToolMode.BRUSH, transformDraft = TransformDraftState()) }
+                showToast(if (d.perspectiveMode) "Applied Free Distort warp" else "Applied layer transform")
+                StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+            }
+        }
+    }
+
+    private fun stampInteractiveText() {
+        val cur = uiState.value
+        val d = cur.textDraft
+        if (d.text.isBlank()) return
+        glHandler.post {
+            val snap = bridge.readSnapshot()
+            val w = snap.canvasWidth
+            val h = snap.canvasHeight
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            val style = when {
+                d.bold && d.italic -> android.graphics.Typeface.BOLD_ITALIC
+                d.bold -> android.graphics.Typeface.BOLD
+                d.italic -> android.graphics.Typeface.ITALIC
+                else -> android.graphics.Typeface.NORMAL
+            }
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, style)
+                textSize = d.sizePx
+                textAlign = android.graphics.Paint.Align.CENTER
+                color = cur.colorArgb
+            }
+            val px = d.xNorm * w
+            val py = d.yNorm * h + d.sizePx * 0.32f
+            canvas.save()
+            canvas.rotate(d.rotationDeg, px, py)
+            if (d.outline) {
+                paint.style = android.graphics.Paint.Style.STROKE
+                paint.strokeWidth = (d.sizePx * 0.08f).coerceAtLeast(4f)
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawText(d.text, px, py, paint)
+                paint.style = android.graphics.Paint.Style.FILL
+                paint.color = cur.colorArgb
+            }
+            canvas.drawText(d.text, px, py, paint)
+            canvas.restore()
+            val targetId = if (d.newLayer) bridge.createLayer() else snap.activeLayerId
+            if (d.newLayer && targetId > 0) bridge.setActiveLayer(targetId)
+            val ok = targetId > 0 && bridge.importBitmapToLayer(targetId, bmp)
+            bmp.recycle()
+            if (ok) {
+                requestRender(); emitSnapshot()
+                mainHandler.post {
+                    uiState.update { it.copy(textDraft = it.textDraft.copy(active = false)) }
+                    showToast("Stamped live text")
+                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                }
+            }
+        }
+    }
+
+    private fun exportBrushPackFile(asAbr: Boolean) {
+        ioExecutor.execute {
+            try {
+                val brushes = StudioCatalog.ALL_BRUSHES.take(32)
+                val bytes = if (asAbr) BrushPackExporter.buildAbrV2Bytes(brushes)
+                else BrushPackExporter.buildJsonPack(brushes).toByteArray(Charsets.UTF_8)
+                val ext = if (asAbr) "abr" else "json"
+                val file = BrushPackExporter.exportToFile(this, "AtelierTouch_Brushes_${System.currentTimeMillis()}.$ext", bytes)
+                val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+                mainHandler.post {
+                    showToast("Exported ${file.name}")
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = if (asAbr) "application/octet-stream" else "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Share Brush Pack"))
+                }
+            } catch (_: Throwable) {
+                mainHandler.post { showToast("Brush pack export failed") }
+            }
+        }
+    }
+
+    private fun exportMp4TimelapseVideo() {
+        val frames = uiState.value.timelapseFrames
+        if (frames.isEmpty()) {
+            showToast("Draw a few strokes first")
+            return
+        }
+        uiState.update { it.copy(mp4Exporting = true, mp4ExportProgress = 0f) }
+        ioExecutor.execute {
+            val file = Mp4TimelapseEncoder.encodeFramesToMp4(this, frames, fps = 10) { prog ->
+                mainHandler.post { uiState.update { it.copy(mp4ExportProgress = prog) } }
+            }
+            mainHandler.post {
+                uiState.update { it.copy(mp4Exporting = false, mp4ExportProgress = 0f) }
+                if (file != null) {
+                    showToast("Saved MP4: ${file.name}")
+                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "video/mp4"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(intent, "Share Time-Lapse MP4"))
+                    } catch (_: Throwable) {}
+                } else {
+                    showToast("MP4 encoding failed on this device")
+                }
+            }
+        }
+    }
+
+    private fun exportAtelierPackageFile() {
+        val cur = uiState.value
+        val title = cur.currentProjectTitle
+        val layers = cur.layers
+        val w = cur.snapshot.canvasWidth
+        val h = cur.snapshot.canvasHeight
+        glHandler.post {
+            val file = AtelierPackageCodec.exportProject(this, title, bridge, layers, w, h)
+            mainHandler.post {
+                if (file != null) {
+                    showToast("Saved ${file.name}")
+                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(intent, "Share .atelier Project"))
+                    } catch (_: Throwable) {}
+                } else {
+                    showToast("Could not export .atelier package")
+                }
+            }
+        }
+    }
+
+    private fun pageFileFor(pageId: String): File {
+        val dir = File(filesDir, "sketchbook_pages").apply { mkdirs() }
+        return File(dir, "$pageId.png")
+    }
+
+    private fun saveCurrentPageSnapshotLocked(pageId: String) {
+        val snap = bridge.readSnapshot()
+        val bmp = Bitmap.createBitmap(snap.canvasWidth, snap.canvasHeight, Bitmap.Config.ARGB_8888)
+        if (bridge.exportToBitmap(bmp)) {
+            FileOutputStream(pageFileFor(pageId)).use { bmp.compress(Bitmap.CompressFormat.PNG, 92, it) }
+        }
+        bmp.recycle()
+    }
+
+    private fun switchSketchPage(targetIdx: Int) {
+        val pa = uiState.value.pageAssist
+        if (targetIdx !in pa.pages.indices || targetIdx == pa.activeIndex) return
+        val fromPage = pa.pages[pa.activeIndex]
+        val toPage = pa.pages[targetIdx]
+        glHandler.post {
+            saveCurrentPageSnapshotLocked(fromPage.id)
+            val snap = bridge.readSnapshot()
+            bridge.initCanvas(snap.canvasWidth, snap.canvasHeight)
+            val targetFile = pageFileFor(toPage.id)
+            if (targetFile.exists()) {
+                val bmp = BitmapFactory.decodeFile(targetFile.absolutePath)
+                if (bmp != null) {
+                    val firstId = bridge.readLayers().firstOrNull()?.id ?: 1
+                    bridge.importBitmapToLayer(firstId, bmp)
+                    bmp.recycle()
+                }
+            }
+            requestRender(); emitSnapshot()
+            mainHandler.post {
+                uiState.update { it.copy(pageAssist = it.pageAssist.copy(activeIndex = targetIdx)) }
+                showToast("Switched to ${toPage.label}")
+            }
+        }
+    }
+
+    private fun addOrDuplicateSketchPage(duplicate: Boolean) {
+        val pa = uiState.value.pageAssist
+        val curPage = pa.pages[pa.activeIndex]
+        val newNum = pa.pages.size + 1
+        val newPage = SketchPageInfo("page_${System.currentTimeMillis()}", "Page $newNum")
+        glHandler.post {
+            saveCurrentPageSnapshotLocked(curPage.id)
+            if (!duplicate) {
+                val snap = bridge.readSnapshot()
+                bridge.initCanvas(snap.canvasWidth, snap.canvasHeight)
+            }
+            saveCurrentPageSnapshotLocked(newPage.id)
+            requestRender(); emitSnapshot()
+            mainHandler.post {
+                uiState.update { cur ->
+                    val list = cur.pageAssist.pages + newPage
+                    cur.copy(pageAssist = cur.pageAssist.copy(pages = list, activeIndex = list.lastIndex))
+                }
+                showToast(if (duplicate) "Duplicated to ${newPage.label}" else "Added ${newPage.label}")
+            }
+        }
+    }
+
+    private fun deleteActiveSketchPage() {
+        val pa = uiState.value.pageAssist
+        if (pa.pages.size <= 1) return
+        val doomed = pa.pages[pa.activeIndex]
+        val remaining = pa.pages.filterIndexed { i, _ -> i != pa.activeIndex }
+        val nextIdx = pa.activeIndex.coerceAtMost(remaining.lastIndex)
+        val nextPage = remaining[nextIdx]
+        glHandler.post {
+            pageFileFor(doomed.id).delete()
+            val snap = bridge.readSnapshot()
+            bridge.initCanvas(snap.canvasWidth, snap.canvasHeight)
+            val f = pageFileFor(nextPage.id)
+            if (f.exists()) {
+                val bmp = BitmapFactory.decodeFile(f.absolutePath)
+                if (bmp != null) {
+                    val firstId = bridge.readLayers().firstOrNull()?.id ?: 1
+                    bridge.importBitmapToLayer(firstId, bmp)
+                    bmp.recycle()
+                }
+            }
+            requestRender(); emitSnapshot()
+            mainHandler.post {
+                uiState.update { it.copy(pageAssist = it.pageAssist.copy(pages = remaining, activeIndex = nextIdx)) }
+                showToast("Deleted ${doomed.label}")
+            }
+        }
+    }
+
+    private fun performCloudSignIn(email: String, password: String, create: Boolean) {
+        uiState.update { it.copy(cloudSync = it.cloudSync.copy(syncing = true, statusMessage = "Authenticating...")) }
+        ioExecutor.execute {
+            val res = FirestoreRestSyncClient.signInOrUp(email, password, create)
+            if (res.ok) {
+                val (arts, listErr) = FirestoreRestSyncClient.listArtworks(res.uid, res.idToken)
+                mainHandler.post {
+                    uiState.update {
+                        it.copy(
+                            cloudSync = CloudSyncState(
+                                signedInEmail = res.email,
+                                uid = res.uid,
+                                idToken = res.idToken,
+                                syncing = false,
+                                statusMessage = listErr ?: "Synced ${arts.size} cloud artwork(s)",
+                                cloudArtworks = arts,
+                            ),
+                        )
+                    }
+                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                }
+            } else {
+                mainHandler.post {
+                    uiState.update { it.copy(cloudSync = it.cloudSync.copy(syncing = false, statusMessage = res.error)) }
+                }
+            }
+        }
+    }
+
+    private fun performCloudRefresh() {
+        val cs = uiState.value.cloudSync
+        val uid = cs.uid ?: return
+        val token = cs.idToken ?: return
+        uiState.update { it.copy(cloudSync = it.cloudSync.copy(syncing = true, statusMessage = "Refreshing cloud library...")) }
+        ioExecutor.execute {
+            val (arts, err) = FirestoreRestSyncClient.listArtworks(uid, token)
+            mainHandler.post {
+                uiState.update {
+                    it.copy(
+                        cloudSync = it.cloudSync.copy(
+                            syncing = false,
+                            statusMessage = err ?: "Synced ${arts.size} cloud artwork(s)",
+                            cloudArtworks = arts,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun performCloudUploadCurrent() {
+        val cur = uiState.value
+        val uid = cur.cloudSync.uid ?: return
+        val token = cur.cloudSync.idToken ?: return
+        val title = cur.currentProjectTitle
+        val w = cur.snapshot.canvasWidth
+        val h = cur.snapshot.canvasHeight
+        uiState.update { it.copy(cloudSync = it.cloudSync.copy(syncing = true, statusMessage = "Uploading \"$title\"...")) }
+        glHandler.post {
+            val bmp = Bitmap.createBitmap(w.coerceAtMost(960), h.coerceAtMost(960), Bitmap.Config.ARGB_8888)
+            val ok = bridge.exportCompositePreview(bmp)
+            ioExecutor.execute {
+                val artId = "art_${System.currentTimeMillis()}"
+                val err = if (ok) FirestoreRestSyncClient.uploadArtwork(uid, token, artId, title, w, h, bmp) else "Preview failed"
+                bmp.recycle()
+                val (arts, _) = FirestoreRestSyncClient.listArtworks(uid, token)
+                mainHandler.post {
+                    uiState.update {
+                        it.copy(
+                            cloudSync = it.cloudSync.copy(
+                                syncing = false,
+                                statusMessage = err ?: "Uploaded \"$title\" to Atelier Cloud",
+                                cloudArtworks = arts,
+                            ),
+                        )
+                    }
+                    if (err == null) StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                }
+            }
+        }
+    }
+
+    private fun performCloudRestore(art: CloudArtworkRecord) {
+        ioExecutor.execute {
+            val bmp = FirestoreRestSyncClient.decodeThumbnailDataUrl(art.thumbnailDataUrl)
+            if (bmp != null) {
+                glHandler.post {
+                    bridge.initCanvas(art.width.coerceIn(256, 4096), art.height.coerceIn(256, 4096))
+                    val firstId = bridge.readLayers().firstOrNull()?.id ?: 1
+                    bridge.importBitmapToLayer(firstId, bmp)
+                    bmp.recycle()
+                    fittedOnce = false
+                    requestRender(); emitSnapshot()
+                    mainHandler.post {
+                        uiState.update { it.copy(currentProjectTitle = art.title) }
+                        showToast("Loaded \"${art.title}\" from cloud")
+                    }
+                }
+            } else {
+                mainHandler.post { showToast("Cloud artwork has no preview data") }
+            }
+        }
+    }
+
+    private fun performCloudDelete(artworkId: String) {
+        val cs = uiState.value.cloudSync
+        val uid = cs.uid ?: return
+        val token = cs.idToken ?: return
+        ioExecutor.execute {
+            FirestoreRestSyncClient.deleteArtwork(uid, token, artworkId)
+            val (arts, _) = FirestoreRestSyncClient.listArtworks(uid, token)
+            mainHandler.post {
+                uiState.update {
+                    it.copy(cloudSync = it.cloudSync.copy(cloudArtworks = arts, statusMessage = "Deleted cloud artwork"))
+                }
+            }
+        }
+    }
+
+    private fun connectCollabRoom(url: String, roomCode: String, displayName: String) {
+        uiState.update {
+            it.copy(
+                collabRoom = it.collabRoom.copy(
+                    serverUrl = url,
+                    roomCode = roomCode,
+                    selfName = displayName,
+                    connecting = true,
+                    statusNote = "Connecting to $roomCode...",
+                ),
+            )
+        }
+        collabClient?.disconnect()
+        val client = NativeCollabSocketClient(
+            onConnected = { note ->
+                mainHandler.post {
+                    uiState.update {
+                        it.copy(collabRoom = it.collabRoom.copy(connected = true, connecting = false, statusNote = note))
+                    }
+                    showToast(note)
+                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                }
+            },
+            onDisconnected = { reason ->
+                mainHandler.post {
+                    uiState.update {
+                        it.copy(
+                            collabRoom = it.collabRoom.copy(
+                                connected = false,
+                                connecting = false,
+                                participants = emptyList(),
+                                statusNote = reason,
+                            ),
+                        )
+                    }
+                }
+            },
+            onPeerUpdate = { peer ->
+                mainHandler.post {
+                    uiState.update { cur ->
+                        val others = cur.collabRoom.participants.filter { it.peerId != peer.peerId }
+                        cur.copy(collabRoom = cur.collabRoom.copy(participants = others + peer))
+                    }
+                }
+            },
+            onRemoteStroke = { argb, size, opacity, x0, y0, x1, y1 ->
+                val lid = uiState.value.snapshot.activeLayerId
+                glHandler.post {
+                    bridge.drawShape(
+                        layerId = lid,
+                        shapeKind = NativeEngineBridge.SHAPE_LINE,
+                        argb = argb,
+                        size = size,
+                        opacity = opacity,
+                        hardness = 0.8f,
+                        x0 = x0, y0 = y0, x1 = x1, y1 = y1,
+                    )
+                    requestRender()
+                }
+            },
+            onChat = { msg ->
+                mainHandler.post {
+                    uiState.update { cur ->
+                        val list = (cur.collabRoom.messages + msg).takeLast(40)
+                        cur.copy(collabRoom = cur.collabRoom.copy(messages = list))
+                    }
+                }
+            },
+        )
+        collabClient = client
+        client.connect(url, roomCode, displayName, uiState.value.colorArgb)
+    }
+
     companion object {
         private const val TAG = "AtelierNative"
         private const val PREFS_NAME = "atelier_native_prefs_v2"
@@ -2238,5 +3519,18 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         private const val KEY_UPDATE_LAST_CHECK_MS = "update_last_check_ms"
         private const val KEY_UPDATE_DISMISSED_KEY = "update_dismissed_key"
         private const val KEY_FEEDBACK_HISTORY = "feedback_history_json"
+        private const val KEY_SIZE_NOTCHES = "saved_size_notches"
+        private const val KEY_OPACITY_NOTCHES = "saved_opacity_notches"
+        private const val KEY_FAV_BRUSHES = "favorite_brush_ids"
+        private const val KEY_PENCIL_CASE_SLOTS = "pencil_case_slots"
+        private const val KEY_RAIL_OFFSET_Y = "slider_rail_offset_y"
+        private const val KEY_UI_SCALE_MODE = "ui_scale_mode"
+        private const val KEY_UI_SCALE_FACTOR = "ui_scale_factor"
+        private const val KEY_SAVED_SWATCHES = "saved_swatches"
+        private const val KEY_ERASER_STYLE = "eraser_style"
+        private const val KEY_BLEND_SUB_MODE = "blend_sub_mode"
+        private const val KEY_BRISTLE_SPREAD = "bristle_spread"
+        private const val KEY_SAMPLE_ALL_LAYERS = "sample_all_layers"
     }
 }
+

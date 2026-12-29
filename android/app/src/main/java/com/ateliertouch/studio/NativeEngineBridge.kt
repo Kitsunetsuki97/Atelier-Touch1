@@ -35,6 +35,15 @@ data class LayerUiInfo(
     val alphaLock: Boolean,
     val clipped: Boolean,
     val allocatedTiles: Int,
+    val kind: Int = 0, // 0=Raster, 1=Adjustment, 2=Group
+    val groupId: Int = -1,
+    val groupExpanded: Boolean = true,
+    val maskEnabled: Boolean = false,
+    val maskEditing: Boolean = false,
+    val adjKind: Int = 0, // 0=None, 1=HSL, 2=BrightContrast, 3=ColorBalance, 4=Curves, 5=Vignette
+    val adjP0: Float = 0f,
+    val adjP1: Float = 0f,
+    val adjP2: Float = 0f,
 )
 
 /**
@@ -57,6 +66,10 @@ class NativeEngineBridge {
     private val layerBlendScratch = IntArray(MAX_LAYERS)
     private val layerFlagsScratch = IntArray(MAX_LAYERS)
     private val layerTilesScratch = IntArray(MAX_LAYERS)
+    private val layerGroupIdsScratch = IntArray(MAX_LAYERS)
+    private val layerAdjP0Scratch = FloatArray(MAX_LAYERS)
+    private val layerAdjP1Scratch = FloatArray(MAX_LAYERS)
+    private val layerAdjP2Scratch = FloatArray(MAX_LAYERS)
 
     val isAvailable: Boolean
         get() = libraryLoaded && handle != 0L
@@ -183,6 +196,7 @@ class NativeEngineBridge {
             layerBlendScratch, layerFlagsScratch, layerTilesScratch,
         )
         if (count <= 0) return emptyList()
+        nativeCopyLayerExtras(handle, layerGroupIdsScratch, layerAdjP0Scratch, layerAdjP1Scratch, layerAdjP2Scratch)
         val list = ArrayList<LayerUiInfo>(count)
         for (i in 0 until count) {
             val flags = layerFlagsScratch[i]
@@ -195,10 +209,49 @@ class NativeEngineBridge {
                     alphaLock = (flags and 1) != 0,
                     clipped = (flags and 2) != 0,
                     allocatedTiles = layerTilesScratch[i],
+                    kind = (flags ushr 8) and 0x7,
+                    groupId = layerGroupIdsScratch[i],
+                    groupExpanded = (flags and 16) != 0,
+                    maskEnabled = (flags and 4) != 0,
+                    maskEditing = (flags and 8) != 0,
+                    adjKind = (flags ushr 12) and 0xF,
+                    adjP0 = layerAdjP0Scratch[i],
+                    adjP1 = layerAdjP1Scratch[i],
+                    adjP2 = layerAdjP2Scratch[i],
                 )
             )
         }
         return list
+    }
+
+    // --- Non-Destructive Adjustment Layers, Groups, Masks & Custom Bitmap Tip/Grain ---
+    fun createAdjustmentLayer(adjKind: Int, p0: Float, p1: Float, p2: Float): Int =
+        if (isAvailable) nativeCreateAdjustmentLayer(handle, adjKind, p0, p1, p2) else 0
+
+    fun setLayerAdjustment(layerId: Int, adjKind: Int, p0: Float, p1: Float, p2: Float): Boolean =
+        isAvailable && nativeSetLayerAdjustment(handle, layerId, adjKind, p0, p1, p2)
+
+    fun createLayerGroup(): Int = if (isAvailable) nativeCreateLayerGroup(handle) else 0
+
+    fun setLayerGroup(layerId: Int, groupId: Int, expanded: Boolean): Boolean =
+        isAvailable && nativeSetLayerGroup(handle, layerId, groupId, expanded)
+
+    fun setLayerMaskMode(layerId: Int, enabled: Boolean, editing: Boolean): Boolean =
+        isAvailable && nativeSetLayerMaskMode(handle, layerId, enabled, editing)
+
+    fun clearOrInvertLayerMask(layerId: Int, invert: Boolean): Boolean =
+        isAvailable && nativeClearOrInvertLayerMask(handle, layerId, invert)
+
+    fun setCustomTipAlpha(alpha: ByteArray, w: Int, h: Int) {
+        if (isAvailable) nativeSetCustomTipAlpha(handle, alpha, w, h)
+    }
+
+    fun setCustomGrainAlpha(alpha: ByteArray, w: Int, h: Int) {
+        if (isAvailable) nativeSetCustomGrainAlpha(handle, alpha, w, h)
+    }
+
+    fun clearCustomTipGrain(clearTip: Boolean, clearGrain: Boolean) {
+        if (isAvailable) nativeClearCustomTipGrain(handle, clearTip, clearGrain)
     }
 
     fun exportToBitmap(bitmap: Bitmap): Boolean = isAvailable && nativeExportToBitmap(handle, bitmap)
@@ -210,6 +263,19 @@ class NativeEngineBridge {
         grainAmount: Float, wetMix: Float, kmMix: Boolean,
     ) {
         if (isAvailable) nativeSetBrushParams(handle, kernelId, scatter, taper, flow, grainAmount, wetMix, kmMix)
+    }
+
+    fun setBrushExtraDynamics(
+        eraserStyle: Int,
+        blendSubMode: Int,
+        bristleSpread: Float,
+        sampleAllLayers: Boolean,
+    ) {
+        if (isAvailable) nativeSetBrushExtraDynamics(handle, eraserStyle, blendSubMode, bristleSpread, sampleAllLayers)
+    }
+
+    fun setMultiColorBrush(enabled: Boolean, mode: Int, colorsArgb: IntArray) {
+        if (isAvailable) nativeSetMultiColorBrush(handle, enabled, mode, colorsArgb)
     }
 
     fun setPerspectiveGuide(
@@ -301,6 +367,17 @@ class NativeEngineBridge {
     }
     fun applyWatercolorBloom(layerId: Int, wetness: Float): Boolean =
         isAvailable && nativeApplyWatercolorBloom(handle, layerId, wetness)
+    fun stepWatercolorSim(substeps: Int = 2): Boolean =
+        isAvailable && nativeStepWatercolorSim(handle, substeps)
+    fun setWatercolorFlowPaused(paused: Boolean) {
+        if (isAvailable) nativeSetWatercolorFlowPaused(handle, paused)
+    }
+    fun isWatercolorFlowActive(): Boolean =
+        isAvailable && nativeIsWatercolorFlowActive(handle)
+    fun hasWatercolorWater(): Boolean =
+        isAvailable && nativeHasWatercolorWater(handle)
+    fun bakeAndDryWatercolor(layerId: Int): Boolean =
+        isAvailable && nativeBakeAndDryWatercolor(handle, layerId)
     fun addVectorStroke(argb: Int, size: Float, opacity: Float, taper: Float, streamline: Float, xyp: FloatArray): Int =
         if (isAvailable) nativeAddVectorStroke(handle, argb, size, opacity, taper, streamline, xyp) else -1
     fun clearVectorStrokes() {
@@ -342,6 +419,8 @@ class NativeEngineBridge {
         const val BRUSH_ACRYLIC = 12
         const val BRUSH_AIRBRUSH = 13
         const val BRUSH_SPLATTER = 14
+        const val BRUSH_CLEAR_WATER = 15
+        const val BRUSH_WATER_LIFT = 16
 
         // 7 Paper Stocks matching Atelier Touch
         const val PAPER_SMOOTH = 0
@@ -582,13 +661,58 @@ class NativeEngineBridge {
         @JvmStatic external fun nativeWetPaperAll(handle: Long, amount: Float)
         @JvmStatic external fun nativeDryPaperAll(handle: Long)
         @JvmStatic external fun nativeApplyWatercolorBloom(handle: Long, layerId: Int, wetness: Float): Boolean
+        @JvmStatic external fun nativeStepWatercolorSim(handle: Long, substeps: Int): Boolean
+        @JvmStatic external fun nativeSetWatercolorFlowPaused(handle: Long, paused: Boolean)
+        @JvmStatic external fun nativeIsWatercolorFlowActive(handle: Long): Boolean
+        @JvmStatic external fun nativeHasWatercolorWater(handle: Long): Boolean
+        @JvmStatic external fun nativeBakeAndDryWatercolor(handle: Long, layerId: Int): Boolean
         @JvmStatic external fun nativeAddVectorStroke(handle: Long, argb: Int, size: Float, opacity: Float, taper: Float, streamline: Float, xypArray: FloatArray): Int
         @JvmStatic external fun nativeClearVectorStrokes(handle: Long)
         @JvmStatic external fun nativeGetVectorStrokeCount(handle: Long): Int
         @JvmStatic external fun nativeExportVectorSvg(handle: Long): String
         @JvmStatic external fun nativeRasterizeVectorStrokes(handle: Long, layerId: Int): Boolean
         @JvmStatic external fun nativeRecognizeAndDrawQuickShape(handle: Long, layerId: Int, xyArray: FloatArray, argb: Int, strokeWidth: Float, opacity: Float, fillShape: Boolean): String
+        const val LAYER_KIND_RASTER = 0
+        const val LAYER_KIND_ADJUSTMENT = 1
+        const val LAYER_KIND_GROUP = 2
+
+        const val ADJ_NONE = 0
+        const val ADJ_HSL = 1
+        const val ADJ_BRIGHT_CONTRAST = 2
+        const val ADJ_COLOR_BALANCE = 3
+        const val ADJ_CURVES = 4
+        const val ADJ_VIGNETTE = 5
+
+        val ADJ_KIND_NAMES = listOf("None", "HSL", "Bright/Contrast", "Color Balance", "Curves", "Vignette")
+
         @JvmStatic external fun nativeExportPsdBytes(handle: Long): ByteArray?
         @JvmStatic external fun nativeImportPsdBytes(handle: Long, data: ByteArray): Int
+        @JvmStatic external fun nativeCreateAdjustmentLayer(handle: Long, adjKind: Int, p0: Float, p1: Float, p2: Float): Int
+        @JvmStatic external fun nativeSetLayerAdjustment(handle: Long, layerId: Int, adjKind: Int, p0: Float, p1: Float, p2: Float): Boolean
+        @JvmStatic external fun nativeCreateLayerGroup(handle: Long): Int
+        @JvmStatic external fun nativeSetLayerGroup(handle: Long, layerId: Int, groupId: Int, expanded: Boolean): Boolean
+        @JvmStatic external fun nativeSetLayerMaskMode(handle: Long, layerId: Int, enabled: Boolean, editing: Boolean): Boolean
+        @JvmStatic external fun nativeClearOrInvertLayerMask(handle: Long, layerId: Int, invert: Boolean): Boolean
+        @JvmStatic external fun nativeCopyLayerExtras(handle: Long, outGroupIds: IntArray, outP0: FloatArray, outP1: FloatArray, outP2: FloatArray): Int
+        const val ERASER_HARD_CLEAN = 0
+        const val ERASER_SOFT_AIRBRUSH = 1
+        const val ERASER_KNEADED_RUBBER = 2
+        const val ERASER_TEXTURED_GRAIN = 3
+
+        const val BLEND_SUB_SMUDGE = 0
+        const val BLEND_SUB_SOFTEN = 1
+        const val BLEND_SUB_WATER = 2
+        const val BLEND_SUB_GRAIN_RUB = 3
+        const val BLEND_SUB_STIPPLE = 4
+
+        const val MULTI_MODE_GRADIENT = 0
+        const val MULTI_MODE_RIBBON = 1
+        const val MULTI_MODE_CYCLE = 2
+
+        @JvmStatic external fun nativeSetCustomTipAlpha(handle: Long, alphaBytes: ByteArray, w: Int, h: Int)
+        @JvmStatic external fun nativeSetCustomGrainAlpha(handle: Long, alphaBytes: ByteArray, w: Int, h: Int)
+        @JvmStatic external fun nativeClearCustomTipGrain(handle: Long, clearTip: Boolean, clearGrain: Boolean)
+        @JvmStatic external fun nativeSetBrushExtraDynamics(handle: Long, eraserStyle: Int, blendSubMode: Int, bristleSpread: Float, sampleAllLayers: Boolean)
+        @JvmStatic external fun nativeSetMultiColorBrush(handle: Long, enabled: Boolean, mode: Int, colorsArgb: IntArray)
     }
 }

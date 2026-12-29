@@ -40,6 +40,14 @@ enum class ActiveModal {
     HELP_GUIDE,
     UPDATE,
     FEEDBACK,
+    TIP_GRAIN,
+    BRUSH_FAMILY,
+    ONLINE_BRUSHES,
+    SMOOTHING_CURVE,
+    LAYOUT_EDITOR,
+    ONLINE_POSES,
+    CLOUD_SYNC,
+    COLLAB_ROOM,
 }
 
 enum class ProportionGridMode(val label: String) {
@@ -177,6 +185,153 @@ data class TransformDraftState(
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
     val rotationDeg: Float = 0f,
+    val perspectiveMode: Boolean = false,
+    val cornerTlX: Float = 0f,
+    val cornerTlY: Float = 0f,
+    val cornerTrX: Float = 0f,
+    val cornerTrY: Float = 0f,
+    val cornerBrX: Float = 0f,
+    val cornerBrY: Float = 0f,
+    val cornerBlX: Float = 0f,
+    val cornerBlY: Float = 0f,
+)
+
+enum class PrecisionDraftingMode(val label: String) {
+    OFF("Off"),
+    RULER("Ruler"),
+    PROTRACTOR("Arc"),
+    COMPASS("Compass"),
+    FRENCH_CURVE("French Curve"),
+}
+
+data class PrecisionDraftingState(
+    val mode: PrecisionDraftingMode = PrecisionDraftingMode.OFF,
+    val centerXNorm: Float = 0.5f,
+    val centerYNorm: Float = 0.5f,
+    val angleDeg: Float = 0f,
+    val radiusFrac: Float = 0.24f,
+    val snapEnabled: Boolean = true,
+)
+
+data class TextDraftState(
+    val active: Boolean = false,
+    val text: String = "Atelier",
+    val xNorm: Float = 0.5f,
+    val yNorm: Float = 0.45f,
+    val sizePx: Float = 120f,
+    val rotationDeg: Float = 0f,
+    val bold: Boolean = true,
+    val italic: Boolean = false,
+    val outline: Boolean = false,
+    val newLayer: Boolean = true,
+)
+
+enum class SPenBarrelAction(val label: String) {
+    ERASE("Hold to Erase"),
+    EYEDROPPER("Eyedropper"),
+    UNDO("Quick Undo"),
+    QUICK_MENU("Quick Menu"),
+}
+
+enum class AdaptiveLayoutMode(val label: String) {
+    AUTO("Auto"),
+    PHONE("Phone"),
+    TABLET("Tablet"),
+    DESKTOP("Desktop"),
+}
+
+enum class UiScaleMode(val label: String, val scale: Float) {
+    AUTO("Auto", 1.0f),
+    COMPACT("Compact", 0.88f),
+    BALANCED("Balanced", 1.0f),
+    LARGE("Large", 1.14f),
+}
+
+data class FingerOffsetState(
+    val offsetDp: Int = 0, // 0, 36, 56, 76
+    val leftHanded: Boolean = false,
+)
+
+data class LayoutConfigState(
+    val mode: AdaptiveLayoutMode = AdaptiveLayoutMode.AUTO,
+    val railOnRight: Boolean = false,
+    val showDesktopRail: Boolean = false,
+    val showQuickBrushStrip: Boolean = false,
+    val showPencilCase: Boolean = false,
+)
+
+data class SmoothingCurveState(
+    val p1x: Float = 0.25f,
+    val p1y: Float = 0.25f,
+    val p2x: Float = 0.75f,
+    val p2y: Float = 0.75f,
+    val presetName: String = "Natural",
+)
+
+data class SketchPageInfo(
+    val id: String,
+    val label: String,
+    val thumbPath: String? = null,
+)
+
+data class PageAssistState(
+    val enabled: Boolean = false,
+    val pages: List<SketchPageInfo> = listOf(SketchPageInfo("page_1", "Page 1")),
+    val activeIndex: Int = 0,
+)
+
+data class VideoInspirationState(
+    val visible: Boolean = false,
+    val minimized: Boolean = false,
+    val uriString: String? = null,
+    val title: String = "Study Clip",
+    val opacity: Float = 0.94f,
+    val offsetX: Float = 24f,
+    val offsetY: Float = 140f,
+)
+
+data class CloudArtworkRecord(
+    val id: String,
+    val title: String,
+    val width: Int,
+    val height: Int,
+    val updatedAt: String,
+    val thumbnailDataUrl: String? = null,
+)
+
+data class CloudSyncState(
+    val signedInEmail: String? = null,
+    val uid: String? = null,
+    val idToken: String? = null,
+    val syncing: Boolean = false,
+    val statusMessage: String = "Sign in to sync artworks with Atelier Cloud",
+    val cloudArtworks: List<CloudArtworkRecord> = emptyList(),
+)
+
+data class CollabParticipant(
+    val peerId: String,
+    val name: String,
+    val colorArgb: Int,
+    val cursorX: Float = -1f,
+    val cursorY: Float = -1f,
+    val active: Boolean = false,
+)
+
+data class CollabChatMessage(
+    val sender: String,
+    val text: String,
+    val timestampMs: Long,
+)
+
+data class CollabRoomState(
+    val connected: Boolean = false,
+    val connecting: Boolean = false,
+    val serverUrl: String = "wss://ateliertouch-collab.onrender.com/ws",
+    val roomCode: String = "ATELIER-101",
+    val selfName: String = "Artist",
+    val participants: List<CollabParticipant> = emptyList(),
+    val messages: List<CollabChatMessage> = emptyList(),
+    val statusNote: String = "Create or join a room to draw live together",
 )
 
 data class StudioUiState(
@@ -244,6 +399,8 @@ data class StudioUiState(
     val vectorStrokeCount: Int = 0,
     val quickShapeEnabled: Boolean = false,
     val paperWet: Boolean = false,
+    val watercolorFlowPaused: Boolean = false,
+    val watercolorFlowActive: Boolean = false,
     val hasClipboard: Boolean = false,
     val showSplash: Boolean = true,
     val proportionGrid: ProportionGridMode = ProportionGridMode.OFF,
@@ -271,4 +428,80 @@ data class StudioUiState(
     val updateBannerDismissed: Boolean = false,
     val feedbackHistory: List<LocalFeedbackEntry> = emptyList(),
     val feedbackCaptureBitmap: Bitmap? = null,
+    // Interactive Overlays, Stylus, Workspace, Media, Cloud & Live Collab
+    val precisionDrafting: PrecisionDraftingState = PrecisionDraftingState(),
+    val textDraft: TextDraftState = TextDraftState(),
+    val perspectiveVp1X: Float = 0.5f,
+    val perspectiveVp1Y: Float = 0.45f,
+    val perspectiveVp2X: Float = 0.88f,
+    val perspectiveVp2Y: Float = 0.45f,
+    val perspectiveVp3X: Float = 0.5f,
+    val perspectiveVp3Y: Float = 0.92f,
+    val liquifyCursorX: Float = 0f,
+    val liquifyCursorY: Float = 0f,
+    val liquifyCursorActive: Boolean = false,
+    val sPenBarrelAction: SPenBarrelAction = SPenBarrelAction.ERASE,
+    val sPenBarrelHeld: Boolean = false,
+    val hoverActive: Boolean = false,
+    val hoverX: Float = 0f,
+    val hoverY: Float = 0f,
+    val hoverTilt: Float = 0f,
+    val fingerOffset: FingerOffsetState = FingerOffsetState(),
+    val fingerTouchActive: Boolean = false,
+    val fingerTouchX: Float = 0f,
+    val fingerTouchY: Float = 0f,
+    val singleTouchCompanion: Boolean = false,
+    val layoutConfig: LayoutConfigState = LayoutConfigState(),
+    val smoothingCurve: SmoothingCurveState = SmoothingCurveState(),
+    val pageAssist: PageAssistState = PageAssistState(),
+    val videoInspiration: VideoInspirationState = VideoInspirationState(),
+    val audioFeedbackEnabled: Boolean = true,
+    val customTipActive: Boolean = false,
+    val customGrainActive: Boolean = false,
+    val customTipName: String = "Default",
+    val customGrainName: String = "Default",
+    val customBrushIds: List<String> = emptyList(),
+    val cloudSync: CloudSyncState = CloudSyncState(),
+    val collabRoom: CollabRoomState = CollabRoomState(),
+    val mp4Exporting: Boolean = false,
+    val mp4ExportProgress: Float = 0f,
+    val viewZoom: Float = 1f,
+    val viewPanX: Float = 0f,
+    val viewPanY: Float = 0f,
+    val viewportW: Int = 1080,
+    val viewportH: Int = 2400,
+    // Toolbar Parity State (Top Bar, Slider Memory Notches, Quick Colors/Ramp, Brush Strip, Pencil Case, Single-Touch)
+    val topBarCollapsed: Boolean = false,
+    val showQuickColors: Boolean = false,
+    val showValueRamp: Boolean = false,
+    val sliderRailOffsetYDp: Float = 0f,
+    val savedSizeNotches: List<Float> = listOf(8f, 24f, 64f),
+    val savedOpacityNotches: List<Float> = listOf(0.25f, 0.50f, 0.85f),
+    val favoriteBrushIds: List<String> = listOf("pencil", "rotring", "marker", "watercolor", "oil_paint", "eraser"),
+    val recentBrushIds: List<String> = listOf("pencil", "rotring", "marker", "watercolor", "eraser"),
+    val pencilCaseSlots: List<String> = listOf("pencil", "rotring", "marker", "calligraphy", "watercolor", "eraser"),
+    val pencilCasePrevBrushId: String = "eraser",
+    val pencilCaseCollapsed: Boolean = false,
+    val singleTouchPanMode: Boolean = false,
+    val singleTouchCollapsed: Boolean = false,
+    val singleTouchOffsetX: Float = 16f,
+    val singleTouchOffsetY: Float = 116f,
+    // Dec 28 v0.6 Color Studio, Brush Dynamics & Performance Overhaul State
+    val multiColorEnabled: Boolean = false,
+    val multiColorMode: Int = NativeEngineBridge.MULTI_MODE_GRADIENT,
+    val multiColorStops: List<Int> = listOf(0xFF1E46B8.toInt(), 0xFFF7D12E.toInt(), 0xFFE85D3F.toInt()),
+    val eraserStyle: Int = NativeEngineBridge.ERASER_HARD_CLEAN,
+    val blendSubMode: Int = NativeEngineBridge.BLEND_SUB_SMUDGE,
+    val bristleSpread: Float = 0.0f,
+    val sampleAllLayers: Boolean = false,
+    val savedSwatches: List<Int> = listOf(
+        0xFF141418.toInt(), 0xFFE85D3F.toInt(), 0xFFF2C12E.toInt(), 0xFF2142A6.toInt(),
+        0xFF2D7D5B.toInt(), 0xFF6E2C59.toInt(), 0xFFFAF8F2.toInt(), 0xFF6B4226.toInt(),
+    ),
+    val colorCardsView: Boolean = false,
+    val showToolDynamicsPopover: Boolean = false,
+    val uiScaleMode: UiScaleMode = UiScaleMode.AUTO,
+    val uiScaleFactor: Float = 1.0f,
+    val customBrushPresets: List<Pair<String, BrushTuningState>> = emptyList(),
 )
+
