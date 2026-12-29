@@ -56,6 +56,18 @@ public:
      */
     void liftPigmentDab(float docX, float docY, float docRadius, float strength);
 
+    /**
+     * Erases active water, mobile pigment, and settled pigment from the fluid simulation
+     * when the Eraser tool passes over wet watercolor washes (ported from watercolorSim.ts).
+     */
+    void eraseDab(float docX, float docY, float docRadius, float opacity);
+
+    /**
+     * Clear Water reactivation: wakes up settled dry-rim pigment back into mobile pools
+     * so wet-on-dry edges can be softened seamlessly without adding new color.
+     */
+    void reactivateWetPigmentDab(float docX, float docY, float docRadius, float strength);
+
     /** Advances capillary flow, backrun edge suction, settling, and gentle evaporation. */
     bool step(int32_t substeps = 2);
 
@@ -72,14 +84,14 @@ public:
 
     /**
      * Rebuilds the premultiplied RGBA8888 live overlay texture (mobile + settled pigment
-     * + shimmering cool water sheen on wet-only areas) and returns a const pointer.
+     * + coffee-ring edge-fringe darkening + paper granulation + cool wet water sheen).
      */
     const uint8_t* buildOverlayRgba();
 
     /**
      * Bakes all mobile + settled pigment cleanly into a full-resolution premultiplied
-     * RGBA8888 layer buffer using bilinear upsampling + fine paper tooth modulation,
-     * then clears the live simulation. Returns true if any pigment was baked.
+     * RGBA8888 layer buffer using bilinear upsampling + coffee-ring fringe + fine paper
+     * tooth modulation, then clears the live simulation. Returns true if any pigment was baked.
      */
     bool bakeAndClearIntoLayerRgba(std::vector<uint8_t>& layerRgba, int32_t docW, int32_t docH);
 
@@ -101,6 +113,8 @@ private:
     float scaleX_ = 0.2f;
     float scaleY_ = 0.2f;
     int32_t paperPreset_ = 3; // ColdPress default
+    float paperRoughness_ = 0.72f;
+    uint32_t stepCount_ = 0;
 
     bool paused_ = false;
     bool hasWater_ = false;
@@ -115,6 +129,7 @@ private:
     int32_t actMaxY_ = -1;
 
     std::vector<float> paperHeight_;
+    std::vector<float> microJitter_;
     std::vector<float> water_;
     std::vector<float> nextWater_;
 

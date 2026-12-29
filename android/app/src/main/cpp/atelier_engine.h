@@ -171,20 +171,57 @@ struct StrokeState {
     float carryG = 0.0f;
     float carryB = 0.0f;
     float carryA = 0.0f;
+
+    // Catmull-Rom spline history (last 4 stabilized control points)
+    float histX[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float histY[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float histP[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    float histT[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    int32_t histCount = 0;
+
+    // Rope / Pulled-String stabilizer + velocity taper state
+    float ropeX = 0.0f;
+    float ropeY = 0.0f;
+    float smoothedVel = 0.0f;
+    float lastVelX = 0.0f;
+    float lastVelY = 0.0f;
+    float lastDirAngle = 0.0f;
+
+    // 10-filament Multi-Bristle Reservoir (ported from src/utils/brushEngine.ts)
+    static constexpr int32_t kBristleCount = 10;
+    bool bristlesInitialized = false;
+    float bristleLoad[kBristleCount] = {};
+    float bristleCarryR[kBristleCount] = {};
+    float bristleCarryG[kBristleCount] = {};
+    float bristleCarryB[kBristleCount] = {};
+    float bristleCarryA[kBristleCount] = {};
 };
 
 struct BrushParams {
     StampKernel kernel = StampKernel::Round;
-    float scatter = 0.0f;       // 0..1
-    float taper = 0.3f;         // 0..1
-    float flow = 1.0f;          // 0.05..1
-    float grainAmount = 0.5f;   // 0..1
-    float wetMix = 0.0f;        // 0..1
+    float scatter = 0.0f;         // 0..1
+    float taper = 0.3f;           // 0..1
+    float flow = 1.0f;            // 0.05..1
+    float grainAmount = 0.5f;     // 0..1
+    float wetMix = 0.0f;          // 0..1
     bool kmMix = false;
-    int32_t eraserStyle = 0;    // 0=HardClean, 1=SoftAirbrush, 2=KneadedRubber, 3=TexturedGrain
-    int32_t blendSubMode = 0;   // 0=Smudge, 1=SoftenBlur, 2=WaterBlend, 3=GrainRub, 4=Stipple
-    float bristleSpread = 0.0f; // 0..1
+    int32_t eraserStyle = 0;      // 0=HardClean, 1=SoftAirbrush, 2=KneadedRubber, 3=TexturedGrain
+    int32_t blendSubMode = 0;     // 0=Smudge, 1=SoftenBlur, 2=WaterBlend, 3=GrainRub, 4=Stipple
+    float bristleSpread = 0.0f;   // 0..1
     bool sampleAllLayers = false;
+
+    // Extended Capacitor Brush Studio dynamics (ported from brushEngineTypes.ts)
+    float roundness = 1.0f;       // 0.12..1.0 elliptical nib roundness
+    float angleDeg = 0.0f;        // -180..180 fixed nib rotation degrees
+    float angleJitter = 0.0f;     // 0..1 random rotation jitter per dab
+    float sizeJitter = 0.0f;      // 0..1 random radius jitter per dab
+    float opacityJitter = 0.0f;   // 0..1 random alpha jitter per dab
+    float hueJitter = 0.0f;       // 0..1 HSV color randomness per dab
+    float velocityTaper = 0.22f;  // 0..1 fast-sweep width thinning
+    float ropeRadiusPx = 0.0f;    // 0..64 pulled-string rope stabilizer radius
+    float paintLoad = 1.0f;       // 0.08..1.0 bristle paint reservoir load
+    bool usePaperAsGrain = false; // modulate any brush tip by active canvas paper tooth
+    int32_t dashStyle = 0;        // 0=Solid, 1=Dashed, 2=Dotted, 3=DashDot
 };
 
 struct MultiColorState {
@@ -303,6 +340,19 @@ public:
     void setPressureGamma(float gamma);
     void setBrushParams(const BrushParams& params);
     void setBrushExtraDynamics(int32_t eraserStyle, int32_t blendSubMode, float bristleSpread, bool sampleAllLayers);
+    void setBrushDynamicsEx(
+        float roundness,
+        float angleDeg,
+        float angleJitter,
+        float sizeJitter,
+        float opacityJitter,
+        float hueJitter,
+        float velocityTaper,
+        float ropeRadiusPx,
+        float paintLoad,
+        bool usePaperAsGrain,
+        int32_t dashStyle
+    );
     void setMultiColorBrush(bool enabled, int32_t mode, const uint32_t* colors, int32_t count);
     void setPerspectiveGuide(const PerspectiveState& state);
     int32_t getPaperPreset() const;
@@ -341,6 +391,17 @@ public:
         uint32_t argb,
         float tolerance,
         float opacity
+    );
+
+    bool fillAtEx(
+        int32_t layerId,
+        int32_t seedX,
+        int32_t seedY,
+        uint32_t argb,
+        float tolerance,
+        float opacity,
+        bool sampleAllLayers,
+        int32_t expandPx
     );
 
     bool drawShape(

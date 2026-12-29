@@ -9,7 +9,6 @@ namespace atelier {
 namespace {
 
 constexpr float kWaterThreshold = 0.045f;
-constexpr float kPiF = 3.14159265358979323846f;
 
 inline float clampF(float v, float lo, float hi) noexcept {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -24,22 +23,33 @@ inline uint8_t toByte(float v) noexcept {
     return static_cast<uint8_t>(c * 255.0f + 0.5f);
 }
 
-// ─── Exact 7-band spectral basis & Moore-Penrose pseudoinverse (ported from src/utils/kubelkaMunk.ts) ───
-// Bands (nm): 420 (Violet), 460 (Blue), 500 (Cyan), 540 (Green), 580 (Yellow), 620 (Orange), 660 (Red)
-constexpr float kBasisR[7] = { 0.05f, 0.02f, 0.01f, 0.03f, 0.42f, 0.94f, 1.00f };
-constexpr float kBasisG[7] = { 0.01f, 0.14f, 0.72f, 1.00f, 0.68f, 0.08f, 0.00f };
-constexpr float kBasisB[7] = { 0.98f, 1.00f, 0.42f, 0.04f, 0.01f, 0.00f, 0.00f };
+// ─── Exact 7-band spectral basis & Moore-Penrose pseudoinverse (bit-exact with src/utils/kubelkaMunk.ts) ───
+// Bands (nm): 420 (Violet), 465 (Blue), 500 (Cyan), 540 (Green), 580 (Yellow), 620 (Orange), 665 (Red)
+// Normalized so B_R + B_G + B_B <= 0.992 on every band and INT * BASIS === I_3 to 1e-6.
+constexpr float kBasisR[7] = { 0.012f, 0.017286f, 0.038902f, 0.060243f, 0.353085f, 0.843475f, 0.935481f };
+constexpr float kBasisG[7] = { 0.016f, 0.062420f, 0.408471f, 0.755045f, 0.605288f, 0.128355f, 0.038978f };
+constexpr float kBasisB[7] = { 0.950f, 0.912294f, 0.544627f, 0.176713f, 0.033627f, 0.020170f, 0.017540f };
 
-constexpr float kIntR[7] = { -0.003347f, -0.029758f, -0.172638f, -0.231559f,  0.072578f,  0.506210f,  0.556746f };
-constexpr float kIntG[7] = { -0.161641f, -0.123523f,  0.340774f,  0.588055f,  0.335036f, -0.107089f, -0.163621f };
-constexpr float kIntB[7] = {  0.529086f,  0.520955f,  0.119406f, -0.144618f, -0.102124f,  0.006742f,  0.014834f };
+constexpr float kIntR[7] = {  0.024680f,  0.015677f, -0.064770f, -0.145529f,  0.076700f,  0.510178f,  0.591477f };
+constexpr float kIntG[7] = { -0.196435f, -0.139692f,  0.306935f,  0.754246f,  0.552657f, -0.077192f, -0.195228f };
+constexpr float kIntB[7] = {  0.501895f,  0.471672f,  0.199931f, -0.072064f, -0.108496f,  0.000884f,  0.021326f };
+
+constexpr float kKmMinReflectance = 0.014f;
+constexpr float kKmMaxReflectance = 0.996f;
+constexpr int32_t kLinToSrgbSize = 4096;
 
 struct SrgbLut {
     float toLin[256];
+    uint8_t toSrgb[kLinToSrgbSize + 1];
     SrgbLut() {
         for (int i = 0; i < 256; ++i) {
             const float c = static_cast<float>(i) / 255.0f;
             toLin[i] = c <= 0.04045f ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+        for (int i = 0; i <= kLinToSrgbSize; ++i) {
+            const float cl = static_cast<float>(i) / static_cast<float>(kLinToSrgbSize);
+            const float s = cl <= 0.0031308f ? (cl * 12.92f) : (1.055f * std::pow(cl, 1.0f / 2.4f) - 0.055f);
+            toSrgb[i] = toByte(s);
         }
     }
 };
@@ -49,14 +59,14 @@ const SrgbLut& srgbLut() noexcept {
     return lut;
 }
 
-inline float linToSrgb(float v) noexcept {
-    if (v <= 0.0f) return 0.0f;
-    if (v >= 1.0f) return 1.0f;
-    return v <= 0.0031308f ? (12.92f * v) : (1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
+inline uint8_t linToSrgbByte(float v) noexcept {
+    const float cl = clampF(v, 0.0f, 1.0f);
+    const int32_t idx = static_cast<int32_t>(cl * static_cast<float>(kLinToSrgbSize) + 0.5f);
+    return srgbLut().toSrgb[clampI(idx, 0, kLinToSrgbSize)];
 }
 
 inline float reflToKS(float r) noexcept {
-    const float rc = clampF(r, 0.0035f, 0.9965f);
+    const float rc = clampF(r, kKmMinReflectance, kKmMaxReflectance);
     const float oneMinus = 1.0f - rc;
     return (oneMinus * oneMinus) / (2.0f * rc);
 }
@@ -146,8 +156,8 @@ void mixKubelkaMunk7BandRgb(
         const float iG = kIntG[i];
         const float iB = kIntB[i];
 
-        const float s1 = clampF(lr1 * bR + lg1 * bG + lb1 * bB, 0.0035f, 0.9965f);
-        const float s2 = clampF(lr2 * bR + lg2 * bG + lb2 * bB, 0.0035f, 0.9965f);
+        const float s1 = clampF(lr1 * bR + lg1 * bG + lb1 * bB, kKmMinReflectance, kKmMaxReflectance);
+        const float s2 = clampF(lr2 * bR + lg2 * bG + lb2 * bB, kKmMinReflectance, kKmMaxReflectance);
 
         const float ksMix = reflToKS(s1) * w1 + reflToKS(s2) * w2;
         const float rMix = ksToRefl(ksMix);
@@ -170,9 +180,9 @@ void mixKubelkaMunk7BandRgb(
     const float resG = (lg1 - e1G) * w1 + (lg2 - e2G) * w2;
     const float resB = (lb1 - e1B) * w1 + (lb2 - e2B) * w2;
 
-    outR = toByte(linToSrgb(clampF(mR + resR, 0.0f, 1.0f)));
-    outG = toByte(linToSrgb(clampF(mG + resG, 0.0f, 1.0f)));
-    outB = toByte(linToSrgb(clampF(mB + resB, 0.0f, 1.0f)));
+    outR = linToSrgbByte(mR + resR);
+    outG = linToSrgbByte(mG + resG);
+    outB = linToSrgbByte(mB + resB);
 }
 
 uint32_t mixKubelkaMunk7BandArgb(uint32_t argbA, uint32_t argbB, float t) noexcept {
@@ -206,6 +216,7 @@ void WatercolorFluidSim::init(int32_t docWidth, int32_t docHeight, int32_t paper
 
     const std::size_t n = static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_);
     paperHeight_.assign(n, 0.5f);
+    microJitter_.assign(n, 0.5f);
     water_.assign(n, 0.0f);
     nextWater_.assign(n, 0.0f);
     mR_.assign(n, 0.0f); mG_.assign(n, 0.0f); mB_.assign(n, 0.0f); mA_.assign(n, 0.0f);
@@ -213,6 +224,7 @@ void WatercolorFluidSim::init(int32_t docWidth, int32_t docHeight, int32_t paper
     sR_.assign(n, 0.0f); sG_.assign(n, 0.0f); sB_.assign(n, 0.0f); sA_.assign(n, 0.0f);
     overlayRgba_.assign(n * 4u, 0u);
 
+    stepCount_ = 0;
     hasWater_ = false;
     hasPigment_ = false;
     hasActiveFlow_ = false;
@@ -231,10 +243,24 @@ void WatercolorFluidSim::setPaperPreset(int32_t paperPreset) {
 
 void WatercolorFluidSim::rebuildPaperHeight() {
     if (w_ <= 0 || h_ <= 0) return;
+    switch (paperPreset_) {
+        case 0: paperRoughness_ = 0.08f; break; // Smooth
+        case 1: paperRoughness_ = 0.30f; break; // Sketch
+        case 2: paperRoughness_ = 0.25f; break; // HotPress
+        case 3: paperRoughness_ = 0.72f; break; // ColdPress
+        case 4: paperRoughness_ = 0.95f; break; // RoughTorchon
+        case 5: paperRoughness_ = 0.65f; break; // CanvasWeave
+        default: paperRoughness_ = 0.75f; break; // LaidCharcoal
+    }
+    if (microJitter_.size() != paperHeight_.size()) {
+        microJitter_.assign(paperHeight_.size(), 0.5f);
+    }
     for (int32_t y = 0; y < h_; ++y) {
         for (int32_t x = 0; x < w_; ++x) {
             const float fx = static_cast<float>(x);
             const float fy = static_cast<float>(y);
+            const std::size_t idx = static_cast<std::size_t>(y) * w_ + x;
+            microJitter_[idx] = hash2D(x * 3 + 17, y * 5 + 31);
             float hVal = 0.5f;
             switch (paperPreset_) {
                 case 0: // Smooth
@@ -484,6 +510,75 @@ void WatercolorFluidSim::liftPigmentDab(float docX, float docY, float docRadius,
     ++overlayVersion_;
 }
 
+void WatercolorFluidSim::eraseDab(float docX, float docY, float docRadius, float opacity) {
+    if (w_ <= 0 || h_ <= 0 || opacity <= 0.001f || (!hasWater_ && !hasPigment_)) return;
+    const float gx = docX * scaleX_;
+    const float gy = docY * scaleY_;
+    const float gr = std::max(1.5f, docRadius * std::min(scaleX_, scaleY_));
+    const int32_t x0 = clampI(static_cast<int32_t>(std::floor(gx - gr - 1.0f)), 0, w_ - 1);
+    const int32_t x1 = clampI(static_cast<int32_t>(std::ceil(gx + gr + 1.0f)), 0, w_ - 1);
+    const int32_t y0 = clampI(static_cast<int32_t>(std::floor(gy - gr - 1.0f)), 0, h_ - 1);
+    const int32_t y1 = clampI(static_cast<int32_t>(std::ceil(gy + gr + 1.0f)), 0, h_ - 1);
+    const float invR = 1.0f / gr;
+    const float eff = clampF(opacity, 0.05f, 1.0f);
+
+    for (int32_t y = y0; y <= y1; ++y) {
+        const float dy = static_cast<float>(y) + 0.5f - gy;
+        for (int32_t x = x0; x <= x1; ++x) {
+            const float dx = static_cast<float>(x) + 0.5f - gx;
+            const float d = std::sqrt(dx * dx + dy * dy) * invR;
+            if (d >= 1.0f) continue;
+            const std::size_t idx = static_cast<std::size_t>(y) * w_ + x;
+            const float soft = 1.0f - d * d;
+            const float keep = clampF(1.0f - eff * soft, 0.0f, 1.0f);
+            mR_[idx] *= keep; mG_[idx] *= keep; mB_[idx] *= keep; mA_[idx] *= keep;
+            sR_[idx] *= keep; sG_[idx] *= keep; sB_[idx] *= keep; sA_[idx] *= keep;
+            water_[idx] *= keep;
+        }
+    }
+    overlayDirty_ = true;
+    ++overlayVersion_;
+}
+
+void WatercolorFluidSim::reactivateWetPigmentDab(float docX, float docY, float docRadius, float strength) {
+    if (w_ <= 0 || h_ <= 0 || strength <= 0.001f) return;
+    const float gx = docX * scaleX_;
+    const float gy = docY * scaleY_;
+    const float gr = std::max(1.5f, docRadius * std::min(scaleX_, scaleY_));
+    const int32_t x0 = clampI(static_cast<int32_t>(std::floor(gx - gr - 1.0f)), 0, w_ - 1);
+    const int32_t x1 = clampI(static_cast<int32_t>(std::ceil(gx + gr + 1.0f)), 0, w_ - 1);
+    const int32_t y0 = clampI(static_cast<int32_t>(std::floor(gy - gr - 1.0f)), 0, h_ - 1);
+    const int32_t y1 = clampI(static_cast<int32_t>(std::ceil(gy + gr + 1.0f)), 0, h_ - 1);
+    const float invR = 1.0f / gr;
+    bool wokeAny = false;
+
+    for (int32_t y = y0; y <= y1; ++y) {
+        const float dy = static_cast<float>(y) + 0.5f - gy;
+        for (int32_t x = x0; x <= x1; ++x) {
+            const float dx = static_cast<float>(x) + 0.5f - gx;
+            const float d = std::sqrt(dx * dx + dy * dy) * invR;
+            if (d >= 1.0f) continue;
+            const std::size_t idx = static_cast<std::size_t>(y) * w_ + x;
+            if (sA_[idx] <= 0.002f) continue;
+            const float soft = 1.0f - d * d;
+            const float wakeFrac = clampF(strength * soft * 0.52f, 0.0f, 0.65f);
+            const float wR = sR_[idx] * wakeFrac;
+            const float wG = sG_[idx] * wakeFrac;
+            const float wB = sB_[idx] * wakeFrac;
+            const float wA = sA_[idx] * wakeFrac;
+            sR_[idx] -= wR; sG_[idx] -= wG; sB_[idx] -= wB; sA_[idx] -= wA;
+            mR_[idx] += wR; mG_[idx] += wG; mB_[idx] += wB; mA_[idx] += wA;
+            wokeAny = true;
+        }
+    }
+    if (wokeAny) {
+        expandActiveBounds(x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+        hasActiveFlow_ = true;
+        overlayDirty_ = true;
+        ++overlayVersion_;
+    }
+}
+
 bool WatercolorFluidSim::step(int32_t substeps) {
     if (paused_ || !hasActiveFlow_ || w_ <= 0 || h_ <= 0 || actMaxX_ < actMinX_) return false;
     const int32_t nSteps = clampI(substeps, 1, 6);
@@ -518,6 +613,9 @@ void WatercolorFluidSim::stepOnce() {
     bool anyMobile = false;
     bool anyPigment = false;
 
+    ++stepCount_;
+    const float stepPhase = std::fmod(static_cast<float>(stepCount_) * 0.6180339f, 1.0f);
+
     for (int32_t y = by0; y <= by1; ++y) {
         for (int32_t x = bx0; x <= bx1; ++x) {
             const std::size_t idx = static_cast<std::size_t>(y) * w_ + x;
@@ -544,7 +642,7 @@ void WatercolorFluidSim::stepOnce() {
                     const std::size_t nIdx = static_cast<std::size_t>(y + kNbrDy[k]) * w_ + static_cast<std::size_t>(x + kNbrDx[k]);
                     const float nW = water_[nIdx];
                     if (nW > kWaterThreshold * 0.65f && wCur > nW + 0.03f) {
-                        const float valleyPull = 1.0f + 0.45f * (1.0f - paperHeight_[nIdx]);
+                        const float valleyPull = std::max(0.28f, 1.0f + (ph - paperHeight_[nIdx]) * (1.25f + paperRoughness_ * 1.15f));
                         const float f = (wCur - nW) * 0.032f * valleyPull;
                         nextWater_[nIdx] = std::min(1.0f, nextWater_[nIdx] + f);
                         wOut += f;
@@ -553,7 +651,7 @@ void WatercolorFluidSim::stepOnce() {
                 nextWater_[idx] = std::max(0.0f, nextWater_[idx] - wOut);
             }
 
-            // 2. Anisotropic capillary pigment advection inside wet puddle
+            // 2. Anisotropic capillary pigment advection inside wet puddle (exact watercolorSim.ts tendrils + edge suction)
             if (aCur > 0.0025f && wCur > kWaterThreshold) {
                 anyMobile = true;
                 anyPigment = true;
@@ -571,12 +669,14 @@ void WatercolorFluidSim::stepOnce() {
                         touchesDry = true;
                         continue;
                     }
-                    // Capillary pull toward deeper paper valleys + concentration gradient
-                    const float valleyPref = 0.65f + 0.70f * (1.0f - paperHeight_[nIdx]);
+                    // Downhill capillary valley pull + organic fiber tendril jitter (prevents octagon blooms)
+                    const float valleyPref = std::max(0.28f, 1.0f + (ph - paperHeight_[nIdx]) * (1.25f + paperRoughness_ * 1.15f));
+                    const float mj = microJitter_[nIdx] + stepPhase;
+                    const float tendril = 0.78f + 0.44f * (mj - std::floor(mj));
                     const float concGrad = std::max(0.18f, 1.0f + (aCur - mA_[nIdx]) * 1.15f);
                     // Outward capillary coffee-ring suction toward damp edges near dry paper
-                    const float edgePull = (nW < wCur * 0.86f) ? 1.45f : 1.0f;
-                    const float wt = kNbrW[k] * valleyPref * concGrad * edgePull;
+                    const float edgeSuction = (wCur > nW + 0.06f) ? 1.56f : (nW < 0.24f ? 1.24f : 1.0f);
+                    const float wt = kNbrW[k] * valleyPref * tendril * concGrad * edgeSuction;
                     weights[k] = wt;
                     wSum += wt;
                 }
@@ -653,49 +753,71 @@ void WatercolorFluidSim::stepOnce() {
 const uint8_t* WatercolorFluidSim::buildOverlayRgba() {
     if (!overlayDirty_ || w_ <= 0 || h_ <= 0) return overlayRgba_.data();
 
-    const std::size_t n = static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_);
-    for (std::size_t i = 0; i < n; ++i) {
-        const float totA = mA_[i] + sA_[i];
-        const float wVal = water_[i];
-        uint8_t* px = overlayRgba_.data() + i * 4u;
+    for (int32_t y = 0; y < h_; ++y) {
+        const bool innerY = (y > 0 && y + 1 < h_);
+        for (int32_t x = 0; x < w_; ++x) {
+            const std::size_t i = static_cast<std::size_t>(y) * w_ + x;
+            const float totA = mA_[i] + sA_[i];
+            const float wVal = water_[i];
+            uint8_t* px = overlayRgba_.data() + i * 4u;
 
-        if (totA <= 0.0015f && wVal <= kWaterThreshold) {
-            px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 0;
-            continue;
+            if (totA <= 0.0015f && wVal <= kWaterThreshold) {
+                px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 0;
+                continue;
+            }
+
+            // Beer-Lambert optical opacity + coffee-ring edge-fringe darkening + paper-tooth granulation
+            float outR = 0.0f, outG = 0.0f, outB = 0.0f, outA = 0.0f;
+            if (totA > 0.0015f) {
+                const float invA = 1.0f / totA;
+                float cr = clampF((mR_[i] + sR_[i]) * invA, 0.0f, 1.0f);
+                float cg = clampF((mG_[i] + sG_[i]) * invA, 0.0f, 1.0f);
+                float cb = clampF((mB_[i] + sB_[i]) * invA, 0.0f, 1.0f);
+                const float ph = paperHeight_[i];
+
+                // Detect wash boundary for authentic coffee-ring / capillary drying rim darkening
+                float fringeBoost = 0.0f;
+                if (innerY && x > 0 && x + 1 < w_) {
+                    const float nMin = std::min(
+                        std::min(mA_[i - 1] + sA_[i - 1], mA_[i + 1] + sA_[i + 1]),
+                        std::min(mA_[i - w_] + sA_[i - w_], mA_[i + w_] + sA_[i + w_])
+                    );
+                    if (nMin < totA * 0.45f) {
+                        fringeBoost = clampF((totA - nMin) * 1.1f, 0.0f, 0.55f);
+                    }
+                }
+                const float fringeDarken = 1.0f - fringeBoost * 0.28f;
+                cr *= fringeDarken;
+                cg *= fringeDarken;
+                cb *= fringeDarken;
+
+                const float granMod = 1.0f + (0.5f - ph) * (0.28f + paperRoughness_ * 0.28f);
+                const float effDensity = totA * granMod * (1.0f + fringeBoost * 0.42f);
+                const float opticalA = clampF(1.0f - std::exp(-effDensity * 1.50f), 0.0f, 0.94f);
+                outR = cr * opticalA;
+                outG = cg * opticalA;
+                outB = cb * opticalA;
+                outA = opticalA;
+            }
+
+            // Delicate cool wet-sheen indicator on damp puddles so Clear Water is visually readable
+            if (wVal > kWaterThreshold) {
+                const float sheenA = clampF((wVal - kWaterThreshold) * 0.14f, 0.0f, 0.13f);
+                const float sR = 0.62f * sheenA;
+                const float sG = 0.84f * sheenA;
+                const float sB = 0.98f * sheenA;
+                const float invS = 1.0f - sheenA;
+                outR = sR + outR * invS;
+                outG = sG + outG * invS;
+                outB = sB + outB * invS;
+                outA = sheenA + outA * invS;
+            }
+
+            px[0] = toByte(outR);
+            px[1] = toByte(outG);
+            px[2] = toByte(outB);
+            px[3] = toByte(outA);
         }
-
-        // Beer-Lambert optical opacity: luminous translucent glazes that darken naturally where pooled
-        float outR = 0.0f, outG = 0.0f, outB = 0.0f, outA = 0.0f;
-        if (totA > 0.0015f) {
-            const float invA = 1.0f / totA;
-            const float cr = clampF((mR_[i] + sR_[i]) * invA, 0.0f, 1.0f);
-            const float cg = clampF((mG_[i] + sG_[i]) * invA, 0.0f, 1.0f);
-            const float cb = clampF((mB_[i] + sB_[i]) * invA, 0.0f, 1.0f);
-            const float ph = paperHeight_[i];
-            const float opticalA = clampF(1.0f - std::exp(-totA * (1.35f + 0.35f * (1.0f - ph))), 0.0f, 0.94f);
-            outR = cr * opticalA;
-            outG = cg * opticalA;
-            outB = cb * opticalA;
-            outA = opticalA;
-        }
-
-        // Delicate cool wet-sheen indicator on damp puddles so Clear Water is visually readable
-        if (wVal > kWaterThreshold) {
-            const float sheenA = clampF((wVal - kWaterThreshold) * 0.14f, 0.0f, 0.13f);
-            const float sR = 0.62f * sheenA;
-            const float sG = 0.84f * sheenA;
-            const float sB = 0.98f * sheenA;
-            const float invS = 1.0f - sheenA;
-            outR = sR + outR * invS;
-            outG = sG + outG * invS;
-            outB = sB + outB * invS;
-            outA = sheenA + outA * invS;
-        }
-
-        px[0] = toByte(outR);
-        px[1] = toByte(outG);
-        px[2] = toByte(outB);
-        px[3] = toByte(outA);
     }
 
     overlayDirty_ = false;
@@ -717,7 +839,7 @@ bool WatercolorFluidSim::bakeAndClearIntoLayerRgba(std::vector<uint8_t>& layerRg
         return false;
     }
 
-    // Build pure pigment-only optical buffer (no blue water sheen baked into permanent artwork!)
+    // Build pure pigment-only optical buffer with coffee-ring fringe & granulation (no blue sheen baked!)
     std::vector<float> pigR(static_cast<std::size_t>(w_) * h_, 0.0f);
     std::vector<float> pigG(static_cast<std::size_t>(w_) * h_, 0.0f);
     std::vector<float> pigB(static_cast<std::size_t>(w_) * h_, 0.0f);
@@ -725,15 +847,34 @@ bool WatercolorFluidSim::bakeAndClearIntoLayerRgba(std::vector<uint8_t>& layerRg
 
     int32_t minGx = w_, minGy = h_, maxGx = -1, maxGy = -1;
     for (int32_t gy = 0; gy < h_; ++gy) {
+        const bool innerY = (gy > 0 && gy + 1 < h_);
         for (int32_t gx = 0; gx < w_; ++gx) {
             const std::size_t idx = static_cast<std::size_t>(gy) * w_ + gx;
             const float totA = mA_[idx] + sA_[idx];
             if (totA <= 0.002f) continue;
             const float invA = 1.0f / totA;
-            const float cr = clampF((mR_[idx] + sR_[idx]) * invA, 0.0f, 1.0f);
-            const float cg = clampF((mG_[idx] + sG_[idx]) * invA, 0.0f, 1.0f);
-            const float cb = clampF((mB_[idx] + sB_[idx]) * invA, 0.0f, 1.0f);
-            const float opticalA = clampF(1.0f - std::exp(-totA * (1.38f + 0.32f * (1.0f - paperHeight_[idx]))), 0.0f, 0.94f);
+            float cr = clampF((mR_[idx] + sR_[idx]) * invA, 0.0f, 1.0f);
+            float cg = clampF((mG_[idx] + sG_[idx]) * invA, 0.0f, 1.0f);
+            float cb = clampF((mB_[idx] + sB_[idx]) * invA, 0.0f, 1.0f);
+
+            float fringeBoost = 0.0f;
+            if (innerY && gx > 0 && gx + 1 < w_) {
+                const float nMin = std::min(
+                    std::min(mA_[idx - 1] + sA_[idx - 1], mA_[idx + 1] + sA_[idx + 1]),
+                    std::min(mA_[idx - w_] + sA_[idx - w_], mA_[idx + w_] + sA_[idx + w_])
+                );
+                if (nMin < totA * 0.45f) {
+                    fringeBoost = clampF((totA - nMin) * 1.1f, 0.0f, 0.55f);
+                }
+            }
+            const float fringeDarken = 1.0f - fringeBoost * 0.28f;
+            cr *= fringeDarken;
+            cg *= fringeDarken;
+            cb *= fringeDarken;
+
+            const float granMod = 1.0f + (0.5f - paperHeight_[idx]) * (0.28f + paperRoughness_ * 0.28f);
+            const float effDensity = totA * granMod * (1.0f + fringeBoost * 0.42f);
+            const float opticalA = clampF(1.0f - std::exp(-effDensity * 1.50f), 0.0f, 0.94f);
             pigR[idx] = cr * opticalA;
             pigG[idx] = cg * opticalA;
             pigB[idx] = cb * opticalA;

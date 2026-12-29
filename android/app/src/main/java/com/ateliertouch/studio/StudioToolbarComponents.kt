@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -211,7 +212,7 @@ fun TopCenterDropdownCard(
     modifier: Modifier = Modifier,
 ) {
     var showQuickExport by remember { mutableStateOf(false) }
-    var showStudioDrawer by remember { mutableStateOf(false) }
+    var showStudioDrawer by remember { mutableStateOf(true) }
 
     val guidesActive = state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF ||
         state.perspectiveMode != NativeEngineBridge.PERSPECTIVE_OFF ||
@@ -221,59 +222,66 @@ fun TopCenterDropdownCard(
 
     Column(
         modifier = modifier
-            .width(308.dp)
-            .shadow(18.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .fillMaxWidth(0.88f)
+            .widthIn(max = 342.dp)
+            .shadow(22.dp, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(palette.panelStrong)
-            .border(1.dp, palette.border, RoundedCornerShape(20.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .border(1.dp, palette.border, RoundedCornerShape(22.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Primary 4-Tile Grid Row: Guides · Export · Paste · Settings
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TopMenuTile(
                 label = "Guides",
                 active = guidesActive,
+                enabled = true,
                 palette = palette,
                 modifier = Modifier.weight(1f),
                 onClick = {
                     onDismiss()
                     onOpenGuides()
                 },
-            ) { c -> CompassGlyph(c, Modifier.size(18.dp)) }
+            ) { c -> CompassGlyph(c, Modifier.size(19.dp)) }
 
             TopMenuTile(
                 label = "Export",
                 active = showQuickExport,
+                enabled = true,
                 palette = palette,
                 modifier = Modifier.weight(1f),
                 onClick = { showQuickExport = !showQuickExport },
-            ) { c -> DownloadGlyph(c, Modifier.size(18.dp)) }
+            ) { c -> DownloadGlyph(c, Modifier.size(19.dp)) }
 
             TopMenuTile(
                 label = "Paste",
-                active = state.hasClipboard,
+                active = false,
+                enabled = state.hasClipboard,
                 palette = palette,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    onPaste()
-                    onDismiss()
+                    if (state.hasClipboard) {
+                        onPaste()
+                        onDismiss()
+                    }
                 },
-            ) { c -> ClipboardGlyph(c, Modifier.size(18.dp)) }
+            ) { c -> ClipboardGlyph(c, Modifier.size(19.dp)) }
 
             TopMenuTile(
                 label = "Settings",
                 active = false,
+                enabled = true,
                 palette = palette,
                 modifier = Modifier.weight(1f),
                 onClick = {
                     onDismiss()
                     onOpenSettings()
                 },
-            ) { c -> SettingsGearGlyph(c, Modifier.size(18.dp)) }
+            ) { c -> SettingsGearGlyph(c, Modifier.size(19.dp)) }
         }
 
         // Inline Quick Export Strip (PNG / Clear PNG / JPG / PSD / Share)
@@ -309,25 +317,32 @@ fun TopCenterDropdownCard(
             }
         }
 
-        // Expandable Studio Tools Drawer Header
+        // Subtle Hairline Divider
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.8.dp)
+                .background(palette.border.copy(alpha = 0.7f)),
+        )
+
+        // Expandable Studio Tools Section Header (matches Chrome_123257)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(11.dp))
-                .background(palette.surfaceMuted)
+                .clip(RoundedCornerShape(10.dp))
                 .clickable { showStudioDrawer = !showStudioDrawer }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SparkleMiniGlyph(palette.accent, Modifier.size(14.dp))
+                SparkleMiniGlyph(palette.accent, Modifier.size(17.dp))
                 Text(
                     "Studio Tools",
-                    fontSize = 11.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.textPrimary,
                 )
@@ -342,81 +357,61 @@ fun TopCenterDropdownCard(
                     }
                 }
             }
-            ChevronUpDownGlyph(up = showStudioDrawer, color = palette.textSecondary, modifier = Modifier.size(13.dp))
+            ChevronUpDownGlyph(up = showStudioDrawer, color = palette.textSecondary, modifier = Modifier.size(14.dp))
         }
 
+        // 2-Column Icon + Label Studio Tools Grid (matches Chrome_123257 verbatim)
         AnimatedVisibility(
             visible = showStudioDrawer,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    DrawerMiniAction("Effects", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.EFFECTS)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioToolGridBtn("S-Pen & Stylus", "stylus", false, palette, Modifier.weight(1f)) {
+                        onDismiss(); onOpenModal(ActiveModal.SPEN_CURVE)
                     }
-                    DrawerMiniAction("Adjust", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.ADJUSTMENTS)
-                    }
-                    DrawerMiniAction("Transform", state.toolMode == ToolMode.TRANSFORM, palette, Modifier.weight(1f)) {
-                        onSelectToolMode(ToolMode.TRANSFORM); onDismiss()
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    DrawerMiniAction("Drafting", state.precisionDrafting.mode != PrecisionDraftingMode.OFF, palette, Modifier.weight(1f)) {
-                        onTogglePrecisionDrafting(); onDismiss()
-                    }
-                    DrawerMiniAction("Live Text", state.textDraft.active, palette, Modifier.weight(1f)) {
-                        onOpenInteractiveText(); onDismiss()
-                    }
-                    DrawerMiniAction("Layout", false, palette, Modifier.weight(1f)) {
+                    StudioToolGridBtn("Touch Gestures", "hand", false, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.LAYOUT_EDITOR)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    DrawerMiniAction("Poses", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.ONLINE_POSES)
-                    }
-                    DrawerMiniAction("Timer", state.poseTimerActive, palette, Modifier.weight(1f)) {
-                        onTogglePoseTimer(); onDismiss()
-                    }
-                    DrawerMiniAction("Video", state.videoInspiration.visible, palette, Modifier.weight(1f)) {
-                        onToggleVideoWindow(); onDismiss()
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    DrawerMiniAction("Cloud", state.cloudSync.signedInEmail != null, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.CLOUD_SYNC)
-                    }
-                    DrawerMiniAction("Collab", state.collabRoom.connected, palette, Modifier.weight(1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioToolGridBtn("Draw Together", "users", state.collabRoom.connected, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.COLLAB_ROOM)
                     }
-                    DrawerMiniAction("Quick Menu", false, palette, Modifier.weight(1f)) {
+                    StudioToolGridBtn("Share Artwork", "share", false, palette, Modifier.weight(1f)) {
+                        onQuickExport(ExportFormat.PNG, true, false); onDismiss()
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioToolGridBtn("Cloud Sync", "cloud", state.cloudSync.signedInEmail != null, palette, Modifier.weight(1f)) {
+                        onDismiss(); onOpenModal(ActiveModal.CLOUD_SYNC)
+                    }
+                    StudioToolGridBtn("Help & Gestures", "help", false, palette, Modifier.weight(1f)) {
+                        onDismiss(); onOpenModal(ActiveModal.HELP_GUIDE)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioToolGridBtn("Send Feedback", "feedback", false, palette, Modifier.weight(1f)) {
+                        onDismiss(); onOpenModal(ActiveModal.FEEDBACK)
+                    }
+                    StudioToolGridBtn("Quick Menu", "quick", false, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.QUICK_MENU)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    DrawerMiniAction("Guide", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.HELP_GUIDE)
-                    }
-                    DrawerMiniAction("Feedback", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.FEEDBACK)
-                    }
-                    DrawerMiniAction(
-                        if (state.availableUpdate != null) "Update •" else "Updates",
-                        state.availableUpdate != null,
-                        palette,
-                        Modifier.weight(1f),
-                    ) {
+                if (state.availableUpdate != null) {
+                    StudioToolGridBtn("Update Available", "update", true, palette, Modifier.fillMaxWidth()) {
                         onDismiss(); onOpenModal(ActiveModal.UPDATE)
                     }
                 }
             }
         }
 
-        // Bottom Utility Row: Hide Top Bar + Artist Mode Badge
+        // Subtle Footer: Hide Top Bar + Canvas Info
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -427,19 +422,19 @@ fun TopCenterDropdownCard(
                         onDismiss()
                         onCollapseTopBar()
                     }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 EyeOffGlyph(palette.textSecondary, Modifier.size(13.dp))
-                Text("Hide Top Bar", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                Text("Hide Top Bar", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
             }
             Text(
                 "${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${(state.viewZoom * 100).roundToInt()}%",
                 fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = palette.textSecondary,
-                modifier = Modifier.padding(end = 6.dp),
+                modifier = Modifier.padding(end = 4.dp),
             )
         }
     }
@@ -449,6 +444,7 @@ fun TopCenterDropdownCard(
 private fun TopMenuTile(
     label: String,
     active: Boolean,
+    enabled: Boolean,
     palette: StudioPalette,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -456,19 +452,20 @@ private fun TopMenuTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
+            .alpha(if (enabled) 1f else 0.44f)
+            .clip(RoundedCornerShape(14.dp))
             .background(if (active) palette.accentSoft else palette.surfaceMuted)
-            .border(1.dp, if (active) palette.accent.copy(alpha = 0.45f) else palette.border, RoundedCornerShape(13.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .border(1.dp, if (active) palette.accent.copy(alpha = 0.45f) else palette.border, RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 11.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         icon(if (active) palette.accent else palette.textPrimary)
         Text(
             text = label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
             color = if (active) palette.accent else palette.textPrimary,
             maxLines = 1,
         )
@@ -503,30 +500,115 @@ private fun QuickExportPill(
 }
 
 @Composable
-private fun DrawerMiniAction(
+private fun StudioToolGridBtn(
     label: String,
+    iconKind: String,
     active: Boolean,
     palette: StudioPalette,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (active) palette.accentSoft else palette.surfaceMuted)
-            .border(1.dp, if (active) palette.accent.copy(alpha = 0.5f) else palette.border, RoundedCornerShape(9.dp))
+            .border(
+                1.dp,
+                if (active) palette.accent.copy(alpha = 0.45f) else palette.border.copy(alpha = 0.85f),
+                RoundedCornerShape(14.dp),
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 11.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        StudioToolMenuIcon(
+            kind = iconKind,
+            color = if (active) palette.accent else palette.textPrimary.copy(alpha = 0.86f),
+        )
         Text(
-            label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
             color = if (active) palette.accent else palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun StudioToolMenuIcon(kind: String, color: Color) {
+    Canvas(modifier = Modifier.size(16.dp)) {
+        val sw = Stroke(1.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        when (kind) {
+            "stylus" -> {
+                val nib = Path().apply {
+                    moveTo(w * 0.16f, h * 0.16f)
+                    lineTo(w * 0.78f, h * 0.36f)
+                    lineTo(w * 0.86f, h * 0.68f)
+                    lineTo(w * 0.68f, h * 0.86f)
+                    lineTo(w * 0.36f, h * 0.78f)
+                    close()
+                }
+                drawPath(nib, color, style = sw)
+                drawLine(color, Offset(w * 0.16f, h * 0.16f), Offset(w * 0.48f, h * 0.48f), 1.3.dp.toPx(), StrokeCap.Round)
+            }
+            "hand" -> {
+                drawRoundRect(color, Offset(w * 0.22f, h * 0.42f), Size(w * 0.56f, h * 0.44f), CornerRadius(3.5.dp.toPx()), style = sw)
+                drawLine(color, Offset(w * 0.34f, h * 0.42f), Offset(w * 0.34f, h * 0.18f), 1.4.dp.toPx(), StrokeCap.Round)
+                drawLine(color, Offset(w * 0.50f, h * 0.42f), Offset(w * 0.50f, h * 0.14f), 1.4.dp.toPx(), StrokeCap.Round)
+                drawLine(color, Offset(w * 0.66f, h * 0.42f), Offset(w * 0.66f, h * 0.20f), 1.4.dp.toPx(), StrokeCap.Round)
+            }
+            "users" -> {
+                drawCircle(color, w * 0.16f, Offset(w * 0.38f, h * 0.32f), style = sw)
+                drawArc(color, 195f, 150f, false, Offset(w * 0.12f, h * 0.56f), Size(w * 0.52f, h * 0.36f), style = sw)
+                drawCircle(color, w * 0.13f, Offset(w * 0.72f, h * 0.36f), style = sw)
+                drawArc(color, 210f, 120f, false, Offset(w * 0.52f, h * 0.60f), Size(w * 0.38f, h * 0.32f), style = sw)
+            }
+            "share" -> {
+                drawCircle(color, w * 0.13f, Offset(w * 0.24f, h * 0.50f), style = sw)
+                drawCircle(color, w * 0.13f, Offset(w * 0.76f, h * 0.22f), style = sw)
+                drawCircle(color, w * 0.13f, Offset(w * 0.76f, h * 0.78f), style = sw)
+                drawLine(color, Offset(w * 0.36f, h * 0.44f), Offset(w * 0.64f, h * 0.28f), 1.35.dp.toPx())
+                drawLine(color, Offset(w * 0.36f, h * 0.56f), Offset(w * 0.64f, h * 0.72f), 1.35.dp.toPx())
+            }
+            "cloud" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.26f, h * 0.74f)
+                    lineTo(w * 0.74f, h * 0.74f)
+                    cubicTo(w * 0.92f, h * 0.74f, w * 0.92f, h * 0.46f, w * 0.72f, h * 0.44f)
+                    cubicTo(w * 0.68f, h * 0.22f, w * 0.36f, h * 0.22f, w * 0.32f, h * 0.46f)
+                    cubicTo(w * 0.12f, h * 0.48f, w * 0.12f, h * 0.74f, w * 0.26f, h * 0.74f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+            }
+            "help" -> {
+                drawCircle(color, w * 0.40f, center, style = sw)
+                drawArc(color, 190f, 220f, false, Offset(w * 0.34f, h * 0.26f), Size(w * 0.32f, h * 0.26f), style = sw)
+                drawCircle(color, 1.1.dp.toPx(), Offset(w * 0.50f, h * 0.72f))
+            }
+            "feedback" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.16f, h * 0.20f)
+                    lineTo(w * 0.84f, h * 0.20f)
+                    lineTo(w * 0.84f, h * 0.70f)
+                    lineTo(w * 0.38f, h * 0.70f)
+                    lineTo(w * 0.18f, h * 0.86f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+                drawLine(color, Offset(w * 0.50f, h * 0.34f), Offset(w * 0.50f, h * 0.56f), 1.35.dp.toPx(), StrokeCap.Round)
+                drawLine(color, Offset(w * 0.39f, h * 0.45f), Offset(w * 0.61f, h * 0.45f), 1.35.dp.toPx(), StrokeCap.Round)
+            }
+            else -> {
+                drawCircle(color, w * 0.38f, center, style = sw)
+                drawCircle(color, w * 0.12f, center)
+            }
+        }
     }
 }
 

@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -27,9 +28,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -162,286 +165,477 @@ fun ColorStudioSheet(
         state.recentColors.firstOrNull { it != state.colorArgb }
     }
 
+    var peekTransparent by remember { mutableStateOf(false) }
+    val isAlreadySaved = remember(state.savedSwatches, state.colorArgb) {
+        state.savedSwatches.contains(state.colorArgb)
+    }
+
     BoxWithConstraints(modifier = modifier) {
         val compactScreen = maxHeight < 520.dp
-        val sheetMaxH = if (compactScreen) (maxHeight - 12.dp).coerceAtLeast(320.dp) else 564.dp
+        val sheetMaxH = if (compactScreen) (maxHeight - 8.dp).coerceAtLeast(320.dp) else (maxHeight * 0.78f).coerceIn(480.dp, 640.dp)
+        val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
 
         Column(
             modifier = Modifier
-                .width(322.dp)
+                .fillMaxWidth()
+                .widthIn(max = 430.dp)
                 .heightIn(max = sheetMaxH)
-                .shadow(18.dp, RoundedCornerShape(22.dp))
-                .clip(RoundedCornerShape(22.dp))
+                .alpha(if (peekTransparent) 0.22f else 1f)
+                .shadow(22.dp, sheetShape)
+                .clip(sheetShape)
                 .background(palette.panelStrong)
-                .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(horizontal = 12.dp, vertical = if (compactScreen) 8.dp else 11.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactScreen) 5.dp else 7.dp),
+                .border(1.dp, palette.border, sheetShape)
+                .padding(horizontal = 14.dp, vertical = if (compactScreen) 6.dp else 9.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactScreen) 6.dp else 8.dp),
         ) {
-            // Header: Active + Previous Swap Swatch | FULL Non-Truncated Artist Pigment Name | Done
+            // Top Sheet Handle Bar: Collapse Chevron | Centered Grab Pill | Hold/Tap Peek Eye
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ColorSheetChevronDownIcon(palette.textSecondary, Modifier.size(13.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(palette.textSecondary.copy(alpha = 0.28f))
+                        .clickable(onClick = onClose),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(if (peekTransparent) palette.accentSoft else Color.Transparent)
+                        .clickable { peekTransparent = !peekTransparent },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ColorSheetEyeIcon(
+                        color = if (peekTransparent) palette.accent else palette.textSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+
+            // Tier 1 Header: Active Swatch Pill + Swap | Save Swatch (+) + Coral Done Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(modifier = Modifier.width(42.dp).height(36.dp)) {
-                    if (previousColor != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Split / Active Rounded-Rectangle Swatch Pill
+                    Row(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .width(54.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp)),
+                    ) {
+                        if (previousColor != null && previousColor != state.colorArgb) {
+                            Box(
+                                modifier = Modifier
+                                    .width(18.dp)
+                                    .fillMaxHeight()
+                                    .background(Color(previousColor))
+                                    .clickable { onPickColor(previousColor) },
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(Color(previousColor))
-                                .border(1.5.dp, palette.panelStrong, CircleShape)
-                                .clickable { onPickColor(previousColor) },
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(state.colorArgb)),
                         )
                     }
+                    // Circular Swap Previous Color Button
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
-                            .background(Color(state.colorArgb))
-                            .border(1.5.dp, palette.border, CircleShape),
-                    )
+                            .background(palette.surfaceMuted)
+                            .clickable {
+                                (previousColor ?: state.previousColorArgb).let { onPickColor(it) }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ColorSwapArrowsIcon(palette.textSecondary, Modifier.size(14.dp))
+                    }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    // Dec 28 v0.6: Full readable color name with zero truncation
-                    Text(
-                        text = colorInfo.name,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary,
-                        lineHeight = 15.sp,
-                        maxLines = 2,
-                    )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    // Save Swatch (+ / Check)
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isAlreadySaved) palette.accentSoft else Color.Transparent)
+                            .clickable { onToggleSavedSwatch(state.colorArgb) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isAlreadySaved) {
+                            ColorCheckMiniIcon(palette.accent, Modifier.size(14.dp))
+                        } else {
+                            ColorPlusMiniIcon(palette.textSecondary, Modifier.size(14.dp))
+                        }
+                    }
+                    // Coral Check + Done Pill
                     Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accent)
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        if (editingHex) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(palette.surfaceMuted)
-                                    .border(1.dp, palette.accent, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp),
-                            ) {
-                                BasicTextField(
-                                    value = hexDraft,
-                                    onValueChange = { raw ->
-                                        val cleaned = raw.uppercase().filter { it in "#0123456789ABCDEF" }.take(7)
-                                        hexDraft = cleaned
-                                        StudioColorNaming.parseHexOrNull(cleaned)?.let { onPickColor(it) }
-                                    },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        color = palette.textPrimary,
-                                        fontSize = 10.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    cursorBrush = SolidColor(palette.accent),
-                                    modifier = Modifier.width(62.dp),
-                                )
-                                Text(
-                                    "OK",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.accent,
-                                    modifier = Modifier.clickable {
-                                        StudioColorNaming.parseHexOrNull(hexDraft)?.let { onPickColor(it) }
-                                        editingHex = false
-                                    },
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = hexText,
-                                fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.accent,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(palette.surfaceMuted)
-                                    .clickable {
-                                        hexDraft = hexText
-                                        editingHex = true
-                                    }
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                        Text(
-                            text = colorInfo.toneSummary,
-                            fontSize = 9.sp,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        ColorCheckMiniIcon(Color.White, Modifier.size(13.dp))
+                        Text("Done", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
-                StudioChip("Done", true, palette, onClose)
             }
 
-            // Always-reachable 7-step Shade & Light Ramp (cool shadow -> warm light)
+            // Tier 2 Header: Bold Full Pigment Name (left) | Tone Summary · #HEX (right, tappable to edit HEX)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (compactScreen) 18.dp else 21.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, palette.border, RoundedCornerShape(8.dp)),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                ramp.forEach { c ->
-                    Box(
+                Text(
+                    text = colorInfo.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(8.dp))
+                if (editingHex) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color(c))
-                            .clickable { onPickColor(c) },
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.accent, RoundedCornerShape(7.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        BasicTextField(
+                            value = hexDraft,
+                            onValueChange = { raw ->
+                                val cleaned = raw.uppercase().filter { it in "#0123456789ABCDEF" }.take(7)
+                                hexDraft = cleaned
+                                StudioColorNaming.parseHexOrNull(cleaned)?.let { onPickColor(it) }
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = palette.textPrimary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.width(66.dp),
+                        )
+                        Text(
+                            "OK",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accent,
+                            modifier = Modifier.clickable {
+                                StudioColorNaming.parseHexOrNull(hexDraft)?.let { onPickColor(it) }
+                                editingHex = false
+                            },
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "${colorInfo.toneSummary} · $hexText",
+                        fontSize = 10.5.sp,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                hexDraft = hexText
+                                editingHex = true
+                            }
+                            .padding(horizontal = 2.dp, vertical = 1.dp),
                     )
                 }
             }
 
-            // 4 One-Tap Temperature & Value Micro-Nudges
-            if (!compactScreen || state.colorTab != ColorTab.MIX) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    StudioChip("Cool", false, palette, { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dHue = -10f)) }, Modifier.weight(1f))
-                    StudioChip("Warm", false, palette, { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dHue = 10f)) }, Modifier.weight(1f))
-                    StudioChip("Dark", false, palette, { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dVal = -0.10f)) }, Modifier.weight(1f))
-                    StudioChip("Light", false, palette, { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dVal = 0.10f)) }, Modifier.weight(1f))
-                }
-            }
-
-            // Stacked 5-Tab Bar: Tones | Wheel | Mix | Multi | Palettes
+            // Segmented 5-Tab Bar with Drawn Icons ABOVE Labels (Active = Solid Coral Pill!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(14.dp))
                     .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 ColorTab.values().forEach { tab ->
                     val sel = state.colorTab == tab
-                    val label = if (tab == ColorTab.MULTI && state.multiColorEnabled) "Multi•" else tab.label
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (sel) palette.panelStrong else Color.Transparent)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (sel) palette.accent else Color.Transparent)
                             .clickable { onSelectTab(tab) }
                             .padding(vertical = 5.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = label,
-                            fontSize = 10.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) palette.accent else palette.textSecondary,
-                            maxLines = 1,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            ColorTabIcon(
+                                tab = tab,
+                                color = if (sel) Color.White else palette.textSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = tab.label,
+                                fontSize = 10.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (sel) Color.White else palette.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        if (tab == ColorTab.MULTI && state.multiColorEnabled && !sel) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 3.dp, end = 5.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22C55E))
+                                    .border(1.dp, Color.White, CircleShape),
+                            )
+                        }
                     }
                 }
             }
 
-            // Tab Body (Mix tab stays zero-scroll compact; other tabs scroll gracefully if needed)
+            // Tab Body (Mix tab stays zero-scroll compact; other tabs scroll smoothly with Painter Strip inside)
             val bodyModifier = if (state.colorTab == ColorTab.MIX) {
                 Modifier.fillMaxWidth().weight(1f, fill = false)
             } else {
                 Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
             }
             Box(modifier = bodyModifier) {
-                when (state.colorTab) {
-                    ColorTab.TONES -> QuickTonesTabContent(palette, onPickColor)
-                    ColorTab.WHEEL -> TemperatureColorWheelTab(
-                        activeArgb = state.colorArgb,
-                        hue = hue,
-                        sat = sat,
-                        valC = valC,
-                        palette = palette,
-                        compact = compactScreen,
-                        onHueChange = { h ->
-                            hue = h
-                            onPickColor(AndroidColor.HSVToColor(floatArrayOf(h, sat, valC)))
-                        },
-                        onSvChange = { s, v ->
-                            sat = s; valC = v
-                            onPickColor(AndroidColor.HSVToColor(floatArrayOf(hue, s, v)))
-                        },
-                        onPickColor = onPickColor,
-                        onSaveHarmonyPalette = { kind, cols ->
-                            onSavePalette(
-                                SavedPalette(
-                                    "h_${System.currentTimeMillis()}",
-                                    "${colorInfo.name} (${kind.label})",
-                                    cols,
-                                ),
-                            )
-                        },
-                    )
-                    ColorTab.MIX -> PorcelainMixingDishContent(
-                        activeArgb = state.colorArgb,
-                        dishArgb = state.dishMixedArgb,
-                        palette = palette,
-                        compact = compactScreen,
-                        onMixKM = onMixPigmentKM,
-                        onUpdateDish = onUpdateDishColor,
-                        onPickColor = onPickColor,
-                        onSaveMixedSwatch = { mixed ->
-                            onToggleSavedSwatch(mixed)
-                        },
-                    )
-                    ColorTab.MULTI -> MultiColorBrushTabContent(
-                        activeArgb = state.colorArgb,
-                        hue = hue,
-                        sat = sat,
-                        valC = valC,
-                        enabled = state.multiColorEnabled,
-                        mode = state.multiColorMode,
-                        stops = state.multiColorStops,
-                        palette = palette,
-                        onUpdateMultiColor = onUpdateMultiColor,
-                        onPickColor = onPickColor,
-                    )
-                    ColorTab.PALETTES -> PalettesTabContent(
-                        palettes = state.savedPalettes,
-                        savedSwatches = state.savedSwatches,
-                        colorCardsView = state.colorCardsView,
-                        activeColor = state.colorArgb,
-                        colorName = colorInfo.name,
-                        palette = palette,
-                        onPickColor = onPickColor,
-                        onToggleSavedSwatch = onToggleSavedSwatch,
-                        onToggleColorCardsView = onToggleColorCardsView,
-                        onSavePalette = onSavePalette,
-                        onDeletePalette = onDeletePalette,
-                    )
-                }
-            }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(if (compactScreen) 6.dp else 9.dp),
+                ) {
+                    // Always-Reachable Painter Strip on Tones / Wheel / Palettes (matches Chrome screenshot!)
+                    if (state.colorTab != ColorTab.MIX && state.colorTab != ColorTab.MULTI) {
+                        // 7 Separated Rounded-Rectangle Shade & Light Swatches (Active Center Has Coral Ring + Dot)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ramp.forEachIndexed { idx, c ->
+                                val isCurrent = idx == 3
+                                val isLight = AndroidColor.luminance(c) > 0.55f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(if (compactScreen) 24.dp else 30.dp)
+                                        .then(
+                                            if (isCurrent) {
+                                                Modifier
+                                                    .border(2.dp, palette.accent, RoundedCornerShape(10.dp))
+                                                    .padding(2.dp)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(c))
+                                        .border(
+                                            if (isCurrent) 0.dp else 1.dp,
+                                            if (isCurrent) Color.Transparent else palette.border,
+                                            RoundedCornerShape(8.dp),
+                                        )
+                                        .clickable { onPickColor(c) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isCurrent) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isLight) Color(0xFF141418) else Color.White),
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
-            // Recent Colors Strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Recent", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-                state.recentColors.take(8).forEach { c ->
-                    Box(
-                        modifier = Modifier
-                            .size(21.dp)
-                            .clip(CircleShape)
-                            .background(Color(c))
-                            .border(if (c == state.colorArgb) 2.dp else 1.dp, if (c == state.colorArgb) palette.accent else palette.border, CircleShape)
-                            .clickable { onPickColor(c) },
-                    )
+                        // 4 One-Tap Micro-Nudge Buttons with Crisp Drawn Icons (Cool / Warm / Dark / Light)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            ColorNudgePill(
+                                label = "Cool",
+                                textColor = Color(0xFF0284C7),
+                                palette = palette,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dHue = -10f)) },
+                            ) { ColorSnowflakeIcon(Color(0xFF0284C7), Modifier.size(13.dp)) }
+                            ColorNudgePill(
+                                label = "Warm",
+                                textColor = Color(0xFFEA580C),
+                                palette = palette,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dHue = 10f)) },
+                            ) { ColorFlameIcon(Color(0xFFEA580C), Modifier.size(13.dp)) }
+                            ColorNudgePill(
+                                label = "Dark",
+                                textColor = palette.textPrimary,
+                                palette = palette,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dVal = -0.10f)) },
+                            ) { ColorMoonIcon(palette.textSecondary, Modifier.size(12.dp)) }
+                            ColorNudgePill(
+                                label = "Light",
+                                textColor = palette.textPrimary,
+                                palette = palette,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPickColor(StudioPresets.nudgeColor(state.colorArgb, dVal = 0.10f)) },
+                            ) { ColorSunIcon(palette.textSecondary, Modifier.size(13.dp)) }
+                        }
+
+                        // Recent Colors Strip (Rounded-Rect Swatches in Clean Row)
+                        if (state.recentColors.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Recent",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textSecondary,
+                                )
+                                state.recentColors.take(8).forEach { c ->
+                                    val isCur = c == state.colorArgb
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(22.dp)
+                                            .then(
+                                                if (isCur) {
+                                                    Modifier
+                                                        .border(1.8.dp, palette.accent, RoundedCornerShape(7.dp))
+                                                        .padding(1.5.dp)
+                                                } else Modifier
+                                            )
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(c))
+                                            .border(
+                                                if (isCur) 0.dp else 1.dp,
+                                                if (isCur) Color.Transparent else palette.border,
+                                                RoundedCornerShape(6.dp),
+                                            )
+                                            .clickable { onPickColor(c) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    when (state.colorTab) {
+                        ColorTab.TONES -> QuickTonesTabContent(palette, onPickColor)
+                        ColorTab.WHEEL -> TemperatureColorWheelTab(
+                            activeArgb = state.colorArgb,
+                            hue = hue,
+                            sat = sat,
+                            valC = valC,
+                            palette = palette,
+                            compact = compactScreen,
+                            onHueChange = { h ->
+                                hue = h
+                                onPickColor(AndroidColor.HSVToColor(floatArrayOf(h, sat, valC)))
+                            },
+                            onSvChange = { s, v ->
+                                sat = s; valC = v
+                                onPickColor(AndroidColor.HSVToColor(floatArrayOf(hue, s, v)))
+                            },
+                            onPickColor = onPickColor,
+                            onSaveHarmonyPalette = { kind, cols ->
+                                onSavePalette(
+                                    SavedPalette(
+                                        "h_${System.currentTimeMillis()}",
+                                        "${colorInfo.name} (${kind.label})",
+                                        cols,
+                                    ),
+                                )
+                            },
+                        )
+                        ColorTab.MIX -> PorcelainMixingDishContent(
+                            activeArgb = state.colorArgb,
+                            dishArgb = state.dishMixedArgb,
+                            palette = palette,
+                            compact = compactScreen,
+                            onMixKM = onMixPigmentKM,
+                            onUpdateDish = onUpdateDishColor,
+                            onPickColor = onPickColor,
+                            onSaveMixedSwatch = { mixed ->
+                                onToggleSavedSwatch(mixed)
+                            },
+                        )
+                        ColorTab.MULTI -> MultiColorBrushTabContent(
+                            activeArgb = state.colorArgb,
+                            hue = hue,
+                            sat = sat,
+                            valC = valC,
+                            enabled = state.multiColorEnabled,
+                            mode = state.multiColorMode,
+                            stops = state.multiColorStops,
+                            palette = palette,
+                            onUpdateMultiColor = onUpdateMultiColor,
+                            onPickColor = onPickColor,
+                        )
+                        ColorTab.PALETTES -> PalettesTabContent(
+                            palettes = state.savedPalettes,
+                            savedSwatches = state.savedSwatches,
+                            colorCardsView = state.colorCardsView,
+                            activeColor = state.colorArgb,
+                            colorName = colorInfo.name,
+                            palette = palette,
+                            onPickColor = onPickColor,
+                            onToggleSavedSwatch = onToggleSavedSwatch,
+                            onToggleColorCardsView = onToggleColorCardsView,
+                            onSavePalette = onSavePalette,
+                            onDeletePalette = onDeletePalette,
+                        )
+                    }
                 }
             }
         }
@@ -512,7 +706,7 @@ private fun TemperatureColorWheelTab(
     onPickColor: (Int) -> Unit,
     onSaveHarmonyPalette: (ColorHarmonyKind, List<Int>) -> Unit,
 ) {
-    var harmonyKind by remember { mutableStateOf(ColorHarmonyKind.ANALOGOUS) }
+    var harmonyKind by remember { mutableStateOf(ColorHarmonyKind.COMPLEMENTARY) }
     val harmonyColors = remember(activeArgb, harmonyKind) {
         StudioColorHarmonies.generate(activeArgb, harmonyKind)
     }
@@ -521,9 +715,8 @@ private fun TemperatureColorWheelTab(
             FloatArray(3).also { AndroidColor.colorToHSV(c, it) }[0]
         }
     }
-    var tempShift by remember { mutableFloatStateOf(0f) }
 
-    val wheelDp = if (compact) 168.dp else 196.dp
+    val wheelDp = if (compact) 172.dp else 204.dp
     val latestHue by rememberUpdatedState(hue)
     val latestSat by rememberUpdatedState(sat)
     val latestVal by rememberUpdatedState(valC)
@@ -532,26 +725,33 @@ private fun TemperatureColorWheelTab(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Warm label at top, Circular Wheel + Inscribed SV Square, Cool label at bottom
+        // Warm Badge Centered Above Wheel (matches Chrome screenshot!)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ColorFlameIcon(Color(0xFFEA580C), Modifier.size(13.dp))
+            Text("Warm", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFEA580C))
+        }
+
+        // Circular Hue Wheel + Perimeter Warm/Cool Arcs + Cardinal Ticks + Inscribed SV Square
         Box(
             modifier = Modifier
                 .size(wheelDp)
                 .pointerInput(Unit) {
-                    var dragTarget = 0 // 1 = ring, 2 = svSquare
                     detectTapGestures { pos ->
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
                         val cx = w * 0.5f
                         val cy = h * 0.5f
-                        val outerR = min(w, h) * 0.45f
-                        val ringW = outerR * 0.24f
+                        val outerR = min(w, h) * 0.44f
+                        val ringW = outerR * 0.22f
                         val innerR = outerR - ringW
                         val midRingR = (outerR + innerR) * 0.5f
 
-                        // First check if tapping any harmony partner dot on the ring
                         for (i in 1 until latestHarmonyHues.size) {
                             val ang = hueToWheelAngleRad(latestHarmonyHues[i])
                             val hx = cx + (cos(ang) * midRingR).toFloat()
@@ -583,8 +783,8 @@ private fun TemperatureColorWheelTab(
                             val h = size.height.toFloat()
                             val cx = w * 0.5f
                             val cy = h * 0.5f
-                            val outerR = min(w, h) * 0.45f
-                            val ringW = outerR * 0.24f
+                            val outerR = min(w, h) * 0.44f
+                            val ringW = outerR * 0.22f
                             val innerR = outerR - ringW
                             val dist = hypot(pos.x - cx, pos.y - cy)
                             dragTarget = if (dist >= innerR - 4f) 1 else 2
@@ -598,8 +798,8 @@ private fun TemperatureColorWheelTab(
                         val h = size.height.toFloat()
                         val cx = w * 0.5f
                         val cy = h * 0.5f
-                        val outerR = min(w, h) * 0.45f
-                        val ringW = outerR * 0.24f
+                        val outerR = min(w, h) * 0.44f
+                        val ringW = outerR * 0.22f
                         val innerR = outerR - ringW
                         val sqHalf = innerR * 0.65f
                         if (dragTarget == 1) {
@@ -615,15 +815,15 @@ private fun TemperatureColorWheelTab(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
-                val outerR = min(size.width, size.height) * 0.45f
-                val ringW = outerR * 0.24f
+                val outerR = min(size.width, size.height) * 0.44f
+                val ringW = outerR * 0.22f
                 val innerR = outerR - ringW
                 val midRingR = (outerR + innerR) * 0.5f
 
-                // Perimeter Warm (top) & Cool (bottom) subtle temperature guide arcs
-                val arcR = outerR + 4.dp.toPx()
+                // Perimeter Warm (top) & Cool (bottom) soft guide arcs + subtle cardinal tick marks
+                val arcR = outerR + 5.dp.toPx()
                 drawArc(
-                    color = Color(0xFFE85D3F).copy(alpha = 0.45f),
+                    color = Color(0xFFEA580C).copy(alpha = 0.35f),
                     startAngle = -150f,
                     sweepAngle = 120f,
                     useCenter = false,
@@ -632,7 +832,7 @@ private fun TemperatureColorWheelTab(
                     style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                 )
                 drawArc(
-                    color = Color(0xFF2563EB).copy(alpha = 0.45f),
+                    color = Color(0xFF0284C7).copy(alpha = 0.35f),
                     startAngle = 30f,
                     sweepAngle = 120f,
                     useCenter = false,
@@ -640,6 +840,10 @@ private fun TemperatureColorWheelTab(
                     size = Size(arcR * 2f, arcR * 2f),
                     style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                 )
+                val tickIn = outerR + 2.dp.toPx()
+                val tickOut = outerR + 7.dp.toPx()
+                drawLine(palette.textSecondary.copy(alpha = 0.35f), Offset(cx - tickOut, cy), Offset(cx - tickIn, cy), 1.dp.toPx())
+                drawLine(palette.textSecondary.copy(alpha = 0.35f), Offset(cx + tickIn, cy), Offset(cx + tickOut, cy), 1.dp.toPx())
 
                 // Temperature-oriented circular Hue Ring (72 smooth segments)
                 val segs = 72
@@ -647,7 +851,7 @@ private fun TemperatureColorWheelTab(
                 for (i in 0 until segs) {
                     val screenDeg = (i * 360f / segs)
                     val hDeg = ((screenDeg + 120f) % 360f + 360f) % 360f
-                    val segColor = Color(AndroidColor.HSVToColor(floatArrayOf(hDeg, 0.92f, 0.96f)))
+                    val segColor = Color(AndroidColor.HSVToColor(floatArrayOf(hDeg, 0.94f, 0.98f)))
                     drawArc(
                         color = segColor,
                         startAngle = screenDeg,
@@ -671,20 +875,9 @@ private fun TemperatureColorWheelTab(
                             color = palette.textSecondary.copy(alpha = 0.35f),
                             start = pts[0],
                             end = pts[i],
-                            strokeWidth = 1.2.dp.toPx(),
+                            strokeWidth = 1.1.dp.toPx(),
                             pathEffect = chordDash,
                         )
-                    }
-                    if (pts.size >= 3) {
-                        for (i in 1 until pts.size - 1) {
-                            drawLine(
-                                color = palette.textSecondary.copy(alpha = 0.22f),
-                                start = pts[i],
-                                end = pts[i + 1],
-                                strokeWidth = 1.dp.toPx(),
-                                pathEffect = chordDash,
-                            )
-                        }
                     }
                 }
 
@@ -698,28 +891,28 @@ private fun TemperatureColorWheelTab(
                     brush = Brush.horizontalGradient(listOf(Color.White, baseHueCol), startX = sqLeft, endX = sqLeft + sqSize),
                     topLeft = Offset(sqLeft, sqTop),
                     size = Size(sqSize, sqSize),
-                    cornerRadius = CornerRadius(6.dp.toPx()),
+                    cornerRadius = CornerRadius(10.dp.toPx()),
                 )
                 drawRoundRect(
                     brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = sqTop, endY = sqTop + sqSize),
                     topLeft = Offset(sqLeft, sqTop),
                     size = Size(sqSize, sqSize),
-                    cornerRadius = CornerRadius(6.dp.toPx()),
+                    cornerRadius = CornerRadius(10.dp.toPx()),
                 )
                 drawRoundRect(
                     color = palette.border,
                     topLeft = Offset(sqLeft, sqTop),
                     size = Size(sqSize, sqSize),
-                    cornerRadius = CornerRadius(6.dp.toPx()),
+                    cornerRadius = CornerRadius(10.dp.toPx()),
                     style = Stroke(1.dp.toPx()),
                 )
 
                 // SV Thumb
                 val svX = sqLeft + sat * sqSize
                 val svY = sqTop + (1f - valC) * sqSize
-                drawCircle(Color(activeArgb), 6.dp.toPx(), Offset(svX, svY))
-                drawCircle(Color.White, 6.5.dp.toPx(), Offset(svX, svY), style = Stroke(2.dp.toPx()))
-                drawCircle(Color.Black.copy(alpha = 0.35f), 7.5.dp.toPx(), Offset(svX, svY), style = Stroke(1.dp.toPx()))
+                drawCircle(Color(activeArgb), 7.5.dp.toPx(), Offset(svX, svY))
+                drawCircle(Color.White, 8.dp.toPx(), Offset(svX, svY), style = Stroke(2.2.dp.toPx()))
+                drawCircle(Color.Black.copy(alpha = 0.30f), 9.dp.toPx(), Offset(svX, svY), style = Stroke(1.dp.toPx()))
 
                 // Tappable Harmony Partner Dots on the Hue Ring
                 for (i in 1 until harmonyHues.size) {
@@ -735,125 +928,312 @@ private fun TemperatureColorWheelTab(
                 val activeAng = hueToWheelAngleRad(hue)
                 val tx = cx + (cos(activeAng) * midRingR).toFloat()
                 val ty = cy + (sin(activeAng) * midRingR).toFloat()
-                drawCircle(baseHueCol, 7.dp.toPx(), Offset(tx, ty))
-                drawCircle(Color.White, 7.5.dp.toPx(), Offset(tx, ty), style = Stroke(2.4.dp.toPx()))
-                drawCircle(Color.Black.copy(alpha = 0.35f), 8.5.dp.toPx(), Offset(tx, ty), style = Stroke(1.dp.toPx()))
+                drawCircle(baseHueCol, 7.5.dp.toPx(), Offset(tx, ty))
+                drawCircle(Color.White, 8.dp.toPx(), Offset(tx, ty), style = Stroke(2.2.dp.toPx()))
+                drawCircle(Color.Black.copy(alpha = 0.30f), 9.dp.toPx(), Offset(tx, ty), style = Stroke(1.dp.toPx()))
             }
-
-            Text(
-                "WARM",
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFE85D3F),
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-            Text(
-                "COOL",
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF2563EB),
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
         }
 
-        // Temperature Shift Micro-Slider
+        // Cool Badge Centered Below Wheel (matches Chrome screenshot!)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ColorSnowflakeIcon(Color(0xFF0284C7), Modifier.size(13.dp))
+            Text("Cool", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0284C7))
+        }
+
+        // Bottom Harmonies Bar: ✨ Harmonies | [Comp | Analog | Triad | Split] | Bookmark+ Save
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Cool", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF2563EB))
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ColorHarmonySparkleIcon(palette.accent, Modifier.size(14.dp))
+                Text("Harmonies", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+            }
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF2563EB), Color(0xFF94A3B8), Color(0xFFE85D3F)),
-                        ),
-                    )
-                    .pointerInput(activeArgb) {
-                        detectTapGestures { pos ->
-                            val norm = ((pos.x / size.width.coerceAtLeast(1)) * 2f - 1f).coerceIn(-1f, 1f)
-                            tempShift = norm
-                            onPickColor(StudioPresets.nudgeColor(activeArgb, dHue = norm * 16f))
-                        }
-                    }
-                    .pointerInput(activeArgb) {
-                        detectDragGestures(
-                            onDragEnd = { tempShift = 0f },
-                            onDragCancel = { tempShift = 0f },
-                        ) { change, _ ->
-                            change.consume()
-                            val norm = ((change.position.x / size.width.coerceAtLeast(1)) * 2f - 1f).coerceIn(-1f, 1f)
-                            tempShift = norm
-                            onPickColor(StudioPresets.nudgeColor(activeArgb, dHue = norm * 12f))
-                        }
-                    },
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val tx = ((tempShift + 1f) * 0.5f) * size.width
-                    drawCircle(Color.White, 5.5.dp.toPx(), Offset(tx, size.height * 0.5f))
-                    drawCircle(Color.Black.copy(alpha = 0.25f), 5.5.dp.toPx(), Offset(tx, size.height * 0.5f), style = Stroke(1.dp.toPx()))
+                listOf(
+                    ColorHarmonyKind.COMPLEMENTARY,
+                    ColorHarmonyKind.ANALOGOUS,
+                    ColorHarmonyKind.TRIADIC,
+                    ColorHarmonyKind.SPLIT_COMP,
+                ).forEach { k ->
+                    val sel = harmonyKind == k
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) palette.accent else Color.Transparent)
+                            .clickable { harmonyKind = k }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = k.label,
+                            fontSize = 10.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) Color.White else palette.textSecondary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-            Text("Warm", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE85D3F))
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(9.dp))
+                    .clickable { onSaveHarmonyPalette(harmonyKind, harmonyColors) },
+                contentAlignment = Alignment.Center,
+            ) {
+                ColorBookmarkPlusIcon(palette.textSecondary, Modifier.size(14.dp))
+            }
         }
 
-        // Interactive 6-mode Color Harmonies
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Color Harmony", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-            Text(
-                "+ Save Set",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.accent,
-                modifier = Modifier.clickable { onSaveHarmonyPalette(harmonyKind, harmonyColors) },
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            ColorHarmonyKind.values().forEach { k ->
-                val sel = harmonyKind == k
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (sel) palette.accent else palette.surfaceMuted)
-                        .clickable { harmonyKind = k }
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = k.label,
-                        fontSize = 8.5.sp,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                        color = if (sel) Color.White else palette.textSecondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        // Clickable Harmony Swatch Row
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             harmonyColors.forEach { c ->
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(22.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(7.dp))
                         .background(Color(c))
-                        .border(if (c == activeArgb) 2.dp else 1.dp, if (c == activeArgb) palette.accent else palette.border, RoundedCornerShape(6.dp))
+                        .border(if (c == activeArgb) 2.dp else 1.dp, if (c == activeArgb) palette.accent else palette.border, RoundedCornerShape(7.dp))
                         .clickable { onPickColor(c) },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ColorNudgePill(
+    label: String,
+    textColor: Color,
+    palette: StudioPalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(palette.surfaceMuted)
+            .border(1.dp, palette.border, RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        icon()
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textColor, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ColorTabIcon(tab: ColorTab, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (tab) {
+            ColorTab.TONES -> {
+                val p = w * 0.14f
+                drawRoundRect(color, Offset(p, p), Size(w - p * 2f, h - p * 2f), CornerRadius(2.dp.toPx()), style = sw)
+                drawLine(color, Offset(w * 0.40f, p), Offset(w * 0.40f, h - p), 1.1.dp.toPx())
+                drawLine(color, Offset(w * 0.62f, p), Offset(w * 0.62f, h - p), 1.1.dp.toPx())
+                drawLine(color, Offset(p, h * 0.40f), Offset(w - p, h * 0.40f), 1.1.dp.toPx())
+                drawLine(color, Offset(p, h * 0.62f), Offset(w - p, h * 0.62f), 1.1.dp.toPx())
+            }
+            ColorTab.WHEEL -> {
+                drawCircle(color, w * 0.38f, Offset(w * 0.5f, h * 0.5f), style = sw)
+                drawCircle(color, w * 0.13f, Offset(w * 0.5f, h * 0.5f), style = sw)
+            }
+            ColorTab.MIX -> {
+                drawCircle(color, w * 0.38f, Offset(w * 0.5f, h * 0.5f), style = sw)
+                drawCircle(color, w * 0.08f, Offset(w * 0.36f, h * 0.38f))
+                drawCircle(color, w * 0.08f, Offset(w * 0.60f, h * 0.36f))
+                drawCircle(color, w * 0.08f, Offset(w * 0.34f, h * 0.60f))
+            }
+            ColorTab.MULTI -> {
+                val star = Path().apply {
+                    moveTo(w * 0.48f, h * 0.12f); lineTo(w * 0.57f, h * 0.43f); lineTo(w * 0.88f, h * 0.50f)
+                    lineTo(w * 0.57f, h * 0.58f); lineTo(w * 0.48f, h * 0.88f); lineTo(w * 0.39f, h * 0.58f)
+                    lineTo(w * 0.10f, h * 0.50f); lineTo(w * 0.39f, h * 0.43f); close()
+                }
+                drawPath(star, color, style = sw)
+            }
+            ColorTab.PALETTES -> {
+                val bm = Path().apply {
+                    moveTo(w * 0.24f, h * 0.14f); lineTo(w * 0.76f, h * 0.14f)
+                    lineTo(w * 0.76f, h * 0.86f); lineTo(w * 0.50f, h * 0.68f)
+                    lineTo(w * 0.24f, h * 0.86f); close()
+                }
+                drawPath(bm, color, style = sw)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorSheetChevronDownIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val p = Path().apply { moveTo(w * 0.20f, h * 0.35f); lineTo(w * 0.50f, h * 0.68f); lineTo(w * 0.80f, h * 0.35f) }
+        drawPath(p, color, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun ColorSheetEyeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val eye = Path().apply {
+            moveTo(w * 0.08f, h * 0.50f)
+            quadraticBezierTo(w * 0.50f, h * 0.10f, w * 0.92f, h * 0.50f)
+            quadraticBezierTo(w * 0.50f, h * 0.90f, w * 0.08f, h * 0.50f)
+            close()
+        }
+        drawPath(eye, color, style = sw)
+        drawCircle(color, w * 0.14f, Offset(w * 0.50f, h * 0.50f), style = sw)
+    }
+}
+
+@Composable
+private fun ColorSwapArrowsIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            moveTo(w * 0.20f, h * 0.34f); lineTo(w * 0.80f, h * 0.34f)
+            moveTo(w * 0.62f, h * 0.18f); lineTo(w * 0.80f, h * 0.34f); lineTo(w * 0.62f, h * 0.50f)
+            moveTo(w * 0.80f, h * 0.68f); lineTo(w * 0.20f, h * 0.68f)
+            moveTo(w * 0.38f, h * 0.52f); lineTo(w * 0.20f, h * 0.68f); lineTo(w * 0.38f, h * 0.84f)
+        }
+        drawPath(p, color, style = sw)
+    }
+}
+
+@Composable
+private fun ColorCheckMiniIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val p = Path().apply { moveTo(w * 0.18f, h * 0.52f); lineTo(w * 0.42f, h * 0.76f); lineTo(w * 0.84f, h * 0.26f) }
+        drawPath(p, color, style = Stroke(2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun ColorPlusMiniIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val sw = 1.8.dp.toPx()
+        drawLine(color, Offset(w * 0.50f, h * 0.18f), Offset(w * 0.50f, h * 0.82f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.18f, h * 0.50f), Offset(w * 0.82f, h * 0.50f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ColorSnowflakeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val cx = size.width * 0.5f; val cy = size.height * 0.5f; val r = size.minDimension * 0.42f
+        val sw = 1.35.dp.toPx()
+        for (i in 0 until 3) {
+            val a = i * PI / 3.0
+            val dx = (cos(a) * r).toFloat(); val dy = (sin(a) * r).toFloat()
+            drawLine(color, Offset(cx - dx, cy - dy), Offset(cx + dx, cy + dy), sw, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun ColorFlameIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val p = Path().apply {
+            moveTo(w * 0.52f, h * 0.10f)
+            cubicTo(w * 0.82f, h * 0.38f, w * 0.88f, h * 0.78f, w * 0.50f, h * 0.90f)
+            cubicTo(w * 0.14f, h * 0.78f, w * 0.20f, h * 0.42f, w * 0.52f, h * 0.10f)
+            close()
+        }
+        drawPath(p, color, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun ColorMoonIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val p = Path().apply {
+            moveTo(w * 0.66f, h * 0.14f)
+            cubicTo(w * 0.26f, h * 0.18f, w * 0.18f, h * 0.74f, w * 0.56f, h * 0.86f)
+            cubicTo(w * 0.74f, h * 0.90f, w * 0.84f, h * 0.78f, w * 0.86f, h * 0.68f)
+            cubicTo(w * 0.54f, h * 0.70f, w * 0.46f, h * 0.34f, w * 0.66f, h * 0.14f)
+            close()
+        }
+        drawPath(p, color, style = Stroke(1.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun ColorSunIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val cx = size.width * 0.5f; val cy = size.height * 0.5f
+        val r = size.minDimension * 0.20f
+        drawCircle(color, r, Offset(cx, cy), style = Stroke(1.4.dp.toPx()))
+        for (i in 0 until 8) {
+            val a = i * PI / 4.0
+            val r1 = size.minDimension * 0.32f; val r2 = size.minDimension * 0.44f
+            drawLine(color, Offset(cx + (cos(a) * r1).toFloat(), cy + (sin(a) * r1).toFloat()), Offset(cx + (cos(a) * r2).toFloat(), cy + (sin(a) * r2).toFloat()), 1.3.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun ColorHarmonySparkleIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val p = Path().apply {
+            moveTo(w * 0.45f, h * 0.12f); lineTo(w * 0.54f, h * 0.42f); lineTo(w * 0.84f, h * 0.50f)
+            lineTo(w * 0.54f, h * 0.58f); lineTo(w * 0.45f, h * 0.88f); lineTo(w * 0.36f, h * 0.58f)
+            lineTo(w * 0.08f, h * 0.50f); lineTo(w * 0.36f, h * 0.42f); close()
+        }
+        drawPath(p, color, style = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun ColorBookmarkPlusIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val sw = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val bm = Path().apply {
+            moveTo(w * 0.22f, h * 0.14f); lineTo(w * 0.78f, h * 0.14f)
+            lineTo(w * 0.78f, h * 0.86f); lineTo(w * 0.50f, h * 0.68f)
+            lineTo(w * 0.22f, h * 0.86f); close()
+        }
+        drawPath(bm, color, style = sw)
+        drawLine(color, Offset(w * 0.50f, h * 0.32f), Offset(w * 0.50f, h * 0.52f), 1.3.dp.toPx(), StrokeCap.Round)
+        drawLine(color, Offset(w * 0.40f, h * 0.42f), Offset(w * 0.60f, h * 0.42f), 1.3.dp.toPx(), StrokeCap.Round)
     }
 }
 

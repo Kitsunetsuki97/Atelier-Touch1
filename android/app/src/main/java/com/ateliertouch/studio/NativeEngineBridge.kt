@@ -148,6 +148,11 @@ class NativeEngineBridge {
     fun fillAt(layerId: Int, x: Int, y: Int, argb: Int, tolerance: Float, opacity: Float): Boolean =
         isAvailable && nativeFillAt(handle, layerId, x, y, argb, tolerance, opacity)
 
+    fun fillAtEx(
+        layerId: Int, x: Int, y: Int, argb: Int, tolerance: Float, opacity: Float,
+        sampleAllLayers: Boolean, expandPx: Int = 1,
+    ): Boolean = isAvailable && nativeFillAtEx(handle, layerId, x, y, argb, tolerance, opacity, sampleAllLayers, expandPx)
+
     fun drawShape(
         layerId: Int, shapeKind: Int, argb: Int, size: Float, opacity: Float,
         hardness: Float, x0: Float, y0: Float, x1: Float, y1: Float,
@@ -273,6 +278,32 @@ class NativeEngineBridge {
     ) {
         if (isAvailable) nativeSetBrushExtraDynamics(handle, eraserStyle, blendSubMode, bristleSpread, sampleAllLayers)
     }
+
+    fun setBrushDynamicsEx(
+        roundness: Float = 1.0f,
+        angleDeg: Float = 0.0f,
+        angleJitter: Float = 0.0f,
+        sizeJitter: Float = 0.0f,
+        opacityJitter: Float = 0.0f,
+        hueJitter: Float = 0.0f,
+        velocityTaper: Float = 0.22f,
+        ropeRadiusPx: Float = 0.0f,
+        paintLoad: Float = 1.0f,
+        usePaperAsGrain: Boolean = false,
+        dashStyle: Int = 0,
+    ) {
+        if (isAvailable) {
+            nativeSetBrushDynamicsEx(
+                handle, roundness, angleDeg, angleJitter,
+                sizeJitter, opacityJitter, hueJitter,
+                velocityTaper, ropeRadiusPx, paintLoad,
+                usePaperAsGrain, dashStyle,
+            )
+        }
+    }
+
+    fun decodeAbrAndApplyTip(abrBytes: ByteArray, tipIndex: Int = 0): String =
+        if (isAvailable && abrBytes.size >= 8) nativeDecodeAbrAndApplyTip(handle, abrBytes, tipIndex) else ""
 
     fun setMultiColorBrush(enabled: Boolean, mode: Int, colorsArgb: IntArray) {
         if (isAvailable) nativeSetMultiColorBrush(handle, enabled, mode, colorsArgb)
@@ -713,6 +744,18 @@ class NativeEngineBridge {
         @JvmStatic external fun nativeSetCustomGrainAlpha(handle: Long, alphaBytes: ByteArray, w: Int, h: Int)
         @JvmStatic external fun nativeClearCustomTipGrain(handle: Long, clearTip: Boolean, clearGrain: Boolean)
         @JvmStatic external fun nativeSetBrushExtraDynamics(handle: Long, eraserStyle: Int, blendSubMode: Int, bristleSpread: Float, sampleAllLayers: Boolean)
+        @JvmStatic external fun nativeSetBrushDynamicsEx(
+            handle: Long,
+            roundness: Float, angleDeg: Float, angleJitter: Float,
+            sizeJitter: Float, opacityJitter: Float, hueJitter: Float,
+            velocityTaper: Float, ropeRadiusPx: Float, paintLoad: Float,
+            usePaperAsGrain: Boolean, dashStyle: Int,
+        )
+        @JvmStatic external fun nativeFillAtEx(
+            handle: Long, layerId: Int, x: Int, y: Int, argb: Int,
+            tolerance: Float, opacity: Float, sampleAllLayers: Boolean, expandPx: Int,
+        ): Boolean
+        @JvmStatic external fun nativeDecodeAbrAndApplyTip(handle: Long, abrBytes: ByteArray, tipIndex: Int): String
         @JvmStatic external fun nativeSetMultiColorBrush(handle: Long, enabled: Boolean, mode: Int, colorsArgb: IntArray)
     }
 }

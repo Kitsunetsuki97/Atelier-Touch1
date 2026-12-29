@@ -129,11 +129,33 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (uri != null) {
             ioExecutor.execute {
                 try {
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        val items = StudioPresets.parseAbrSummary(stream)
-                        mainHandler.post {
-                            uiState.update { it.copy(abrImportedCount = it.abrImportedCount + items.size) }
-                            showToast("Parsed ${items.size} .ABR brush tip(s)")
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    if (bytes != null && bytes.size >= 8) {
+                        glHandler.post {
+                            val decoded = bridge.decodeAbrAndApplyTip(bytes, 0)
+                            if (decoded.isNotEmpty()) {
+                                val parts = decoded.split("|")
+                                val count = parts.getOrNull(0)?.toIntOrNull() ?: 1
+                                val activeName = parts.getOrNull(2)?.ifBlank { "ABR Tip" } ?: "ABR Tip"
+                                val dim = parts.getOrNull(3) ?: ""
+                                requestRender()
+                                mainHandler.post {
+                                    uiState.update {
+                                        it.copy(
+                                            abrImportedCount = it.abrImportedCount + count,
+                                            customTipActive = true,
+                                            customTipName = activeName,
+                                        )
+                                    }
+                                    showToast("Loaded $count .ABR tip(s) · Active: $activeName ($dim)")
+                                }
+                            } else {
+                                val items = StudioPresets.parseAbrSummary(bytes.inputStream())
+                                mainHandler.post {
+                                    uiState.update { it.copy(abrImportedCount = it.abrImportedCount + items.size) }
+                                    showToast("Parsed ${items.size} .ABR brush definition(s)")
+                                }
+                            }
                         }
                     }
                 } catch (t: Throwable) {
@@ -1119,6 +1141,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val multiEnabled = cur.multiColorEnabled
                         val multiMode = cur.multiColorMode
                         val multiColors = cur.multiColorStops.toIntArray()
+                        val stab = cur.snapshot.stabilizer
+                        val ropePx = if (stab >= 0.55f) (stab - 0.50f) * 32f else 0f
+                        val velocityTaper = when (brushMode) {
+                            NativeEngineBridge.BRUSH_CALLIGRAPHY, NativeEngineBridge.BRUSH_ROTRING -> 0.42f
+                            NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.BRUSH_CHARCOAL -> 0.28f
+                            else -> brushState.taper * 0.45f
+                        }
+                        val paintLoad = if (brushMode == NativeEngineBridge.BRUSH_OIL || brushMode == NativeEngineBridge.BRUSH_ACRYLIC) {
+                            (0.45f + brushState.flow * 0.55f).coerceIn(0.15f, 1.0f)
+                        } else 1.0f
+                        val roundness = when (brushMode) {
+                            NativeEngineBridge.BRUSH_CALLIGRAPHY -> 0.32f
+                            NativeEngineBridge.BRUSH_MARKER -> 0.46f
+                            else -> 1.0f
+                        }
 
                         glHandler.post {
                             bridge.setBrushParams(
@@ -1131,6 +1168,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 kmMix = brushState.kmMix,
                             )
                             bridge.setBrushExtraDynamics(eraserStyle, blendSubMode, bristleSpread, sampleAllLayers)
+                            bridge.setBrushDynamicsEx(
+                                roundness = roundness,
+                                velocityTaper = velocityTaper,
+                                ropeRadiusPx = ropePx,
+                                paintLoad = paintLoad,
+                                usePaperAsGrain = brushState.grainAmount > 0.35f,
+                            )
                             bridge.setMultiColorBrush(multiEnabled, multiMode, multiColors)
                             bridge.beginStroke(
                                 layerId = layerId,
@@ -2165,12 +2209,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val opNotchesRaw = prefs.getString(KEY_OPACITY_NOTCHES, null)
         val opNotches = opNotchesRaw?.split(",")?.mapNotNull { it.toFloatOrNull() }?.take(4)?.ifEmpty { null }
             ?: listOf(0.25f, 0.50f, 0.85f)
+        val normalizeBrushId: (String) -> String = { raw ->
+            when (raw.trim()) {
+                "rotring" -> "pen"
+                "watercolor" -> "water"
+                "oil_paint" -> "oil"
+                "calligraphy" -> "ink"
+                else -> raw.trim()
+            }
+        }
         val favsRaw = prefs.getString(KEY_FAV_BRUSHES, null)
-        val favs = favsRaw?.split(",")?.map { it.trim() }?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.ifEmpty { null }
-            ?: listOf("pencil", "rotring", "marker", "watercolor", "oil_paint", "eraser")
+        val favs = favsRaw?.split(",")?.map(normalizeBrushId)?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.distinct()?.ifEmpty { null }
+            ?: listOf("pencil", "pen", "marker", "water", "oil", "eraser")
         val pcRaw = prefs.getString(KEY_PENCIL_CASE_SLOTS, null)
-        val pcSlots = pcRaw?.split(",")?.map { it.trim() }?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.take(6)?.takeIf { it.size == 6 }
-            ?: listOf("pencil", "rotring", "marker", "calligraphy", "watercolor", "eraser")
+        val pcSlots = pcRaw?.split(",")?.map(normalizeBrushId)?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.distinct()?.take(6)?.takeIf { it.size == 6 }
+            ?: listOf("pencil", "pen", "marker", "ink", "water", "eraser")
         val railOffsetY = prefs.getFloat(KEY_RAIL_OFFSET_Y, 0f).coerceIn(-130f, 110f)
         val uiScaleModeName = prefs.getString(KEY_UI_SCALE_MODE, UiScaleMode.AUTO.name)
         val uiScaleMode = try { UiScaleMode.valueOf(uiScaleModeName ?: "AUTO") } catch (_: Throwable) { UiScaleMode.AUTO }

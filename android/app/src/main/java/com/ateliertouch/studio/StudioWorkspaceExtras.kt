@@ -519,7 +519,10 @@ fun QuickBrushStripBar(
     onClose: () -> Unit,
 ) {
     var tab by remember { mutableStateOf("favorites") }
-    val activeList = if (tab == "favorites") favoriteIds else recentIds
+    val activeList = remember(tab, favoriteIds, recentIds) {
+        val raw = if (tab == "favorites") favoriteIds else recentIds
+        raw.map { StudioCatalog.getBrush(it).id }.distinct()
+    }
 
     Column(
         modifier = Modifier

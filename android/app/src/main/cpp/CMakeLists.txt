@@ -10,6 +10,7 @@ add_library(atelier_native SHARED
     atelier_fx.cpp
     atelier_studio_ext.cpp
     atelier_watercolor_sim.cpp
+    atelier_abr_codec.cpp
     native_platform.cpp
     jni_surface_bridge.cpp
 )

@@ -20,6 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "atelier_abr_codec.h"
 #include "atelier_engine.h"
 #include "native_platform.h"
 
@@ -239,6 +240,47 @@ float valueNoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+float evalPaperHeight(vec2 pos, int preset) {
+    if (preset == 1) {
+        // Fine Grain Sketch
+        float med = valueNoise(pos * 0.16);
+        float fine = valueNoise(pos * 0.45);
+        float laid = sin(pos.y * 0.72) * 0.08;
+        return clamp(med * 0.55 + fine * 0.45 + laid, 0.0, 1.0);
+    } else if (preset == 2) {
+        // Hot-Press Cotton
+        float rag = valueNoise(pos * 0.09);
+        float fine = valueNoise(pos * 0.34);
+        return clamp(rag * 0.42 + fine * 0.58, 0.0, 1.0);
+    } else if (preset == 3) {
+        // Cold-Press Cotton Block
+        float n1 = valueNoise(pos * 0.08);
+        float n2 = valueNoise(pos * 0.22);
+        float n3 = valueNoise(pos * 0.52);
+        return clamp(n1 * 0.45 + n2 * 0.35 + n3 * 0.20, 0.0, 1.0);
+    } else if (preset == 4) {
+        // Rough Torchon
+        float n1 = valueNoise(pos * 0.06);
+        float n2 = valueNoise(pos * 0.18);
+        float raw = n1 * 0.60 + n2 * 0.40;
+        return clamp(raw * raw * (3.0 - 2.0 * raw), 0.0, 1.0);
+    } else if (preset == 5) {
+        // Linen Canvas Weave
+        vec2 wp = fract(pos / 12.0);
+        float warp = sin(wp.x * 3.1415926);
+        float weft = sin(wp.y * 3.1415926);
+        vec2 cell = floor(pos / 12.0);
+        float chk = mod(cell.x + cell.y, 2.0);
+        return clamp(mix(warp * 0.76 + weft * 0.24, weft * 0.76 + warp * 0.24, chk), 0.0, 1.0);
+    } else {
+        // Laid Charcoal
+        float rib = sin(pos.y * 0.92) * 0.18;
+        float chain = step(0.95, abs(sin(pos.x * 0.075))) * -0.18;
+        float tooth = valueNoise(pos * 0.55);
+        return clamp(tooth * 0.72 + 0.14 + rib + chain, 0.0, 1.0);
+    }
+}
+
 void main() {
     if (uIsTransparent != 0) {
         vec2 cell = floor(vCanvasPos / 28.0);
@@ -253,48 +295,30 @@ void main() {
         return;
     }
 
-    float grain = 0.0;
-    if (uPaperPreset == 1) {
-        // Fine Grain Sketch
-        float med = valueNoise(vCanvasPos * 0.16);
-        float fine = valueNoise(vCanvasPos * 0.45);
-        float laid = sin(vCanvasPos.y * 0.72) * 0.012;
-        grain = ((med * 0.55 + fine * 0.45) - 0.5) * 0.04 + laid;
-    } else if (uPaperPreset == 2) {
-        // Hot-Press Cotton
-        float rag = valueNoise(vCanvasPos * 0.09);
-        float fine = valueNoise(vCanvasPos * 0.34);
-        grain = ((rag * 0.4 + fine * 0.6) - 0.5) * 0.032;
-    } else if (uPaperPreset == 3) {
-        // Cold-Press Block
-        float n1 = valueNoise(vCanvasPos * 0.08);
-        float n2 = valueNoise(vCanvasPos * 0.22);
-        float n3 = valueNoise(vCanvasPos * 0.52);
-        grain = ((n1 * 0.45 + n2 * 0.35 + n3 * 0.20) - 0.5) * 0.075;
-    } else if (uPaperPreset == 4) {
-        // Rough Torchon
-        float n1 = valueNoise(vCanvasPos * 0.06);
-        float n2 = valueNoise(vCanvasPos * 0.18);
-        float raw = n1 * 0.6 + n2 * 0.4;
-        grain = (raw * raw * (3.0 - 2.0 * raw) - 0.5) * 0.115;
-    } else if (uPaperPreset == 5) {
-        // Linen Canvas Weave
-        vec2 wp = fract(vCanvasPos / 12.0);
-        float warp = sin(wp.x * 3.1415926);
-        float weft = sin(wp.y * 3.1415926);
-        vec2 cell = floor(vCanvasPos / 12.0);
-        float chk = mod(cell.x + cell.y, 2.0);
-        float thread = mix(warp * 0.76 + weft * 0.24, weft * 0.76 + warp * 0.24, chk);
-        grain = (thread - 0.5) * 0.085;
-    } else {
-        // Laid Charcoal
-        float rib = sin(vCanvasPos.y * 0.92) * 0.025;
-        float chain = step(0.95, abs(sin(vCanvasPos.x * 0.075))) * -0.025;
-        float tooth = (valueNoise(vCanvasPos * 0.55) - 0.5) * 0.085;
-        grain = rib + chain + tooth;
-    }
+    // 3x3 Sobel directional raking-light embossed relief (ported from src/utils/paperTexture.ts)
+    float stepPx = (uPaperPreset == 4 || uPaperPreset == 3) ? 1.65 : 1.15;
+    float hTL = evalPaperHeight(vCanvasPos + vec2(-stepPx, -stepPx), uPaperPreset);
+    float hT  = evalPaperHeight(vCanvasPos + vec2(0.0,     -stepPx), uPaperPreset);
+    float hTR = evalPaperHeight(vCanvasPos + vec2( stepPx, -stepPx), uPaperPreset);
+    float hL  = evalPaperHeight(vCanvasPos + vec2(-stepPx,  0.0),    uPaperPreset);
+    float hC  = evalPaperHeight(vCanvasPos,                          uPaperPreset);
+    float hR  = evalPaperHeight(vCanvasPos + vec2( stepPx,  0.0),    uPaperPreset);
+    float hBL = evalPaperHeight(vCanvasPos + vec2(-stepPx,  stepPx), uPaperPreset);
+    float hB  = evalPaperHeight(vCanvasPos + vec2(0.0,      stepPx), uPaperPreset);
+    float hBR = evalPaperHeight(vCanvasPos + vec2( stepPx,  stepPx), uPaperPreset);
 
-    vec3 outCol = clamp(uBgColor + grain * uPaperStrength, 0.0, 1.0);
+    float gx = (hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL);
+    float gy = (hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR);
+
+    float reliefScale = (uPaperPreset == 4) ? 2.45 : ((uPaperPreset == 3 || uPaperPreset == 5 || uPaperPreset == 6) ? 1.85 : 1.05);
+    vec3 normal = normalize(vec3(-gx * reliefScale, -gy * reliefScale, 1.0));
+    vec3 lightDir = normalize(vec3(-0.54, -0.62, 0.57));
+    float ndotl = dot(normal, lightDir);
+    float baseDot = lightDir.z;
+    float relief = (ndotl - baseDot) * 0.22 + (hC - 0.5) * 0.055;
+
+    // Subtle warm cotton tooth tone on dark/light stock
+    vec3 outCol = clamp(uBgColor + vec3(relief, relief * 0.99, relief * 0.96) * uPaperStrength, 0.0, 1.0);
     fragColor = vec4(outCol, 1.0);
 }
 )";
@@ -2191,6 +2215,68 @@ JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSet
         }
     }
     host->engine.setMultiColorBrush(enabled == JNI_TRUE, mode, buf, count);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetBrushDynamicsEx(
+    JNIEnv*, jclass, jlong handle,
+    jfloat roundness, jfloat angleDeg, jfloat angleJitter,
+    jfloat sizeJitter, jfloat opacityJitter, jfloat hueJitter,
+    jfloat velocityTaper, jfloat ropeRadiusPx, jfloat paintLoad,
+    jboolean usePaperAsGrain, jint dashStyle
+) {
+    if (auto* host = fromHandle(handle)) {
+        host->engine.setBrushDynamicsEx(
+            roundness, angleDeg, angleJitter,
+            sizeJitter, opacityJitter, hueJitter,
+            velocityTaper, ropeRadiusPx, paintLoad,
+            usePaperAsGrain == JNI_TRUE, dashStyle
+        );
+    }
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeFillAtEx(
+    JNIEnv*, jclass, jlong handle,
+    jint layerId, jint x, jint y, jint argb,
+    jfloat tolerance, jfloat opacity,
+    jboolean sampleAllLayers, jint expandPx
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    return host->engine.fillAtEx(
+        layerId, x, y, static_cast<uint32_t>(argb),
+        tolerance, opacity, sampleAllLayers == JNI_TRUE, expandPx
+    ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDecodeAbrAndApplyTip(
+    JNIEnv* env, jclass, jlong handle, jbyteArray abrBytes, jint tipIndex
+) {
+    auto* host = fromHandle(handle);
+    if (!host || !abrBytes) return env->NewStringUTF("");
+    const jsize len = env->GetArrayLength(abrBytes);
+    if (len < 8) return env->NewStringUTF("");
+
+    std::vector<uint8_t> raw(static_cast<std::size_t>(len));
+    env->GetByteArrayRegion(abrBytes, 0, len, reinterpret_cast<jbyte*>(raw.data()));
+
+    atelier::DecodedAbrPack pack;
+    if (!atelier::decodeAbrBytes(raw.data(), raw.size(), "ABR Brush", pack) || pack.brushes.empty()) {
+        return env->NewStringUTF("");
+    }
+
+    const int32_t idx = std::max(0, std::min(tipIndex, static_cast<int32_t>(pack.brushes.size()) - 1));
+    const auto& chosen = pack.brushes[static_cast<std::size_t>(idx)];
+    host->engine.setCustomTipAlpha(chosen.alpha.data(), chosen.width, chosen.height);
+
+    // Build compact pipe-delimited summary: "<count>|<activeIndex>|<activeName>|<w>x<h>|<name0>;<name1>;..."
+    std::string out = std::to_string(pack.brushes.size()) + "|" +
+        std::to_string(idx) + "|" + chosen.name + "|" +
+        std::to_string(chosen.width) + "x" + std::to_string(chosen.height) + "|";
+    for (std::size_t i = 0; i < pack.brushes.size(); ++i) {
+        if (i > 0) out += ";";
+        out += pack.brushes[i].name;
+    }
+    return env->NewStringUTF(out.c_str());
 }
 
 } // extern "C"

@@ -38,17 +38,6 @@ inline float linearToSrgb(float c) noexcept {
     return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
 }
 
-inline float reflectanceToKS(float r) noexcept {
-    const float rc = clampf(r, 0.001f, 0.999f);
-    const float om = 1.0f - rc;
-    return (om * om) / (2.0f * rc);
-}
-
-inline float ksToReflectance(float ks) noexcept {
-    const float k = std::max(0.0f, ks);
-    return clampf(1.0f + k - std::sqrt(k * k + 2.0f * k), 0.0f, 1.0f);
-}
-
 inline float hash21(int32_t x, int32_t y) noexcept {
     uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
     h = (h ^ (h >> 13)) * 1274126177u;
@@ -742,6 +731,71 @@ void AtelierEngine::stampDabLocked(
 ) {
     if (alpha <= 0.001f || radius <= 0.1f) return;
 
+    // Dashed / Dotted / Dash-Dot precision drafting stroke cadence (ported from precisionTools.ts)
+    if (brushParams_.dashStyle != 0 && mode != BrushMode::Eraser && mode != BrushMode::Smudge) {
+        const float baseUnit = std::max(6.0f, stroke_.baseSize * 1.45f);
+        if (brushParams_.dashStyle == 1) {
+            // Dashed: 2.2x on, 1.4x off
+            const float cycle = baseUnit * 3.6f;
+            if (std::fmod(stroke_.strokeDist, cycle) > baseUnit * 2.2f) return;
+        } else if (brushParams_.dashStyle == 2) {
+            // Dotted: 0.45x on, 1.35x off
+            const float cycle = baseUnit * 1.8f;
+            if (std::fmod(stroke_.strokeDist, cycle) > baseUnit * 0.45f) return;
+        } else if (brushParams_.dashStyle == 3) {
+            // Dash-Dot
+            const float cycle = baseUnit * 4.8f;
+            const float phase = std::fmod(stroke_.strokeDist, cycle);
+            const bool inDash = phase <= baseUnit * 2.0f;
+            const bool inDot = phase >= baseUnit * 3.0f && phase <= baseUnit * 3.55f;
+            if (!inDash && !inDot) return;
+        }
+    }
+
+    // Per-dab Size & Opacity Jitter (ported from brushEngine.ts)
+    if (brushParams_.sizeJitter > 0.005f) {
+        const float j = 1.0f + (nextRandLocked() * 2.0f - 1.0f) * clampf(brushParams_.sizeJitter, 0.0f, 0.85f);
+        radius = std::max(0.45f, radius * j);
+    }
+    if (brushParams_.opacityJitter > 0.005f) {
+        const float j = 1.0f - nextRandLocked() * clampf(brushParams_.opacityJitter, 0.0f, 0.85f);
+        alpha = clampf(alpha * j, 0.01f, 1.0f);
+    }
+
+    // HSV Hue / Color Randomness Jitter per dab
+    if (brushParams_.hueJitter > 0.005f && mode != BrushMode::Eraser && mode != BrushMode::Smudge &&
+        mode != BrushMode::ClearWater && mode != BrushMode::WaterLift) {
+        const float r0 = static_cast<float>(srcR) * (1.0f / 255.0f);
+        const float g0 = static_cast<float>(srcG) * (1.0f / 255.0f);
+        const float b0 = static_cast<float>(srcB) * (1.0f / 255.0f);
+        const float cMax = std::max(r0, std::max(g0, b0));
+        const float cMin = std::min(r0, std::min(g0, b0));
+        const float delta = cMax - cMin;
+        if (delta > 0.004f) {
+            float h = 0.0f;
+            if (cMax == r0) h = std::fmod((g0 - b0) / delta + 6.0f, 6.0f);
+            else if (cMax == g0) h = (b0 - r0) / delta + 2.0f;
+            else h = (r0 - g0) / delta + 4.0f;
+            const float s = cMax > 0.0001f ? (delta / cMax) : 0.0f;
+            const float v = cMax;
+            const float shift = (nextRandLocked() * 2.0f - 1.0f) * clampf(brushParams_.hueJitter, 0.0f, 1.0f) * 3.0f;
+            h = std::fmod(h + shift + 12.0f, 6.0f);
+            const float c = v * s;
+            const float x = c * (1.0f - std::fabs(std::fmod(h, 2.0f) - 1.0f));
+            const float m = v - c;
+            float nr = 0.0f, ng = 0.0f, nb = 0.0f;
+            if (h < 1.0f) { nr = c; ng = x; }
+            else if (h < 2.0f) { nr = x; ng = c; }
+            else if (h < 3.0f) { ng = c; nb = x; }
+            else if (h < 4.0f) { ng = x; nb = c; }
+            else if (h < 5.0f) { nr = x; nb = c; }
+            else { nr = c; nb = x; }
+            srcR = floatToByte(nr + m);
+            srcG = floatToByte(ng + m);
+            srcB = floatToByte(nb + m);
+        }
+    }
+
     // Scatter modes & custom Brush Studio scatter offset individual stamps around the cursor
     const float customScatter = (mode == BrushMode::Splatter) ? std::max(0.65f, brushParams_.scatter) : brushParams_.scatter;
     if (customScatter > 0.01f) {
@@ -756,11 +810,16 @@ void AtelierEngine::stampDabLocked(
 
     const bool hasCustomKernel = (brushParams_.kernel != StampKernel::Round && mode != BrushMode::Eraser && mode != BrushMode::Smudge);
     const float stampSeed = nextRandLocked();
-    const bool isAnisotropic = !hasCustomKernel && (mode == BrushMode::Calligraphy || mode == BrushMode::Marker);
-    const float nibAngle = (mode == BrushMode::Calligraphy) ? -0.61f : dirAngle;
+    const float nibRoundness = clampf(brushParams_.roundness, 0.12f, 1.0f);
+    const float angleOffsetRad = brushParams_.angleDeg * (kPi / 180.0f) +
+        (brushParams_.angleJitter > 0.005f ? (nextRandLocked() * 2.0f - 1.0f) * kPi * brushParams_.angleJitter : 0.0f);
+    const bool isAnisotropic = !hasCustomKernel && (mode == BrushMode::Calligraphy || mode == BrushMode::Marker || nibRoundness < 0.98f);
+    const float nibAngle = ((mode == BrushMode::Calligraphy) ? -0.61f : dirAngle) + angleOffsetRad;
     const float cosA = std::cos(-nibAngle);
     const float sinA = std::sin(-nibAngle);
-    const float aspectY = (mode == BrushMode::Calligraphy) ? 0.34f : (mode == BrushMode::Marker ? 0.45f : 1.0f);
+    const float aspectY = (mode == BrushMode::Calligraphy)
+        ? std::min(0.34f, nibRoundness)
+        : (mode == BrushMode::Marker ? std::min(0.45f, nibRoundness) : nibRoundness);
 
     const float pad = radius + 1.5f;
     // Dec 28 Outside-Canvas Entry Guard: never stamp edge artifacts or empty undo deltas when outside document bounds
@@ -788,7 +847,7 @@ void AtelierEngine::stampDabLocked(
         0.0f,
         0.99f
     );
-    const bool useGrain = (
+    const bool useGrain = brushParams_.usePaperAsGrain || (
         mode == BrushMode::Pencil ||
         mode == BrushMode::Charcoal ||
         mode == BrushMode::Pastel ||
@@ -796,7 +855,48 @@ void AtelierEngine::stampDabLocked(
         mode == BrushMode::Acrylic
     );
     const bool useBristle = (mode == BrushMode::Oil || mode == BrushMode::Acrylic || brushParams_.bristleSpread > 0.12f);
+    const bool useBristleReservoir = useBristle && !hasCustomKernel && customTipAlpha_.empty() &&
+        mode != BrushMode::Eraser && mode != BrushMode::Smudge;
     const bool useKM = brushParams_.kmMix || (mode == BrushMode::PigmentKM || mode == BrushMode::Oil || mode == BrushMode::Watercolor);
+
+    // Initialize or update 10-filament Multi-Bristle Reservoir for Oil / Acrylic / Bristle brushes
+    if (useBristleReservoir) {
+        const float loadRate = clampf(brushParams_.paintLoad, 0.08f, 1.0f);
+        if (!stroke_.bristlesInitialized) {
+            for (int32_t b = 0; b < StrokeState::kBristleCount; ++b) {
+                stroke_.bristleLoad[b] = clampf(loadRate * (0.78f + 0.34f * nextRandLocked()), 0.15f, 1.0f);
+                stroke_.bristleCarryR[b] = static_cast<float>(srcR) * (1.0f / 255.0f);
+                stroke_.bristleCarryG[b] = static_cast<float>(srcG) * (1.0f / 255.0f);
+                stroke_.bristleCarryB[b] = static_cast<float>(srcB) * (1.0f / 255.0f);
+                stroke_.bristleCarryA[b] = 1.0f;
+            }
+            stroke_.bristlesInitialized = true;
+        } else {
+            // Gently deplete bristle paint load along stroke distance & blend wet underlying pigment into bristles
+            const float deplete = (mode == BrushMode::Oil) ? (0.0018f / std::max(0.20f, loadRate)) : (0.0011f / std::max(0.20f, loadRate));
+            float underR = 0.0f, underG = 0.0f, underB = 0.0f, underA = 0.0f;
+            if (mode == BrushMode::Oil && brushParams_.wetMix > 0.05f) {
+                sampleRegionLocked(layer, cx, cy, std::max(2.0f, radius * 0.6f), underR, underG, underB, underA);
+            }
+            for (int32_t b = 0; b < StrokeState::kBristleCount; ++b) {
+                stroke_.bristleLoad[b] = std::max(0.14f, stroke_.bristleLoad[b] - deplete * (0.75f + 0.5f * ((b * 37) % 10) * 0.1f));
+                if (underA > 0.05f && mode == BrushMode::Oil) {
+                    const float invU = 1.0f / underA;
+                    const uint8_t uR = floatToByte(linearToSrgb(underR * invU));
+                    const uint8_t uG = floatToByte(linearToSrgb(underG * invU));
+                    const uint8_t uB = floatToByte(linearToSrgb(underB * invU));
+                    const uint8_t cR = floatToByte(stroke_.bristleCarryR[b]);
+                    const uint8_t cG = floatToByte(stroke_.bristleCarryG[b]);
+                    const uint8_t cB = floatToByte(stroke_.bristleCarryB[b]);
+                    uint8_t mR = cR, mG = cG, mB = cB;
+                    mixKubelkaMunk7BandRgb(cR, cG, cB, uR, uG, uB, clampf(brushParams_.wetMix * 0.14f, 0.02f, 0.20f), mR, mG, mB);
+                    stroke_.bristleCarryR[b] = static_cast<float>(mR) * (1.0f / 255.0f);
+                    stroke_.bristleCarryG[b] = static_cast<float>(mG) * (1.0f / 255.0f);
+                    stroke_.bristleCarryB[b] = static_cast<float>(mB) * (1.0f / 255.0f);
+                }
+            }
+        }
+    }
 
     // Multi-Color Brush (Dec 28 v0.6): Gradient along stroke distance or Order Step/Cycle per dab
     const bool multiActive = multiColor_.enabled && multiColor_.count >= 2 &&
@@ -819,9 +919,11 @@ void AtelierEngine::stampDabLocked(
     }
 
     // Real-time Watercolor Physics Hooks:
-    // 1. Clear Water Brush: paints pure water puddles & reactivates wet pigment without depositing color
+    // 1. Clear Water Brush: paints pure water puddles & reactivates settled/wet pigment without depositing color
     if (mode == BrushMode::ClearWater) {
-        watercolorSim_.depositWaterDab(cx, cy, radius * 1.15f, clampf(alpha * 0.58f, 0.14f, 0.85f), 0.72f);
+        const float waterAmt = clampf(alpha * 0.58f, 0.14f, 0.85f);
+        watercolorSim_.depositWaterDab(cx, cy, radius * 1.15f, waterAmt, 0.72f);
+        watercolorSim_.reactivateWetPigmentDab(cx, cy, radius * 1.05f, clampf(alpha * 0.65f, 0.12f, 0.85f));
         watercolorField_.wetSpot(cx, cy, radius * 1.15f, clampf(alpha * 0.55f, 0.14f, 0.85f));
         ++totalDabsStamped_;
         ++stroke_.dabCount;
@@ -830,6 +932,10 @@ void AtelierEngine::stampDabLocked(
     // 2. Thirsty Lift Sponge: lifts mobile/settled watercolor pigment preferentially off paper peaks
     if (mode == BrushMode::WaterLift) {
         watercolorSim_.liftPigmentDab(cx, cy, radius * 1.05f, clampf(alpha * 0.65f, 0.12f, 0.90f));
+    }
+    // 2b. Eraser over active watercolor cleanly erases water & wet pigment in the fluid sim too
+    if (mode == BrushMode::Eraser) {
+        watercolorSim_.eraseDab(cx, cy, radius * 1.02f, alpha);
     }
     // 3. Watercolor brush: inject live fluid pigment into WatercolorFluidSim for real-time capillary blooming
     if (mode == BrushMode::Watercolor) {
@@ -975,14 +1081,18 @@ void AtelierEngine::stampDabLocked(
                         const float edgeRing = 1.0f + 0.42f * smoothstep(0.62f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
                         falloff *= edgeRing;
                     }
-                    // Directional bristle modulation for Oil, Acrylic & Bristle Spread fan
+                    // Multi-Bristle Reservoir modulation for Oil, Acrylic & Bristle Spread fan
+                    int32_t bristleIdx = -1;
                     if (useBristle && !hasCustomKernel && customTipAlpha_.empty()) {
-                        const float br = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
+                        const float perp = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
+                        const float uPerp = clampf((perp * invR) * 0.5f + 0.5f, 0.0f, 0.999f);
+                        bristleIdx = clampi(static_cast<int32_t>(uPerp * StrokeState::kBristleCount), 0, StrokeState::kBristleCount - 1);
                         const float spread = std::max(0.35f, brushParams_.bristleSpread);
                         const float freq = 1.25f + spread * 1.45f;
                         const float depth = 0.28f + spread * 0.42f;
-                        const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(br * freq));
-                        falloff *= streak;
+                        const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(perp * freq));
+                        const float bLoad = useBristleReservoir ? stroke_.bristleLoad[bristleIdx] : 1.0f;
+                        falloff *= streak * (0.45f + 0.55f * bLoad);
                     }
                     // Custom Bitmap Grain or Paper Tooth interaction
                     if (customGrainW_ > 0 && customGrainH_ > 0 && !customGrainAlpha_.empty()) {
@@ -1006,7 +1116,7 @@ void AtelierEngine::stampDabLocked(
                     const float a = clampf(effAlpha * falloff, 0.0f, 1.0f);
                     if (a <= 0.001f) continue;
 
-                    // Multi-Color Ribbon mode: sample 7-band KM stop perpendicular across brush width
+                    // Multi-Color Ribbon mode or Per-Bristle Oil Reservoir pigment carryover
                     uint8_t pixSrcR = srcR, pixSrcG = srcG, pixSrcB = srcB;
                     float pixSrcRf = srcRf, pixSrcGf = srcGf, pixSrcBf = srcBf;
                     if (multiRibbon) {
@@ -1016,6 +1126,13 @@ void AtelierEngine::stampDabLocked(
                         pixSrcRf = static_cast<float>(pixSrcR) * (1.0f / 255.0f);
                         pixSrcGf = static_cast<float>(pixSrcG) * (1.0f / 255.0f);
                         pixSrcBf = static_cast<float>(pixSrcB) * (1.0f / 255.0f);
+                    } else if (useBristleReservoir && mode == BrushMode::Oil && bristleIdx >= 0) {
+                        pixSrcRf = stroke_.bristleCarryR[bristleIdx];
+                        pixSrcGf = stroke_.bristleCarryG[bristleIdx];
+                        pixSrcBf = stroke_.bristleCarryB[bristleIdx];
+                        pixSrcR = floatToByte(pixSrcRf);
+                        pixSrcG = floatToByte(pixSrcGf);
+                        pixSrcB = floatToByte(pixSrcBf);
                     }
 
                     // Non-destructive Layer Mask Painting (when maskEditing is active on this layer)
@@ -1178,12 +1295,22 @@ bool AtelierEngine::beginStrokeEx(
     stroke_.lastY = y;
     stroke_.smoothedX = x;
     stroke_.smoothedY = y;
+    stroke_.ropeX = x;
+    stroke_.ropeY = y;
     stroke_.lastPressure = p;
     stroke_.smoothedPressure = p;
     stroke_.lastTilt = clampf(tilt, 0.0f, 1.0f);
     stroke_.lastAzimuth = azimuth;
+    stroke_.lastDirAngle = azimuth;
     stroke_.lastTimestampMs = timestampMs;
     stroke_.rngState = static_cast<uint32_t>(timestampMs * 100.0) ^ 0x9E3779B9u;
+    for (int32_t i = 0; i < 4; ++i) {
+        stroke_.histX[i] = x;
+        stroke_.histY[i] = y;
+        stroke_.histP[i] = p;
+        stroke_.histT[i] = stroke_.lastTilt;
+    }
+    stroke_.histCount = 1;
 
     const uint8_t srcR = static_cast<uint8_t>((argb >> 16) & 0xFFu);
     const uint8_t srcG = static_cast<uint8_t>((argb >> 8) & 0xFFu);
@@ -1191,7 +1318,8 @@ bool AtelierEngine::beginStrokeEx(
     const float tiltBoost = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal)
         ? (1.0f + stroke_.lastTilt * 1.15f)
         : (1.0f + stroke_.lastTilt * 0.35f);
-    const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * p) * tiltBoost);
+    const float startTaper = 1.0f - clampf(brushParams_.taper * 0.35f, 0.0f, 0.35f);
+    const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * p) * tiltBoost * startTaper);
     stampWithSymmetryLocked(*layer, x, y, radius, stroke_.baseOpacity, stroke_.hardness, srcR, srcG, srcB, azimuth, stroke_.lastTilt, mode);
     return true;
 }
@@ -1214,10 +1342,27 @@ int32_t AtelierEngine::moveStroke(
         return 0;
     }
 
-    // Apply stroke stabilizer (exponential moving average / lazy feel)
+    // 1. Optional Rope / Pulled-String Stabilizer (ported from brushEngine.ts)
+    float targetX = x;
+    float targetY = y;
+    if (brushParams_.ropeRadiusPx > 1.0f) {
+        const float rdx = x - stroke_.ropeX;
+        const float rdy = y - stroke_.ropeY;
+        const float rDist = std::hypot(rdx, rdy);
+        if (rDist <= brushParams_.ropeRadiusPx) {
+            return 0; // Pointer still inside slack rope radius
+        }
+        const float pull = (rDist - brushParams_.ropeRadiusPx) / rDist;
+        stroke_.ropeX += rdx * pull;
+        stroke_.ropeY += rdy * pull;
+        targetX = stroke_.ropeX;
+        targetY = stroke_.ropeY;
+    }
+
+    // 2. Exponential streamline stabilizer
     const float posAlpha = 1.0f - clampf(stabilizer_, 0.0f, 0.90f);
-    const float nextX = stroke_.smoothedX + (x - stroke_.smoothedX) * posAlpha;
-    const float nextY = stroke_.smoothedY + (y - stroke_.smoothedY) * posAlpha;
+    const float nextX = stroke_.smoothedX + (targetX - stroke_.smoothedX) * posAlpha;
+    const float nextY = stroke_.smoothedY + (targetY - stroke_.smoothedY) * posAlpha;
 
     const float dx = nextX - stroke_.lastX;
     const float dy = nextY - stroke_.lastY;
@@ -1226,11 +1371,37 @@ int32_t AtelierEngine::moveStroke(
 
     const float dirAngle = std::atan2(dy, dx);
     const float dt = clampf(static_cast<float>(timestampMs - stroke_.lastTimestampMs), 1.0f, 64.0f);
+    const float rawVel = dist / dt; // canvas px per ms
+    stroke_.smoothedVel = stroke_.smoothedVel * 0.65f + rawVel * 0.35f;
+    stroke_.lastVelX = dx / dt;
+    stroke_.lastVelY = dy / dt;
+    stroke_.lastDirAngle = dirAngle;
+
     const float rawP = clampf(pressure > 0.0f ? pressure : stroke_.smoothedPressure, 0.02f, 1.0f);
     const float pTarget = std::pow(rawP, pressureGamma_);
     const float pLerp = clampf(1.0f - std::exp(-dt / 10.0f), 0.15f, 0.92f);
     const float nextP = stroke_.smoothedPressure + (pTarget - stroke_.smoothedPressure) * pLerp;
     const float nextTilt = clampf(tilt, 0.0f, 1.0f);
+
+    // Push into 4-point Catmull-Rom control ring
+    if (stroke_.histCount < 4) {
+        const int32_t idx = stroke_.histCount++;
+        stroke_.histX[idx] = nextX;
+        stroke_.histY[idx] = nextY;
+        stroke_.histP[idx] = nextP;
+        stroke_.histT[idx] = nextTilt;
+    } else {
+        for (int32_t i = 0; i < 3; ++i) {
+            stroke_.histX[i] = stroke_.histX[i + 1];
+            stroke_.histY[i] = stroke_.histY[i + 1];
+            stroke_.histP[i] = stroke_.histP[i + 1];
+            stroke_.histT[i] = stroke_.histT[i + 1];
+        }
+        stroke_.histX[3] = nextX;
+        stroke_.histY[3] = nextY;
+        stroke_.histP[3] = nextP;
+        stroke_.histT[3] = nextTilt;
+    }
 
     const float baseStep = std::max(0.5f, stroke_.baseSize * stroke_.spacing);
     const float maxContinuousGap = (stroke_.mode == BrushMode::Splatter)
@@ -1248,17 +1419,43 @@ int32_t AtelierEngine::moveStroke(
     const float startP = stroke_.smoothedPressure;
     const float startTilt = stroke_.lastTilt;
 
+    // Velocity-driven taper: fast sweeps thin cleanly when velocityTaper > 0
+    const float velNorm = clampf(stroke_.smoothedVel * 0.35f, 0.0f, 1.0f);
+    const float velScale = 1.0f - clampf(brushParams_.velocityTaper, 0.0f, 0.85f) * 0.42f * velNorm;
+
+    const auto evalCatmullRom = [](float p0, float p1, float p2, float p3, float t) -> float {
+        const float t2 = t * t;
+        const float t3 = t2 * t;
+        return 0.5f * ((2.0f * p1) +
+            (-p0 + p2) * t +
+            (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+            (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
+    };
+
+    const bool useSpline = (stroke_.histCount >= 4);
+    const float p1x = stroke_.histX[1], p2x = stroke_.histX[2], p3x = stroke_.histX[3];
+    const float p1y = stroke_.histY[1], p2y = stroke_.histY[2], p3y = stroke_.histY[3];
+
     const float stepTravel = dist / static_cast<float>(steps);
     for (int32_t i = 1; i <= steps; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(steps);
-        const float px = startX + dx * t;
-        const float py = startY + dy * t;
+        float px = startX + dx * t;
+        float py = startY + dy * t;
+        if (useSpline) {
+            // Blend Catmull-Rom curve over the current [p2 -> p3] span using mirrored phantom endpoint
+            const float ghostX = p3x + (p3x - p2x);
+            const float ghostY = p3y + (p3y - p2y);
+            const float crX = evalCatmullRom(p1x, p2x, p3x, ghostX, t);
+            const float crY = evalCatmullRom(p1y, p2y, p3y, ghostY, t);
+            px = px * 0.35f + crX * 0.65f;
+            py = py * 0.35f + crY * 0.65f;
+        }
         const float pp = startP + (nextP - startP) * t;
         const float tt = startTilt + (nextTilt - startTilt) * t;
         const float tiltBoost = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal)
             ? (1.0f + tt * 1.15f)
             : (1.0f + tt * 0.35f);
-        const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * pp) * tiltBoost);
+        const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * pp) * tiltBoost * velScale);
         stroke_.strokeDist += stepTravel;
         stampWithSymmetryLocked(*layer, px, py, radius, stroke_.baseOpacity, stroke_.hardness, srcR, srcG, srcB, dirAngle, tt, stroke_.mode);
     }
@@ -1279,6 +1476,29 @@ void AtelierEngine::endStroke() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!stroke_.active && pendingStrokeDeltas_.empty()) return;
     if (Layer* layer = findLayerLocked(stroke_.layerId)) {
+        // Finish-stroke graceful exit taper along exit tangent (ported from brushEngine.ts finishStrokeTaper)
+        const float speed = std::hypot(stroke_.lastVelX, stroke_.lastVelY);
+        if (stroke_.active && brushParams_.taper > 0.08f && speed > 0.18f &&
+            stroke_.mode != BrushMode::Eraser && stroke_.mode != BrushMode::Smudge &&
+            stroke_.mode != BrushMode::ClearWater && stroke_.mode != BrushMode::WaterLift) {
+            const float nx = stroke_.lastVelX / speed;
+            const float ny = stroke_.lastVelY / speed;
+            const float tailLen = clampf(speed * 14.0f * brushParams_.taper, 2.0f, stroke_.baseSize * 2.2f);
+            const int32_t tailSteps = clampi(static_cast<int32_t>(std::ceil(tailLen / std::max(1.0f, stroke_.baseSize * 0.22f))), 2, 8);
+            const uint8_t srcR = static_cast<uint8_t>((stroke_.argb >> 16) & 0xFFu);
+            const uint8_t srcG = static_cast<uint8_t>((stroke_.argb >> 8) & 0xFFu);
+            const uint8_t srcB = static_cast<uint8_t>(stroke_.argb & 0xFFu);
+            const float baseR = std::max(0.45f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * stroke_.smoothedPressure));
+            for (int32_t i = 1; i <= tailSteps; ++i) {
+                const float frac = static_cast<float>(i) / static_cast<float>(tailSteps);
+                const float fade = (1.0f - frac) * (1.0f - frac);
+                const float px = stroke_.lastX + nx * (tailLen * frac);
+                const float py = stroke_.lastY + ny * (tailLen * frac);
+                const float r = std::max(0.35f, baseR * (0.12f + 0.88f * fade));
+                const float op = stroke_.baseOpacity * (0.15f + 0.85f * fade);
+                stampWithSymmetryLocked(*layer, px, py, r, op, stroke_.hardness, srcR, srcG, srcB, stroke_.lastDirAngle, stroke_.lastTilt, stroke_.mode);
+            }
+        }
         finishPendingDeltasLocked(*layer);
     } else {
         pendingStrokeDeltas_.clear();
@@ -1294,12 +1514,58 @@ bool AtelierEngine::fillAt(
     float tolerance,
     float opacity
 ) {
+    return fillAtEx(layerId, seedX, seedY, argb, tolerance, opacity, brushParams_.sampleAllLayers, 1);
+}
+
+bool AtelierEngine::fillAtEx(
+    int32_t layerId,
+    int32_t seedX,
+    int32_t seedY,
+    uint32_t argb,
+    float tolerance,
+    float opacity,
+    bool sampleAllLayers,
+    int32_t expandPx
+) {
     std::lock_guard<std::mutex> lock(mutex_);
     Layer* layer = findLayerLocked(layerId);
     if (!layer || !layer->visible) return false;
     if (seedX < 0 || seedY < 0 || seedX >= canvasWidth_ || seedY >= canvasHeight_) return false;
 
+    const int32_t w = canvasWidth_;
+    const int32_t h = canvasHeight_;
+
+    // Optional Reference All Layers: sample flattened composite of all visible layers so coloring under lineart works seamlessly!
+    std::vector<uint8_t> refComposite;
+    if (sampleAllLayers) {
+        refComposite.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0u);
+        for (int32_t id : layerOrder_) {
+            const Layer* srcLayer = findLayerLocked(id);
+            if (!srcLayer || !srcLayer->visible || srcLayer->kind != 0 || srcLayer->opacity <= 0.001f) continue;
+            for (const auto& kv : srcLayer->tiles) {
+                const int32_t ox = kv.first.tx * kTileSize;
+                const int32_t oy = kv.first.ty * kTileSize;
+                const int32_t rw = std::min(kTileSize, w - ox);
+                const int32_t rh = std::min(kTileSize, h - oy);
+                if (rw <= 0 || rh <= 0) continue;
+                for (int32_t ly = 0; ly < rh; ++ly) {
+                    const uint8_t* spRow = kv.second.pixels.data() + static_cast<std::size_t>(ly) * kTileSize * 4u;
+                    uint8_t* dpRow = refComposite.data() + (static_cast<std::size_t>(oy + ly) * w + ox) * 4u;
+                    for (int32_t lx = 0; lx < rw; ++lx) {
+                        const uint8_t* sp = spRow + lx * 4;
+                        if (sp[3] == 0) continue;
+                        compositePixel(srcLayer->blendMode, srcLayer->opacity, sp, dpRow + lx * 4);
+                    }
+                }
+            }
+        }
+    }
+
     const auto readPixel = [&](int32_t x, int32_t y, uint8_t out[4]) {
+        if (sampleAllLayers) {
+            std::memcpy(out, refComposite.data() + (static_cast<std::size_t>(y) * w + x) * 4u, 4);
+            return;
+        }
         const TileKey key{x / kTileSize, y / kTileSize};
         auto it = layer->tiles.find(key);
         if (it == layer->tiles.end()) {
@@ -1321,12 +1587,14 @@ bool AtelierEngine::fillAt(
     const uint8_t sB = floatToByte((static_cast<float>(argb & 0xFFu) / 255.0f) * fillA);
     const uint8_t sA = floatToByte(fillA);
 
-    if (std::abs(target[0] - sR) <= 2 && std::abs(target[1] - sG) <= 2 &&
+    if (!sampleAllLayers &&
+        std::abs(target[0] - sR) <= 2 && std::abs(target[1] - sG) <= 2 &&
         std::abs(target[2] - sB) <= 2 && std::abs(target[3] - sA) <= 2) {
         return false;
     }
 
     const auto matches = [&](int32_t x, int32_t y) {
+        if (selection_.mode != 0 && !isPixelSelectedLocked(x, y)) return false;
         uint8_t p[4];
         readPixel(x, y, p);
         return std::abs(p[0] - target[0]) <= tol &&
@@ -1336,10 +1604,10 @@ bool AtelierEngine::fillAt(
     };
 
     pendingStrokeDeltas_.clear();
-    const int32_t w = canvasWidth_;
-    const int32_t h = canvasHeight_;
     std::vector<uint8_t> visited(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
     std::queue<int32_t> q;
+    int32_t minFX = w, minFY = h, maxFX = -1, maxFY = -1;
+
     const auto pushSeed = [&](int32_t x, int32_t y) {
         if (x < 0 || x >= w || y < 0 || y >= h) return;
         const std::size_t idx = static_cast<std::size_t>(y) * w + x;
@@ -1347,6 +1615,45 @@ bool AtelierEngine::fillAt(
         if (!matches(x, y)) return;
         visited[idx] = 1;
         q.push((y << 16) | (x & 0xFFFF));
+    };
+
+    const auto writeFilledPixel = [&](int32_t x, int32_t y, float cov) {
+        const TileKey key{x / kTileSize, y / kTileSize};
+        auto it = layer->tiles.find(key);
+        if (it == layer->tiles.end()) {
+            if (layer->alphaLock) return;
+            captureTileBeforeStrokeLocked(*layer, key);
+            it = layer->tiles.emplace(key, TileData{}).first;
+            layer->clearedTiles.erase(key);
+        } else {
+            captureTileBeforeStrokeLocked(*layer, key);
+        }
+        const int32_t localX = x - key.tx * kTileSize;
+        const int32_t localY = y - key.ty * kTileSize;
+        uint8_t* p = it->second.pixels.data() + (localY * kTileSize + localX) * 4;
+        if (layer->alphaLock && p[3] == 0) return;
+
+        if (cov >= 0.999f) {
+            p[0] = sR;
+            p[1] = sG;
+            p[2] = sB;
+            p[3] = layer->alphaLock ? p[3] : sA;
+        } else {
+            const float effA = fillA * cov;
+            const float invA = 1.0f - effA;
+            const float sr = (static_cast<float>((argb >> 16) & 0xFFu) / 255.0f) * effA;
+            const float sg = (static_cast<float>((argb >> 8) & 0xFFu) / 255.0f) * effA;
+            const float sb = (static_cast<float>(argb & 0xFFu) / 255.0f) * effA;
+            const float dR = static_cast<float>(p[0]) * (1.0f / 255.0f);
+            const float dG = static_cast<float>(p[1]) * (1.0f / 255.0f);
+            const float dB = static_cast<float>(p[2]) * (1.0f / 255.0f);
+            const float dA = static_cast<float>(p[3]) * (1.0f / 255.0f);
+            p[0] = floatToByte(sr + dR * invA);
+            p[1] = floatToByte(sg + dG * invA);
+            p[2] = floatToByte(sb + dB * invA);
+            p[3] = layer->alphaLock ? p[3] : floatToByte(effA + dA * invA);
+        }
+        layer->dirtyTiles.insert(key);
     };
 
     pushSeed(seedX, seedY);
@@ -1367,35 +1674,44 @@ bool AtelierEngine::fillAt(
             visited[static_cast<std::size_t>(sy) * w + rx] = 1;
         }
 
-        const int32_t ty = sy / kTileSize;
-        const int32_t localY = sy - ty * kTileSize;
+        if (lx < minFX) minFX = lx;
+        if (rx > maxFX) maxFX = rx;
+        if (sy < minFY) minFY = sy;
+        if (sy > maxFY) maxFY = sy;
+
         for (int32_t x = lx; x <= rx; ++x) {
-            const TileKey key{x / kTileSize, ty};
-            auto it = layer->tiles.find(key);
-            if (it == layer->tiles.end()) {
-                if (layer->alphaLock) continue;
-                captureTileBeforeStrokeLocked(*layer, key);
-                it = layer->tiles.emplace(key, TileData{}).first;
-                layer->clearedTiles.erase(key);
-            } else {
-                captureTileBeforeStrokeLocked(*layer, key);
-            }
-            const int32_t localX = x - key.tx * kTileSize;
-            uint8_t* p = it->second.pixels.data() + (localY * kTileSize + localX) * 4;
-            if (!layer->alphaLock || p[3] > 0) {
-                p[0] = sR;
-                p[1] = sG;
-                p[2] = sB;
-                p[3] = layer->alphaLock ? p[3] : sA;
-                layer->dirtyTiles.insert(key);
-            }
+            writeFilledPixel(x, sy, 1.0f);
             if (sy > 0) pushSeed(x, sy - 1);
             if (sy + 1 < h) pushSeed(x, sy + 1);
         }
     }
 
+    // 1px Anti-Aliased Edge Dilation (ported from blendAndFillEngine.ts: eliminates white lineart halo!)
+    const int32_t dilateSteps = clampi(expandPx, 0, 2);
+    if (dilateSteps > 0 && maxFX >= minFX) {
+        const int32_t bx0 = std::max(0, minFX - dilateSteps);
+        const int32_t bx1 = std::min(w - 1, maxFX + dilateSteps);
+        const int32_t by0 = std::max(0, minFY - dilateSteps);
+        const int32_t by1 = std::min(h - 1, maxFY + dilateSteps);
+        for (int32_t y = by0; y <= by1; ++y) {
+            for (int32_t x = bx0; x <= bx1; ++x) {
+                const std::size_t idx = static_cast<std::size_t>(y) * w + x;
+                if (visited[idx]) continue;
+                if (selection_.mode != 0 && !isPixelSelectedLocked(x, y)) continue;
+                int32_t nbrCount = 0;
+                if (x > 0 && visited[idx - 1]) ++nbrCount;
+                if (x + 1 < w && visited[idx + 1]) ++nbrCount;
+                if (y > 0 && visited[idx - w]) ++nbrCount;
+                if (y + 1 < h && visited[idx + w]) ++nbrCount;
+                if (nbrCount > 0) {
+                    writeFilledPixel(x, y, nbrCount >= 2 ? 0.92f : 0.68f);
+                }
+            }
+        }
+    }
+
     finishPendingDeltasLocked(*layer);
-    return true;
+    return maxFX >= minFX;
 }
 
 bool AtelierEngine::drawShape(
@@ -2969,6 +3285,33 @@ void AtelierEngine::clearCustomTipGrain(bool clearTip, bool clearGrain) {
         customGrainAlpha_.clear();
         customGrainW_ = customGrainH_ = 0;
     }
+}
+
+void AtelierEngine::setBrushDynamicsEx(
+    float roundness,
+    float angleDeg,
+    float angleJitter,
+    float sizeJitter,
+    float opacityJitter,
+    float hueJitter,
+    float velocityTaper,
+    float ropeRadiusPx,
+    float paintLoad,
+    bool usePaperAsGrain,
+    int32_t dashStyle
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    brushParams_.roundness = clampf(roundness, 0.12f, 1.0f);
+    brushParams_.angleDeg = clampf(angleDeg, -180.0f, 180.0f);
+    brushParams_.angleJitter = clampf(angleJitter, 0.0f, 1.0f);
+    brushParams_.sizeJitter = clampf(sizeJitter, 0.0f, 1.0f);
+    brushParams_.opacityJitter = clampf(opacityJitter, 0.0f, 1.0f);
+    brushParams_.hueJitter = clampf(hueJitter, 0.0f, 1.0f);
+    brushParams_.velocityTaper = clampf(velocityTaper, 0.0f, 1.0f);
+    brushParams_.ropeRadiusPx = clampf(ropeRadiusPx, 0.0f, 64.0f);
+    brushParams_.paintLoad = clampf(paintLoad, 0.08f, 1.0f);
+    brushParams_.usePaperAsGrain = usePaperAsGrain;
+    brushParams_.dashStyle = clampi(dashStyle, 0, 3);
 }
 
 } // namespace atelier

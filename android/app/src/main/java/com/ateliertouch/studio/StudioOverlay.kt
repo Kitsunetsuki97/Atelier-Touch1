@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1291,15 +1292,27 @@ fun StudioOverlay(
             }
         }
 
-        // --- v0.6 5-TAB COLOR STUDIO SHEET ---
+        // --- v0.6 5-TAB COLOR STUDIO BOTTOM SHEET (matches Chrome_123315) ---
+        if (state.showColorPopover) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x22000000))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = onToggleColorPopover,
+                    ),
+            )
+        }
         AnimatedVisibility(
             visible = state.showColorPopover,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(start = 12.dp, bottom = 74.dp),
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
             ColorStudioSheet(
                 state = state,
@@ -1488,6 +1501,16 @@ fun StudioOverlay(
                 onOpenBrushStudio = { onSetModal(ActiveModal.BRUSH_STUDIO) },
                 onImportAbr = onImportAbr,
                 onClose = { onSetModal(ActiveModal.NONE) },
+                onToggleFavorite = ext.onToggleFavoriteBrush,
+                onOpenTipGrain = { onSetModal(ActiveModal.TIP_GRAIN) },
+                onSelectSmudge = {
+                    onSelectBrushFromLibrary("blend")
+                    onSetModal(ActiveModal.NONE)
+                },
+                onSelectEraser = {
+                    onSelectBrushFromLibrary("eraser")
+                    onSetModal(ActiveModal.NONE)
+                },
             )
             ActiveModal.BRUSH_STUDIO -> BrushStudioModal(
                 state = state, palette = palette, profile = profile,
@@ -1540,14 +1563,45 @@ fun StudioOverlay(
                 onClose = { onSetModal(ActiveModal.NONE) },
             )
             ActiveModal.QUICK_MENU -> QuickMenuOverlay(
+                state = state,
                 palette = palette,
-                onUndo = onUndo,
-                onRedo = onRedo,
-                onClearLayer = { onClearLayer(state.snapshot.activeLayerId) },
-                onFlipCanvas = onToggleViewFlipX,
-                onNewLayer = onCreateLayer,
-                onEyedropper = { onSelectToolMode(ToolMode.EYEDROPPER) },
+                onOpenStabilizer = { onSetModal(ActiveModal.BRUSH_STUDIO) },
+                onToggleBW = onToggleValueCheckBW,
+                onCopy = onCopySelection,
+                onPaste = onPasteClipboard,
+                onToggleHideUi = ext.onToggleTopBarCollapsed,
+                onToggleLasso = {
+                    onSelectToolMode(if (state.toolMode == ToolMode.SELECT_LASSO) ToolMode.BRUSH else ToolMode.SELECT_LASSO)
+                },
                 onFitCanvas = onFitCanvas,
+                onFlipCanvas = onToggleViewFlipX,
+                onToggleLockRotation = onToggleLockRotation,
+                onToggleLockZoom = onToggleLockZoom,
+                onToggleDrafting = {
+                    val next = if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) PrecisionDraftingMode.RULER else PrecisionDraftingMode.OFF
+                    ext.onUpdatePrecisionDrafting(state.precisionDrafting.copy(mode = next))
+                },
+                onOpenAdjustments = { onSetModal(ActiveModal.ADJUSTMENTS) },
+                onToggleTrace = {
+                    if (state.reference.bitmap == null) onPickReference()
+                    else onUpdateReference(state.reference.copy(traceMode = !state.reference.traceMode, visible = true))
+                },
+                onOpenText = { ext.onUpdateTextDraft(state.textDraft.copy(active = true)) },
+                onToggleShapes = {
+                    onSelectToolMode(if (state.toolMode == ToolMode.SHAPE) ToolMode.BRUSH else ToolMode.SHAPE)
+                },
+                onOpenEffects = { onSetModal(ActiveModal.EFFECTS) },
+                onToggleLiquify = {
+                    onSelectToolMode(if (state.toolMode == ToolMode.LIQUIFY) ToolMode.BRUSH else ToolMode.LIQUIFY)
+                },
+                onOpenPoses = { onSetModal(ActiveModal.ONLINE_POSES) },
+                onToggleVideos = {
+                    ext.onUpdateVideoWindow(state.videoInspiration.copy(visible = !state.videoInspiration.visible))
+                },
+                onOpenReplay = { onSetModal(ActiveModal.TIMELAPSE) },
+                onToggleAnimAssist = onToggleAnimAssist,
+                onTogglePoseTimer = onTogglePoseTimer,
+                onDryWatercolor = onDryPaperAll,
                 onToggleTheme = onToggleTheme,
                 onClose = { onSetModal(ActiveModal.NONE) },
             )
@@ -2170,15 +2224,15 @@ private fun VerticalDockToolGlyph(
     isActive: Boolean,
     isDark: Boolean,
 ) {
-    Canvas(modifier = Modifier.size(width = 22.dp, height = 38.dp)) {
+    Canvas(modifier = Modifier.size(width = 21.dp, height = 37.dp)) {
         val w = size.width
         val h = size.height
         val cx = w / 2f
-        val sw = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thinSw = 0.95.dp.toPx()
-        val bodyFill = if (isDark) Color(0xFF2D313F) else Color(0xFFF3F5F8)
-        val collarFill = if (isDark) Color(0xFF3E4457) else Color(0xFFE3E7EE)
-        val tipTint = if (isActive) activePigment.copy(alpha = 0.85f) else color.copy(alpha = 0.55f)
+        val sw = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val thinSw = 0.85.dp.toPx()
+        val bodyFill = if (isDark) Color(0xFF282D3A) else Color(0xFFF5F6F9)
+        val collarFill = if (isDark) Color(0xFF394052) else Color(0xFFE5E8EF)
+        val tipTint = if (isActive) Color(0xFFE55A3C) else color.copy(alpha = 0.45f)
 
         when (brushId) {
             "pencil" -> {
