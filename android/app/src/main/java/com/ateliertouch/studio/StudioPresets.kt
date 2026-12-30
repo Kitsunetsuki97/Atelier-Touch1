@@ -2,6 +2,7 @@ package com.ateliertouch.studio
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.InputStream
@@ -48,6 +49,13 @@ data class AbrBrushInfo(
     val name: String,
     val width: Int,
     val height: Int,
+)
+
+data class GbrBrushTip(
+    val name: String,
+    val width: Int,
+    val height: Int,
+    val alpha: ByteArray,
 )
 
 object StudioPresets {
@@ -272,5 +280,96 @@ object StudioPresets {
         dos.write(plane)
         dos.flush()
         return out.toByteArray()
+    }
+
+    /**
+     * Binary GIMP .GBR (v1 & v2) brush tip decoder -> 96x96 grayscale alpha mask for C++20 engine.
+     */
+    fun decodeGbrBrush(bytes: ByteArray, targetSize: Int = 96): GbrBrushTip? {
+        if (bytes.size < 28) return null
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        val headerSize = buf.int
+        val version = buf.int
+        val width = buf.int
+        val height = buf.int
+        val bpp = buf.int
+        if (headerSize < 20 || headerSize >= bytes.size) return null
+        if (width !in 1..2048 || height !in 1..2048) return null
+        if (bpp != 1 && bpp != 4) return null
+
+        val nameOffset = if (version >= 2) {
+            if (headerSize < 28) return null
+            val magic = String(bytes, 20, 4, Charsets.US_ASCII)
+            if (magic != "GIMP") return null
+            28
+        } else {
+            20
+        }
+        val nameLen = (headerSize - nameOffset).coerceAtLeast(0)
+        val rawName = if (nameLen > 0) {
+            String(bytes, nameOffset, nameLen, Charsets.UTF_8).trimEnd('\u0000').trim()
+        } else {
+            ""
+        }
+        val label = rawName.ifBlank { "GIMP Tip" }
+        val expectedPixels = width * height
+        if (headerSize + expectedPixels * bpp > bytes.size) return null
+
+        val out = ByteArray(targetSize * targetSize)
+        for (dy in 0 until targetSize) {
+            val sy = ((dy + 0.5f) * height / targetSize).toInt().coerceIn(0, height - 1)
+            for (dx in 0 until targetSize) {
+                val sx = ((dx + 0.5f) * width / targetSize).toInt().coerceIn(0, width - 1)
+                val srcIdx = sy * width + sx
+                val aVal = if (bpp == 1) {
+                    bytes[headerSize + srcIdx].toInt() and 0xFF
+                } else {
+                    val base = headerSize + srcIdx * 4
+                    val r = bytes[base].toInt() and 0xFF
+                    val g = bytes[base + 1].toInt() and 0xFF
+                    val b = bytes[base + 2].toInt() and 0xFF
+                    val a = bytes[base + 3].toInt() and 0xFF
+                    if (a < 250) a else (255 - (0.299f * r + 0.587f * g + 0.114f * b).roundToInt()).coerceIn(0, 255)
+                }
+                out[dy * targetSize + dx] = aVal.toByte()
+            }
+        }
+        return GbrBrushTip(name = label, width = targetSize, height = targetSize, alpha = out)
+    }
+
+    /**
+     * Atelier JSON Brush Pack importer (compatible with BrushPackExporter.buildJsonPack).
+     */
+    fun parseJsonBrushPack(raw: String): List<Pair<String, BrushTuningState>> {
+        return try {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("brushes") ?: return emptyList()
+            val out = ArrayList<Pair<String, BrushTuningState>>()
+            for (i in 0 until arr.length().coerceAtMost(64)) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "pencil").let { candidate ->
+                    if (StudioCatalog.BRUSH_BY_ID.containsKey(candidate)) candidate else "pencil"
+                }
+                val name = o.optString("name", "Imported Brush ${i + 1}").ifBlank { "Imported Brush ${i + 1}" }
+                val base = StudioCatalog.getBrush(id)
+                val tuning = BrushTuningState(
+                    brushId = id,
+                    size = o.optDouble("size", base.defaultSize.toDouble()).toFloat().coerceIn(1f, 300f),
+                    opacity = o.optDouble("opacity", base.defaultOpacity.toDouble()).toFloat().coerceIn(0.05f, 1f),
+                    flow = o.optDouble("flow", base.defaultFlow.toDouble()).toFloat().coerceIn(0.05f, 1f),
+                    hardness = o.optDouble("hardness", base.defaultHardness.toDouble()).toFloat().coerceIn(0f, 1f),
+                    spacing = o.optDouble("spacing", base.defaultSpacing.toDouble()).toFloat().coerceIn(0.02f, 1f),
+                    scatter = o.optDouble("scatter", base.defaultScatter.toDouble()).toFloat().coerceIn(0f, 1f),
+                    taper = o.optDouble("taper", base.defaultTaper.toDouble()).toFloat().coerceIn(0f, 1f),
+                    grainAmount = o.optDouble("grainAmount", base.defaultGrain.toDouble()).toFloat().coerceIn(0f, 1f),
+                    wetMix = o.optDouble("wetMix", base.defaultWetMix.toDouble()).toFloat().coerceIn(0f, 1f),
+                    kmMix = o.optBoolean("kmMix", base.defaultKmMix),
+                )
+                out.add(name to tuning)
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 }

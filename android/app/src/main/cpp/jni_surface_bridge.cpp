@@ -741,7 +741,7 @@ public:
 
         bool needsBlendFbo = valueCheckBW;
         for (const auto& layer : summaries) {
-            if (isLayerVisibleEff(layer) && (layer.blendMode != 0 || (layer.kind == 1 && layer.adjustment.kind != 0))) {
+            if (isLayerVisibleEff(layer) && (layer.blendMode != 0 || layer.clipped || (layer.kind == 1 && layer.adjustment.kind != 0))) {
                 needsBlendFbo = true;
                 break;
             }
@@ -808,6 +808,40 @@ public:
             }
         };
 
+        const auto drawClippedLayerTiles = [&](const atelier::LayerSummary& layer, const atelier::LayerSummary& baseLayer) {
+            glUseProgram(tileProgram_);
+            glUniform2f(tileLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+            glUniform2f(tileLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            glUniform2f(tileLocPan_, panX, panY);
+            glUniform1f(tileLocZoom_, safeZoom);
+            glUniform1f(tileLocRotation_, rotationRad);
+            glUniform1i(tileLocFlipX_, viewFlipX ? 1 : 0);
+            glUniform1i(tileLocTex_, 0);
+            glActiveTexture(GL_TEXTURE0);
+            for (const auto& kv : tileTextures_) {
+                if (kv.first.layerId != layer.id) continue;
+                const auto baseIt = tileTextures_.find(GpuTileKey{baseLayer.id, kv.first.tx, kv.first.ty});
+                if (baseIt == tileTextures_.end()) continue;
+                glUniform4f(
+                    tileLocRect_,
+                    static_cast<float>(kv.first.tx * atelier::kTileSize),
+                    static_cast<float>(kv.first.ty * atelier::kTileSize),
+                    static_cast<float>(atelier::kTileSize),
+                    static_cast<float>(atelier::kTileSize)
+                );
+                glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                glUniform1f(tileLocOpacity_, layer.opacity);
+                glBindTexture(GL_TEXTURE_2D, kv.second);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+                glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
+                glUniform1f(tileLocOpacity_, baseLayer.opacity);
+                glBindTexture(GL_TEXTURE_2D, baseIt->second);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            }
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        };
+
         const auto drawWatercolorOverlayPass = [&]() {
             if (!hasWcOverlay || wcOverlayTex_ == 0) return;
             glEnable(GL_BLEND);
@@ -863,20 +897,88 @@ public:
             GLuint altFbo = sceneFboB_;
             GLuint altTex = sceneTexB_;
 
+            const atelier::LayerSummary* clipBase = nullptr;
             for (const auto& layer : summaries) {
-                if (!isLayerVisibleEff(layer)) continue;
+                if (layer.kind == 2) continue;
+                const bool visibleEff = isLayerVisibleEff(layer);
+                if (layer.kind == 0 && !layer.clipped) {
+                    clipBase = visibleEff ? &layer : nullptr;
+                }
+                if (!visibleEff) continue;
+                if (layer.clipped && !clipBase) continue;
+
                 if (layer.kind == 1 && layer.adjustment.kind != 0 && adjProgram_) {
-                    // Real-time non-destructive GPU Adjustment Layer pass
+                    // Real-time non-destructive GPU Adjustment Layer pass (full-canvas or clipped to clipBase)
+                    if (layer.clipped && clipBase != nullptr) {
+                        // 1. Render clipBase alpha mask into layerFbo_
+                        glBindFramebuffer(GL_FRAMEBUFFER, layerFbo_);
+                        glDisable(GL_BLEND);
+                        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                        glClear(GL_COLOR_BUFFER_BIT);
+                        glEnable(GL_BLEND);
+                        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                        drawLayerTiles(*clipBase, clipBase->opacity);
+
+                        // 2. Render adjusted curTex into layerFbo_ multiplied by clipBase alpha (DST_ALPHA, ZERO)
+                        glBlendFunc(GL_DST_ALPHA, GL_ZERO);
+                        glUseProgram(adjProgram_);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, curTex);
+                        glUniform1i(adjLocTex_, 0);
+                        glUniform1i(adjLocKind_, layer.adjustment.kind);
+                        glUniform3f(adjLocParams_, layer.adjustment.p0, layer.adjustment.p1, layer.adjustment.p2);
+                        glUniform1f(adjLocOpacity_, layer.opacity);
+                        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+                        // 3. Composite clipped adjusted layerTex_ over curTex into altFbo (Normal mode)
+                        glBindFramebuffer(GL_FRAMEBUFFER, altFbo);
+                        glDisable(GL_BLEND);
+                        glUseProgram(blendProgram_);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, curTex);
+                        glUniform1i(blendLocDst_, 0);
+                        glActiveTexture(GL_TEXTURE1);
+                        glBindTexture(GL_TEXTURE_2D, layerTex_);
+                        glUniform1i(blendLocSrc_, 1);
+                        glUniform1i(blendLocMode_, 0);
+                        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                    } else {
+                        glBindFramebuffer(GL_FRAMEBUFFER, altFbo);
+                        glDisable(GL_BLEND);
+                        glUseProgram(adjProgram_);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, curTex);
+                        glUniform1i(adjLocTex_, 0);
+                        glUniform1i(adjLocKind_, layer.adjustment.kind);
+                        glUniform3f(adjLocParams_, layer.adjustment.p0, layer.adjustment.p1, layer.adjustment.p2);
+                        glUniform1f(adjLocOpacity_, layer.opacity);
+                        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                    }
+                    std::swap(curFbo, altFbo);
+                    std::swap(curTex, altTex);
+                } else if (layer.clipped) {
+                    // Render clipped raster layer into layerFbo_ masked by clipBase effective alpha
+                    glBindFramebuffer(GL_FRAMEBUFFER, layerFbo_);
+                    glDisable(GL_BLEND);
+                    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                    glEnable(GL_BLEND);
+                    drawClippedLayerTiles(layer, *clipBase);
+
                     glBindFramebuffer(GL_FRAMEBUFFER, altFbo);
                     glDisable(GL_BLEND);
-                    glUseProgram(adjProgram_);
+                    glUseProgram(blendProgram_);
                     glActiveTexture(GL_TEXTURE0);
                     glBindTexture(GL_TEXTURE_2D, curTex);
-                    glUniform1i(adjLocTex_, 0);
-                    glUniform1i(adjLocKind_, layer.adjustment.kind);
-                    glUniform3f(adjLocParams_, layer.adjustment.p0, layer.adjustment.p1, layer.adjustment.p2);
-                    glUniform1f(adjLocOpacity_, layer.opacity);
+                    glUniform1i(blendLocDst_, 0);
+                    glActiveTexture(GL_TEXTURE1);
+                    glBindTexture(GL_TEXTURE_2D, layerTex_);
+                    glUniform1i(blendLocSrc_, 1);
+                    glUniform1i(blendLocMode_, layer.blendMode);
                     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                    glActiveTexture(GL_TEXTURE0);
                     std::swap(curFbo, altFbo);
                     std::swap(curTex, altTex);
                 } else if (layer.blendMode == 0) {

@@ -2,6 +2,7 @@ package com.ateliertouch.studio
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -184,6 +186,31 @@ object ProceduralTipGrainFactory {
         "Cold Press", "Canvas Weave", "Charcoal Laid", "Fine Stipple",
         "Crosshatch", "Organic Stone",
     )
+    val BUNDLED_TIP_ASSETS: List<Pair<String, String>> = listOf(
+        "Charcoal Chunk" to "textures/tips/charcoal-chunk.png",
+        "Flat Bristle" to "textures/tips/flat-bristle.png",
+        "Watercolor Bloom" to "textures/tips/watercolor-bloom.png",
+    )
+    val BUNDLED_GRAIN_ASSETS: List<Pair<String, String>> = listOf(
+        "Cold Press Rag" to "textures/papers/cold-press-watercolor.png",
+        "Fine Sketchbook" to "textures/papers/fine-sketchbook.png",
+        "Laid Charcoal" to "textures/papers/laid-charcoal-paper.png",
+        "Linen Weave" to "textures/papers/linen-canvas-weave.png",
+        "Rough Cotton" to "textures/papers/rough-cotton-rag.png",
+    )
+
+    fun loadBundledAssetAlpha(context: Context, assetPath: String, targetSize: Int = 96): ByteArray? {
+        return try {
+            context.assets.open(assetPath).use { stream ->
+                val bmp = BitmapFactory.decodeStream(stream) ?: return null
+                val alpha = extractAlphaFromBitmap(bmp, targetSize)
+                bmp.recycle()
+                alpha
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     fun generateTipAlpha(presetIndex: Int, size: Int = 96): ByteArray {
         val out = ByteArray(size * size)
@@ -309,11 +336,20 @@ fun TipGrainCreatorModal(
     onPickGrainPng: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) } // 0 = Tip, 1 = Grain
     var selectedPreset by remember { mutableIntStateOf(0) }
-    val previewAlpha = remember(tab, selectedPreset) {
-        if (tab == 0) ProceduralTipGrainFactory.generateTipAlpha(selectedPreset)
-        else ProceduralTipGrainFactory.generateGrainAlpha(selectedPreset)
+    var selectedAssetIndex by remember { mutableIntStateOf(-1) }
+    val bundledAssets = if (tab == 0) ProceduralTipGrainFactory.BUNDLED_TIP_ASSETS else ProceduralTipGrainFactory.BUNDLED_GRAIN_ASSETS
+    val previewAlpha = remember(tab, selectedPreset, selectedAssetIndex) {
+        if (selectedAssetIndex in bundledAssets.indices) {
+            ProceduralTipGrainFactory.loadBundledAssetAlpha(context, bundledAssets[selectedAssetIndex].second)
+                ?: if (tab == 0) ProceduralTipGrainFactory.generateTipAlpha(selectedPreset)
+                else ProceduralTipGrainFactory.generateGrainAlpha(selectedPreset)
+        } else {
+            if (tab == 0) ProceduralTipGrainFactory.generateTipAlpha(selectedPreset)
+            else ProceduralTipGrainFactory.generateGrainAlpha(selectedPreset)
+        }
     }
     val previewBmp = remember(previewAlpha) {
         ProceduralTipGrainFactory.alphaToPreviewBitmap(previewAlpha)
@@ -338,8 +374,8 @@ fun TipGrainCreatorModal(
                 onClose = onDismiss,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioChip(label = "Brush Tip", selected = tab == 0, palette = palette, onClick = { tab = 0; selectedPreset = 0 })
-                StudioChip(label = "Paper Grain", selected = tab == 1, palette = palette, onClick = { tab = 1; selectedPreset = 0 })
+                StudioChip(label = "Brush Tip", selected = tab == 0, palette = palette, onClick = { tab = 0; selectedPreset = 0; selectedAssetIndex = -1 })
+                StudioChip(label = "Paper Grain", selected = tab == 1, palette = palette, onClick = { tab = 1; selectedPreset = 0; selectedAssetIndex = -1 })
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -362,9 +398,9 @@ fun TipGrainCreatorModal(
                                 val idx = rowIdx * 2 + colIdx
                                 StudioChip(
                                     label = label,
-                                    selected = selectedPreset == idx,
+                                    selected = selectedAssetIndex < 0 && selectedPreset == idx,
                                     palette = palette,
-                                    onClick = { selectedPreset = idx },
+                                    onClick = { selectedAssetIndex = -1; selectedPreset = idx },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -372,14 +408,45 @@ fun TipGrainCreatorModal(
                     }
                 }
             }
+            Text(
+                text = if (tab == 0) "Bundled CC0 Brush Tip Textures" else "Bundled CC0 Paper Textures",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                bundledAssets.forEachIndexed { idx, (assetLabel, assetPath) ->
+                    StudioChip(
+                        label = assetLabel,
+                        selected = selectedAssetIndex == idx,
+                        palette = palette,
+                        onClick = {
+                            selectedAssetIndex = idx
+                            val alpha = ProceduralTipGrainFactory.loadBundledAssetAlpha(context, assetPath)
+                            if (alpha != null) {
+                                if (tab == 0) onApplyTip(alpha, 96, 96, assetLabel)
+                                else onApplyGrain(alpha, 96, 96, assetLabel)
+                            }
+                        },
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioChip(
-                    label = if (tab == 0) "Apply Procedural Tip" else "Apply Procedural Grain",
+                    label = if (tab == 0) "Apply Selected Tip" else "Apply Selected Grain",
                     selected = true,
                     palette = palette,
                     onClick = {
-                        val label = if (tab == 0) ProceduralTipGrainFactory.TIP_PRESETS[selectedPreset]
-                        else ProceduralTipGrainFactory.GRAIN_PRESETS[selectedPreset]
+                        val label = if (selectedAssetIndex in bundledAssets.indices) {
+                            bundledAssets[selectedAssetIndex].first
+                        } else if (tab == 0) {
+                            ProceduralTipGrainFactory.TIP_PRESETS[selectedPreset]
+                        } else {
+                            ProceduralTipGrainFactory.GRAIN_PRESETS[selectedPreset]
+                        }
                         if (tab == 0) onApplyTip(previewAlpha, 96, 96, label)
                         else onApplyGrain(previewAlpha, 96, 96, label)
                     },

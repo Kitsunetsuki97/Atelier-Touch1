@@ -76,11 +76,19 @@ fun StudioModalBackdrop(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x66000000))
-            .clickable(onClick = onDismiss),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.clickable(enabled = false) {},
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
             content = content,
         )
     }
@@ -92,23 +100,7 @@ fun StudioChip(
     selected: Boolean,
     palette: StudioPalette,
     onClick: () -> Unit,
-) {
-    StudioChip(
-        label = label,
-        selected = selected,
-        palette = palette,
-        onClick = onClick,
-        modifier = Modifier,
-    )
-}
-
-@Composable
-fun StudioChip(
-    label: String,
-    selected: Boolean,
-    palette: StudioPalette,
-    onClick: () -> Unit,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
@@ -314,6 +306,9 @@ fun BrushLibraryModal(
     onOpenTipGrain: () -> Unit = {},
     onSelectSmudge: () -> Unit = { onSelectBrush("blend") },
     onSelectEraser: () -> Unit = { onSelectBrush("eraser") },
+    onSelectVariant: (BrushVariantPreset) -> Unit = {},
+    onSelectImportedAbr: (ImportedAbrBrush) -> Unit = {},
+    onScanWatchFolder: () -> Unit = {},
 ) {
     var viewMode by remember { mutableStateOf("families") } // "families" | "favorites" | "all"
     var searchOpen by remember { mutableStateOf(false) }
@@ -639,6 +634,43 @@ fun BrushLibraryModal(
                     .background(palette.border.copy(alpha = 0.75f)),
             )
 
+            // Active Brush Sub-Variants Strip (matching web BRUSH_STAMP_PRESETS families)
+            val activeVariants = remember(state.activeBrush.brushId) {
+                StudioCatalog.variantsFor(state.activeBrush.brushId)
+            }
+            if (activeVariants.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Variants",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textSecondary,
+                    )
+                    activeVariants.forEach { variant ->
+                        StudioChip(
+                            label = variant.label,
+                            selected = state.activeVariantId == variant.id,
+                            palette = palette,
+                            onClick = { onSelectVariant(variant) },
+                            modifier = Modifier,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(palette.border.copy(alpha = 0.55f)),
+                )
+            }
+
             // 3. Main Scrollable List (Accordion Families OR Flat Search / Favorites / All)
             LazyColumn(
                 modifier = Modifier
@@ -782,6 +814,63 @@ fun BrushLibraryModal(
                                     onSelect = { onSelectBrush(entry.id) },
                                     onToggleFavorite = { onToggleFavorite(entry.id) },
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Imported multi-tip .ABR packs & Watch Folder section
+                item(key = "imported_abr_section") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Imported .ABR Brushes (${state.importedAbrBrushes.size})",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StudioChip(
+                                    label = "Scan Folder",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onScanWatchFolder,
+                                    modifier = Modifier,
+                                )
+                                StudioChip(
+                                    label = "+ .ABR",
+                                    selected = false,
+                                    palette = palette,
+                                    onClick = onImportAbr,
+                                    modifier = Modifier,
+                                )
+                            }
+                        }
+                        if (state.importedAbrBrushes.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                state.importedAbrBrushes.forEach { abr ->
+                                    StudioChip(
+                                        label = abr.label,
+                                        selected = state.activeImportedAbrId == abr.id && state.customTipActive,
+                                        palette = palette,
+                                        onClick = { onSelectImportedAbr(abr) },
+                                        modifier = Modifier,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1247,9 +1336,27 @@ fun BrushStudioModal(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioChip("Tip & Grain", state.customTipActive || state.customGrainActive, palette, onOpenTipGrain, Modifier.weight(1f))
-                    StudioChip("Smooth Curve", false, palette, onOpenSmoothingCurve, Modifier.weight(1f))
-                    StudioChip("Dock / .ABR", false, palette, onOpenBrushFamily, Modifier.weight(1f))
+                    StudioChip(
+                        label = "Tip & Grain",
+                        selected = state.customTipActive || state.customGrainActive,
+                        palette = palette,
+                        onClick = onOpenTipGrain,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioChip(
+                        label = "Smooth Curve",
+                        selected = false,
+                        palette = palette,
+                        onClick = onOpenSmoothingCurve,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioChip(
+                        label = "Dock / .ABR",
+                        selected = false,
+                        palette = palette,
+                        onClick = onOpenBrushFamily,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 // v0.6 Quick Brush Sizes (4, 12, 28, 64 px)
                 Text("Quick Size", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
@@ -1275,10 +1382,15 @@ fun BrushStudioModal(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     StudioPresets.STROKE_FEEL_PRESETS.forEach { fp ->
-                        StudioChip(fp.label, false, palette) {
-                            onSetStabilizer(fp.stabilizer)
-                            onUpdateBrush(b.copy(taper = fp.taper, flow = fp.flow, spacing = fp.spacing))
-                        }
+                        StudioChip(
+                            label = fp.label,
+                            selected = false,
+                            palette = palette,
+                            onClick = {
+                                onSetStabilizer(fp.stabilizer)
+                                onUpdateBrush(b.copy(taper = fp.taper, flow = fp.flow, spacing = fp.spacing))
+                            },
+                        )
                     }
                 }
 
@@ -1289,20 +1401,25 @@ fun BrushStudioModal(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     StudioPresets.STUDIO_RECIPES.forEach { rec ->
-                        StudioChip(rec.label, false, palette) {
-                            onUpdateBrush(
-                                b.copy(
-                                    hardness = rec.hardness,
-                                    flow = rec.flow,
-                                    spacing = rec.spacing,
-                                    scatter = rec.scatter,
-                                    taper = rec.taper,
-                                    grainAmount = rec.grainAmount,
-                                    wetMix = rec.wetMix,
-                                    kmMix = rec.kmMix,
+                        StudioChip(
+                            label = rec.label,
+                            selected = false,
+                            palette = palette,
+                            onClick = {
+                                onUpdateBrush(
+                                    b.copy(
+                                        hardness = rec.hardness,
+                                        flow = rec.flow,
+                                        spacing = rec.spacing,
+                                        scatter = rec.scatter,
+                                        taper = rec.taper,
+                                        grainAmount = rec.grainAmount,
+                                        wetMix = rec.wetMix,
+                                        kmMix = rec.kmMix,
+                                    )
                                 )
-                            )
-                        }
+                            },
+                        )
                     }
                 }
 
@@ -1384,8 +1501,8 @@ fun BrushStudioModal(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StudioChip("Reset Brush", false, palette, onClick = onResetDefaults, modifier = Modifier.weight(1f))
-                StudioChip("Done", true, palette, onClick = onClose, modifier = Modifier.weight(1f))
+                StudioChip(label = "Reset Brush", selected = false, palette = palette, onClick = onResetDefaults, modifier = Modifier.weight(1f))
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = onClose, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -1513,7 +1630,7 @@ fun EffectsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StudioChip("Cancel", false, palette, onClick = onClose, modifier = Modifier.weight(1f))
+                StudioChip(label = "Cancel", selected = false, palette = palette, onClick = onClose, modifier = Modifier.weight(1f))
                 StudioChip(
                     label = "Apply ${selectedEffect.label}",
                     selected = true,
@@ -1558,7 +1675,7 @@ fun GuidesModal(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 StudioCatalog.SYMMETRY_LABELS.forEachIndexed { idx, label ->
-                    StudioChip(label, state.snapshot.symmetryMode == idx, palette) { onSetSymmetry(idx) }
+                    StudioChip(label = label, selected = state.snapshot.symmetryMode == idx, palette = palette, onClick = { onSetSymmetry(idx) })
                 }
             }
 
@@ -1570,9 +1687,12 @@ fun GuidesModal(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 StudioCatalog.PERSPECTIVE_LABELS.forEachIndexed { idx, label ->
-                    StudioChip(label, state.perspectiveMode == idx, palette) {
-                        onSetPerspective(idx, state.perspectiveHorizonY)
-                    }
+                    StudioChip(
+                        label = label,
+                        selected = state.perspectiveMode == idx,
+                        palette = palette,
+                        onClick = { onSetPerspective(idx, state.perspectiveHorizonY) },
+                    )
                 }
             }
 
@@ -2060,8 +2180,8 @@ fun GalleryModal(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StudioChip("Import .PSD", false, palette, onImportPsd, Modifier.weight(1f))
-                    StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
+                    StudioChip(label = "Import .PSD", selected = false, palette = palette, onClick = onImportPsd, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Import .atelier", selected = false, palette = palette, onClick = onImportAtelier, modifier = Modifier.weight(1f))
                 }
             }
         } else {
@@ -2137,18 +2257,21 @@ fun GalleryModal(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    StudioChip(if (sortByName) "A–Z" else "Recent", false, palette) {
-                        sortByName = !sortByName
-                    }
+                    StudioChip(
+                        label = if (sortByName) "A–Z" else "Recent",
+                        selected = false,
+                        palette = palette,
+                        onClick = { sortByName = !sortByName },
+                    )
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioChip("Import .PSD", false, palette, onImportPsd, Modifier.weight(1f))
-                    StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
-                    StudioChip("Export .atelier", false, palette, onExportAtelier, Modifier.weight(1f))
+                    StudioChip(label = "Import .PSD", selected = false, palette = palette, onClick = onImportPsd, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Import .atelier", selected = false, palette = palette, onClick = onImportAtelier, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Export .atelier", selected = false, palette = palette, onClick = onExportAtelier, modifier = Modifier.weight(1f))
                 }
 
                 if (filteredProjects.isEmpty()) {
@@ -2330,10 +2453,15 @@ fun SketchSparkModal(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 StudioCatalog.SKETCH_PROMPT_CATEGORIES.forEach { c ->
-                    StudioChip(c.label, cat == c.id, palette) {
-                        cat = c.id
-                        index = 0
-                    }
+                    StudioChip(
+                        label = c.label,
+                        selected = cat == c.id,
+                        palette = palette,
+                        onClick = {
+                            cat = c.id
+                            index = 0
+                        },
+                    )
                 }
             }
 
@@ -2373,8 +2501,14 @@ fun SketchSparkModal(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StudioChip("Next Prompt", false, palette, { index = (index + 1) % pool.size.coerceAtLeast(1) }, Modifier.weight(1f))
-                StudioChip("Start Drawing", true, palette, onClose, Modifier.weight(1f))
+                StudioChip(
+                    label = "Next Prompt",
+                    selected = false,
+                    palette = palette,
+                    onClick = { index = (index + 1) % pool.size.coerceAtLeast(1) },
+                    modifier = Modifier.weight(1f),
+                )
+                StudioChip(label = "Start Drawing", selected = true, palette = palette, onClick = onClose, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -2946,9 +3080,9 @@ fun ActionsSettingsSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StudioChip(if (state.lockRotation) "Rot: Locked" else "Rot: Free", state.lockRotation, palette, onToggleLockRotation, Modifier.weight(1f))
-                    StudioChip(if (state.lockZoom) "Zoom: Locked" else "Zoom: Free", state.lockZoom, palette, onToggleLockZoom, Modifier.weight(1f))
-                    StudioChip(if (state.valueCheckBW) "B&W: ON" else "B&W Check", state.valueCheckBW, palette, onToggleValueCheckBW, Modifier.weight(1f))
+                    StudioChip(label = if (state.lockRotation) "Rot: Locked" else "Rot: Free", selected = state.lockRotation, palette = palette, onClick = onToggleLockRotation, modifier = Modifier.weight(1f))
+                    StudioChip(label = if (state.lockZoom) "Zoom: Locked" else "Zoom: Free", selected = state.lockZoom, palette = palette, onClick = onToggleLockZoom, modifier = Modifier.weight(1f))
+                    StudioChip(label = if (state.valueCheckBW) "B&W: ON" else "B&W Check", selected = state.valueCheckBW, palette = palette, onClick = onToggleValueCheckBW, modifier = Modifier.weight(1f))
                 }
 
                 Text("Proportion Grid", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
@@ -2968,32 +3102,32 @@ fun ActionsSettingsSheet(
 
                 Text("Studio Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Fill", state.toolMode == ToolMode.FILL, palette, { onSelectToolMode(ToolMode.FILL); onClose() }, Modifier.weight(1f))
-                    StudioChip("Shape", state.toolMode == ToolMode.SHAPE, palette, { onSelectToolMode(ToolMode.SHAPE); onClose() }, Modifier.weight(1f))
-                    StudioChip("Liquify", state.toolMode == ToolMode.LIQUIFY, palette, { onSelectToolMode(ToolMode.LIQUIFY); onClose() }, Modifier.weight(1f))
-                    StudioChip("Select", state.toolMode == ToolMode.SELECT_RECT, palette, { onSelectToolMode(ToolMode.SELECT_RECT); onClose() }, Modifier.weight(1f))
+                    StudioChip(label = "Fill", selected = state.toolMode == ToolMode.FILL, palette = palette, onClick = { onSelectToolMode(ToolMode.FILL); onClose() }, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Shape", selected = state.toolMode == ToolMode.SHAPE, palette = palette, onClick = { onSelectToolMode(ToolMode.SHAPE); onClose() }, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Liquify", selected = state.toolMode == ToolMode.LIQUIFY, palette = palette, onClick = { onSelectToolMode(ToolMode.LIQUIFY); onClose() }, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Select", selected = state.toolMode == ToolMode.SELECT_RECT, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_RECT); onClose() }, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Move", state.toolMode == ToolMode.TRANSFORM, palette, { onSelectToolMode(ToolMode.TRANSFORM); onClose() }, Modifier.weight(1f))
-                    StudioChip("Effects", false, palette, onOpenEffects, Modifier.weight(1f))
-                    StudioChip("Adjust", false, palette, onOpenAdjustments, Modifier.weight(1f))
-                    StudioChip("Text", false, palette, onOpenTextTool, Modifier.weight(1f))
+                    StudioChip(label = "Move", selected = state.toolMode == ToolMode.TRANSFORM, palette = palette, onClick = { onSelectToolMode(ToolMode.TRANSFORM); onClose() }, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Effects", selected = false, palette = palette, onClick = onOpenEffects, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Adjust", selected = false, palette = palette, onClick = onOpenAdjustments, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Text", selected = false, palette = palette, onClick = onOpenTextTool, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Lasso", state.toolMode == ToolMode.SELECT_LASSO, palette, { onSelectToolMode(ToolMode.SELECT_LASSO); onClose() }, Modifier.weight(1f))
-                    StudioChip("Wand", state.toolMode == ToolMode.SELECT_WAND, palette, { onSelectToolMode(ToolMode.SELECT_WAND); onClose() }, Modifier.weight(1f))
-                    StudioChip("Guides", false, palette, onOpenGuides, Modifier.weight(1f))
-                    StudioChip("Quick", false, palette, onOpenQuickMenu, Modifier.weight(1f))
+                    StudioChip(label = "Lasso", selected = state.toolMode == ToolMode.SELECT_LASSO, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_LASSO); onClose() }, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Wand", selected = state.toolMode == ToolMode.SELECT_WAND, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_WAND); onClose() }, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Guides", selected = false, palette = palette, onClick = onOpenGuides, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Quick", selected = false, palette = palette, onClick = onOpenQuickMenu, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(if (state.quickShapeEnabled) "QuickShape: ON" else "QuickShape", state.quickShapeEnabled, palette, onToggleQuickShape, Modifier.weight(1f))
-                    StudioChip(if (state.vectorInkEnabled) "Vector: ON (${state.vectorStrokeCount})" else "Vector Ink", state.vectorInkEnabled, palette, onToggleVectorInk, Modifier.weight(1f))
+                    StudioChip(label = if (state.quickShapeEnabled) "QuickShape: ON" else "QuickShape", selected = state.quickShapeEnabled, palette = palette, onClick = onToggleQuickShape, modifier = Modifier.weight(1f))
+                    StudioChip(label = if (state.vectorInkEnabled) "Vector: ON (${state.vectorStrokeCount})" else "Vector Ink", selected = state.vectorInkEnabled, palette = palette, onClick = onToggleVectorInk, modifier = Modifier.weight(1f))
                 }
                 if (state.vectorStrokeCount > 0) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioChip("Rasterize Vec", false, palette, { onRasterizeVectors(); onClose() }, Modifier.weight(1f))
-                        StudioChip("Export .SVG", false, palette, { onExportSvg(); onClose() }, Modifier.weight(1f))
-                        StudioChip("Clear Vec", false, palette, onClearVectors, Modifier.weight(0.8f))
+                        StudioChip(label = "Rasterize Vec", selected = false, palette = palette, onClick = { onRasterizeVectors(); onClose() }, modifier = Modifier.weight(1f))
+                        StudioChip(label = "Export .SVG", selected = false, palette = palette, onClick = { onExportSvg(); onClose() }, modifier = Modifier.weight(1f))
+                        StudioChip(label = "Clear Vec", selected = false, palette = palette, onClick = onClearVectors, modifier = Modifier.weight(0.8f))
                     }
                 }
 
@@ -3002,50 +3136,50 @@ fun ActionsSettingsSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StudioChip("Gallery", false, palette, onOpenGallery, Modifier.weight(1f))
-                    StudioChip("Sketch Spark", false, palette, onOpenSketchSpark, Modifier.weight(1f))
+                    StudioChip(label = "Gallery", selected = false, palette = palette, onClick = onOpenGallery, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Sketch Spark", selected = false, palette = palette, onClick = onOpenSketchSpark, modifier = Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StudioChip("Ref Image", false, palette, onPickReference, Modifier.weight(1f))
+                    StudioChip(label = "Ref Image", selected = false, palette = palette, onClick = onPickReference, modifier = Modifier.weight(1f))
                     StudioChip(
-                        if (state.reference.traceMode) "Trace: ON" else "Trace: OFF",
-                        state.reference.traceMode,
-                        palette,
-                        onToggleReferenceTrace,
-                        Modifier.weight(1f),
+                        label = if (state.reference.traceMode) "Trace: ON" else "Trace: OFF",
+                        selected = state.reference.traceMode,
+                        palette = palette,
+                        onClick = onToggleReferenceTrace,
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioChip("Timelapse (${state.timelapseFrames.size})", false, palette, onOpenTimelapse, Modifier.weight(1f))
-                    StudioChip("2× HD", false, palette, onUpscaleCanvas2x, Modifier.weight(0.7f))
+                    StudioChip(label = "Timelapse (${state.timelapseFrames.size})", selected = false, palette = palette, onClick = onOpenTimelapse, modifier = Modifier.weight(1f))
+                    StudioChip(label = "2× HD", selected = false, palette = palette, onClick = onUpscaleCanvas2x, modifier = Modifier.weight(0.7f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioChip("Import .ABR", false, palette, onImportAbr, Modifier.weight(1f))
-                    StudioChip("Import .PSD", false, palette, onImportPsd, Modifier.weight(1f))
+                    StudioChip(label = "Import .ABR", selected = false, palette = palette, onClick = onImportAbr, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Import .PSD", selected = false, palette = palette, onClick = onImportPsd, modifier = Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioChip("S Pen Curve", false, palette, onOpenSPenCurve, Modifier.weight(1f))
-                    StudioChip(if (state.poseTimerActive) "Timer: ON" else "Pose Timer", state.poseTimerActive, palette, { onTogglePoseTimer(); onClose() }, Modifier.weight(1f))
+                    StudioChip(label = "S Pen Curve", selected = false, palette = palette, onClick = onOpenSPenCurve, modifier = Modifier.weight(1f))
+                    StudioChip(label = if (state.poseTimerActive) "Timer: ON" else "Pose Timer", selected = state.poseTimerActive, palette = palette, onClick = { onTogglePoseTimer(); onClose() }, modifier = Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioChip("Scan (${state.brushFolderCount})", false, palette, onScanBrushFolder, Modifier.weight(1f))
-                    StudioChip("Help Guide", false, palette, onOpenHelpGuide, Modifier.weight(1f))
-                    StudioChip("Splash", false, palette, { onReplaySplash(); onClose() }, Modifier.weight(0.75f))
+                    StudioChip(label = "Scan (${state.brushFolderCount})", selected = false, palette = palette, onClick = onScanBrushFolder, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Help Guide", selected = false, palette = palette, onClick = onOpenHelpGuide, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Splash", selected = false, palette = palette, onClick = { onReplaySplash(); onClose() }, modifier = Modifier.weight(0.75f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3073,8 +3207,8 @@ fun ActionsSettingsSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        StudioChip("Save ${fmt.label}", false, palette, { onExport(fmt, false) }, Modifier.weight(1f))
-                        StudioChip("Share ${fmt.label}", true, palette, { onExport(fmt, true) }, Modifier.weight(1f))
+                        StudioChip(label = "Save ${fmt.label}", selected = false, palette = palette, onClick = { onExport(fmt, false) }, modifier = Modifier.weight(1f))
+                        StudioChip(label = "Share ${fmt.label}", selected = true, palette = palette, onClick = { onExport(fmt, true) }, modifier = Modifier.weight(1f))
                     }
                 }
 
@@ -3082,53 +3216,53 @@ fun ActionsSettingsSheet(
                 Text("Drafting, Brush & Layout Studio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StudioChip(
-                        if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) "Ruler / Arc" else "Drafting ON",
-                        state.precisionDrafting.mode != PrecisionDraftingMode.OFF,
-                        palette,
-                        onTogglePrecisionDrafting,
-                        Modifier.weight(1f),
+                        label = if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) "Ruler / Arc" else "Drafting ON",
+                        selected = state.precisionDrafting.mode != PrecisionDraftingMode.OFF,
+                        palette = palette,
+                        onClick = onTogglePrecisionDrafting,
+                        modifier = Modifier.weight(1f),
                     )
-                    StudioChip("Live Text", state.textDraft.active, palette, onOpenInteractiveText, Modifier.weight(1f))
+                    StudioChip(label = "Live Text", selected = state.textDraft.active, palette = palette, onClick = onOpenInteractiveText, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Tip & Grain", state.customTipActive || state.customGrainActive, palette, onOpenTipGrain, Modifier.weight(1f))
-                    StudioChip("Dock & .ABR", false, palette, onOpenBrushFamily, Modifier.weight(1f))
+                    StudioChip(label = "Tip & Grain", selected = state.customTipActive || state.customGrainActive, palette = palette, onClick = onOpenTipGrain, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Dock & .ABR", selected = false, palette = palette, onClick = onOpenBrushFamily, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Brush Packs", false, palette, onOpenOnlineBrushes, Modifier.weight(1f))
-                    StudioChip("Smooth Curve", false, palette, onOpenSmoothingCurve, Modifier.weight(1f))
+                    StudioChip(label = "Brush Packs", selected = false, palette = palette, onClick = onOpenOnlineBrushes, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Smooth Curve", selected = false, palette = palette, onClick = onOpenSmoothingCurve, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Layout & S Pen", false, palette, onOpenLayoutEditor, Modifier.weight(1f))
-                    StudioChip("Page Assist", state.pageAssist.enabled, palette, onTogglePageAssist, Modifier.weight(1f))
+                    StudioChip(label = "Layout & S Pen", selected = false, palette = palette, onClick = onOpenLayoutEditor, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Page Assist", selected = state.pageAssist.enabled, palette = palette, onClick = onTogglePageAssist, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Quick Strip", state.layoutConfig.showQuickBrushStrip, palette, onToggleQuickBrushStrip, Modifier.weight(1f))
-                    StudioChip("Pencil Case", state.layoutConfig.showPencilCase, palette, onTogglePencilCase, Modifier.weight(1f))
+                    StudioChip(label = "Quick Strip", selected = state.layoutConfig.showQuickBrushStrip, palette = palette, onClick = onToggleQuickBrushStrip, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Pencil Case", selected = state.layoutConfig.showPencilCase, palette = palette, onClick = onTogglePencilCase, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("1-Touch Nav", state.singleTouchCompanion, palette, onToggleSingleTouch, Modifier.weight(1f))
-                    StudioChip(if (state.audioFeedbackEnabled) "Audio ON" else "Audio OFF", state.audioFeedbackEnabled, palette, onToggleAudioFeedback, Modifier.weight(1f))
+                    StudioChip(label = "1-Touch Nav", selected = state.singleTouchCompanion, palette = palette, onClick = onToggleSingleTouch, modifier = Modifier.weight(1f))
+                    StudioChip(label = if (state.audioFeedbackEnabled) "Audio ON" else "Audio OFF", selected = state.audioFeedbackEnabled, palette = palette, onClick = onToggleAudioFeedback, modifier = Modifier.weight(1f))
                 }
 
                 Spacer(Modifier.height(6.dp))
                 Text("Study, Packages, Cloud & Live Collab", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Pose Browser", false, palette, onOpenOnlinePoses, Modifier.weight(1f))
-                    StudioChip("Video Window", state.videoInspiration.visible, palette, onToggleVideoWindow, Modifier.weight(1f))
+                    StudioChip(label = "Pose Browser", selected = false, palette = palette, onClick = onOpenOnlinePoses, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Video Window", selected = state.videoInspiration.visible, palette = palette, onClick = onToggleVideoWindow, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Export .atelier", false, palette, onExportAtelier, Modifier.weight(1f))
-                    StudioChip("Import .atelier", false, palette, onImportAtelier, Modifier.weight(1f))
+                    StudioChip(label = "Export .atelier", selected = false, palette = palette, onClick = onExportAtelier, modifier = Modifier.weight(1f))
+                    StudioChip(label = "Import .atelier", selected = false, palette = palette, onClick = onImportAtelier, modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip("Cloud Sync", state.cloudSync.idToken != null, palette, onOpenCloudSync, Modifier.weight(1f))
+                    StudioChip(label = "Cloud Sync", selected = state.cloudSync.idToken != null, palette = palette, onClick = onOpenCloudSync, modifier = Modifier.weight(1f))
                     StudioChip(
-                        if (state.collabRoom.connected) "Collab LIVE" else "Live Collab",
-                        state.collabRoom.connected,
-                        palette,
-                        onOpenCollabRoom,
-                        Modifier.weight(1f),
+                        label = if (state.collabRoom.connected) "Collab LIVE" else "Live Collab",
+                        selected = state.collabRoom.connected,
+                        palette = palette,
+                        onClick = onOpenCollabRoom,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -3223,10 +3357,15 @@ fun AnimationAssistBar(
             ) {
                 TrashGlyph(palette.danger, Modifier.size(13.dp))
             }
-            StudioChip("${state.animFps} FPS", false, palette) {
-                val next = when (state.animFps) { 4 -> 8; 8 -> 12; 12 -> 24; else -> 4 }
-                onSetFps(next)
-            }
+            StudioChip(
+                label = "${state.animFps} FPS",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    val next = when (state.animFps) { 4 -> 8; 8 -> 12; 12 -> 24; else -> 4 }
+                    onSetFps(next)
+                },
+            )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -3430,15 +3569,21 @@ fun TimelapseModal(
                 )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioChip(if (playing) "Pause" else "Play", playing, palette, { playing = !playing }, Modifier.weight(1f))
                 StudioChip(
-                    if (state.mp4Exporting) "MP4 ${(state.mp4ExportProgress * 100f).roundToInt()}%" else "Export MP4",
-                    !state.mp4Exporting && frames.isNotEmpty(),
-                    palette,
-                    { if (!state.mp4Exporting && frames.isNotEmpty()) onExportMp4() },
-                    Modifier.weight(1f),
+                    label = if (playing) "Pause" else "Play",
+                    selected = playing,
+                    palette = palette,
+                    onClick = { playing = !playing },
+                    modifier = Modifier.weight(1f),
                 )
-                StudioChip("Close", false, palette, onClose, Modifier.weight(1f))
+                StudioChip(
+                    label = if (state.mp4Exporting) "MP4 ${(state.mp4ExportProgress * 100f).roundToInt()}%" else "Export MP4",
+                    selected = !state.mp4Exporting && frames.isNotEmpty(),
+                    palette = palette,
+                    onClick = { if (!state.mp4Exporting && frames.isNotEmpty()) onExportMp4() },
+                    modifier = Modifier.weight(1f),
+                )
+                StudioChip(label = "Close", selected = false, palette = palette, onClick = onClose, modifier = Modifier.weight(1f))
             }
         }
     }

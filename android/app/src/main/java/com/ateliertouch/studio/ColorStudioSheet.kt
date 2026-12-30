@@ -142,6 +142,7 @@ fun ColorStudioSheet(
     onToggleColorCardsView: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectHarmonyKind: (String) -> Unit = {},
 ) {
     val hsv = remember(state.colorArgb) {
         FloatArray(3).also { AndroidColor.colorToHSV(state.colorArgb, it) }
@@ -588,6 +589,8 @@ fun ColorStudioSheet(
                                 onPickColor(AndroidColor.HSVToColor(floatArrayOf(hue, s, v)))
                             },
                             onPickColor = onPickColor,
+                            initialHarmonyKind = state.persistedHarmonyKind,
+                            onSelectHarmonyKind = onSelectHarmonyKind,
                             onSaveHarmonyPalette = { kind, cols ->
                                 onSavePalette(
                                     SavedPalette(
@@ -704,9 +707,16 @@ private fun TemperatureColorWheelTab(
     onHueChange: (Float) -> Unit,
     onSvChange: (Float, Float) -> Unit,
     onPickColor: (Int) -> Unit,
+    initialHarmonyKind: String = "COMPLEMENTARY",
+    onSelectHarmonyKind: (String) -> Unit = {},
     onSaveHarmonyPalette: (ColorHarmonyKind, List<Int>) -> Unit,
 ) {
-    var harmonyKind by remember { mutableStateOf(ColorHarmonyKind.COMPLEMENTARY) }
+    var harmonyKind by remember(initialHarmonyKind) {
+        mutableStateOf(
+            ColorHarmonyKind.entries.firstOrNull { it.name == initialHarmonyKind }
+                ?: ColorHarmonyKind.COMPLEMENTARY,
+        )
+    }
     val harmonyColors = remember(activeArgb, harmonyKind) {
         StudioColorHarmonies.generate(activeArgb, harmonyKind)
     }
@@ -979,7 +989,10 @@ private fun TemperatureColorWheelTab(
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) palette.accent else Color.Transparent)
-                            .clickable { harmonyKind = k }
+                            .clickable {
+                                harmonyKind = k
+                                onSelectHarmonyKind(k.name)
+                            }
                             .padding(vertical = 5.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1626,26 +1639,52 @@ private fun PorcelainMixingDishContent(
 
         // Paint | Swirl | Pick mode bar
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioChip("Paint", mode == "paint", palette, { mode = "paint" }, Modifier.weight(1f))
-            StudioChip("Swirl", mode == "swirl", palette, { mode = "swirl" }, Modifier.weight(1f))
-            StudioChip("Pick", mode == "pick", palette, { mode = "pick" }, Modifier.weight(1f))
+            StudioChip(label = "Paint", selected = mode == "paint", palette = palette, onClick = { mode = "paint" }, modifier = Modifier.weight(1f))
+            StudioChip(label = "Swirl", selected = mode == "swirl", palette = palette, onClick = { mode = "swirl" }, modifier = Modifier.weight(1f))
+            StudioChip(label = "Pick", selected = mode == "pick", palette = palette, onClick = { mode = "pick" }, modifier = Modifier.weight(1f))
         }
 
-        // Water Dilute + Save Swatch + Clear Dish
+        // KM Tint / Shade + Water Dilute + Save Swatch + Clear Dish
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioChip(
+                label = "+ Tint",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    val tinted = onMixKM(mixedPreviewArgb, 0xFFFAF7F0.toInt(), 0.28f)
+                    mixedPreviewArgb = tinted
+                    loadedPigment = tinted
+                    onUpdateDish(tinted)
+                    onPickColor(tinted)
+                },
+                modifier = Modifier.weight(0.85f),
+            )
+            StudioChip(
+                label = "+ Shade",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    val shaded = onMixKM(mixedPreviewArgb, 0xFF1A1B20.toInt(), 0.24f)
+                    mixedPreviewArgb = shaded
+                    loadedPigment = shaded
+                    onUpdateDish(shaded)
+                    onPickColor(shaded)
+                },
+                modifier = Modifier.weight(0.95f),
+            )
             StudioChip(
                 label = if (waterDilute) "Water On" else "Water",
                 selected = waterDilute,
                 palette = palette,
                 onClick = { waterDilute = !waterDilute },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(0.95f),
             )
             StudioChip(
                 label = "+ Save",
                 selected = false,
                 palette = palette,
                 onClick = { onSaveMixedSwatch(mixedPreviewArgb) },
-                modifier = Modifier.weight(0.95f),
+                modifier = Modifier.weight(0.85f),
             )
             StudioChip(
                 label = "Clear",
@@ -1661,7 +1700,7 @@ private fun PorcelainMixingDishContent(
                     runCatching { if (dishFile.exists()) dishFile.delete() }
                     onUpdateDish(0xFFFAF7F0.toInt())
                 },
-                modifier = Modifier.weight(0.85f),
+                modifier = Modifier.weight(0.75f),
             )
         }
     }
@@ -1725,15 +1764,27 @@ private fun MultiColorBrushTabContent(
 
         // 3 Multi-Color Stroke Modes
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioChip("Gradient", mode == NativeEngineBridge.MULTI_MODE_GRADIENT, palette, {
-                onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_GRADIENT, safeStops)
-            }, Modifier.weight(1f))
-            StudioChip("Ribbon", mode == NativeEngineBridge.MULTI_MODE_RIBBON, palette, {
-                onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_RIBBON, safeStops)
-            }, Modifier.weight(1f))
-            StudioChip("Cycle", mode == NativeEngineBridge.MULTI_MODE_CYCLE, palette, {
-                onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_CYCLE, safeStops)
-            }, Modifier.weight(1f))
+            StudioChip(
+                label = "Gradient",
+                selected = mode == NativeEngineBridge.MULTI_MODE_GRADIENT,
+                palette = palette,
+                onClick = { onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_GRADIENT, safeStops) },
+                modifier = Modifier.weight(1f),
+            )
+            StudioChip(
+                label = "Ribbon",
+                selected = mode == NativeEngineBridge.MULTI_MODE_RIBBON,
+                palette = palette,
+                onClick = { onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_RIBBON, safeStops) },
+                modifier = Modifier.weight(1f),
+            )
+            StudioChip(
+                label = "Cycle",
+                selected = mode == NativeEngineBridge.MULTI_MODE_CYCLE,
+                palette = palette,
+                onClick = { onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_CYCLE, safeStops) },
+                modifier = Modifier.weight(1f),
+            )
         }
 
         // Live KM Blended Ribbon Preview
@@ -1793,38 +1844,62 @@ private fun MultiColorBrushTabContent(
 
         // Stop Actions: Replace with Active | Shift Left/Right | Remove
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioChip("Use Active", false, palette, {
-                val next = safeStops.toMutableList()
-                next[safeIdx] = activeArgb
-                onUpdateMultiColor(true, mode, next)
-            }, Modifier.weight(1.2f))
-            StudioChip("←", false, palette, {
-                if (safeIdx > 0) {
+            StudioChip(
+                label = "Use Active",
+                selected = false,
+                palette = palette,
+                onClick = {
                     val next = safeStops.toMutableList()
-                    val tmp = next[safeIdx - 1]
-                    next[safeIdx - 1] = next[safeIdx]
-                    next[safeIdx] = tmp
-                    selectedStopIndex = safeIdx - 1
-                    onUpdateMultiColor(enabled, mode, next)
-                }
-            }, Modifier.weight(0.55f))
-            StudioChip("→", false, palette, {
-                if (safeIdx < safeStops.lastIndex) {
-                    val next = safeStops.toMutableList()
-                    val tmp = next[safeIdx + 1]
-                    next[safeIdx + 1] = next[safeIdx]
-                    next[safeIdx] = tmp
-                    selectedStopIndex = safeIdx + 1
-                    onUpdateMultiColor(enabled, mode, next)
-                }
-            }, Modifier.weight(0.55f))
-            StudioChip("Remove", false, palette, {
-                if (safeStops.size > 2) {
-                    val next = safeStops.toMutableList().also { it.removeAt(safeIdx) }
-                    selectedStopIndex = (safeIdx - 1).coerceAtLeast(0)
-                    onUpdateMultiColor(enabled, mode, next)
-                }
-            }, Modifier.weight(0.95f))
+                    next[safeIdx] = activeArgb
+                    onUpdateMultiColor(true, mode, next)
+                },
+                modifier = Modifier.weight(1.2f),
+            )
+            StudioChip(
+                label = "←",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    if (safeIdx > 0) {
+                        val next = safeStops.toMutableList()
+                        val tmp = next[safeIdx - 1]
+                        next[safeIdx - 1] = next[safeIdx]
+                        next[safeIdx] = tmp
+                        selectedStopIndex = safeIdx - 1
+                        onUpdateMultiColor(enabled, mode, next)
+                    }
+                },
+                modifier = Modifier.weight(0.55f),
+            )
+            StudioChip(
+                label = "→",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    if (safeIdx < safeStops.lastIndex) {
+                        val next = safeStops.toMutableList()
+                        val tmp = next[safeIdx + 1]
+                        next[safeIdx + 1] = next[safeIdx]
+                        next[safeIdx] = tmp
+                        selectedStopIndex = safeIdx + 1
+                        onUpdateMultiColor(enabled, mode, next)
+                    }
+                },
+                modifier = Modifier.weight(0.55f),
+            )
+            StudioChip(
+                label = "Remove",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    if (safeStops.size > 2) {
+                        val next = safeStops.toMutableList().also { it.removeAt(safeIdx) }
+                        selectedStopIndex = (safeIdx - 1).coerceAtLeast(0)
+                        onUpdateMultiColor(enabled, mode, next)
+                    }
+                },
+                modifier = Modifier.weight(0.95f),
+            )
         }
 
         // 1-Tap KM Multi-Color Presets
@@ -1975,20 +2050,32 @@ private fun PalettesTabContent(
 
         // Custom Palettes Actions: + From Active | + From Harmony
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            StudioChip("+ New Palette", false, palette, {
-                onSavePalette(
-                    SavedPalette(
-                        "custom_${System.currentTimeMillis()}",
-                        "$colorName Set",
-                        listOf(activeColor) + StudioPresets.shadeLightRamp(activeColor).filter { it != activeColor }.take(4),
-                    ),
-                )
-            }, Modifier.weight(1f))
-            StudioChip("+ From Harmony", true, palette, {
-                val cols = (StudioColorHarmonies.generate(activeColor, ColorHarmonyKind.ANALOGOUS) +
-                    StudioColorHarmonies.generate(activeColor, ColorHarmonyKind.COMPLEMENTARY).last()).distinct().take(6)
-                onSavePalette(SavedPalette("harm_${System.currentTimeMillis()}", "$colorName Harmony", cols))
-            }, Modifier.weight(1f))
+            StudioChip(
+                label = "+ New Palette",
+                selected = false,
+                palette = palette,
+                onClick = {
+                    onSavePalette(
+                        SavedPalette(
+                            "custom_${System.currentTimeMillis()}",
+                            "$colorName Set",
+                            listOf(activeColor) + StudioPresets.shadeLightRamp(activeColor).filter { it != activeColor }.take(4),
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+            StudioChip(
+                label = "+ From Harmony",
+                selected = true,
+                palette = palette,
+                onClick = {
+                    val cols = (StudioColorHarmonies.generate(activeColor, ColorHarmonyKind.ANALOGOUS) +
+                        StudioColorHarmonies.generate(activeColor, ColorHarmonyKind.COMPLEMENTARY).last()).distinct().take(6)
+                    onSavePalette(SavedPalette("harm_${System.currentTimeMillis()}", "$colorName Harmony", cols))
+                },
+                modifier = Modifier.weight(1f),
+            )
         }
 
         // Custom & Saved Palettes

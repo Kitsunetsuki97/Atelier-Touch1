@@ -572,12 +572,19 @@ fun AppUpdateBanner(
                 color = palette.textSecondary,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioChip("Later", false, palette, onDismiss)
+                StudioChip(
+                    label = "Later",
+                    selected = false,
+                    palette = palette,
+                    onClick = onDismiss,
+                    modifier = Modifier,
+                )
                 StudioChip(
                     label = if (downloading) "Installing…" else "Update Now",
                     selected = true,
                     palette = palette,
                     onClick = { if (!downloading) onUpdateNow() },
+                    modifier = Modifier,
                 )
             }
         }
@@ -792,8 +799,20 @@ fun StudioFeedbackModal(
 
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioChip("Send Feedback", tab == "form", palette, { tab = "form" }, Modifier.weight(1f))
-                StudioChip("History (${state.feedbackHistory.size})", tab == "history", palette, { tab = "history" }, Modifier.weight(1f))
+                StudioChip(
+                    label = "Send Feedback",
+                    selected = tab == "form",
+                    palette = palette,
+                    onClick = { tab = "form" },
+                    modifier = Modifier.weight(1f),
+                )
+                StudioChip(
+                    label = "History (${state.feedbackHistory.size})",
+                    selected = tab == "history",
+                    palette = palette,
+                    onClick = { tab = "history" },
+                    modifier = Modifier.weight(1f),
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -846,13 +865,19 @@ fun StudioFeedbackModal(
                     ) {
                         FEEDBACK_CATEGORIES.forEach { opt ->
                             val isSel = opt.id in selectedCats
-                            StudioChip(opt.label, isSel, palette) {
-                                selectedCats = if (isSel) {
-                                    if (selectedCats.size > 1) selectedCats - opt.id else selectedCats
-                                } else {
-                                    if (selectedCats.size < 6) selectedCats + opt.id else selectedCats
-                                }
-                            }
+                            StudioChip(
+                                label = opt.label,
+                                selected = isSel,
+                                palette = palette,
+                                onClick = {
+                                    selectedCats = if (isSel) {
+                                        if (selectedCats.size > 1) selectedCats - opt.id else selectedCats
+                                    } else {
+                                        if (selectedCats.size < 6) selectedCats + opt.id else selectedCats
+                                    }
+                                },
+                                modifier = Modifier,
+                            )
                         }
                     }
 
@@ -862,7 +887,13 @@ fun StudioFeedbackModal(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         FEEDBACK_PRIORITIES.forEach { opt ->
-                            StudioChip(opt.label, priority == opt.id, palette) { priority = opt.id }
+                            StudioChip(
+                                label = opt.label,
+                                selected = priority == opt.id,
+                                palette = palette,
+                                onClick = { priority = opt.id },
+                                modifier = Modifier,
+                            )
                         }
                     }
 

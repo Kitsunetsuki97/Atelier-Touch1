@@ -518,8 +518,24 @@ fun PrecisionDraftingOverlay(
                 palette = palette,
                 onClick = { onChange(state.copy(snapEnabled = !state.snapEnabled)) },
             )
+            StudioChip(
+                label = "15°",
+                selected = kotlin.math.abs(state.angleDeg % 15f) < 0.5f,
+                palette = palette,
+                onClick = {
+                    val snapped = ((state.angleDeg / 15f).roundToInt() * 15f).let { deg ->
+                        if (kotlin.math.abs(deg - state.angleDeg) < 0.5f) 0f else deg
+                    }
+                    onChange(state.copy(angleDeg = snapped))
+                },
+            )
+            val metricLabel = if (state.mode == PrecisionDraftingMode.COMPASS || state.mode == PrecisionDraftingMode.PROTRACTOR) {
+                "${state.angleDeg.roundToInt()}° · R${radiusPx.roundToInt()}"
+            } else {
+                "${state.angleDeg.roundToInt()}°"
+            }
             Text(
-                text = "${state.angleDeg.roundToInt()}°",
+                text = metricLabel,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.textSecondary,

@@ -2024,23 +2024,51 @@ bool AtelierEngine::exportFlattenedRgba(std::vector<uint8_t>& outRgba, int32_t& 
         outRgba[i * 4 + 3] = bgA;
     }
 
+    const Layer* clipBase = nullptr;
     for (int32_t id : layerOrder_) {
         const Layer* layer = findLayerLocked(id);
-        if (!layer || !layer->visible || layer->opacity <= 0.001f) continue;
+        if (!layer) continue;
         if (layer->kind == 2) continue; // Group folder header
-        if (layer->groupId > 0) {
+
+        bool effVisible = layer->visible && layer->opacity > 0.001f;
+        if (effVisible && layer->groupId > 0) {
             const Layer* parent = findLayerLocked(layer->groupId);
-            if (parent && !parent->visible) continue;
+            if (parent && !parent->visible) effVisible = false;
         }
 
+        if (layer->kind == 0 && !layer->clipped) {
+            clipBase = effVisible ? layer : nullptr;
+        }
+        if (!effVisible) continue;
+        if (layer->clipped && !clipBase) continue;
+
         if (layer->kind == 1 && layer->adjustment.kind != 0) {
-            // Non-destructive Adjustment Layer applied across accumulated composite
+            // Non-destructive Adjustment Layer applied across accumulated composite (or clipped to clipBase)
             const AdjustmentConfig& adj = layer->adjustment;
-            const float op = clampf(layer->opacity, 0.0f, 1.0f);
+            const float layerOp = clampf(layer->opacity, 0.0f, 1.0f);
+            const Layer* adjClip = layer->clipped ? clipBase : nullptr;
             for (int32_t py = 0; py < outH; ++py) {
                 const float ny = (static_cast<float>(py) / static_cast<float>(std::max(1, outH))) - 0.5f;
+                const int32_t bty = py / kTileSize;
+                const int32_t bly = py % kTileSize;
                 uint8_t* row = outRgba.data() + static_cast<std::size_t>(py) * outW * 4;
                 for (int32_t px = 0; px < outW; ++px) {
+                    float op = layerOp;
+                    if (adjClip) {
+                        const TileKey bkey{px / kTileSize, bty};
+                        auto btit = adjClip->tiles.find(bkey);
+                        if (btit == adjClip->tiles.end()) continue;
+                        const int32_t blx = px % kTileSize;
+                        float baseA = static_cast<float>(btit->second.pixels[(static_cast<std::size_t>(bly) * kTileSize + blx) * 4 + 3]) * (1.0f / 255.0f) * adjClip->opacity;
+                        if (adjClip->maskEnabled) {
+                            auto bmit = adjClip->maskTiles.find(bkey);
+                            if (bmit != adjClip->maskTiles.end() && bmit->second.size() == static_cast<std::size_t>(kTileSize) * kTileSize) {
+                                baseA *= static_cast<float>(bmit->second[static_cast<std::size_t>(bly) * kTileSize + blx]) * (1.0f / 255.0f);
+                            }
+                        }
+                        if (baseA <= 0.001f) continue;
+                        op *= baseA;
+                    }
                     uint8_t* p = row + px * 4;
                     const float a = static_cast<float>(p[3]) * (1.0f / 255.0f);
                     if (a <= 0.001f) continue;
@@ -2115,7 +2143,22 @@ bool AtelierEngine::exportFlattenedRgba(std::vector<uint8_t>& outRgba, int32_t& 
             continue;
         }
 
+        const Layer* activeClipBase = layer->clipped ? clipBase : nullptr;
         for (const auto& kv : layer->tiles) {
+            const uint8_t* baseTileData = nullptr;
+            const uint8_t* baseMaskData = nullptr;
+            if (activeClipBase) {
+                auto bit = activeClipBase->tiles.find(kv.first);
+                if (bit == activeClipBase->tiles.end()) continue;
+                baseTileData = bit->second.pixels.data();
+                if (activeClipBase->maskEnabled) {
+                    auto bmit = activeClipBase->maskTiles.find(kv.first);
+                    if (bmit != activeClipBase->maskTiles.end() && bmit->second.size() == static_cast<std::size_t>(kTileSize) * kTileSize) {
+                        baseMaskData = bmit->second.data();
+                    }
+                }
+            }
+
             const int32_t ox = kv.first.tx * kTileSize;
             const int32_t oy = kv.first.ty * kTileSize;
             const uint8_t* src = kv.second.pixels.data();
@@ -2134,9 +2177,16 @@ bool AtelierEngine::exportFlattenedRgba(std::vector<uint8_t>& outRgba, int32_t& 
                 uint8_t* dstRow = outRgba.data() + (static_cast<std::size_t>(oy + ly) * outW + ox) * 4;
                 const uint8_t* srcRow = src + static_cast<std::size_t>(ly) * kTileSize * 4;
                 const uint8_t* mRow = maskData ? (maskData + static_cast<std::size_t>(ly) * kTileSize) : nullptr;
+                const uint8_t* bRow = baseTileData ? (baseTileData + static_cast<std::size_t>(ly) * kTileSize * 4) : nullptr;
+                const uint8_t* bmRow = baseMaskData ? (baseMaskData + static_cast<std::size_t>(ly) * kTileSize) : nullptr;
                 for (int32_t lx = 0; lx < maxX; ++lx) {
                     if (ox + lx < 0) continue;
-                    const float mOp = mRow ? (static_cast<float>(mRow[lx]) * (1.0f / 255.0f)) : 1.0f;
+                    float mOp = mRow ? (static_cast<float>(mRow[lx]) * (1.0f / 255.0f)) : 1.0f;
+                    if (bRow) {
+                        float baseA = static_cast<float>(bRow[lx * 4 + 3]) * (1.0f / 255.0f) * activeClipBase->opacity;
+                        if (bmRow) baseA *= static_cast<float>(bmRow[lx]) * (1.0f / 255.0f);
+                        mOp *= baseA;
+                    }
                     if (mOp <= 0.001f) continue;
                     compositePixel(layer->blendMode, layer->opacity * mOp, srcRow + lx * 4, dstRow + lx * 4);
                 }
@@ -3109,7 +3159,7 @@ std::vector<uint8_t> AtelierEngine::exportPsdBytes() const {
         int idx = 1;
         for (int32_t lid : layerOrder_) {
             auto it = layers_.find(lid);
-            if (it == layers_.end()) continue;
+            if (it == layers_.end() || it->second.kind != 0) continue;
             PsdLayerBuffer lb;
             lb.name = "Layer " + std::to_string(idx++);
             lb.visible = it->second.visible;
@@ -3140,9 +3190,14 @@ int32_t AtelierEngine::importPsdBytes(const uint8_t* data, std::size_t size) {
     PsdDocument doc;
     if (!decodePsdDocumentBytes(data, size, doc)) return 0;
     initCanvas(doc.width, doc.height);
+    int32_t firstLid = -1;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!layerOrder_.empty()) firstLid = layerOrder_.front();
+    }
     int32_t imported = 0;
     for (auto& L : doc.layers) {
-        const int32_t lid = createLayer();
+        const int32_t lid = (imported == 0 && firstLid > 0) ? firstLid : createLayer();
         setLayerVisible(lid, L.visible);
         setLayerOpacity(lid, L.opacity);
         setLayerBlendMode(lid, L.blendMode);

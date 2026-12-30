@@ -503,5 +503,30 @@ data class StudioUiState(
     val uiScaleMode: UiScaleMode = UiScaleMode.AUTO,
     val uiScaleFactor: Float = 1.0f,
     val customBrushPresets: List<Pair<String, BrushTuningState>> = emptyList(),
+    // Phase 2 Parity: per-brush tuning & notch memory, wet strip collapse, persisted harmony/dish, multi-tip ABR & watch folder
+    val activeVariantId: String? = null,
+    val perBrushTuning: Map<String, BrushTuningState> = emptyMap(),
+    val perBrushSizeNotches: Map<String, List<Float>> = emptyMap(),
+    val perBrushOpacityNotches: Map<String, List<Float>> = emptyMap(),
+    val wetStripCollapsed: Boolean = false,
+    val persistedHarmonyKind: String = "COMPLEMENTARY",
+    val dishWellsArgb: List<Int> = listOf(
+        0xFFE85D3F.toInt(), 0xFFF2C12E.toInt(), 0xFF2142A6.toInt(),
+        0xFF2D7D5B.toInt(), 0xFFFAF8F2.toInt(),
+    ),
+    val importedAbrBrushes: List<ImportedAbrBrush> = emptyList(),
+    val activeImportedAbrId: String? = null,
+    val pendingWatchFiles: List<String> = emptyList(),
+    val watchPromptDismissed: Boolean = false,
+    val recoveredSessionBanner: Boolean = false,
 )
+
+data class ImportedAbrBrush(
+    val id: String,
+    val packName: String,
+    val tipIndex: Int,
+    val label: String,
+    val filePath: String,
+)
+
 

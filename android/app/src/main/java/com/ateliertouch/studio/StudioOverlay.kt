@@ -150,6 +150,16 @@ data class StudioExtendedCallbacks(
     val onUpdateBrushExtraDynamics: (Int, Int, Float, Boolean) -> Unit = { _, _, _, _ -> },
     val onSaveCustomBrushPreset: (String, BrushTuningState) -> Unit = { _, _ -> },
     val onSetUiScale: (UiScaleMode, Float) -> Unit = { _, _ -> },
+    // Phase 2 Parity Callbacks
+    val onToggleWetStripCollapsed: () -> Unit = {},
+    val onSelectHarmonyKind: (String) -> Unit = {},
+    val onSelectBrushVariant: (BrushVariantPreset) -> Unit = {},
+    val onSelectImportedAbrBrush: (ImportedAbrBrush) -> Unit = {},
+    val onImportPendingWatchFiles: () -> Unit = {},
+    val onDismissWatchPrompt: () -> Unit = {},
+    val onScanWatchFolder: () -> Unit = {},
+    val onRasterizeVectorInk: () -> Unit = {},
+    val onExportVectorSvg: () -> Unit = {},
 )
 
 
@@ -499,21 +509,20 @@ fun StudioOverlay(
                             color = if (state.snapshot.redoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
                         )
                     }
-                    if (kotlin.math.abs(state.canvasRotationDeg) >= 1f) {
+                    val rotDegInt = state.canvasRotationDeg.roundToInt()
+                    if (rotDegInt != 0) {
                         Box(
                             modifier = Modifier
-                                .shadow(4.dp, RoundedCornerShape(14.dp))
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.panelStrong)
-                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onResetRotation)
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = "↺ ${state.canvasRotationDeg.roundToInt()}°",
-                                fontSize = 11.sp,
+                                text = "↺ ${rotDegInt}°",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary,
+                                color = palette.textPrimary.copy(alpha = 0.84f),
                             )
                         }
                     }
@@ -610,7 +619,13 @@ fun StudioOverlay(
             }
         }
 
-        // --- FLOATING CENTER ••• DROPDOWN CARD ---
+        // --- FLOATING CENTER ••• DROPDOWN CARD + TAP-OUTSIDE SCRIM ---
+        if (state.showTopMenuDrop && !state.topBarCollapsed) {
+            StudioDismissScrim(
+                onDismiss = ext.onDismissTopDropdown,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         AnimatedVisibility(
             visible = state.showTopMenuDrop && !state.topBarCollapsed,
             enter = fadeIn(),
@@ -996,7 +1011,13 @@ fun StudioOverlay(
             }
         }
 
-        // --- QUICK POP COLOR COLUMN (30 studio pigments above bottom-left swatch) ---
+        // --- QUICK POP COLOR COLUMN + TAP-OUTSIDE SCRIM ---
+        if (state.showQuickColors && !state.showColorPopover) {
+            StudioDismissScrim(
+                onDismiss = ext.onToggleQuickColors,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         AnimatedVisibility(
             visible = state.showQuickColors && !state.showColorPopover,
             enter = fadeIn(),
@@ -1020,7 +1041,13 @@ fun StudioOverlay(
             )
         }
 
-        // --- HOLD-TO-OPEN 5-STEP PAINTER VALUE & TEMPERATURE RAMP ---
+        // --- HOLD-TO-OPEN 5-STEP PAINTER VALUE & TEMPERATURE RAMP + TAP-OUTSIDE SCRIM ---
+        if (state.showValueRamp && !state.showColorPopover) {
+            StudioDismissScrim(
+                onDismiss = ext.onToggleValueRamp,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         AnimatedVisibility(
             visible = state.showValueRamp && !state.showColorPopover,
             enter = fadeIn(),
@@ -1035,6 +1062,17 @@ fun StudioOverlay(
                 palette = palette,
                 onPickColor = onPickColor,
                 onDismiss = ext.onToggleValueRamp,
+                showFingerBlend = profile.showSPenControls,
+                fingerBlends = state.fingerBlendsWithStylus,
+                onToggleFingerBlends = onToggleFingerBlends,
+            )
+        }
+
+        // Tap-outside scrim for floating Quick Brush Strip (above canvas, below bottom dock column)
+        if (state.layoutConfig.showQuickBrushStrip && !state.showColorPopover && state.activeModal == ActiveModal.NONE) {
+            StudioDismissScrim(
+                onDismiss = { ext.onUpdateLayoutConfig(state.layoutConfig.copy(showQuickBrushStrip = false)) },
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -1087,9 +1125,47 @@ fun StudioOverlay(
                 )
             }
 
-            // Inline Wet Paint, Live Watercolor Physics & Stylus Finger Blend status strip
+            // Contextual Vector Ink pill when Vector Ink mode is active
+            if (state.vectorInkEnabled) {
+                Row(
+                    modifier = Modifier
+                        .shadow(6.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.panelStrong)
+                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Vector Ink (${state.vectorStrokeCount})",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent,
+                    )
+                    StudioChip(
+                        label = "Rasterize",
+                        selected = false,
+                        palette = palette,
+                        onClick = ext.onRasterizeVectorInk,
+                        modifier = Modifier,
+                    )
+                    StudioChip(
+                        label = "SVG",
+                        selected = false,
+                        palette = palette,
+                        onClick = ext.onExportVectorSvg,
+                        modifier = Modifier,
+                    )
+                }
+            }
+
+            // Inline Wet Paint, Live Watercolor Physics & Stylus Finger Blend status strip (collapsible & context-gated)
+            val isWatercolorBrush = state.activeBrush.brushId == "water" ||
+                state.activeBrush.brushId == "clear_water" ||
+                state.activeBrush.brushId == "water_lift"
             WetPaintStatusRow(
-                isWetBrush = state.activeBrush.wetMix > 0.1f || state.activeBrush.brushId == "water" || state.activeBrush.brushId == "clear_water" || state.activeBrush.brushId == "water_lift",
+                isWetBrush = isWatercolorBrush || state.activeBrush.wetMix > 0.35f,
                 paperWet = state.paperWet,
                 fingerBlends = state.fingerBlendsWithStylus,
                 palette = palette,
@@ -1101,6 +1177,9 @@ fun StudioOverlay(
                 isClearWaterActive = state.activeBrush.brushId == "clear_water",
                 onToggleFlowPaused = ext.onToggleWatercolorFlowPaused,
                 onSelectClearWater = ext.onSelectClearWater,
+                isWatercolorContext = isWatercolorBrush,
+                collapsed = state.wetStripCollapsed,
+                onToggleCollapsed = ext.onToggleWetStripCollapsed,
             )
 
             Row(
@@ -1298,17 +1377,12 @@ fun StudioOverlay(
             }
         }
 
-        // --- v0.6 5-TAB COLOR STUDIO BOTTOM SHEET (matches Chrome_123315) ---
+        // --- v0.6 5-TAB COLOR STUDIO BOTTOM SHEET + TAP-OUTSIDE SCRIM ---
         if (state.showColorPopover) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x22000000))
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() },
-                        onClick = onToggleColorPopover,
-                    ),
+            StudioDismissScrim(
+                onDismiss = onToggleColorPopover,
+                modifier = Modifier.fillMaxSize(),
+                dimAlpha = 0.14f,
             )
         }
         AnimatedVisibility(
@@ -1333,10 +1407,17 @@ fun StudioOverlay(
                 onToggleSavedSwatch = ext.onToggleSavedSwatch,
                 onToggleColorCardsView = ext.onToggleColorCardsView,
                 onClose = onToggleColorPopover,
+                onSelectHarmonyKind = ext.onSelectHarmonyKind,
             )
         }
 
-        // --- Dec 28 v0.6 NON-BLOCKING FLOATING TOOL DYNAMICS POPOVER ---
+        // --- Dec 28 v0.6 FLOATING TOOL DYNAMICS POPOVER + TAP-OUTSIDE SCRIM ---
+        if (state.showToolDynamicsPopover && !state.showColorPopover && state.activeModal == ActiveModal.NONE) {
+            StudioDismissScrim(
+                onDismiss = ext.onToggleToolDynamicsPopover,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         AnimatedVisibility(
             visible = state.showToolDynamicsPopover && !state.showColorPopover && state.activeModal == ActiveModal.NONE,
             enter = fadeIn(),
@@ -1407,7 +1488,14 @@ fun StudioOverlay(
         }
 
 
-        // --- RIGHT-SIDE 4-TAB STUDIO DRAWER ---
+        // --- RIGHT-SIDE 4-TAB STUDIO DRAWER + TAP-OUTSIDE SCRIM ---
+        if (state.showRightDrawer) {
+            StudioDismissScrim(
+                onDismiss = onToggleRightDrawer,
+                modifier = Modifier.fillMaxSize(),
+                dimAlpha = 0.08f,
+            )
+        }
         AnimatedVisibility(
             visible = state.showRightDrawer,
             enter = fadeIn(),
@@ -1518,6 +1606,15 @@ fun StudioOverlay(
                     onSelectBrushFromLibrary("eraser")
                     onSetModal(ActiveModal.NONE)
                 },
+                onSelectVariant = { variant ->
+                    ext.onSelectBrushVariant(variant)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onSelectImportedAbr = { imported ->
+                    ext.onSelectImportedAbrBrush(imported)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onScanWatchFolder = ext.onScanWatchFolder,
             )
             ActiveModal.BRUSH_STUDIO -> BrushStudioModal(
                 state = state, palette = palette, profile = profile,
@@ -1883,6 +1980,20 @@ fun StudioOverlay(
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 54.dp),
+            )
+        }
+
+        // --- FLOATING WATCH FOLDER IMPORT BANNER ---
+        if (state.pendingWatchFiles.isNotEmpty() && !state.watchPromptDismissed && !state.showSplash && state.activeModal == ActiveModal.NONE) {
+            BrushWatchPromptBanner(
+                fileCount = state.pendingWatchFiles.size,
+                palette = palette,
+                onImportAll = ext.onImportPendingWatchFiles,
+                onDismiss = ext.onDismissWatchPrompt,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = if (availUpd != null && !state.updateBannerDismissed) 128.dp else 54.dp),
             )
         }
 
@@ -2272,8 +2383,8 @@ private fun VerticalDockToolGlyph(
                 drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.65f), Offset(w * 0.78f, h * 0.56f), strokeWidth = thinSw)
                 drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.73f), strokeWidth = thinSw)
             }
-            "pen", "ink" -> {
-                // Technical drafting pen: needle nib + stepped collar + pocket clip (matches screenshot slot 2)
+            "pen" -> {
+                // Technical drafting pen: needle nib + stepped collar + pocket clip
                 drawLine(tipTint, Offset(cx, h * 0.05f), Offset(cx, h * 0.22f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
                 val nose = Path().apply {
                     moveTo(w * 0.36f, h * 0.22f)
@@ -2287,7 +2398,6 @@ private fun VerticalDockToolGlyph(
                 drawRect(bodyFill, Offset(w * 0.26f, h * 0.36f), Size(w * 0.48f, h * 0.59f))
                 drawRect(color, Offset(w * 0.26f, h * 0.36f), Size(w * 0.48f, h * 0.59f), style = sw)
                 drawLine(color, Offset(w * 0.26f, h * 0.50f), Offset(w * 0.74f, h * 0.50f), strokeWidth = thinSw)
-                // Technical pen side pocket clip
                 val clip = Path().apply {
                     moveTo(w * 0.74f, h * 0.54f)
                     lineTo(w * 0.87f, h * 0.54f)
@@ -2295,8 +2405,25 @@ private fun VerticalDockToolGlyph(
                 }
                 drawPath(clip, color, style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-            "marker", "pastel", "charcoal", "crayon" -> {
-                // Chisel-tip marker: beveled nib + collar + clean cylindrical body (matches screenshot slot 3)
+            "ink" -> {
+                // Split calligraphy fountain nib with breather hole & grip barrel
+                val nib = Path().apply {
+                    moveTo(cx, h * 0.06f)
+                    lineTo(w * 0.76f, h * 0.32f)
+                    lineTo(w * 0.66f, h * 0.46f)
+                    lineTo(w * 0.34f, h * 0.46f)
+                    lineTo(w * 0.24f, h * 0.32f)
+                    close()
+                }
+                drawPath(nib, if (isActive) activePigment.copy(alpha = 0.22f) else collarFill)
+                drawPath(nib, color, style = sw)
+                drawLine(color, Offset(cx, h * 0.08f), Offset(cx, h * 0.28f), strokeWidth = thinSw)
+                drawCircle(color, 1.3.dp.toPx(), Offset(cx, h * 0.29f))
+                drawRect(bodyFill, Offset(w * 0.30f, h * 0.46f), Size(w * 0.40f, h * 0.49f))
+                drawRect(color, Offset(w * 0.30f, h * 0.46f), Size(w * 0.40f, h * 0.49f), style = sw)
+            }
+            "marker" -> {
+                // Chisel-tip alcohol marker: beveled nib + collar + clean cylindrical body
                 val nib = Path().apply {
                     moveTo(w * 0.32f, h * 0.19f)
                     lineTo(w * 0.68f, h * 0.10f)
@@ -2311,8 +2438,88 @@ private fun VerticalDockToolGlyph(
                 drawRect(bodyFill, Offset(w * 0.22f, h * 0.41f), Size(w * 0.56f, h * 0.54f))
                 drawRect(color, Offset(w * 0.22f, h * 0.41f), Size(w * 0.56f, h * 0.54f), style = sw)
             }
+            "pastel", "charcoal", "crayon" -> {
+                // Compressed dry stick (chalk / charcoal / crayon) with paper sleeve band
+                val stickTip = Path().apply {
+                    moveTo(w * 0.28f, h * 0.14f)
+                    lineTo(w * 0.72f, h * 0.10f)
+                    lineTo(w * 0.74f, h * 0.36f)
+                    lineTo(w * 0.26f, h * 0.36f)
+                    close()
+                }
+                drawPath(stickTip, if (isActive) activePigment.copy(alpha = 0.55f) else collarFill)
+                drawPath(stickTip, color, style = sw)
+                drawRect(bodyFill, Offset(w * 0.24f, h * 0.36f), Size(w * 0.52f, h * 0.59f))
+                drawRect(color, Offset(w * 0.24f, h * 0.36f), Size(w * 0.52f, h * 0.59f), style = sw)
+                drawLine(color, Offset(w * 0.24f, h * 0.48f), Offset(w * 0.76f, h * 0.48f), strokeWidth = thinSw)
+                drawLine(color, Offset(w * 0.24f, h * 0.78f), Offset(w * 0.76f, h * 0.78f), strokeWidth = thinSw)
+            }
+            "water", "clear_water", "water_lift" -> {
+                // Pointed mop watercolor brush with water-blue ferrule band
+                val mop = Path().apply {
+                    moveTo(cx, h * 0.05f)
+                    cubicTo(w * 0.90f, h * 0.26f, w * 0.86f, h * 0.48f, w * 0.68f, h * 0.56f)
+                    lineTo(w * 0.32f, h * 0.56f)
+                    cubicTo(w * 0.14f, h * 0.48f, w * 0.10f, h * 0.26f, cx, h * 0.05f)
+                    close()
+                }
+                val washFill = if (brushId == "clear_water") Color(0x450EA5E9) else if (isActive) activePigment.copy(alpha = 0.35f) else Color(0x280EA5E9)
+                drawPath(mop, washFill)
+                drawPath(mop, color, style = sw)
+                drawRect(Color(0xFF0EA5E9).copy(alpha = 0.45f), Offset(w * 0.31f, h * 0.56f), Size(w * 0.38f, h * 0.11f))
+                drawRect(color, Offset(w * 0.31f, h * 0.56f), Size(w * 0.38f, h * 0.11f), style = sw)
+                drawRect(bodyFill, Offset(w * 0.36f, h * 0.67f), Size(w * 0.28f, h * 0.28f))
+                drawRect(color, Offset(w * 0.36f, h * 0.67f), Size(w * 0.28f, h * 0.28f), style = sw)
+            }
+            "acrylic", "gouache", "oil" -> {
+                // Flat square hog-bristle studio brush with bristle striations
+                drawRect(if (isActive) activePigment.copy(alpha = 0.32f) else bodyFill, Offset(w * 0.20f, h * 0.10f), Size(w * 0.60f, h * 0.38f))
+                drawRect(color, Offset(w * 0.20f, h * 0.10f), Size(w * 0.60f, h * 0.38f), style = sw)
+                drawLine(color.copy(alpha = 0.5f), Offset(w * 0.38f, h * 0.12f), Offset(w * 0.38f, h * 0.46f), strokeWidth = thinSw)
+                drawLine(color.copy(alpha = 0.5f), Offset(w * 0.62f, h * 0.12f), Offset(w * 0.62f, h * 0.46f), strokeWidth = thinSw)
+                drawRect(collarFill, Offset(w * 0.24f, h * 0.48f), Size(w * 0.52f, h * 0.14f))
+                drawRect(color, Offset(w * 0.24f, h * 0.48f), Size(w * 0.52f, h * 0.14f), style = sw)
+                val handle = Path().apply {
+                    moveTo(w * 0.34f, h * 0.62f); lineTo(w * 0.66f, h * 0.62f)
+                    lineTo(w * 0.60f, h * 0.95f); lineTo(w * 0.40f, h * 0.95f); close()
+                }
+                drawPath(handle, bodyFill)
+                drawPath(handle, color, style = sw)
+            }
+            "paletteKnife" -> {
+                // Steel trowel palette knife blade + wooden handle
+                val blade = Path().apply {
+                    moveTo(cx, h * 0.06f)
+                    lineTo(w * 0.78f, h * 0.26f)
+                    lineTo(w * 0.66f, h * 0.58f)
+                    lineTo(w * 0.34f, h * 0.58f)
+                    lineTo(w * 0.22f, h * 0.26f)
+                    close()
+                }
+                drawPath(blade, collarFill)
+                drawPath(blade, color, style = sw)
+                drawLine(color.copy(alpha = 0.45f), Offset(cx, h * 0.12f), Offset(cx, h * 0.54f), strokeWidth = thinSw)
+                drawRect(bodyFill, Offset(w * 0.38f, h * 0.58f), Size(w * 0.24f, h * 0.37f))
+                drawRect(color, Offset(w * 0.38f, h * 0.58f), Size(w * 0.24f, h * 0.37f), style = sw)
+            }
+            "airbrush" -> {
+                // Precision airbrush cone nozzle + side gravity paint cup
+                val cone = Path().apply {
+                    moveTo(cx, h * 0.07f)
+                    lineTo(w * 0.68f, h * 0.38f)
+                    lineTo(w * 0.32f, h * 0.38f)
+                    close()
+                }
+                drawPath(cone, collarFill)
+                drawPath(cone, color, style = sw)
+                // Side gravity cup
+                drawRect(if (isActive) activePigment.copy(alpha = 0.55f) else bodyFill, Offset(w * 0.66f, h * 0.44f), Size(w * 0.22f, h * 0.18f))
+                drawRect(color, Offset(w * 0.66f, h * 0.44f), Size(w * 0.22f, h * 0.18f), style = sw)
+                drawRect(bodyFill, Offset(w * 0.32f, h * 0.38f), Size(w * 0.34f, h * 0.57f))
+                drawRect(color, Offset(w * 0.32f, h * 0.38f), Size(w * 0.34f, h * 0.57f), style = sw)
+            }
             "eraser" -> {
-                // Studio block eraser with beveled top & protective sleeve (matches screenshot slot 5!)
+                // Studio block eraser with beveled top & protective sleeve
                 val rubber = Path().apply {
                     moveTo(w * 0.24f, h * 0.16f)
                     lineTo(w * 0.54f, h * 0.08f)
@@ -2323,9 +2530,7 @@ private fun VerticalDockToolGlyph(
                 }
                 drawPath(rubber, collarFill)
                 drawPath(rubber, color, style = sw)
-                // Center bevel crease
                 drawLine(color.copy(alpha = 0.6f), Offset(w * 0.54f, h * 0.08f), Offset(w * 0.54f, h * 0.38f), strokeWidth = thinSw)
-                // Crisp protective paper sleeve
                 drawRect(bodyFill, Offset(w * 0.21f, h * 0.38f), Size(w * 0.58f, h * 0.57f))
                 drawRect(color, Offset(w * 0.21f, h * 0.38f), Size(w * 0.58f, h * 0.57f), style = sw)
                 drawLine(color, Offset(w * 0.21f, h * 0.49f), Offset(w * 0.79f, h * 0.49f), strokeWidth = thinSw)
@@ -2346,7 +2551,7 @@ private fun VerticalDockToolGlyph(
                 drawLine(color.copy(alpha = 0.55f), Offset(w * 0.28f, h * 0.74f), Offset(w * 0.72f, h * 0.64f), strokeWidth = thinSw)
             }
             else -> {
-                // Calligraphic artist brush: teardrop bristle tuft + ferrule + handle (matches screenshot slot 4)
+                // Classic studio round brush: teardrop bristle tuft + ferrule + handle
                 val tuft = Path().apply {
                     moveTo(cx, h * 0.06f)
                     cubicTo(w * 0.86f, h * 0.24f, w * 0.84f, h * 0.46f, w * 0.67f, h * 0.55f)
@@ -2356,10 +2561,8 @@ private fun VerticalDockToolGlyph(
                 }
                 drawPath(tuft, if (isActive) activePigment.copy(alpha = 0.24f) else bodyFill)
                 drawPath(tuft, color, style = sw)
-                // Metallic ferrule
                 drawRect(collarFill, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f))
                 drawRect(color, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f), style = sw)
-                // Tapered handle
                 val handle = Path().apply {
                     moveTo(w * 0.33f, h * 0.67f)
                     lineTo(w * 0.67f, h * 0.67f)
@@ -2546,27 +2749,39 @@ private fun ContextToolSubBar(
                     modifier = Modifier.width(120.dp).height(24.dp),
                     colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
                 )
-                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = { onSelectToolMode(ToolMode.BRUSH) })
             }
             ToolMode.SHAPE -> {
                 StudioCatalog.PRECISION_SHAPE_LABELS.forEachIndexed { idx, label ->
-                    StudioChip(label, state.precisionShape.kind == idx, palette) {
-                        onUpdatePrecisionShape(state.precisionShape.copy(kind = idx))
-                    }
+                    StudioChip(
+                        label = label,
+                        selected = state.precisionShape.kind == idx,
+                        palette = palette,
+                        onClick = { onUpdatePrecisionShape(state.precisionShape.copy(kind = idx)) },
+                    )
                 }
-                StudioChip(if (state.precisionShape.fillEnabled) "Fill ON" else "Fill OFF", state.precisionShape.fillEnabled, palette) {
-                    onUpdatePrecisionShape(state.precisionShape.copy(fillEnabled = !state.precisionShape.fillEnabled))
-                }
-                StudioChip(if (state.precisionShape.strokeEnabled) "Stroke ON" else "Stroke OFF", state.precisionShape.strokeEnabled, palette) {
-                    onUpdatePrecisionShape(state.precisionShape.copy(strokeEnabled = !state.precisionShape.strokeEnabled))
-                }
-                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+                StudioChip(
+                    label = if (state.precisionShape.fillEnabled) "Fill ON" else "Fill OFF",
+                    selected = state.precisionShape.fillEnabled,
+                    palette = palette,
+                    onClick = { onUpdatePrecisionShape(state.precisionShape.copy(fillEnabled = !state.precisionShape.fillEnabled)) },
+                )
+                StudioChip(
+                    label = if (state.precisionShape.strokeEnabled) "Stroke ON" else "Stroke OFF",
+                    selected = state.precisionShape.strokeEnabled,
+                    palette = palette,
+                    onClick = { onUpdatePrecisionShape(state.precisionShape.copy(strokeEnabled = !state.precisionShape.strokeEnabled)) },
+                )
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = { onSelectToolMode(ToolMode.BRUSH) })
             }
             ToolMode.LIQUIFY -> {
                 StudioCatalog.LIQUIFY_LABELS.forEachIndexed { idx, label ->
-                    StudioChip(label, state.liquifyMode == idx, palette) {
-                        onSetLiquify(idx, state.liquifyRadius, state.liquifyStrength)
-                    }
+                    StudioChip(
+                        label = label,
+                        selected = state.liquifyMode == idx,
+                        palette = palette,
+                        onClick = { onSetLiquify(idx, state.liquifyRadius, state.liquifyStrength) },
+                    )
                 }
                 Slider(
                     value = state.liquifyRadius,
@@ -2575,34 +2790,34 @@ private fun ContextToolSubBar(
                     modifier = Modifier.width(86.dp).height(24.dp),
                     colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
                 )
-                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = { onSelectToolMode(ToolMode.BRUSH) })
             }
             ToolMode.SELECT_RECT, ToolMode.SELECT_ELLIPSE, ToolMode.SELECT_LASSO, ToolMode.SELECT_WAND -> {
-                StudioChip("Rect", state.toolMode == ToolMode.SELECT_RECT, palette) { onSelectToolMode(ToolMode.SELECT_RECT) }
-                StudioChip("Ellipse", state.toolMode == ToolMode.SELECT_ELLIPSE, palette) { onSelectToolMode(ToolMode.SELECT_ELLIPSE) }
-                StudioChip("Lasso", state.toolMode == ToolMode.SELECT_LASSO, palette) { onSelectToolMode(ToolMode.SELECT_LASSO) }
-                StudioChip("Wand", state.toolMode == ToolMode.SELECT_WAND, palette) { onSelectToolMode(ToolMode.SELECT_WAND) }
+                StudioChip(label = "Rect", selected = state.toolMode == ToolMode.SELECT_RECT, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_RECT) })
+                StudioChip(label = "Ellipse", selected = state.toolMode == ToolMode.SELECT_ELLIPSE, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_ELLIPSE) })
+                StudioChip(label = "Lasso", selected = state.toolMode == ToolMode.SELECT_LASSO, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_LASSO) })
+                StudioChip(label = "Wand", selected = state.toolMode == ToolMode.SELECT_WAND, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_WAND) })
                 if (state.hasSelection) {
-                    StudioChip("Invert", state.selectionInverted, palette, onInvertSelection)
-                    StudioChip("Copy", false, palette, onCopySelection)
-                    StudioChip("Cut", false, palette, onCutSelection)
-                    StudioChip("Fill", false, palette, onFillSelection)
-                    StudioChip("Delete", false, palette, onDeleteSelection)
-                    StudioChip("Clear", false, palette, onClearSelection)
+                    StudioChip(label = "Invert", selected = state.selectionInverted, palette = palette, onClick = onInvertSelection)
+                    StudioChip(label = "Copy", selected = false, palette = palette, onClick = onCopySelection)
+                    StudioChip(label = "Cut", selected = false, palette = palette, onClick = onCutSelection)
+                    StudioChip(label = "Fill", selected = false, palette = palette, onClick = onFillSelection)
+                    StudioChip(label = "Delete", selected = false, palette = palette, onClick = onDeleteSelection)
+                    StudioChip(label = "Clear", selected = false, palette = palette, onClick = onClearSelection)
                 }
                 if (state.hasClipboard) {
-                    StudioChip("Paste", false, palette, onPasteClipboard)
+                    StudioChip(label = "Paste", selected = false, palette = palette, onClick = onPasteClipboard)
                 }
-                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = { onSelectToolMode(ToolMode.BRUSH) })
             }
             ToolMode.TRANSFORM -> {
-                StudioChip("Flip H", false, palette, onFlipLayerHorizontal)
-                StudioChip("Flip V", false, palette, onFlipLayerVertical)
-                StudioChip("-90°", false, palette) { onApplyTransform(0f, 0f, 1f, 1f, -90f) }
-                StudioChip("+90°", false, palette) { onApplyTransform(0f, 0f, 1f, 1f, 90f) }
-                StudioChip("110%", false, palette) { onApplyTransform(0f, 0f, 1.1f, 1.1f, 0f) }
-                StudioChip("90%", false, palette) { onApplyTransform(0f, 0f, 0.9f, 0.9f, 0f) }
-                StudioChip("Done", true, palette) { onSelectToolMode(ToolMode.BRUSH) }
+                StudioChip(label = "Flip H", selected = false, palette = palette, onClick = onFlipLayerHorizontal)
+                StudioChip(label = "Flip V", selected = false, palette = palette, onClick = onFlipLayerVertical)
+                StudioChip(label = "-90°", selected = false, palette = palette, onClick = { onApplyTransform(0f, 0f, 1f, 1f, -90f) })
+                StudioChip(label = "+90°", selected = false, palette = palette, onClick = { onApplyTransform(0f, 0f, 1f, 1f, 90f) })
+                StudioChip(label = "110%", selected = false, palette = palette, onClick = { onApplyTransform(0f, 0f, 1.1f, 1.1f, 0f) })
+                StudioChip(label = "90%", selected = false, palette = palette, onClick = { onApplyTransform(0f, 0f, 0.9f, 0.9f, 0f) })
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = { onSelectToolMode(ToolMode.BRUSH) })
             }
             ToolMode.EYEDROPPER -> {
                 Text("Drag to sample • release to pick", fontSize = 11.sp, color = palette.textPrimary)
@@ -2610,10 +2825,10 @@ private fun ContextToolSubBar(
             ToolMode.BRUSH -> {
                 if (state.hasSelection) {
                     Text("Selection:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
-                    StudioChip("Invert", state.selectionInverted, palette, onInvertSelection)
-                    StudioChip("Fill", false, palette, onFillSelection)
-                    StudioChip("Delete", false, palette, onDeleteSelection)
-                    StudioChip("Clear", false, palette, onClearSelection)
+                    StudioChip(label = "Invert", selected = state.selectionInverted, palette = palette, onClick = onInvertSelection)
+                    StudioChip(label = "Fill", selected = false, palette = palette, onClick = onFillSelection)
+                    StudioChip(label = "Delete", selected = false, palette = palette, onClick = onDeleteSelection)
+                    StudioChip(label = "Clear", selected = false, palette = palette, onClick = onClearSelection)
                 }
             }
         }
@@ -2686,25 +2901,25 @@ private fun RightStudioDrawer(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    StudioChip("+ New", true, palette, onCreateLayer, Modifier.weight(1f))
-                    StudioChip("+ Adj", false, palette, { ext.onCreateAdjustmentLayer(NativeEngineBridge.ADJ_HSL) }, Modifier.weight(0.9f))
-                    StudioChip("+ Grp", false, palette, ext.onCreateLayerGroup, Modifier.weight(0.9f))
+                    StudioChip(label = "+ New", selected = true, palette = palette, onClick = onCreateLayer, modifier = Modifier.weight(1f))
+                    StudioChip(label = "+ Adj", selected = false, palette = palette, onClick = { ext.onCreateAdjustmentLayer(NativeEngineBridge.ADJ_HSL) }, modifier = Modifier.weight(0.9f))
+                    StudioChip(label = "+ Grp", selected = false, palette = palette, onClick = ext.onCreateLayerGroup, modifier = Modifier.weight(0.9f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    StudioChip("FX", false, palette, onOpenEffects, Modifier.weight(0.8f))
+                    StudioChip(label = "FX", selected = false, palette = palette, onClick = onOpenEffects, modifier = Modifier.weight(0.8f))
                     if (profile.showLayerMerge) {
-                        StudioChip("Merge", false, palette, onMergeVisibleLayers, Modifier.weight(1f))
-                        StudioChip("Flat", false, palette, onFlattenAllLayers, Modifier.weight(0.8f))
+                        StudioChip(label = "Merge", selected = false, palette = palette, onClick = onMergeVisibleLayers, modifier = Modifier.weight(1f))
+                        StudioChip(label = "Flat", selected = false, palette = palette, onClick = onFlattenAllLayers, modifier = Modifier.weight(0.8f))
                     }
                 }
                 val groupsById = state.layers.filter { it.kind == NativeEngineBridge.LAYER_KIND_GROUP }.associateBy { it.id }
+                val groupIds = groupsById.keys.toList()
                 val displayLayers = state.layers.reversed().filter { l ->
                     l.groupId <= 0 || (groupsById[l.groupId]?.groupExpanded != false)
                 }
-                val firstGroupId = groupsById.keys.firstOrNull() ?: 0
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2714,17 +2929,19 @@ private fun RightStudioDrawer(
                         val active = layer.id == state.snapshot.activeLayerId
                         val isGroup = layer.kind == NativeEngineBridge.LAYER_KIND_GROUP
                         val isAdj = layer.kind == NativeEngineBridge.LAYER_KIND_ADJUSTMENT
+                        val clipPrefix = if (layer.clipped && !isGroup) "↳ " else ""
                         val titleText = when {
                             isGroup -> "${if (layer.groupExpanded) "▾" else "▸"} Group ${layer.id}"
-                            isAdj -> "✦ Adj: ${NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(layer.adjKind) { "HSL" }}"
-                            layer.maskEditing -> "Layer ${layer.id} [Editing Mask]"
-                            layer.maskEnabled -> "Layer ${layer.id} [Mask]"
-                            else -> "Layer ${layer.id}"
+                            isAdj -> "${clipPrefix}✦ Adj: ${NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(layer.adjKind) { "HSL" }}"
+                            layer.maskEditing -> "${clipPrefix}Layer ${layer.id} [Editing Mask]"
+                            layer.maskEnabled -> "${clipPrefix}Layer ${layer.id} [Mask]"
+                            else -> "${clipPrefix}Layer ${layer.id}"
                         }
+                        val rowIndentDp = (if (layer.groupId > 0 && !isGroup) 12.dp else 0.dp) + (if (layer.clipped && !isGroup) 10.dp else 0.dp)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = if (layer.groupId > 0 && !isGroup) 12.dp else 0.dp)
+                                .padding(start = rowIndentDp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (active) palette.accentSoft else palette.surfaceMuted)
                                 .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(12.dp))
@@ -2741,7 +2958,7 @@ private fun RightStudioDrawer(
                                     titleText,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isAdj) palette.accent else palette.textPrimary,
+                                    color = if (isAdj || layer.clipped) palette.accent else palette.textPrimary,
                                     modifier = Modifier.clickable {
                                         if (isGroup) ext.onToggleLayerGroup(layer.id, 0, !layer.groupExpanded)
                                         else onSetActiveLayer(layer.id)
@@ -2765,13 +2982,20 @@ private fun RightStudioDrawer(
                                 ) {
                                     for (ak in 1..5) {
                                         StudioChip(
-                                            NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(ak) { "Adj" },
-                                            layer.adjKind == ak,
-                                            palette,
-                                        ) {
-                                            ext.onUpdateLayerAdjustment(layer.id, ak, 0f, 0f, 0f)
-                                        }
+                                            label = NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(ak) { "Adj" },
+                                            selected = layer.adjKind == ak,
+                                            palette = palette,
+                                            onClick = { ext.onUpdateLayerAdjustment(layer.id, ak, 0f, 0f, 0f) },
+                                            modifier = Modifier,
+                                        )
                                     }
+                                    StudioChip(
+                                        label = "Reset",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = { ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, 0f, 0f, 0f) },
+                                        modifier = Modifier,
+                                    )
                                 }
                                 val (l0, l1, l2) = when (layer.adjKind) {
                                     NativeEngineBridge.ADJ_BRIGHT_CONTRAST -> Triple("Brightness", "Contrast", "Exposure")
@@ -2798,9 +3022,13 @@ private fun RightStudioDrawer(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         NativeEngineBridge.BLEND_MODE_NAMES.forEachIndexed { bIdx, bName ->
-                                            StudioChip(bName, layer.blendMode == bIdx, palette) {
-                                                onSetLayerBlendMode(layer.id, bIdx)
-                                            }
+                                            StudioChip(
+                                                label = bName,
+                                                selected = layer.blendMode == bIdx,
+                                                palette = palette,
+                                                onClick = { onSetLayerBlendMode(layer.id, bIdx) },
+                                                modifier = Modifier,
+                                            )
                                         }
                                     }
                                 }
@@ -2810,33 +3038,51 @@ private fun RightStudioDrawer(
                                 ) {
                                     if (!isAdj) {
                                         if (profile.showAlphaLockClip) {
-                                            StudioChip("α Lock", layer.alphaLock, palette) { onSetLayerAlphaLock(layer.id, !layer.alphaLock) }
-                                            StudioChip("Clip", layer.clipped, palette) { onSetLayerClipped(layer.id, !layer.clipped) }
+                                            StudioChip(label = "α Lock", selected = layer.alphaLock, palette = palette, onClick = { onSetLayerAlphaLock(layer.id, !layer.alphaLock) }, modifier = Modifier)
+                                            StudioChip(label = "Clip", selected = layer.clipped, palette = palette, onClick = { onSetLayerClipped(layer.id, !layer.clipped) }, modifier = Modifier)
                                         }
-                                        StudioChip(if (layer.maskEditing) "Mask Edit" else "Mask", layer.maskEnabled, palette) {
-                                            if (!layer.maskEnabled) ext.onSetLayerMaskMode(layer.id, true, true)
-                                            else if (layer.maskEditing) ext.onSetLayerMaskMode(layer.id, true, false)
-                                            else ext.onSetLayerMaskMode(layer.id, false, false)
-                                        }
+                                        StudioChip(
+                                            label = if (layer.maskEditing) "Mask Edit" else "Mask",
+                                            selected = layer.maskEnabled,
+                                            palette = palette,
+                                            onClick = {
+                                                if (!layer.maskEnabled) ext.onSetLayerMaskMode(layer.id, true, true)
+                                                else if (layer.maskEditing) ext.onSetLayerMaskMode(layer.id, true, false)
+                                                else ext.onSetLayerMaskMode(layer.id, false, false)
+                                            },
+                                            modifier = Modifier,
+                                        )
                                         if (layer.maskEnabled) {
-                                            StudioChip("Inv Mask", false, palette) { ext.onClearOrInvertLayerMask(layer.id, true) }
-                                            StudioChip("Clr Mask", false, palette) { ext.onClearOrInvertLayerMask(layer.id, false) }
+                                            StudioChip(label = "Inv Mask", selected = false, palette = palette, onClick = { ext.onClearOrInvertLayerMask(layer.id, true) }, modifier = Modifier)
+                                            StudioChip(label = "Clr Mask", selected = false, palette = palette, onClick = { ext.onClearOrInvertLayerMask(layer.id, false) }, modifier = Modifier)
                                         }
-                                        if (firstGroupId > 0) {
-                                            val inGrp = layer.groupId == firstGroupId
-                                            StudioChip(if (inGrp) "Ungroup" else "Group", inGrp, palette) {
-                                                ext.onToggleLayerGroup(layer.id, if (inGrp) 0 else firstGroupId, true)
+                                        if (groupIds.isNotEmpty()) {
+                                            val curIdx = groupIds.indexOf(layer.groupId)
+                                            val nextGrp = when {
+                                                curIdx < 0 -> groupIds.first()
+                                                curIdx + 1 < groupIds.size -> groupIds[curIdx + 1]
+                                                else -> 0
                                             }
+                                            val grpLabel = if (layer.groupId > 0) "Grp ${layer.groupId} ↻" else "+ Group"
+                                            StudioChip(
+                                                label = grpLabel,
+                                                selected = layer.groupId > 0,
+                                                palette = palette,
+                                                onClick = { ext.onToggleLayerGroup(layer.id, nextGrp, true) },
+                                                modifier = Modifier,
+                                            )
                                         }
-                                        StudioChip("Flip H", false, palette) { onFlipLayerHorizontal(layer.id) }
-                                        StudioChip("Flip V", false, palette) { onFlipLayerVertical(layer.id) }
+                                        StudioChip(label = "Flip H", selected = false, palette = palette, onClick = { onFlipLayerHorizontal(layer.id) }, modifier = Modifier)
+                                        StudioChip(label = "Flip V", selected = false, palette = palette, onClick = { onFlipLayerVertical(layer.id) }, modifier = Modifier)
+                                    } else if (profile.showAlphaLockClip) {
+                                        StudioChip(label = "Clip", selected = layer.clipped, palette = palette, onClick = { onSetLayerClipped(layer.id, !layer.clipped) }, modifier = Modifier)
                                     }
                                     if (engineIdx > 0) {
-                                        StudioChip("Down", false, palette) { onReorderLayer(engineIdx, engineIdx - 1) }
-                                        if (!isAdj) StudioChip("Merge ↓", false, palette) { onMergeLayerDown(layer.id) }
+                                        StudioChip(label = "Down", selected = false, palette = palette, onClick = { onReorderLayer(engineIdx, engineIdx - 1) }, modifier = Modifier)
+                                        if (!isAdj) StudioChip(label = "Merge ↓", selected = false, palette = palette, onClick = { onMergeLayerDown(layer.id) }, modifier = Modifier)
                                     }
                                     if (engineIdx < state.layers.size - 1) {
-                                        StudioChip("Up", false, palette) { onReorderLayer(engineIdx, engineIdx + 1) }
+                                        StudioChip(label = "Up", selected = false, palette = palette, onClick = { onReorderLayer(engineIdx, engineIdx + 1) }, modifier = Modifier)
                                     }
                                 }
                             }
@@ -3065,21 +3311,21 @@ private fun RightStudioDrawer(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioChip("Fit View", false, palette, onFitCanvas, Modifier.weight(1f))
-                        StudioChip(if (state.viewFlipX) "Mirror On" else "Mirror View", state.viewFlipX, palette, onToggleViewFlipX, Modifier.weight(1f))
+                        StudioChip(label = "Fit View", selected = false, palette = palette, onClick = onFitCanvas, modifier = Modifier.weight(1f))
+                        StudioChip(label = if (state.viewFlipX) "Mirror On" else "Mirror View", selected = state.viewFlipX, palette = palette, onClick = onToggleViewFlipX, modifier = Modifier.weight(1f))
                     }
 
                     Text("Symmetry", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         StudioCatalog.SYMMETRY_LABELS.forEachIndexed { idx, label ->
-                            StudioChip(label, state.snapshot.symmetryMode == idx, palette) { onSetSymmetryMode(idx) }
+                            StudioChip(label = label, selected = state.snapshot.symmetryMode == idx, palette = palette, onClick = { onSetSymmetryMode(idx) })
                         }
                     }
 
                     Text("Perspective", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         StudioCatalog.PERSPECTIVE_LABELS.forEachIndexed { idx, label ->
-                            StudioChip(label, state.perspectiveMode == idx, palette) { onSetPerspectiveGuide(idx, state.perspectiveHorizonY) }
+                            StudioChip(label = label, selected = state.perspectiveMode == idx, palette = palette, onClick = { onSetPerspectiveGuide(idx, state.perspectiveHorizonY) })
                         }
                     }
 
@@ -3233,8 +3479,8 @@ private fun RightStudioDrawer(
                         ) {
                             Text("${fmt.label} (${fmt.ext.uppercase()})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StudioChip("Save", false, palette, { onExport(fmt, false) }, Modifier.weight(1f))
-                                StudioChip("Share", true, palette, { onExport(fmt, true) }, Modifier.weight(1f))
+                                StudioChip(label = "Save", selected = false, palette = palette, onClick = { onExport(fmt, false) }, modifier = Modifier.weight(1f))
+                                StudioChip(label = "Share", selected = true, palette = palette, onClick = { onExport(fmt, true) }, modifier = Modifier.weight(1f))
                             }
                         }
                     }

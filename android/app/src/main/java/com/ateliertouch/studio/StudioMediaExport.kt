@@ -195,6 +195,18 @@ object AtelierPackageCodec {
         dir.mkdirs()
         val safeTitle = title.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "atelier_project" }
         val outFile = File(dir, "${safeTitle}_${System.currentTimeMillis()}.atelier")
+        return if (exportProjectToFile(outFile, title, bridge, layers, canvasW, canvasH)) outFile else null
+    }
+
+    fun exportProjectToFile(
+        outFile: File,
+        title: String,
+        bridge: NativeEngineBridge,
+        layers: List<LayerUiInfo>,
+        canvasW: Int,
+        canvasH: Int,
+    ): Boolean {
+        outFile.parentFile?.mkdirs()
         return try {
             val layerArr = JSONArray()
             ZipOutputStream(FileOutputStream(outFile)).use { zos ->
@@ -251,10 +263,10 @@ object AtelierPackageCodec {
                 zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
             }
-            outFile
+            true
         } catch (_: Throwable) {
             outFile.delete()
-            null
+            false
         }
     }
 
@@ -287,8 +299,12 @@ object AtelierPackageCodec {
             bridge.initCanvas(w, h)
             val initialLayers = bridge.readLayers()
             var importedCount = 0
+            var reusedInitial = false
+            val oldGroupIdToNew = mutableMapOf<Int, Int>()
+            val pendingGroupLinks = mutableListOf<Triple<Int, Int, Boolean>>()
             for (i in 0 until layersArr.length()) {
                 val obj = layersArr.getJSONObject(i)
+                val oldId = obj.optInt("id", -1)
                 val kind = obj.optInt("kind", NativeEngineBridge.LAYER_KIND_RASTER)
                 val layerId = when {
                     kind == NativeEngineBridge.LAYER_KIND_ADJUSTMENT -> bridge.createAdjustmentLayer(
@@ -298,10 +314,22 @@ object AtelierPackageCodec {
                         obj.optDouble("adjP2", 0.0).toFloat(),
                     )
                     kind == NativeEngineBridge.LAYER_KIND_GROUP -> bridge.createLayerGroup()
-                    i == 0 && initialLayers.isNotEmpty() -> initialLayers.first().id
+                    !reusedInitial && initialLayers.isNotEmpty() -> {
+                        reusedInitial = true
+                        initialLayers.first().id
+                    }
                     else -> bridge.createLayer()
                 }
                 if (layerId > 0) {
+                    if (kind == NativeEngineBridge.LAYER_KIND_GROUP && oldId > 0) {
+                        oldGroupIdToNew[oldId] = layerId
+                        val expanded = obj.optBoolean("groupExpanded", true)
+                        bridge.setLayerGroup(layerId, 0, expanded)
+                    }
+                    val oldParentGroupId = obj.optInt("groupId", 0)
+                    if (oldParentGroupId > 0) {
+                        pendingGroupLinks.add(Triple(layerId, oldParentGroupId, obj.optBoolean("groupExpanded", true)))
+                    }
                     bridge.setLayerVisible(layerId, obj.optBoolean("visible", true))
                     bridge.setLayerOpacity(layerId, obj.optDouble("opacity", 1.0).toFloat())
                     bridge.setLayerBlendMode(layerId, obj.optInt("blendMode", 0))
@@ -317,6 +345,12 @@ object AtelierPackageCodec {
                         }
                     }
                     importedCount++
+                }
+            }
+            pendingGroupLinks.forEach { (newLayerId, oldGroupId, expanded) ->
+                val mappedGroupId = oldGroupIdToNew[oldGroupId]
+                if (mappedGroupId != null && mappedGroupId > 0) {
+                    bridge.setLayerGroup(newLayerId, mappedGroupId, expanded)
                 }
             }
             title to importedCount

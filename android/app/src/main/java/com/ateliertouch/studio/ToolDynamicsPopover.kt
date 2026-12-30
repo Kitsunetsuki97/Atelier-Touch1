@@ -156,8 +156,8 @@ fun ToolDynamicsPopover(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                StudioChip("Brushes", false, palette, onOpenBrushLibrary)
-                StudioChip("Done", true, palette, onDismiss)
+                StudioChip(label = "Brushes", selected = false, palette = palette, onClick = onOpenBrushLibrary)
+                StudioChip(label = "Done", selected = true, palette = palette, onClick = onDismiss)
             }
 
             // Interactive Live Scratchpad (renders sample S-curve + accepts live finger/S Pen strokes!)
@@ -371,9 +371,9 @@ fun ToolDynamicsPopover(
                                 // Wetness Presets (Dry | Damp | Wet)
                                 Text("Wetness & Pigment Mixing", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    StudioChip("Dry", brush.wetMix < 0.15f, palette, { onUpdateBrush(brush.copy(wetMix = 0.0f)) }, Modifier.weight(1f))
-                                    StudioChip("Damp", brush.wetMix in 0.15f..0.55f, palette, { onUpdateBrush(brush.copy(wetMix = 0.38f, kmMix = true)) }, Modifier.weight(1f))
-                                    StudioChip("Wet", brush.wetMix > 0.55f, palette, { onUpdateBrush(brush.copy(wetMix = 0.80f, kmMix = true)) }, Modifier.weight(1f))
+                                    StudioChip(label = "Dry", selected = brush.wetMix < 0.15f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.0f)) }, modifier = Modifier.weight(1f))
+                                    StudioChip(label = "Damp", selected = brush.wetMix in 0.15f..0.55f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.38f, kmMix = true)) }, modifier = Modifier.weight(1f))
+                                    StudioChip(label = "Wet", selected = brush.wetMix > 0.55f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.80f, kmMix = true)) }, modifier = Modifier.weight(1f))
                                 }
 
                                 // Kubelka-Munk Physical Pigment Toggle + Blue+Yellow Comparison Strip
@@ -465,15 +465,27 @@ fun ToolDynamicsPopover(
                                         )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        StudioChip("Gradient", state.multiColorMode == NativeEngineBridge.MULTI_MODE_GRADIENT, palette, {
-                                            onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_GRADIENT, state.multiColorStops)
-                                        }, Modifier.weight(1f))
-                                        StudioChip("Ribbon", state.multiColorMode == NativeEngineBridge.MULTI_MODE_RIBBON, palette, {
-                                            onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_RIBBON, state.multiColorStops)
-                                        }, Modifier.weight(1f))
-                                        StudioChip("Cycle", state.multiColorMode == NativeEngineBridge.MULTI_MODE_CYCLE, palette, {
-                                            onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_CYCLE, state.multiColorStops)
-                                        }, Modifier.weight(1f))
+                                        StudioChip(
+                                            label = "Gradient",
+                                            selected = state.multiColorMode == NativeEngineBridge.MULTI_MODE_GRADIENT,
+                                            palette = palette,
+                                            onClick = { onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_GRADIENT, state.multiColorStops) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StudioChip(
+                                            label = "Ribbon",
+                                            selected = state.multiColorMode == NativeEngineBridge.MULTI_MODE_RIBBON,
+                                            palette = palette,
+                                            onClick = { onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_RIBBON, state.multiColorStops) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StudioChip(
+                                            label = "Cycle",
+                                            selected = state.multiColorMode == NativeEngineBridge.MULTI_MODE_CYCLE,
+                                            palette = palette,
+                                            onClick = { onUpdateMultiColor(true, NativeEngineBridge.MULTI_MODE_CYCLE, state.multiColorStops) },
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, palette.border, RoundedCornerShape(6.dp)),
@@ -483,7 +495,13 @@ fun ToolDynamicsPopover(
                                         }
                                         preview.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(c))) }
                                     }
-                                    StudioChip("Edit Color Stops in Color Studio", false, palette, onOpenMultiColorTab, Modifier.fillMaxWidth())
+                                    StudioChip(
+                                        label = "Edit Color Stops in Color Studio",
+                                        selected = false,
+                                        palette = palette,
+                                        onClick = onOpenMultiColorTab,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
                         }
@@ -496,7 +514,7 @@ fun ToolDynamicsPopover(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 state.customBrushPresets.forEach { (presetName, presetTuning) ->
-                                    StudioChip(presetName, false, palette, { onUpdateBrush(presetTuning) })
+                                    StudioChip(label = presetName, selected = false, palette = palette, onClick = { onUpdateBrush(presetTuning) })
                                 }
                             }
                         }

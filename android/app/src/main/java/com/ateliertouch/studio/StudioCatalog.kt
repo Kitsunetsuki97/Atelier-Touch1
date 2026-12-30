@@ -39,6 +39,22 @@ data class BrushCatalogEntry(
     val isUtility: Boolean = false,
 )
 
+data class BrushVariantPreset(
+    val id: String,
+    val parentBrushId: String,
+    val label: String,
+    val sizeScale: Float = 1.0f,
+    val opacity: Float = 0.90f,
+    val hardness: Float = 0.70f,
+    val spacing: Float? = null,
+    val scatter: Float? = null,
+    val taper: Float = 0.40f,
+    val flow: Float = 0.90f,
+    val grain: Float = 0.25f,
+    val defaultWetMix: Float = 0.0f,
+    val defaultKmMix: Boolean = false,
+)
+
 enum class ArtistMode(val id: String, val label: String, val tagline: String, val summary: String) {
     BEGINNER("beginner", "Beginner", "Simple Sketchbook", "11 classic sketch & paint brushes, clean clutter-free menus."),
     CASUAL("casual", "Casual", "Everyday Studio", "18 sketch & paint brushes, smoothing, wet mix, blend modes & replay."),
@@ -292,7 +308,64 @@ object StudioCatalog {
         )
     }
 
-    val DEFAULT_DOCK_SLOTS = listOf("pencil", "pen", "marker", "brush", "eraser")
+    val DEFAULT_DOCK_SLOTS = listOf("pencil", "pen", "marker", "eraser", "blend")
+
+    // Curated brush sub-variants matching web BRUSH_STAMP_PRESETS families (zero stale args)
+    val VARIANTS_BY_BRUSH_ID: Map<String, List<BrushVariantPreset>> = mapOf(
+        "pencil" to listOf(
+            BrushVariantPreset("pencil_hb", "pencil", "HB Classic", sizeScale = 1.0f, opacity = 0.85f, hardness = 0.68f, grain = 0.52f, taper = 0.55f),
+            BrushVariantPreset("pencil_2b", "pencil", "2B Sketch", sizeScale = 1.35f, opacity = 0.90f, hardness = 0.56f, grain = 0.66f, taper = 0.60f),
+            BrushVariantPreset("pencil_6b", "pencil", "6B Soft", sizeScale = 1.9f, opacity = 0.94f, hardness = 0.42f, grain = 0.82f, taper = 0.45f),
+            BrushVariantPreset("pencil_mech", "pencil", "0.5 Mech", sizeScale = 0.55f, opacity = 0.95f, hardness = 0.88f, grain = 0.20f, taper = 0.25f),
+        ),
+        "pen" to listOf(
+            BrushVariantPreset("pen_03", "pen", "0.3 Technical", sizeScale = 0.75f, opacity = 0.99f, hardness = 0.96f, grain = 0.0f, taper = 0.15f),
+            BrushVariantPreset("pen_08", "pen", "0.8 Liner", sizeScale = 1.4f, opacity = 0.98f, hardness = 0.94f, grain = 0.02f, taper = 0.20f),
+            BrushVariantPreset("pen_gpen", "pen", "Manga G-Pen", sizeScale = 1.6f, opacity = 0.99f, hardness = 0.92f, grain = 0.03f, taper = 0.78f),
+        ),
+        "ink" to listOf(
+            BrushVariantPreset("ink_sumi", "ink", "Sumi Brush", sizeScale = 1.25f, opacity = 0.96f, hardness = 0.84f, grain = 0.18f, taper = 0.82f),
+            BrushVariantPreset("ink_dry", "ink", "Dry Bamboo", sizeScale = 1.5f, opacity = 0.88f, hardness = 0.74f, grain = 0.58f, taper = 0.70f),
+            BrushVariantPreset("ink_fine", "ink", "Fine Nib", sizeScale = 0.65f, opacity = 0.98f, hardness = 0.92f, grain = 0.04f, taper = 0.68f),
+        ),
+        "marker" to listOf(
+            BrushVariantPreset("marker_chisel", "marker", "Chisel Broad", sizeScale = 1.2f, opacity = 0.68f, hardness = 0.84f, flow = 0.68f, grain = 0.08f, taper = 0.12f),
+            BrushVariantPreset("marker_brush", "marker", "Brush Marker", sizeScale = 1.0f, opacity = 0.74f, hardness = 0.72f, flow = 0.74f, grain = 0.10f, taper = 0.55f),
+            BrushVariantPreset("marker_fine", "marker", "Fine Bullet", sizeScale = 0.55f, opacity = 0.82f, hardness = 0.88f, flow = 0.80f, grain = 0.05f, taper = 0.18f),
+        ),
+        "water" to listOf(
+            BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.25f, opacity = 0.54f, hardness = 0.26f, flow = 0.52f, grain = 0.52f, defaultWetMix = 0.70f, defaultKmMix = true),
+            BrushVariantPreset("water_round", "water", "Mop Round", sizeScale = 1.0f, opacity = 0.64f, hardness = 0.36f, flow = 0.60f, grain = 0.45f, defaultWetMix = 0.55f, defaultKmMix = true),
+            BrushVariantPreset("water_dry", "water", "Dry Granulate", sizeScale = 0.9f, opacity = 0.72f, hardness = 0.48f, flow = 0.64f, grain = 0.84f, defaultWetMix = 0.28f, defaultKmMix = true),
+        ),
+        "oil" to listOf(
+            BrushVariantPreset("oil_bristle", "oil", "Filbert Bristle", sizeScale = 1.0f, opacity = 0.88f, hardness = 0.58f, flow = 0.85f, grain = 0.38f, defaultWetMix = 0.62f, defaultKmMix = true),
+            BrushVariantPreset("oil_impasto", "oil", "Heavy Impasto", sizeScale = 1.35f, opacity = 0.96f, hardness = 0.72f, flow = 0.94f, grain = 0.54f, defaultWetMix = 0.44f, defaultKmMix = true),
+            BrushVariantPreset("oil_glaze", "oil", "Thin Glaze", sizeScale = 1.5f, opacity = 0.45f, hardness = 0.30f, flow = 0.42f, grain = 0.24f, defaultWetMix = 0.78f, defaultKmMix = true),
+        ),
+        "acrylic" to listOf(
+            BrushVariantPreset("acrylic_flat", "acrylic", "Flat Hog", sizeScale = 1.0f, opacity = 0.95f, hardness = 0.78f, flow = 0.95f, grain = 0.26f, defaultWetMix = 0.22f, defaultKmMix = true),
+            BrushVariantPreset("acrylic_soft", "acrylic", "Soft Round", sizeScale = 1.15f, opacity = 0.86f, hardness = 0.52f, flow = 0.84f, grain = 0.18f, defaultWetMix = 0.34f, defaultKmMix = true),
+        ),
+        "charcoal" to listOf(
+            BrushVariantPreset("charcoal_vine", "charcoal", "Vine Stick", sizeScale = 1.0f, opacity = 0.74f, hardness = 0.46f, grain = 0.76f, taper = 0.40f),
+            BrushVariantPreset("charcoal_comp", "charcoal", "Compressed Block", sizeScale = 1.55f, opacity = 0.88f, hardness = 0.56f, grain = 0.86f, taper = 0.22f),
+        ),
+        "pastel" to listOf(
+            BrushVariantPreset("pastel_soft", "pastel", "Soft Chalk", sizeScale = 1.15f, opacity = 0.78f, hardness = 0.48f, grain = 0.72f, taper = 0.30f),
+            BrushVariantPreset("pastel_oil", "pastel", "Buttery Oil", sizeScale = 1.0f, opacity = 0.90f, hardness = 0.62f, grain = 0.62f, defaultWetMix = 0.24f, defaultKmMix = true),
+        ),
+        "airbrush" to listOf(
+            BrushVariantPreset("air_soft", "airbrush", "Soft Cone", sizeScale = 1.2f, opacity = 0.36f, hardness = 0.08f, flow = 0.34f, grain = 0.04f),
+            BrushVariantPreset("air_detail", "airbrush", "Detail Mist", sizeScale = 0.55f, opacity = 0.54f, hardness = 0.22f, flow = 0.50f, grain = 0.08f),
+        ),
+        "eraser" to listOf(
+            BrushVariantPreset("eraser_hard", "eraser", "Vinyl Clean", sizeScale = 1.0f, opacity = 1.0f, hardness = 0.90f, flow = 1.0f, grain = 0.0f),
+            BrushVariantPreset("eraser_kneaded", "eraser", "Kneaded Soft", sizeScale = 1.35f, opacity = 0.48f, hardness = 0.22f, flow = 0.50f, grain = 0.28f),
+        ),
+    )
+
+    fun variantsFor(brushId: String): List<BrushVariantPreset> = VARIANTS_BY_BRUSH_ID[brushId].orEmpty()
 
     // Exact 6 Gradient Map Presets from src/types/layerTypes.ts
     val GRADIENT_PRESETS: List<GradientPresetInfo> = listOf(

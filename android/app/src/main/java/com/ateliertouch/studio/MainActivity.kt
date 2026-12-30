@@ -101,6 +101,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var singlePanActive = false
     private var lastSinglePanX = 0f
     private var lastSinglePanY = 0f
+    private var swallowTouchUntilUp = false
+    @Volatile private var sessionDirty = false
+    @Volatile private var autosaveInFlight = false
 
 
     // 2-finger pinch/pan/rotate & 2/3-finger tap undo/redo
@@ -130,36 +133,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             ioExecutor.execute {
                 try {
                     val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "BrushPack.abr"
+                    val rawName = fileName.substringBeforeLast('.').ifBlank { "Brush_Pack" }
                     if (bytes != null && bytes.size >= 8) {
-                        glHandler.post {
-                            val decoded = bridge.decodeAbrAndApplyTip(bytes, 0)
-                            if (decoded.isNotEmpty()) {
-                                val parts = decoded.split("|")
-                                val count = parts.getOrNull(0)?.toIntOrNull() ?: 1
-                                val activeName = parts.getOrNull(2)?.ifBlank { "ABR Tip" } ?: "ABR Tip"
-                                val dim = parts.getOrNull(3) ?: ""
-                                requestRender()
-                                mainHandler.post {
-                                    uiState.update {
-                                        it.copy(
-                                            abrImportedCount = it.abrImportedCount + count,
-                                            customTipActive = true,
-                                            customTipName = activeName,
-                                        )
-                                    }
-                                    showToast("Loaded $count .ABR tip(s) · Active: $activeName ($dim)")
-                                }
-                            } else {
-                                val items = StudioPresets.parseAbrSummary(bytes.inputStream())
-                                mainHandler.post {
-                                    uiState.update { it.copy(abrImportedCount = it.abrImportedCount + items.size) }
-                                    showToast("Parsed ${items.size} .ABR brush definition(s)")
-                                }
-                            }
-                        }
+                        importBrushFileBytes(fileName, rawName, bytes, activateFirst = true, announce = true)
                     }
                 } catch (t: Throwable) {
-                    Log.w(TAG, "ABR import failed", t)
+                    Log.w(TAG, "Brush pack import failed", t)
                     mainHandler.post { showToast("Could not read brush pack") }
                 }
             }
@@ -177,8 +157,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         glHandler.post {
                             val count = bridge.importPsdBytes(bytes)
                             if (count > 0) {
+                                applySavedEngineSettings()
                                 fittedOnce = false
-                                requestRender()
+                                fitCanvasToViewport()
                                 emitSnapshot()
                                 mainHandler.post { showToast("Imported $count layer(s) from .PSD") }
                             } else {
@@ -209,8 +190,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         glHandler.post {
                             val result = AtelierPackageCodec.importProject(stream, bridge)
                             if (result != null) {
+                                applySavedEngineSettings()
                                 fittedOnce = false
-                                requestRender()
+                                fitCanvasToViewport()
                                 emitSnapshot()
                                 mainHandler.post {
                                     uiState.update { it.copy(currentProjectTitle = result.first) }
@@ -448,17 +430,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         performSubtleHaptic(this)
                         uiState.update { cur ->
                             val id = cur.dockSlots.getOrElse(idx) { "pencil" }
-                            val prevId = if (cur.activeBrush.brushId != id) cur.activeBrush.brushId else cur.pencilCasePrevBrushId
-                            val recents = (listOf(id) + cur.recentBrushIds.filter { it != id }).take(10)
-                            cur.copy(
-                                activeDockSlot = idx,
-                                toolMode = ToolMode.BRUSH,
-                                activeBrush = brushDefaultsFor(id),
-                                recentBrushIds = recents,
-                                pencilCasePrevBrushId = prevId,
+                            switchActiveBrush(cur, id, dockSlotIdx = idx, updateDockSlot = false).copy(
                                 showColorPopover = false,
                                 showQuickColors = false,
                                 showValueRamp = false,
+                                showToolDynamicsPopover = false,
                             )
                         }
                         savePreferences()
@@ -466,25 +442,32 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     onSelectBrushFromLibrary = { brushId ->
                         performSubtleHaptic(this)
                         uiState.update { cur ->
-                            val slots = cur.dockSlots.toMutableList()
-                            if (cur.activeDockSlot in slots.indices) slots[cur.activeDockSlot] = brushId
-                            val prevId = if (cur.activeBrush.brushId != brushId) cur.activeBrush.brushId else cur.pencilCasePrevBrushId
-                            val recents = (listOf(brushId) + cur.recentBrushIds.filter { it != brushId }).take(10)
-                            cur.copy(
-                                dockSlots = slots,
-                                toolMode = ToolMode.BRUSH,
-                                activeBrush = brushDefaultsFor(brushId),
-                                recentBrushIds = recents,
-                                pencilCasePrevBrushId = prevId,
-                            )
+                            switchActiveBrush(cur, brushId, dockSlotIdx = null, updateDockSlot = true)
                         }
                         savePreferences()
                     },
 
-                    onUpdateBrush = { updated -> uiState.update { it.copy(activeBrush = updated) } },
+                    onUpdateBrush = { updated ->
+                        uiState.update { cur ->
+                            cur.copy(
+                                activeBrush = updated,
+                                activeVariantId = null,
+                                perBrushTuning = cur.perBrushTuning + (updated.brushId to updated),
+                            )
+                        }
+                        savePreferences()
+                    },
                     onResetBrushDefaults = {
                         val id = uiState.value.activeBrush.brushId
-                        uiState.update { it.copy(activeBrush = brushDefaultsFor(id)) }
+                        val defaults = brushDefaultsFor(id)
+                        uiState.update { cur ->
+                            cur.copy(
+                                activeBrush = defaults,
+                                activeVariantId = null,
+                                perBrushTuning = cur.perBrushTuning - id,
+                            )
+                        }
+                        savePreferences()
                         showToast("Reset to defaults")
                     },
                     onSetStabilizer = { amount ->
@@ -658,8 +641,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         prefs.edit().putInt(KEY_PERSPECTIVE, mode).putFloat(KEY_HORIZON_Y, horizonY).apply()
                     },
                     onResizeCanvas = { w, h ->
+                        sessionDirty = true
                         glHandler.post {
                             bridge.initCanvas(w, h)
+                            applySavedEngineSettings()
                             fittedOnce = false
                             fitCanvasToViewport()
                             emitSnapshot()
@@ -670,10 +655,12 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val s = uiState.value.snapshot
                         val nw = (s.canvasWidth * 2).coerceAtMost(4096)
                         val nh = (s.canvasHeight * 2).coerceAtMost(4096)
+                        sessionDirty = true
                         glHandler.post {
                             val bmp = Bitmap.createBitmap(s.canvasWidth, s.canvasHeight, Bitmap.Config.ARGB_8888)
                             if (bridge.exportToBitmap(bmp)) {
                                 bridge.initCanvas(nw, nh)
+                                applySavedEngineSettings()
                                 val active = bridge.readSnapshot().activeLayerId
                                 val scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true)
                                 bridge.importBitmapToLayer(active, scaled)
@@ -688,6 +675,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     },
                     onApplyEffect = { kind, p0, p1, p2, p3, presetId ->
                         val lid = uiState.value.snapshot.activeLayerId
+                        sessionDirty = true
                         glHandler.post {
                             if (bridge.applyEffect(lid, kind, p0, p1, p2, p3, presetId)) {
                                 requestRender()
@@ -711,8 +699,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     onDeleteProject = { entry -> deleteProject(entry) },
                     onNewProject = { preset ->
                         uiState.update { it.copy(currentProjectTitle = "Untitled Sketch") }
+                        sessionDirty = true
                         glHandler.post {
                             bridge.initCanvas(preset.width, preset.height)
+                            applySavedEngineSettings()
                             fittedOnce = false
                             fitCanvasToViewport()
                             emitSnapshot()
@@ -938,12 +928,37 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val cur = uiState.value
                 when {
                     cur.showSplash -> uiState.update { it.copy(showSplash = false) }
+                    cur.availableUpdate != null && !cur.updateBannerDismissed -> dismissUpdateBanner()
+                    cur.pendingWatchFiles.isNotEmpty() && !cur.watchPromptDismissed ->
+                        uiState.update { it.copy(watchPromptDismissed = true) }
                     cur.showTopMenuDrop -> uiState.update { it.copy(showTopMenuDrop = false) }
-                    cur.showQuickColors || cur.showValueRamp -> uiState.update { it.copy(showQuickColors = false, showValueRamp = false) }
+                    cur.showQuickColors || cur.showValueRamp ->
+                        uiState.update { it.copy(showQuickColors = false, showValueRamp = false) }
                     cur.activeModal != ActiveModal.NONE -> uiState.update { it.copy(activeModal = ActiveModal.NONE) }
                     cur.showToolDynamicsPopover -> uiState.update { it.copy(showToolDynamicsPopover = false) }
                     cur.showColorPopover -> uiState.update { it.copy(showColorPopover = false) }
                     cur.showRightDrawer -> uiState.update { it.copy(showRightDrawer = false) }
+                    cur.textDraft.active -> uiState.update { it.copy(textDraft = it.textDraft.copy(active = false)) }
+                    cur.transformDraft.active -> uiState.update {
+                        it.copy(toolMode = ToolMode.BRUSH, transformDraft = TransformDraftState())
+                    }
+                    cur.layoutConfig.showQuickBrushStrip -> uiState.update {
+                        it.copy(layoutConfig = it.layoutConfig.copy(showQuickBrushStrip = false))
+                    }
+                    cur.layoutConfig.showPencilCase -> uiState.update {
+                        it.copy(layoutConfig = it.layoutConfig.copy(showPencilCase = false))
+                    }
+                    cur.precisionDrafting.mode != PrecisionDraftingMode.OFF -> uiState.update {
+                        it.copy(precisionDrafting = it.precisionDrafting.copy(mode = PrecisionDraftingMode.OFF))
+                    }
+                    cur.reference.visible -> uiState.update { it.copy(reference = it.reference.copy(visible = false)) }
+                    cur.videoInspiration.visible -> uiState.update {
+                        it.copy(videoInspiration = it.videoInspiration.copy(visible = false))
+                    }
+                    cur.hasSelection -> {
+                        glHandler.post { bridge.clearSelection(); requestRender() }
+                        uiState.update { it.copy(hasSelection = false, selectionInverted = false) }
+                    }
                     cur.singleTouchPanMode -> uiState.update { it.copy(singleTouchPanMode = false) }
                     cur.toolMode != ToolMode.BRUSH -> uiState.update { it.copy(toolMode = ToolMode.BRUSH) }
                     else -> moveTaskToBack(true)
@@ -955,8 +970,29 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         applyImmersiveFullscreen()
         glHandler.post {
             choreographer = Choreographer.getInstance()
+            val autosaveFile = autosaveSessionFile()
+            var restoredTitle: String? = null
+            if (autosaveFile.exists() && autosaveFile.length() > 64L) {
+                try {
+                    autosaveFile.inputStream().use { stream ->
+                        val res = AtelierPackageCodec.importProject(stream, bridge)
+                        if (res != null) {
+                            restoredTitle = res.first
+                            fittedOnce = false
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Autosave restore skipped", t)
+                }
+            }
             applySavedEngineSettings()
             emitSnapshot()
+            if (restoredTitle != null) {
+                mainHandler.post {
+                    uiState.update { it.copy(currentProjectTitle = restoredTitle!!, recoveredSessionBanner = true) }
+                    showToast("Restored previous session")
+                }
+            }
         }
         scanWatchFolder()
     }
@@ -1020,16 +1056,30 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         when (actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val cur = uiState.value
-                if (cur.showColorPopover || cur.showTopMenuDrop || cur.showQuickColors || cur.showValueRamp) {
+                if (
+                    cur.showColorPopover ||
+                    cur.showTopMenuDrop ||
+                    cur.showQuickColors ||
+                    cur.showValueRamp ||
+                    cur.showToolDynamicsPopover ||
+                    cur.showRightDrawer ||
+                    cur.layoutConfig.showQuickBrushStrip
+                ) {
                     uiState.update {
                         it.copy(
                             showColorPopover = false,
                             showTopMenuDrop = false,
                             showQuickColors = false,
                             showValueRamp = false,
+                            showToolDynamicsPopover = false,
+                            showRightDrawer = false,
+                            layoutConfig = it.layoutConfig.copy(showQuickBrushStrip = false),
                         )
                     }
+                    swallowTouchUntilUp = true
+                    return true
                 }
+                swallowTouchUntilUp = false
                 multiTapMaxPointers = 0
                 multiTapMoved = false
                 twoFingerActive = false
@@ -1198,6 +1248,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (swallowTouchUntilUp) return true
                 val pIndex = event.findPointerIndex(strokePointerId)
                 if (pIndex < 0) return false
                 if (singlePanActive) {
@@ -1358,6 +1409,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (swallowTouchUntilUp) {
+                    swallowTouchUntilUp = false
+                    strokePointerId = MotionEvent.INVALID_POINTER_ID
+                    return true
+                }
                 if (singlePanActive) {
                     singlePanActive = false
                     strokePointerId = MotionEvent.INVALID_POINTER_ID
@@ -1546,6 +1602,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         strokeActive = false
         strokeIsStylus = false
         strokePointerId = MotionEvent.INVALID_POINTER_ID
+        sessionDirty = true
         val cur = uiState.value
         val qsArr = if (cur.quickShapeEnabled && strokeGeoPts.size >= 12) strokeGeoPts.toFloatArray() else null
         val vecArr = if (cur.vectorInkEnabled && strokeXypPts.size >= 6) strokeXypPts.toFloatArray() else null
@@ -1866,13 +1923,23 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private fun saveCurrentProject(title: String) {
         glHandler.post {
             val snap = bridge.readSnapshot()
+            val layers = bridge.readLayers()
+            val id = UUID.randomUUID().toString()
+            val atelierFile = File(projectsDir(), "${id}.atelier")
+            AtelierPackageCodec.exportProjectToFile(
+                outFile = atelierFile,
+                title = title,
+                bridge = bridge,
+                layers = layers,
+                canvasW = snap.canvasWidth,
+                canvasH = snap.canvasHeight,
+            )
             val fullBmp = Bitmap.createBitmap(snap.canvasWidth, snap.canvasHeight, Bitmap.Config.ARGB_8888)
             val thumbBmp = Bitmap.createBitmap(320, ((snap.canvasHeight.toFloat() / snap.canvasWidth.coerceAtLeast(1)) * 320).toInt().coerceIn(160, 480), Bitmap.Config.ARGB_8888)
             val okFull = bridge.exportToBitmap(fullBmp)
             bridge.exportCompositePreview(thumbBmp)
             if (okFull) {
                 ioExecutor.execute {
-                    val id = UUID.randomUUID().toString()
                     val fullFile = File(projectsDir(), "${id}.png")
                     val thumbFile = File(projectsDir(), "${id}_thumb.png")
                     FileOutputStream(fullFile).use { fullBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -1884,7 +1951,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val next = listOf(entry) + uiState.value.projects
                         uiState.update { it.copy(projects = next, currentProjectTitle = title) }
                         ioExecutor.execute { persistGalleryIndex(next) }
-                        showToast("Saved \"$title\"")
+                        showToast("Saved \"$title\" (${layers.size} layer(s))")
                     }
                 }
             } else {
@@ -1896,7 +1963,48 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private fun openProject(entry: ProjectEntry) {
         ioExecutor.execute {
+            val atelierFile = File(projectsDir(), "${entry.id}.atelier")
             val fullFile = File(projectsDir(), "${entry.id}.png")
+            if (atelierFile.exists() && atelierFile.length() > 64L) {
+                glHandler.post {
+                    val restored = try {
+                        atelierFile.inputStream().use { stream ->
+                            AtelierPackageCodec.importProject(stream, bridge)
+                        }
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (restored != null) {
+                        applySavedEngineSettings()
+                        fittedOnce = false
+                        fitCanvasToViewport()
+                        emitSnapshot()
+                        mainHandler.post {
+                            uiState.update { it.copy(currentProjectTitle = entry.title) }
+                            showToast("Opened \"${entry.title}\" (${restored.second} layer(s))")
+                        }
+                    } else if (fullFile.exists()) {
+                        ioExecutor.execute {
+                            val bmp = BitmapFactory.decodeFile(fullFile.absolutePath) ?: return@execute
+                            glHandler.post {
+                                bridge.initCanvas(bmp.width, bmp.height)
+                                val layerId = bridge.readSnapshot().activeLayerId
+                                bridge.importBitmapToLayer(layerId, bmp)
+                                bmp.recycle()
+                                applySavedEngineSettings()
+                                fittedOnce = false
+                                fitCanvasToViewport()
+                                emitSnapshot()
+                                mainHandler.post {
+                                    uiState.update { it.copy(currentProjectTitle = entry.title) }
+                                    showToast("Opened \"${entry.title}\"")
+                                }
+                            }
+                        }
+                    }
+                }
+                return@execute
+            }
             if (!fullFile.exists()) return@execute
             val bmp = BitmapFactory.decodeFile(fullFile.absolutePath) ?: return@execute
             glHandler.post {
@@ -1904,6 +2012,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val layerId = bridge.readSnapshot().activeLayerId
                 bridge.importBitmapToLayer(layerId, bmp)
                 bmp.recycle()
+                applySavedEngineSettings()
                 fittedOnce = false
                 fitCanvasToViewport()
                 emitSnapshot()
@@ -1919,6 +2028,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val next = uiState.value.projects.filterNot { it.id == entry.id }
         uiState.update { it.copy(projects = next) }
         ioExecutor.execute {
+            File(projectsDir(), "${entry.id}.atelier").delete()
             File(projectsDir(), "${entry.id}.png").delete()
             File(projectsDir(), "${entry.id}_thumb.png").delete()
             persistGalleryIndex(next)
@@ -2100,14 +2210,322 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         mainHandler.postDelayed(r, 1800L)
     }
 
+    private fun switchActiveBrush(
+        cur: StudioUiState,
+        targetBrushId: String,
+        dockSlotIdx: Int? = null,
+        updateDockSlot: Boolean = false,
+    ): StudioUiState {
+        val currentId = cur.activeBrush.brushId
+        val nextPerBrush = cur.perBrushTuning + (currentId to cur.activeBrush)
+        val restoredTuning = nextPerBrush[targetBrushId] ?: brushDefaultsFor(targetBrushId)
+        val nextPerSize = cur.perBrushSizeNotches + (currentId to cur.savedSizeNotches)
+        val nextPerOp = cur.perBrushOpacityNotches + (currentId to cur.savedOpacityNotches)
+        val restoredSizeNotches = nextPerSize[targetBrushId] ?: cur.savedSizeNotches
+        val restoredOpNotches = nextPerOp[targetBrushId] ?: cur.savedOpacityNotches
+        val prevId = if (currentId != targetBrushId) currentId else cur.pencilCasePrevBrushId
+        val recents = (listOf(targetBrushId) + cur.recentBrushIds.filter { it != targetBrushId }).take(10)
+        val slots = if (updateDockSlot) {
+            cur.dockSlots.toMutableList().apply {
+                if (cur.activeDockSlot in indices) this[cur.activeDockSlot] = targetBrushId
+            }
+        } else {
+            cur.dockSlots
+        }
+        return cur.copy(
+            dockSlots = slots,
+            activeDockSlot = dockSlotIdx ?: cur.activeDockSlot,
+            toolMode = ToolMode.BRUSH,
+            activeBrush = restoredTuning,
+            activeVariantId = null,
+            activeImportedAbrId = null,
+            perBrushTuning = nextPerBrush,
+            perBrushSizeNotches = nextPerSize,
+            perBrushOpacityNotches = nextPerOp,
+            savedSizeNotches = restoredSizeNotches,
+            savedOpacityNotches = restoredOpNotches,
+            recentBrushIds = recents,
+            pencilCasePrevBrushId = prevId,
+        )
+    }
+
+    private fun importedAbrDir(): File = File(filesDir, "imported_abr").apply { mkdirs() }
+
+    private fun autosaveSessionFile(): File = File(filesDir, "autosave_session.atelier")
+
+    private fun saveAutosaveSessionAsync() {
+        if (!sessionDirty || autosaveInFlight) return
+        val cur = uiState.value
+        val title = cur.currentProjectTitle
+        val w = cur.snapshot.canvasWidth
+        val h = cur.snapshot.canvasHeight
+        autosaveInFlight = true
+        glHandler.post {
+            try {
+                val layersNow = bridge.readLayers()
+                val tmpFile = File(filesDir, "autosave_session.atelier.tmp")
+                val ok = AtelierPackageCodec.exportProjectToFile(tmpFile, title, bridge, layersNow, w, h)
+                if (ok) {
+                    val dst = autosaveSessionFile()
+                    if (dst.exists()) dst.delete()
+                    tmpFile.renameTo(dst)
+                    sessionDirty = false
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Autosave failed", t)
+            } finally {
+                autosaveInFlight = false
+            }
+        }
+    }
+
+    private fun importAbrBytes(
+        rawPackName: String,
+        bytes: ByteArray,
+        activateFirst: Boolean,
+        announce: Boolean,
+    ) {
+        val cleanPack = rawPackName.replace(Regex("[^A-Za-z0-9_\\- ]"), "_").trim().ifBlank { "ABR_Pack" }
+        val fileKey = "${cleanPack}_${bytes.size}.abr"
+        val storedFile = File(importedAbrDir(), fileKey)
+        try {
+            storedFile.writeBytes(bytes)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not persist ABR file", t)
+        }
+        glHandler.post {
+            val decoded = bridge.decodeAbrAndApplyTip(bytes, 0)
+            if (decoded.isNotEmpty()) {
+                val parts = decoded.split("|")
+                val count = (parts.getOrNull(0)?.toIntOrNull() ?: 1).coerceAtLeast(1)
+                val firstTipName = parts.getOrNull(2)?.ifBlank { "$cleanPack #1" } ?: "$cleanPack #1"
+                val dim = parts.getOrNull(3) ?: ""
+                val maxTips = count.coerceAtMost(24)
+                val newEntries = ArrayList<ImportedAbrBrush>(maxTips)
+                for (i in 0 until maxTips) {
+                    val tipLabel = if (i == 0) {
+                        firstTipName
+                    } else {
+                        val tipInfo = bridge.decodeAbrAndApplyTip(bytes, i)
+                        tipInfo.split("|").getOrNull(2)?.ifBlank { "$cleanPack #${i + 1}" } ?: "$cleanPack #${i + 1}"
+                    }
+                    newEntries.add(
+                        ImportedAbrBrush(
+                            id = "${fileKey}_$i",
+                            packName = cleanPack,
+                            tipIndex = i,
+                            label = tipLabel,
+                            filePath = storedFile.absolutePath,
+                        ),
+                    )
+                }
+                if (activateFirst) {
+                    bridge.decodeAbrAndApplyTip(bytes, 0)
+                    requestRender()
+                }
+                mainHandler.post {
+                    uiState.update { cur ->
+                        val existingById = cur.importedAbrBrushes.associateBy { it.id }.toMutableMap()
+                        newEntries.forEach { existingById[it.id] = it }
+                        cur.copy(
+                            abrImportedCount = existingById.size,
+                            importedAbrBrushes = existingById.values.toList(),
+                            activeImportedAbrId = if (activateFirst) newEntries.firstOrNull()?.id else cur.activeImportedAbrId,
+                            customTipActive = if (activateFirst) true else cur.customTipActive,
+                            customTipName = if (activateFirst) firstTipName else cur.customTipName,
+                        )
+                    }
+                    savePreferences()
+                    if (announce) {
+                        showToast("Loaded $maxTips .ABR tip(s) · Active: $firstTipName ($dim)")
+                    }
+                }
+            } else {
+                val items = StudioPresets.parseAbrSummary(bytes.inputStream())
+                mainHandler.post {
+                    uiState.update { it.copy(abrImportedCount = it.abrImportedCount + items.size) }
+                    if (announce) showToast("Parsed ${items.size} .ABR brush definition(s)")
+                }
+            }
+        }
+    }
+
+    private fun selectImportedAbrBrush(abr: ImportedAbrBrush) {
+        ioExecutor.execute {
+            val file = File(abr.filePath)
+            if (!file.exists()) {
+                mainHandler.post { showToast("ABR file missing on disk") }
+                return@execute
+            }
+            val bytes = try { file.readBytes() } catch (_: Throwable) { null } ?: return@execute
+            glHandler.post {
+                val res = bridge.decodeAbrAndApplyTip(bytes, abr.tipIndex)
+                if (res.isNotEmpty()) {
+                    requestRender()
+                    mainHandler.post {
+                        uiState.update {
+                            it.copy(
+                                toolMode = ToolMode.BRUSH,
+                                activeImportedAbrId = abr.id,
+                                customTipActive = true,
+                                customTipName = abr.label,
+                            )
+                        }
+                        performSubtleHaptic(surfaceView)
+                        showToast("Active .ABR tip: ${abr.label}")
+                    }
+                } else {
+                    mainHandler.post { showToast("Could not activate .ABR tip") }
+                }
+            }
+        }
+    }
+
+    private fun importBrushFileBytes(
+        fileName: String,
+        rawPackName: String,
+        bytes: ByteArray,
+        activateFirst: Boolean,
+        announce: Boolean,
+    ) {
+        val lower = fileName.lowercase()
+        // 1. Atelier JSON brush pack
+        val trimmedHead = bytes.take(32).toByteArray().toString(Charsets.UTF_8).trimStart()
+        if (lower.endsWith(".json") || trimmedHead.startsWith("{")) {
+            val parsed = StudioPresets.parseJsonBrushPack(bytes.toString(Charsets.UTF_8))
+            if (parsed.isNotEmpty()) {
+                mainHandler.post {
+                    uiState.update { cur ->
+                        val merged = (cur.customBrushPresets + parsed).distinctBy { it.first }.takeLast(32)
+                        cur.copy(customBrushPresets = merged)
+                    }
+                    savePreferences()
+                    if (activateFirst) {
+                        val first = parsed.first().second
+                        uiState.update { it.copy(activeBrush = first, toolMode = ToolMode.BRUSH) }
+                    }
+                    if (announce) showToast("Imported ${parsed.size} JSON brush preset(s)")
+                }
+                return
+            }
+        }
+        // 2. GIMP .GBR binary brush tip
+        val gbr = StudioPresets.decodeGbrBrush(bytes)
+        if (lower.endsWith(".gbr") || gbr != null) {
+            if (gbr != null) {
+                glHandler.post {
+                    bridge.setCustomTipAlpha(gbr.alpha, gbr.width, gbr.height)
+                    requestRender()
+                    mainHandler.post {
+                        uiState.update {
+                            it.copy(
+                                toolMode = ToolMode.BRUSH,
+                                customTipActive = true,
+                                customTipName = gbr.name,
+                                abrImportedCount = it.abrImportedCount + 1,
+                            )
+                        }
+                        if (announce) showToast("Loaded .GBR tip: ${gbr.name}")
+                    }
+                }
+                return
+            }
+        }
+        // 3. Adobe Photoshop .ABR brush pack
+        importAbrBytes(rawPackName, bytes, activateFirst = activateFirst, announce = announce)
+    }
+
     private fun scanWatchFolder(announce: Boolean = false) {
         ioExecutor.execute {
-            val dir = File(getExternalFilesDir(null) ?: filesDir, "brushes").apply { mkdirs() }
-            val json = bridge.scanBrushFolder(dir.absolutePath)
-            val count = try { JSONArray(json).length() } catch (_: Throwable) { 0 }
+            val appDir = File(getExternalFilesDir(null) ?: filesDir, "brushes").apply { mkdirs() }
+            val dirs = mutableListOf(appDir)
+            try {
+                val pubDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                if (pubDocs != null) {
+                    val pubBrushes = File(pubDocs, "AtelierTouch/Brushes")
+                    if (pubBrushes.exists() && pubBrushes.isDirectory) dirs.add(pubBrushes)
+                }
+            } catch (_: Throwable) {}
+
+            val supportedExts = listOf(".abr", ".gbr", ".json")
+            val foundPaths = linkedSetOf<String>()
+            var nativeCount = 0
+            dirs.forEach { d ->
+                val json = bridge.scanBrushFolder(d.absolutePath)
+                try {
+                    val arr = JSONArray(json)
+                    nativeCount += arr.length()
+                    for (i in 0 until arr.length()) {
+                        val name = arr.optString(i, "")
+                        if (supportedExts.any { name.endsWith(it, ignoreCase = true) }) {
+                            val f = File(d, name)
+                            if (f.exists() && f.isFile) foundPaths.add(f.absolutePath)
+                        }
+                    }
+                } catch (_: Throwable) {}
+                d.listFiles()?.forEach { f ->
+                    if (f.isFile && supportedExts.any { f.name.endsWith(it, ignoreCase = true) }) {
+                        foundPaths.add(f.absolutePath)
+                    }
+                }
+            }
+
+            val importedSet = prefs.getStringSet(KEY_WATCH_IMPORTED_FILES, emptySet()) ?: emptySet()
+            val pending = foundPaths.filterNot { importedSet.contains(it) }
+            val totalCount = maxOf(nativeCount, foundPaths.size)
             mainHandler.post {
-                uiState.update { it.copy(brushFolderCount = count) }
-                if (announce) showToast("Found $count brush file(s) in watch folder")
+                uiState.update { cur ->
+                    val hasNew = pending.isNotEmpty() && pending != cur.pendingWatchFiles
+                    cur.copy(
+                        brushFolderCount = totalCount,
+                        pendingWatchFiles = pending,
+                        watchPromptDismissed = if (hasNew) false else cur.watchPromptDismissed,
+                    )
+                }
+                if (announce) {
+                    if (pending.isNotEmpty()) {
+                        showToast("Found ${pending.size} new brush file(s) ready to import")
+                    } else {
+                        showToast("Watch folder scanned ($totalCount brush file(s))")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun importPendingWatchFiles() {
+        val pending = uiState.value.pendingWatchFiles
+        if (pending.isEmpty()) return
+        ioExecutor.execute {
+            val importedSet = (prefs.getStringSet(KEY_WATCH_IMPORTED_FILES, emptySet()) ?: emptySet()).toMutableSet()
+            var importedFiles = 0
+            pending.forEachIndexed { idx, path ->
+                val f = File(path)
+                if (f.exists() && f.isFile) {
+                    try {
+                        val bytes = f.readBytes()
+                        if (bytes.size >= 8) {
+                            importBrushFileBytes(
+                                fileName = f.name,
+                                rawPackName = f.nameWithoutExtension,
+                                bytes = bytes,
+                                activateFirst = idx == 0,
+                                announce = false,
+                            )
+                            importedSet.add(path)
+                            importedFiles++
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Watch folder import failed for $path", t)
+                    }
+                }
+            }
+            prefs.edit().putStringSet(KEY_WATCH_IMPORTED_FILES, importedSet).apply()
+            mainHandler.post {
+                uiState.update { it.copy(pendingWatchFiles = emptyList(), watchPromptDismissed = true) }
+                if (importedFiles > 0) {
+                    showToast("Imported $importedFiles brush file(s) from watch folder")
+                }
             }
         }
     }
@@ -2235,11 +2653,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val blendSubMode = prefs.getInt(KEY_BLEND_SUB_MODE, NativeEngineBridge.BLEND_SUB_SMUDGE).coerceIn(0, 4)
         val bristleSpread = prefs.getFloat(KEY_BRISTLE_SPREAD, 0.0f).coerceIn(0f, 1f)
         val sampleAllLayers = prefs.getBoolean(KEY_SAMPLE_ALL_LAYERS, false)
+        val harmonyKind = prefs.getString(KEY_HARMONY_KIND, "COMPLEMENTARY") ?: "COMPLEMENTARY"
+        val perBrushTuning = deserializePerBrushTuning(prefs.getString(KEY_PER_BRUSH_TUNING, null))
+        val perBrushSizeNotches = deserializeFloatListMap(prefs.getString(KEY_PER_BRUSH_SIZE_NOTCHES, null))
+        val perBrushOpacityNotches = deserializeFloatListMap(prefs.getString(KEY_PER_BRUSH_OPACITY_NOTCHES, null))
+        val importedAbrList = deserializeImportedAbrList(prefs.getString(KEY_IMPORTED_ABR_JSON, null))
+        val customPresets = deserializeCustomPresets(prefs.getString(KEY_CUSTOM_PRESETS_JSON, null))
+        val initialBrushId = slots[activeSlot]
+        val initialBrush = perBrushTuning[initialBrushId] ?: brushDefaultsFor(initialBrushId)
+        val initialSizeNotches = perBrushSizeNotches[initialBrushId] ?: sizeNotches
+        val initialOpNotches = perBrushOpacityNotches[initialBrushId] ?: opNotches
         uiState.update {
             it.copy(
                 dockSlots = slots,
                 activeDockSlot = activeSlot,
-                activeBrush = brushDefaultsFor(slots[activeSlot]),
+                activeBrush = initialBrush,
                 themeMode = themeMode,
                 artistMode = artistMode,
                 cleanMode = cleanMode,
@@ -2254,8 +2682,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 sPenCurveP2X = p2x,
                 sPenCurveP2Y = p2y,
                 sPenCurvePreset = preset,
-                savedSizeNotches = sizeNotches,
-                savedOpacityNotches = opNotches,
+                savedSizeNotches = initialSizeNotches,
+                savedOpacityNotches = initialOpNotches,
                 favoriteBrushIds = favs,
                 pencilCaseSlots = pcSlots,
                 sliderRailOffsetYDp = railOffsetY,
@@ -2266,7 +2694,169 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 blendSubMode = blendSubMode,
                 bristleSpread = bristleSpread,
                 sampleAllLayers = sampleAllLayers,
+                persistedHarmonyKind = harmonyKind,
+                perBrushTuning = perBrushTuning,
+                perBrushSizeNotches = perBrushSizeNotches,
+                perBrushOpacityNotches = perBrushOpacityNotches,
+                importedAbrBrushes = importedAbrList,
+                abrImportedCount = importedAbrList.size,
+                customBrushPresets = customPresets,
             )
+        }
+    }
+
+    private fun serializeBrushTuning(t: BrushTuningState): JSONObject = JSONObject().apply {
+        put("brushId", t.brushId)
+        put("size", t.size.toDouble())
+        put("opacity", t.opacity.toDouble())
+        put("flow", t.flow.toDouble())
+        put("hardness", t.hardness.toDouble())
+        put("spacing", t.spacing.toDouble())
+        put("scatter", t.scatter.toDouble())
+        put("taper", t.taper.toDouble())
+        put("grainAmount", t.grainAmount.toDouble())
+        put("wetMix", t.wetMix.toDouble())
+        put("kmMix", t.kmMix)
+    }
+
+    private fun deserializeBrushTuning(o: JSONObject): BrushTuningState? {
+        val bid = o.optString("brushId", "").ifBlank { return null }
+        val def = brushDefaultsFor(bid)
+        return BrushTuningState(
+            brushId = bid,
+            size = o.optDouble("size", def.size.toDouble()).toFloat().coerceIn(2f, 500f),
+            opacity = o.optDouble("opacity", def.opacity.toDouble()).toFloat().coerceIn(0.05f, 1f),
+            flow = o.optDouble("flow", def.flow.toDouble()).toFloat().coerceIn(0.05f, 1f),
+            hardness = o.optDouble("hardness", def.hardness.toDouble()).toFloat().coerceIn(0f, 1f),
+            spacing = o.optDouble("spacing", def.spacing.toDouble()).toFloat().coerceIn(0.02f, 2f),
+            scatter = o.optDouble("scatter", def.scatter.toDouble()).toFloat().coerceIn(0f, 1f),
+            taper = o.optDouble("taper", def.taper.toDouble()).toFloat().coerceIn(0f, 1f),
+            grainAmount = o.optDouble("grainAmount", def.grainAmount.toDouble()).toFloat().coerceIn(0f, 1f),
+            wetMix = o.optDouble("wetMix", def.wetMix.toDouble()).toFloat().coerceIn(0f, 1f),
+            kmMix = o.optBoolean("kmMix", def.kmMix),
+        )
+    }
+
+    private fun serializePerBrushTuning(map: Map<String, BrushTuningState>): String {
+        val root = JSONObject()
+        map.forEach { (k, v) -> root.put(k, serializeBrushTuning(v)) }
+        return root.toString()
+    }
+
+    private fun deserializePerBrushTuning(raw: String?): Map<String, BrushTuningState> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, BrushTuningState>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val obj = root.optJSONObject(k) ?: continue
+                deserializeBrushTuning(obj)?.let { out[k] = it }
+            }
+            out
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun serializeFloatListMap(map: Map<String, List<Float>>): String {
+        val root = JSONObject()
+        map.forEach { (k, list) ->
+            val arr = JSONArray()
+            list.forEach { arr.put(it.toDouble()) }
+            root.put(k, arr)
+        }
+        return root.toString()
+    }
+
+    private fun deserializeFloatListMap(raw: String?): Map<String, List<Float>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, List<Float>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val arr = root.optJSONArray(k) ?: continue
+                val list = ArrayList<Float>(arr.length())
+                for (i in 0 until arr.length()) list.add(arr.optDouble(i).toFloat())
+                if (list.isNotEmpty()) out[k] = list
+            }
+            out
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun serializeImportedAbrList(list: List<ImportedAbrBrush>): String {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("packName", item.packName)
+                    put("tipIndex", item.tipIndex)
+                    put("label", item.label)
+                    put("filePath", item.filePath)
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun deserializeImportedAbrList(raw: String?): List<ImportedAbrBrush> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<ImportedAbrBrush>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val fp = o.optString("filePath", "")
+                if (fp.isNotBlank() && File(fp).exists()) {
+                    out.add(
+                        ImportedAbrBrush(
+                            id = o.optString("id", "abr_$i"),
+                            packName = o.optString("packName", "ABR"),
+                            tipIndex = o.optInt("tipIndex", 0),
+                            label = o.optString("label", "Tip ${i + 1}"),
+                            filePath = fp,
+                        ),
+                    )
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun serializeCustomPresets(list: List<Pair<String, BrushTuningState>>): String {
+        val arr = JSONArray()
+        list.forEach { (name, tuning) ->
+            arr.put(JSONObject().apply {
+                put("name", name)
+                put("tuning", serializeBrushTuning(tuning))
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun deserializeCustomPresets(raw: String?): List<Pair<String, BrushTuningState>> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<Pair<String, BrushTuningState>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").ifBlank { continue }
+                val tObj = o.optJSONObject("tuning") ?: continue
+                val tuning = deserializeBrushTuning(tObj) ?: continue
+                out.add(name to tuning)
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 
@@ -2315,6 +2905,12 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             .putInt(KEY_BLEND_SUB_MODE, s.blendSubMode)
             .putFloat(KEY_BRISTLE_SPREAD, s.bristleSpread)
             .putBoolean(KEY_SAMPLE_ALL_LAYERS, s.sampleAllLayers)
+            .putString(KEY_HARMONY_KIND, s.persistedHarmonyKind)
+            .putString(KEY_PER_BRUSH_TUNING, serializePerBrushTuning(s.perBrushTuning))
+            .putString(KEY_PER_BRUSH_SIZE_NOTCHES, serializeFloatListMap(s.perBrushSizeNotches))
+            .putString(KEY_PER_BRUSH_OPACITY_NOTCHES, serializeFloatListMap(s.perBrushOpacityNotches))
+            .putString(KEY_IMPORTED_ABR_JSON, serializeImportedAbrList(s.importedAbrBrushes))
+            .putString(KEY_CUSTOM_PRESETS_JSON, serializeCustomPresets(s.customBrushPresets))
             .apply()
     }
 
@@ -2357,6 +2953,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             frameScheduled = false
         }
         savePreferences()
+        saveAutosaveSessionAsync()
         super.onPause()
     }
 
@@ -2902,7 +3499,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 } else {
                     (cur.savedSizeNotches + rounded).sorted().takeLast(4)
                 }
-                cur.copy(savedSizeNotches = nextList)
+                cur.copy(
+                    savedSizeNotches = nextList,
+                    perBrushSizeNotches = cur.perBrushSizeNotches + (cur.activeBrush.brushId to nextList),
+                )
             }
             savePreferences()
             performSubtleHaptic(surfaceView)
@@ -2920,7 +3520,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 } else {
                     (cur.savedOpacityNotches + clamped).sorted().takeLast(4)
                 }
-                cur.copy(savedOpacityNotches = nextList)
+                cur.copy(
+                    savedOpacityNotches = nextList,
+                    perBrushOpacityNotches = cur.perBrushOpacityNotches + (cur.activeBrush.brushId to nextList),
+                )
             }
             savePreferences()
             performSubtleHaptic(surfaceView)
@@ -2951,15 +3554,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             performSubtleHaptic(surfaceView)
             uiState.update { cur ->
                 val targetId = cur.pencilCaseSlots.getOrElse(slotIdx) { "pencil" }
-                val prevId = if (cur.activeBrush.brushId != targetId) cur.activeBrush.brushId else cur.pencilCasePrevBrushId
-                val recents = (listOf(targetId) + cur.recentBrushIds.filter { it != targetId }).take(10)
-                cur.copy(
-                    toolMode = ToolMode.BRUSH,
-                    activeBrush = brushDefaultsFor(targetId),
-                    pencilCasePrevBrushId = prevId,
-                    recentBrushIds = recents,
-                )
+                switchActiveBrush(cur, targetId, dockSlotIdx = null, updateDockSlot = false)
             }
+            savePreferences()
             StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, uiState.value.audioFeedbackEnabled)
         },
         onAssignCurrentToPencilCaseSlot = { slotIdx ->
@@ -2978,13 +3575,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             performSubtleHaptic(surfaceView)
             uiState.update { cur ->
                 val target = cur.pencilCasePrevBrushId
-                val nextPrev = cur.activeBrush.brushId
-                cur.copy(
-                    toolMode = ToolMode.BRUSH,
-                    activeBrush = brushDefaultsFor(target),
-                    pencilCasePrevBrushId = nextPrev,
-                )
+                switchActiveBrush(cur, target, dockSlotIdx = null, updateDockSlot = false)
             }
+            savePreferences()
             StudioAudioEngine.play(StudioAudioEngine.Cue.TAP, uiState.value.audioFeedbackEnabled)
         },
         onTogglePencilCaseCollapsed = {
@@ -3025,11 +3618,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         onSelectClearWater = {
             val target = if (uiState.value.activeBrush.brushId == "clear_water") "water" else "clear_water"
             uiState.update { cur ->
-                cur.copy(
-                    toolMode = ToolMode.BRUSH,
-                    activeBrush = brushDefaultsFor(target),
-                )
+                switchActiveBrush(cur, target, dockSlotIdx = null, updateDockSlot = false)
             }
+            savePreferences()
             performSubtleHaptic(surfaceView)
             showToast(if (target == "clear_water") "Clear Water brush active" else "Watercolor wash brush active")
         },
@@ -3084,12 +3675,65 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val next = (listOf(name to tuning) + cur.customBrushPresets.filterNot { it.first == name }).take(12)
                 cur.copy(customBrushPresets = next)
             }
+            savePreferences()
             showToast("Saved brush preset \"$name\"")
         },
         onSetUiScale = { mode, factor ->
             uiState.update { it.copy(uiScaleMode = mode, uiScaleFactor = factor.coerceIn(0.80f, 1.25f)) }
             savePreferences()
         },
+        // Phase 2 Parity Callbacks
+        onToggleWetStripCollapsed = {
+            uiState.update { it.copy(wetStripCollapsed = !it.wetStripCollapsed) }
+            performSubtleHaptic(surfaceView)
+        },
+        onSelectHarmonyKind = { kind ->
+            uiState.update { it.copy(persistedHarmonyKind = kind) }
+            savePreferences()
+        },
+        onSelectBrushVariant = { variant ->
+            performSubtleHaptic(surfaceView)
+            uiState.update { cur ->
+                val base = StudioCatalog.getBrush(variant.parentBrushId)
+                val tuned = BrushTuningState(
+                    brushId = base.id,
+                    size = (base.defaultSize * variant.sizeScale).coerceIn(2f, 500f),
+                    opacity = variant.opacity,
+                    flow = variant.flow,
+                    hardness = variant.hardness,
+                    spacing = variant.spacing ?: base.defaultSpacing,
+                    scatter = variant.scatter ?: base.defaultScatter,
+                    taper = variant.taper,
+                    grainAmount = variant.grain,
+                    wetMix = variant.defaultWetMix,
+                    kmMix = variant.defaultKmMix,
+                )
+                cur.copy(
+                    toolMode = ToolMode.BRUSH,
+                    activeBrush = tuned,
+                    activeVariantId = variant.id,
+                    perBrushTuning = cur.perBrushTuning + (base.id to tuned),
+                )
+            }
+            savePreferences()
+            showToast("Variant: ${variant.label}")
+        },
+        onSelectImportedAbrBrush = { abr -> selectImportedAbrBrush(abr) },
+        onImportPendingWatchFiles = { importPendingWatchFiles() },
+        onDismissWatchPrompt = { uiState.update { it.copy(watchPromptDismissed = true) } },
+        onScanWatchFolder = { scanWatchFolder(announce = true) },
+        onRasterizeVectorInk = {
+            val lid = uiState.value.snapshot.activeLayerId
+            sessionDirty = true
+            glHandler.post {
+                if (bridge.rasterizeVectorStrokes(lid)) {
+                    requestRender()
+                    emitSnapshot()
+                    mainHandler.post { showToast("Rasterized vector ink layer") }
+                }
+            }
+        },
+        onExportVectorSvg = { exportVectorSvgFile() },
     )
 
 
@@ -3584,6 +4228,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         private const val KEY_BLEND_SUB_MODE = "blend_sub_mode"
         private const val KEY_BRISTLE_SPREAD = "bristle_spread"
         private const val KEY_SAMPLE_ALL_LAYERS = "sample_all_layers"
+        private const val KEY_HARMONY_KIND = "persisted_harmony_kind"
+        private const val KEY_PER_BRUSH_TUNING = "per_brush_tuning_json"
+        private const val KEY_PER_BRUSH_SIZE_NOTCHES = "per_brush_size_notches_json"
+        private const val KEY_PER_BRUSH_OPACITY_NOTCHES = "per_brush_opacity_notches_json"
+        private const val KEY_IMPORTED_ABR_JSON = "imported_abr_json"
+        private const val KEY_CUSTOM_PRESETS_JSON = "custom_brush_presets_json"
+        private const val KEY_WATCH_IMPORTED_FILES = "watch_imported_files_set"
     }
 }
 

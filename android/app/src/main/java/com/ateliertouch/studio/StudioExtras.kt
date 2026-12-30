@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -452,9 +453,14 @@ fun PoseTimerFloatingBar(
                 fontWeight = FontWeight.Bold,
                 color = if (rem <= 5) palette.danger else palette.textPrimary,
             )
-            StudioChip(if (state.poseTimerPaused) "Play" else "Pause", !state.poseTimerPaused, palette, onTogglePause)
-            StudioChip("Reset", false, palette, onReset)
-            StudioChip("Stop", false, palette, onStop)
+            StudioChip(
+                label = if (state.poseTimerPaused) "Play" else "Pause",
+                selected = !state.poseTimerPaused,
+                palette = palette,
+                onClick = onTogglePause,
+            )
+            StudioChip(label = "Reset", selected = false, palette = palette, onClick = onReset)
+            StudioChip(label = "Stop", selected = false, palette = palette, onClick = onStop)
         }
         Spacer(Modifier.height(5.dp))
         Box(
@@ -475,7 +481,12 @@ fun PoseTimerFloatingBar(
         Spacer(Modifier.height(5.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf(30 to "30s", 60 to "1m", 120 to "2m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
-                StudioChip(lbl, state.poseTimerTotalSec == sec, palette) { onSelectDuration(sec) }
+                StudioChip(
+                    label = lbl,
+                    selected = state.poseTimerTotalSec == sec,
+                    palette = palette,
+                    onClick = { onSelectDuration(sec) },
+                )
             }
         }
     }
@@ -614,9 +625,12 @@ fun SPenPressureCurveModal(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 presets.forEach { (name, pts, g) ->
-                    StudioChip(name, state.sPenCurvePreset == name, palette) {
-                        onUpdateCurve(pts[0], pts[1], pts[2], pts[3], name, g)
-                    }
+                    StudioChip(
+                        label = name,
+                        selected = state.sPenCurvePreset == name,
+                        palette = palette,
+                        onClick = { onUpdateCurve(pts[0], pts[1], pts[2], pts[3], name, g) },
+                    )
                 }
             }
         }
@@ -703,3 +717,86 @@ fun StudioHelpGuideModal(
         }
     }
 }
+
+/**
+ * Full-screen tap-outside dismiss scrim positioned above the native canvas SurfaceView
+ * and directly below floating popovers, dropdowns, and drawers. Consumes the down-press
+ * immediately (matching web onPointerDown + stopPropagation) so tapping outside never
+ * leaves a stray dot or stroke on the canvas.
+ */
+@Composable
+fun StudioDismissScrim(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    dimAlpha: Float = 0f,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (dimAlpha > 0f) Color.Black.copy(alpha = dimAlpha) else Color.Transparent)
+            .pointerInput(onDismiss) {
+                detectTapGestures(
+                    onPress = {
+                        onDismiss()
+                    },
+                )
+            },
+    )
+}
+
+/**
+ * Interactive watch-folder prompt banner matching web BrushWatchPrompt.tsx.
+ * Surfaces newly discovered .abr / .brush / .brushset files with one-tap import.
+ */
+@Composable
+fun BrushWatchPromptBanner(
+    fileCount: Int,
+    palette: StudioPalette,
+    onImportAll: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (fileCount <= 0) return
+    Row(
+        modifier = modifier
+            .fillMaxWidth(0.92f)
+            .shadow(14.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.panelStrong)
+            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = if (fileCount == 1) "1 Brush Pack Found" else "$fileCount Brush Packs Found",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+            )
+            Text(
+                text = "New .abr brushes ready in Watch Folder",
+                fontSize = 10.5.sp,
+                color = palette.textSecondary,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            StudioChip(
+                label = "Later",
+                selected = false,
+                palette = palette,
+                onClick = onDismiss,
+                modifier = Modifier,
+            )
+            StudioChip(
+                label = "Import",
+                selected = true,
+                palette = palette,
+                onClick = onImportAll,
+                modifier = Modifier,
+            )
+        }
+    }
+}
+
