@@ -2639,7 +2639,7 @@ private fun SparkleGlyph(color: Color) {
 }
 
 @Composable
-private fun ChevronGlyph(direction: String, color: Color, modifier: Modifier = Modifier.size(14.dp)) {
+internal fun ChevronGlyph(direction: String, color: Color, modifier: Modifier = Modifier.size(14.dp)) {
     Canvas(modifier = modifier) {
         val w = size.width; val h = size.height
         val sw = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
