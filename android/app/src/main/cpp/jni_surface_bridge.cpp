@@ -1277,7 +1277,7 @@ private:
 };
 
 NativeSurfaceHost* fromHandle(jlong handle) noexcept {
-    return reinterpret_cast<NativeSurfaceHost*>(handle);
+    return reinterpret_cast<NativeSurfaceHost*>(static_cast<uintptr_t>(handle));
 }
 
 } // namespace
@@ -1290,7 +1290,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
 }
 
 JNIEXPORT jlong JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCreate(JNIEnv*, jclass) {
-    return reinterpret_cast<jlong>(new NativeSurfaceHost());
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(new NativeSurfaceHost()));
 }
 
 JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDestroy(JNIEnv*, jclass, jlong handle) {

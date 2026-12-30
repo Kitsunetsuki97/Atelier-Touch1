@@ -2426,7 +2426,7 @@ fun QuickMenuOverlay(
 
     val actions = when (activeGroup) {
         "quick" -> listOf(
-            RadialMenuAction("steady", "Steady", "steady", active = state.stabilizer > 0.05f, onClick = onOpenStabilizer),
+            RadialMenuAction("steady", "Steady", "steady", active = state.snapshot.stabilizer > 0.05f, onClick = onOpenStabilizer),
             RadialMenuAction("bw", "B&W", "bw", active = state.valueCheckBW, onClick = onToggleBW),
             RadialMenuAction("copy", "Copy", "copy", onClick = onCopy),
             RadialMenuAction("paste", "Paste", "paste", disabled = !state.hasClipboard, onClick = onPaste),
@@ -2452,7 +2452,7 @@ fun QuickMenuOverlay(
         else -> listOf(
             RadialMenuAction("videos", "Videos", "video", active = state.videoInspiration.visible, onClick = onToggleVideos),
             RadialMenuAction("replay", "Replay", "play", onClick = onOpenReplay),
-            RadialMenuAction("animate", "Animate", "film", active = state.animAssistEnabled, onClick = onToggleAnimAssist),
+            RadialMenuAction("animate", "Animate", "film", active = state.animEnabled, onClick = onToggleAnimAssist),
             RadialMenuAction("timer", "Timer", "timer", active = state.poseTimerActive, onClick = onTogglePoseTimer),
             RadialMenuAction("dry", "Dry Paint", "drop", onClick = onDryWatercolor),
             RadialMenuAction("theme", if (palette.isDark) "Light" else "Dark", "sun", onClick = onToggleTheme),
