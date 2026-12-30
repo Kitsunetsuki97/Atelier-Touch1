@@ -212,7 +212,7 @@ fun TopCenterDropdownCard(
     modifier: Modifier = Modifier,
 ) {
     var showQuickExport by remember { mutableStateOf(false) }
-    var showStudioDrawer by remember { mutableStateOf(true) }
+    var showStudioDrawer by remember { mutableStateOf(false) }
 
     val guidesActive = state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF ||
         state.perspectiveMode != NativeEngineBridge.PERSPECTIVE_OFF ||
@@ -222,7 +222,7 @@ fun TopCenterDropdownCard(
 
     Column(
         modifier = modifier
-            .fillMaxWidth(0.88f)
+            .fillMaxWidth(0.86f)
             .widthIn(max = 342.dp)
             .shadow(22.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
@@ -231,7 +231,7 @@ fun TopCenterDropdownCard(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Primary 4-Tile Grid Row: Guides · Export · Paste · Settings
+        // Primary 4-Tile Grid Row: Guides · Export · Paste · Settings (matches 121638)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -239,6 +239,7 @@ fun TopCenterDropdownCard(
             TopMenuTile(
                 label = "Guides",
                 active = guidesActive,
+                darkActive = false,
                 enabled = true,
                 palette = palette,
                 modifier = Modifier.weight(1f),
@@ -251,6 +252,7 @@ fun TopCenterDropdownCard(
             TopMenuTile(
                 label = "Export",
                 active = showQuickExport,
+                darkActive = true,
                 enabled = true,
                 palette = palette,
                 modifier = Modifier.weight(1f),
@@ -260,6 +262,7 @@ fun TopCenterDropdownCard(
             TopMenuTile(
                 label = "Paste",
                 active = false,
+                darkActive = false,
                 enabled = state.hasClipboard,
                 palette = palette,
                 modifier = Modifier.weight(1f),
@@ -274,6 +277,7 @@ fun TopCenterDropdownCard(
             TopMenuTile(
                 label = "Settings",
                 active = false,
+                darkActive = false,
                 enabled = true,
                 palette = palette,
                 modifier = Modifier.weight(1f),
@@ -284,35 +288,57 @@ fun TopCenterDropdownCard(
             ) { c -> SettingsGearGlyph(c, Modifier.size(19.dp)) }
         }
 
-        // Inline Quick Export Strip (PNG / Clear PNG / JPG / PSD / Share)
+        // Inline Quick Export Strip matching 121638: [↓ PNG] [⊞ Clear] [↓ JPG]
         AnimatedVisibility(
             visible = showQuickExport,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surfaceMuted)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                QuickExportPill("PNG", palette, Modifier.weight(1f)) {
-                    onQuickExport(ExportFormat.PNG, false, false); onDismiss()
-                }
-                QuickExportPill("Clear", palette, Modifier.weight(1f)) {
-                    onQuickExport(ExportFormat.PNG, false, true); onDismiss()
-                }
-                QuickExportPill("JPG", palette, Modifier.weight(1f)) {
-                    onQuickExport(ExportFormat.JPEG, false, false); onDismiss()
-                }
-                QuickExportPill("PSD", palette, Modifier.weight(1f)) {
-                    onQuickExport(ExportFormat.PSD, false, false); onDismiss()
-                }
-                QuickExportPill("Share", palette, Modifier.weight(1f), highlight = true) {
-                    onQuickExport(ExportFormat.PNG, true, false); onDismiss()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.8.dp)
+                        .background(palette.border.copy(alpha = 0.65f)),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QuickExportPill(
+                        label = "PNG",
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        icon = { DownloadGlyph(palette.accent, Modifier.size(14.dp)) },
+                    ) {
+                        onQuickExport(ExportFormat.PNG, false, false); onDismiss()
+                    }
+                    QuickExportPill(
+                        label = "Clear",
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        icon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .border(1.dp, palette.border, RoundedCornerShape(3.dp)),
+                            ) {
+                                CheckerboardSwatchCanvas(modifier = Modifier.fillMaxSize(), cellDp = 4f)
+                            }
+                        },
+                    ) {
+                        onQuickExport(ExportFormat.PNG, false, true); onDismiss()
+                    }
+                    QuickExportPill(
+                        label = "JPG",
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        icon = { DownloadGlyph(palette.textPrimary, Modifier.size(14.dp)) },
+                    ) {
+                        onQuickExport(ExportFormat.JPEG, false, false); onDismiss()
+                    }
                 }
             }
         }
@@ -322,10 +348,10 @@ fun TopCenterDropdownCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.8.dp)
-                .background(palette.border.copy(alpha = 0.7f)),
+                .background(palette.border.copy(alpha = 0.65f)),
         )
 
-        // Expandable Studio Tools Section Header (matches Chrome_123257)
+        // Collapsible Studio Tools Section Header (matches 121638)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -342,8 +368,8 @@ fun TopCenterDropdownCard(
                 SparkleMiniGlyph(palette.accent, Modifier.size(17.dp))
                 Text(
                     "Studio Tools",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                     color = palette.textPrimary,
                 )
                 if (state.collabRoom.connected) {
@@ -360,7 +386,7 @@ fun TopCenterDropdownCard(
             ChevronUpDownGlyph(up = showStudioDrawer, color = palette.textSecondary, modifier = Modifier.size(14.dp))
         }
 
-        // 2-Column Icon + Label Studio Tools Grid (matches Chrome_123257 verbatim)
+        // 2-Column Icon + Label Studio Tools Grid
         AnimatedVisibility(
             visible = showStudioDrawer,
             enter = expandVertically() + fadeIn(),
@@ -384,19 +410,19 @@ fun TopCenterDropdownCard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioToolGridBtn("Export .PSD", "share", false, palette, Modifier.weight(1f)) {
+                        onQuickExport(ExportFormat.PSD, false, false); onDismiss()
+                    }
                     StudioToolGridBtn("Cloud Sync", "cloud", state.cloudSync.signedInEmail != null, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.CLOUD_SYNC)
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioToolGridBtn("Help & Gestures", "help", false, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.HELP_GUIDE)
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioToolGridBtn("Send Feedback", "feedback", false, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.FEEDBACK)
-                    }
-                    StudioToolGridBtn("Quick Menu", "quick", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.QUICK_MENU)
                     }
                 }
                 if (state.availableUpdate != null) {
@@ -404,38 +430,36 @@ fun TopCenterDropdownCard(
                         onDismiss(); onOpenModal(ActiveModal.UPDATE)
                     }
                 }
-            }
-        }
-
-        // Subtle Footer: Hide Top Bar + Canvas Info
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        onDismiss()
-                        onCollapseTopBar()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onDismiss()
+                                onCollapseTopBar()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        EyeOffGlyph(palette.textSecondary, Modifier.size(13.dp))
+                        Text("Hide Top Bar", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                     }
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                EyeOffGlyph(palette.textSecondary, Modifier.size(13.dp))
-                Text("Hide Top Bar", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                    Text(
+                        "${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${(state.viewZoom * 100).roundToInt()}%",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                }
             }
-            Text(
-                "${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${(state.viewZoom * 100).roundToInt()}%",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(end = 4.dp),
-            )
         }
     }
 }
@@ -444,29 +468,37 @@ fun TopCenterDropdownCard(
 private fun TopMenuTile(
     label: String,
     active: Boolean,
+    darkActive: Boolean = false,
     enabled: Boolean,
     palette: StudioPalette,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
 ) {
+    val activeBg = if (darkActive) {
+        if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
+    } else {
+        palette.accent
+    }
+    val activeFg = if (darkActive && palette.isDark) Color(0xFF141418) else Color.White
+    val inactiveBg = if (palette.isDark) palette.surfaceMuted else Color(0xFFF9FAFB)
     Column(
         modifier = modifier
-            .alpha(if (enabled) 1f else 0.44f)
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active) palette.accentSoft else palette.surfaceMuted)
-            .border(1.dp, if (active) palette.accent.copy(alpha = 0.45f) else palette.border, RoundedCornerShape(14.dp))
+            .background(if (active) activeBg else inactiveBg)
+            .border(1.dp, if (active) activeBg else palette.border, RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 11.dp, horizontal = 4.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        icon(if (active) palette.accent else palette.textPrimary)
+        icon(if (active) activeFg else palette.textPrimary)
         Text(
             text = label,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            color = if (active) palette.accent else palette.textPrimary,
+            color = if (active) activeFg else palette.textPrimary,
             maxLines = 1,
         )
     }
@@ -477,23 +509,25 @@ private fun QuickExportPill(
     label: String,
     palette: StudioPalette,
     modifier: Modifier = Modifier,
-    highlight: Boolean = false,
+    icon: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (highlight) palette.accent else palette.panelStrong)
-            .border(1.dp, if (highlight) palette.accent else palette.border, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (palette.isDark) palette.surfaceMuted else Color(0xFFF9FAFB))
+            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        contentAlignment = Alignment.Center,
+            .padding(vertical = 9.dp, horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.invoke()
         Text(
             label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (highlight) Color.White else palette.textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textPrimary,
             maxLines = 1,
         )
     }

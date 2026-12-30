@@ -564,13 +564,19 @@ fun StudioOverlay(
                                 .offset(x = (-6).dp, y = 7.dp)
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (state.collabRoom.connected) Color(0xFF10B981) else palette.accent)
-                                .border(1.dp, palette.panelStrong, CircleShape),
+                                .background(
+                                    when {
+                                        state.collabRoom.connected -> Color(0xFF10B981)
+                                        topGuidesActive -> if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
+                                        else -> palette.accent
+                                    }
+                                )
+                                .border(1.2.dp, palette.panelStrong, CircleShape),
                         )
                     }
                 }
 
-                // Right: Gallery (2x2 grid) + Layers (stack with crisp ringed count badge)
+                // Right: Gallery (2x2 grid) + Layers (stack with crisp ringed count badge & terracotta halo when open)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -586,18 +592,27 @@ fun StudioOverlay(
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (state.showRightDrawer) palette.accentSoft else Color.Transparent)
+                            .size(42.dp)
+                            .then(
+                                if (state.showRightDrawer) {
+                                    Modifier
+                                        .shadow(6.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(palette.panelStrong)
+                                        .border(1.8.dp, palette.accent.copy(alpha = 0.72f), CircleShape)
+                                } else {
+                                    Modifier.clip(CircleShape)
+                                }
+                            )
                             .clickable(onClick = onToggleRightDrawer),
                         contentAlignment = Alignment.Center,
                     ) {
-                        LayersGlyph(if (state.showRightDrawer) palette.accent else palette.textPrimary)
-                        // Circular layer count badge (top-right corner matching screenshot)
+                        LayersGlyph(palette.textPrimary)
+                        // Circular layer count badge (top-right corner matching 121950)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .offset(x = (-1).dp, y = 3.dp)
+                                .offset(x = (-1).dp, y = 2.dp)
                                 .size(18.dp)
                                 .clip(CircleShape)
                                 .background(
@@ -750,15 +765,15 @@ fun StudioOverlay(
                     onChange = { onUpdateBrush(state.activeBrush.copy(size = 2f + it * 498f)) },
                 )
 
-                // Sparkle Modify / Brush Studio button (tap = Brush Studio, long-press = Quick Menu)
+                // Side Extras button (tap = QuickMenu matching 120821/121725, long-press = Brush Studio)
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
                         .pointerInput(Unit) {
                             detectTapGestures(
-                                onTap = { onSetModal(ActiveModal.BRUSH_STUDIO) },
-                                onLongPress = { onSetModal(ActiveModal.QUICK_MENU) },
+                                onTap = { onSetModal(ActiveModal.QUICK_MENU) },
+                                onLongPress = { onSetModal(ActiveModal.BRUSH_STUDIO) },
                             )
                         },
                     contentAlignment = Alignment.Center,
@@ -1488,7 +1503,7 @@ fun StudioOverlay(
         }
 
 
-        // --- RIGHT-SIDE 4-TAB STUDIO DRAWER + TAP-OUTSIDE SCRIM ---
+        // --- LAYERS & STUDIO BOTTOM SHEET + TAP-OUTSIDE SCRIM (matches 121950) ---
         if (state.showRightDrawer) {
             StudioDismissScrim(
                 onDismiss = onToggleRightDrawer,
@@ -1501,10 +1516,10 @@ fun StudioOverlay(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
+                .align(Alignment.BottomCenter)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(top = 56.dp, bottom = 76.dp, end = 10.dp),
+                .padding(top = 64.dp, start = 10.dp, end = 10.dp),
         ) {
             RightStudioDrawer(
                 state = state,
@@ -1539,6 +1554,8 @@ fun StudioOverlay(
                 onOpenEffects = { onSetModal(ActiveModal.EFFECTS) },
                 onExport = onExport,
                 ext = ext,
+                onClose = onToggleRightDrawer,
+                onOpenHelp = { onSetModal(ActiveModal.HELP) },
             )
         }
 
@@ -1641,6 +1658,19 @@ fun StudioOverlay(
                 onSetPerspective = onSetPerspectiveGuide,
                 onToggleRulers = onToggleRulers,
                 onClose = { onSetModal(ActiveModal.NONE) },
+                onToggleQuickShape = onToggleQuickShape,
+                onToggleMirrorCanvas = onToggleViewFlipX,
+                onSetProportionGrid = onSetProportionGrid,
+                onResetVPs = {
+                    ext.onUpdatePerspectivePoints(0.45f, 0.50f, 0.45f, 0.88f, 0.45f, 0.50f, 0.92f)
+                },
+                onToggleDraftingSnap = {
+                    ext.onUpdatePrecisionDrafting(state.precisionDrafting.copy(snapEnabled = !state.precisionDrafting.snapEnabled))
+                },
+                onToggleScaleBar = {
+                    val next = if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) PrecisionDraftingMode.RULER else PrecisionDraftingMode.OFF
+                    ext.onUpdatePrecisionDrafting(state.precisionDrafting.copy(mode = next))
+                },
             )
             ActiveModal.GALLERY -> GalleryModal(
                 state = state, palette = palette,
@@ -1712,6 +1742,12 @@ fun StudioOverlay(
                 onDryWatercolor = onDryPaperAll,
                 onToggleTheme = onToggleTheme,
                 onClose = { onSetModal(ActiveModal.NONE) },
+                onOpenCanvasSetup = {
+                    onSelectDrawerTab(DrawerTab.CANVAS)
+                    if (!state.showRightDrawer) onToggleRightDrawer()
+                },
+                onPickPhoto = onPickReference,
+                onOpenPrompts = { onSetModal(ActiveModal.SKETCH_SPARK) },
             )
             ActiveModal.ACTIONS -> ActionsSettingsSheet(
                 state = state, palette = palette,
@@ -1871,7 +1907,13 @@ fun StudioOverlay(
                     onClose = { onSetModal(ActiveModal.NONE) },
                 )
             }
-            ActiveModal.FEEDBACK -> StudioModalBackdrop(onDismiss = { onSetModal(ActiveModal.NONE) }) {
+            ActiveModal.FEEDBACK -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x52000000))
+                    .clickable(remember { MutableInteractionSource() }, null) { onSetModal(ActiveModal.NONE) },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
                 val brushName = StudioCatalog.BRUSH_BY_ID[state.activeBrush.brushId]?.label ?: state.activeBrush.brushId
                 val ctxSummary = "v${state.appVersionName} (#${state.appVersionCode}) · ${state.abi} · ${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${state.layers.size} layers · $brushName"
                 StudioFeedbackModal(
@@ -2118,10 +2160,10 @@ private fun ScreenshotSizeSlider(
             }
             clipPath(pillPath) {
                 drawRect(trackBg, Offset(x, top), Size(w, trackH))
-                // Active dark bottom fill up to thumb
+                // Subtle frosted active fill up to thumb (matches 121638 clean rail)
                 val fillTop = ty.coerceIn(top, top + trackH)
                 drawRect(
-                    color = palette.textPrimary.copy(alpha = 0.88f),
+                    color = if (palette.isDark) Color(0x38F5F6F8) else Color(0x1C141418),
                     topLeft = Offset(x, fillTop),
                     size = Size(w, (top + trackH - fillTop).coerceAtLeast(0f)),
                 )
@@ -2697,7 +2739,7 @@ private fun LayersGlyph(color: Color) {
 }
 
 @Composable
-private fun GridGlyph(color: Color) {
+internal fun GridGlyph(color: Color) {
     Canvas(modifier = Modifier.size(20.dp)) {
         val s = size.width * 0.35f; val g = size.width * 0.10f
         val sw = Stroke(width = 1.75.dp.toPx(), join = StrokeJoin.Round)
@@ -2869,176 +2911,575 @@ private fun RightStudioDrawer(
     onOpenEffects: () -> Unit,
     onExport: (ExportFormat, Boolean) -> Unit,
     ext: StudioExtendedCallbacks = StudioExtendedCallbacks(),
+    onClose: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
 ) {
+    var peekSheet by remember { mutableStateOf(false) }
+    var expandedSettingsLayerId by remember { mutableIntStateOf(-1) }
+    val sheetAlpha by animateFloatAsState(targetValue = if (peekSheet) 0.28f else 0.98f, label = "layerSheetPeek")
+    val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+    val inkDark = Color(0xFF141418)
+    val terracotta = Color(0xFFE85D3F)
+
     Column(
         modifier = Modifier
-            .width(292.dp)
-            .fillMaxHeight()
-            .shadow(18.dp, RoundedCornerShape(22.dp))
-            .clip(RoundedCornerShape(22.dp))
+            .fillMaxWidth()
+            .widthIn(max = 480.dp)
+            .fillMaxHeight(0.86f)
+            .graphicsLayer { alpha = sheetAlpha }
+            .shadow(20.dp, sheetShape)
+            .clip(sheetShape)
             .background(palette.panelStrong)
-            .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-            .padding(12.dp),
+            .border(1.dp, palette.border, sheetShape),
     ) {
+        // Top chrome row: collapse chevron | grab pill | peek eye
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            DrawerTab.values().forEach { tab ->
-                StudioChip(
-                    label = tab.name.lowercase().replaceFirstChar { it.uppercase() },
-                    selected = state.drawerTab == tab,
-                    palette = palette,
-                    onClick = { onSelectTab(tab) },
-                    modifier = Modifier.weight(1f),
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                ChevronGlyph(direction = "down", color = palette.textSecondary, modifier = Modifier.size(16.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(palette.border.copy(alpha = 0.85f)),
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(if (peekSheet) palette.accentSoft else Color.Transparent)
+                    .clickable { peekSheet = !peekSheet },
+                contentAlignment = Alignment.Center,
+            ) {
+                LayerEyeGlyph(visible = !peekSheet, color = if (peekSheet) terracotta else palette.textSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // Header row: ?  Layers 1/16    [wand]  [×]
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenHelp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("?", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                }
+                Text(
+                    when (state.drawerTab) {
+                        DrawerTab.LAYERS -> "Layers"
+                        DrawerTab.PAPER -> "Paper"
+                        DrawerTab.CANVAS -> "Canvas"
+                        DrawerTab.EXPORT -> "Export"
+                    },
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
                 )
+                if (state.drawerTab == DrawerTab.LAYERS) {
+                    Text(
+                        "${state.layers.size}/16",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.textSecondary,
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenEffects),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LayerMagicWandGlyph(color = terracotta, modifier = Modifier.size(19.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CloseGlyph(color = palette.textPrimary, modifier = Modifier.size(17.dp))
+                }
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.65f)))
+
+        // Show compact tab bar when viewing Paper / Canvas / Export (or allow switching back to Layers cleanly)
+        if (state.drawerTab != DrawerTab.LAYERS) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DrawerTab.values().forEach { tab ->
+                    StudioChip(
+                        label = tab.name.lowercase().replaceFirstChar { it.uppercase() },
+                        selected = state.drawerTab == tab,
+                        palette = palette,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
         when (state.drawerTab) {
             DrawerTab.LAYERS -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    StudioChip(label = "+ New", selected = true, palette = palette, onClick = onCreateLayer, modifier = Modifier.weight(1f))
-                    StudioChip(label = "+ Adj", selected = false, palette = palette, onClick = { ext.onCreateAdjustmentLayer(NativeEngineBridge.ADJ_HSL) }, modifier = Modifier.weight(0.9f))
-                    StudioChip(label = "+ Grp", selected = false, palette = palette, onClick = ext.onCreateLayerGroup, modifier = Modifier.weight(0.9f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    StudioChip(label = "FX", selected = false, palette = palette, onClick = onOpenEffects, modifier = Modifier.weight(0.8f))
-                    if (profile.showLayerMerge) {
-                        StudioChip(label = "Merge", selected = false, palette = palette, onClick = onMergeVisibleLayers, modifier = Modifier.weight(1f))
-                        StudioChip(label = "Flat", selected = false, palette = palette, onClick = onFlattenAllLayers, modifier = Modifier.weight(0.8f))
+                val activeLayer = state.layers.firstOrNull { it.id == state.snapshot.activeLayerId }
+                    ?: state.layers.lastOrNull()
+
+                // Active-layer Opacity slider, Blend pills & Alpha Lock / Duplicate / Clear pills
+                if (activeLayer != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // Opacity slider row (matching 121950)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LayerOpacityCirclesGlyph(color = inkDark, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(28.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Slider(
+                                    value = activeLayer.opacity.coerceIn(0f, 1f),
+                                    onValueChange = { onSetLayerOpacity(activeLayer.id, it) },
+                                    valueRange = 0f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = inkDark,
+                                        activeTrackColor = Color(0xFFD5D4DA),
+                                        inactiveTrackColor = Color(0xFFE4E3E8),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Text(
+                                "${(activeLayer.opacity * 100).roundToInt()}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace,
+                                color = palette.textPrimary,
+                                modifier = Modifier.widthIn(min = 38.dp),
+                            )
+                        }
+
+                        // Blend Mode horizontal pill row (active = solid dark ink #141418)
+                        if (profile.showBlendModes && activeLayer.kind == NativeEngineBridge.LAYER_KIND_NORMAL) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                NativeEngineBridge.BLEND_MODE_NAMES.forEachIndexed { bIdx, bName ->
+                                    val isSelected = activeLayer.blendMode == bIdx
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSelected) inkDark else palette.surface)
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) inkDark else palette.border,
+                                                RoundedCornerShape(10.dp),
+                                            )
+                                            .clickable { onSetLayerBlendMode(activeLayer.id, bIdx) }
+                                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            bName,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) Color.White else palette.textPrimary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Action pill row: [Alpha Lock] [Duplicate] [Clear]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (profile.showAlphaLockClip && activeLayer.kind == NativeEngineBridge.LAYER_KIND_NORMAL) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (activeLayer.alphaLock) palette.accentSoft else palette.surface)
+                                        .border(
+                                            1.dp,
+                                            if (activeLayer.alphaLock) palette.accent.copy(alpha = 0.6f) else palette.border,
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable { onSetLayerAlphaLock(activeLayer.id, !activeLayer.alphaLock) }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        "Alpha Lock",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (activeLayer.alphaLock) terracotta else palette.textPrimary,
+                                    )
+                                }
+                            }
+                            if (activeLayer.kind == NativeEngineBridge.LAYER_KIND_NORMAL) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.surface)
+                                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                        .clickable { onDuplicateLayer(activeLayer.id) }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    LayerDuplicateGlyph(color = palette.textPrimary, modifier = Modifier.size(13.dp))
+                                    Text("Duplicate", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.surface)
+                                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                        .clickable { onClearLayer(activeLayer.id) }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    LayerClearDiamondGlyph(color = terracotta, modifier = Modifier.size(13.dp))
+                                    Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                }
+                            }
+                        }
                     }
                 }
+
+                // Hairline-framed 4-column creation strip: + Paint | Vector | Adjust | Group
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.7f)))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .background(palette.surfaceMuted.copy(alpha = 0.45f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // + Paint
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(onClick = onCreateLayer),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Text("+", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = terracotta)
+                        Text("Paint", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                    }
+                    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.border.copy(alpha = 0.7f)))
+                    // Vector
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (state.vectorInkEnabled) palette.accentSoft else Color.Transparent)
+                            .clickable { ext.onToggleVectorInk(!state.vectorInkEnabled) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    ) {
+                        LayerVectorNibGlyph(color = terracotta, modifier = Modifier.size(14.dp))
+                        Text(
+                            "Vector",
+                            fontSize = 12.5.sp,
+                            fontWeight = if (state.vectorInkEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (state.vectorInkEnabled) terracotta else palette.textPrimary,
+                        )
+                    }
+                    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.border.copy(alpha = 0.7f)))
+                    // Adjust
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable { ext.onCreateAdjustmentLayer(NativeEngineBridge.ADJ_HSL) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    ) {
+                        LayerAdjustSlidersGlyph(color = terracotta, modifier = Modifier.size(14.dp))
+                        Text("Adjust", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                    }
+                    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(palette.border.copy(alpha = 0.7f)))
+                    // Group
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(onClick = ext.onCreateLayerGroup),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    ) {
+                        LayerFolderPlusGlyph(color = terracotta, modifier = Modifier.size(15.dp))
+                        Text("Group", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                    }
+                }
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.7f)))
+
                 val groupsById = state.layers.filter { it.kind == NativeEngineBridge.LAYER_KIND_GROUP }.associateBy { it.id }
                 val groupIds = groupsById.keys.toList()
                 val displayLayers = state.layers.reversed().filter { l ->
                     l.groupId <= 0 || (groupsById[l.groupId]?.groupExpanded != false)
                 }
+
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(displayLayers, key = { _, l -> l.id }) { _, layer ->
                         val engineIdx = state.layers.indexOfFirst { it.id == layer.id }.coerceAtLeast(0)
                         val active = layer.id == state.snapshot.activeLayerId
                         val isGroup = layer.kind == NativeEngineBridge.LAYER_KIND_GROUP
                         val isAdj = layer.kind == NativeEngineBridge.LAYER_KIND_ADJUSTMENT
+                        val showGearDrawer = expandedSettingsLayerId == layer.id || (active && isAdj)
                         val clipPrefix = if (layer.clipped && !isGroup) "↳ " else ""
                         val titleText = when {
                             isGroup -> "${if (layer.groupExpanded) "▾" else "▸"} Group ${layer.id}"
-                            isAdj -> "${clipPrefix}✦ Adj: ${NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(layer.adjKind) { "HSL" }}"
-                            layer.maskEditing -> "${clipPrefix}Layer ${layer.id} [Editing Mask]"
-                            layer.maskEnabled -> "${clipPrefix}Layer ${layer.id} [Mask]"
+                            isAdj -> "${clipPrefix}Adj · ${NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(layer.adjKind) { "HSL" }}"
                             else -> "${clipPrefix}Layer ${layer.id}"
                         }
-                        val rowIndentDp = (if (layer.groupId > 0 && !isGroup) 12.dp else 0.dp) + (if (layer.clipped && !isGroup) 10.dp else 0.dp)
+                        val blendName = NativeEngineBridge.BLEND_MODE_NAMES.getOrElse(layer.blendMode) { "Normal" }
+                        val metaTags = buildList {
+                            add(if (isGroup) "Group" else if (isAdj) "Adjustment" else blendName)
+                            add("${(layer.opacity * 100).roundToInt()}%")
+                            if (layer.clipped) add("Clip")
+                            if (layer.maskEditing) add("Mask Edit")
+                            else if (layer.maskEnabled) add("Mask")
+                        }.joinToString(" · ")
+                        val rowIndentDp = (if (layer.groupId > 0 && !isGroup) 14.dp else 0.dp) + (if (layer.clipped && !isGroup) 10.dp else 0.dp)
+                        val cardBg = if (active) Color(0xFFFCEEE9) else palette.surface
+                        val cardBorder = if (active) Color(0xFFF29F85) else palette.border
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = rowIndentDp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (active) palette.accentSoft else palette.surfaceMuted)
-                                .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(12.dp))
-                                .clickable { onSetActiveLayer(layer.id) }
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (palette.isDark && active) palette.accentSoft else cardBg)
+                                .border(
+                                    width = if (active) 1.2.dp else 1.dp,
+                                    color = if (palette.isDark && active) palette.accent else cardBorder,
+                                    shape = RoundedCornerShape(16.dp),
+                                )
+                                .clickable {
+                                    if (isGroup) ext.onToggleLayerGroup(layer.id, 0, !layer.groupExpanded)
+                                    else onSetActiveLayer(layer.id)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    titleText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isAdj || layer.clipped) palette.accent else palette.textPrimary,
-                                    modifier = Modifier.clickable {
-                                        if (isGroup) ext.onToggleLayerGroup(layer.id, 0, !layer.groupExpanded)
-                                        else onSetActiveLayer(layer.id)
-                                    },
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(if (layer.visible) "Vis" else "Hid", fontSize = 10.sp, color = if (layer.visible) palette.accent else palette.textSecondary, modifier = Modifier.clickable { onSetLayerVisible(layer.id, !layer.visible) })
-                                    if (!isGroup && !isAdj) {
-                                        Text("Dup", fontSize = 10.sp, color = palette.textSecondary, modifier = Modifier.clickable { onDuplicateLayer(layer.id) })
-                                        Text("Clr", fontSize = 10.sp, color = palette.textSecondary, modifier = Modifier.clickable { onClearLayer(layer.id) })
-                                    }
-                                    if (state.layers.size > 1) {
-                                        Text("Del", fontSize = 10.sp, color = palette.danger, modifier = Modifier.clickable { onDeleteLayer(layer.id) })
-                                    }
-                                }
-                            }
-                            if (active && isAdj) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                // Left eye visibility toggle
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onSetLayerVisible(layer.id, !layer.visible) },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    for (ak in 1..5) {
-                                        StudioChip(
-                                            label = NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(ak) { "Adj" },
-                                            selected = layer.adjKind == ak,
-                                            palette = palette,
-                                            onClick = { ext.onUpdateLayerAdjustment(layer.id, ak, 0f, 0f, 0f) },
-                                            modifier = Modifier,
-                                        )
-                                    }
-                                    StudioChip(
-                                        label = "Reset",
-                                        selected = false,
-                                        palette = palette,
-                                        onClick = { ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, 0f, 0f, 0f) },
-                                        modifier = Modifier,
+                                    LayerEyeGlyph(
+                                        visible = layer.visible,
+                                        color = if (layer.visible) palette.textPrimary else palette.textSecondary.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 }
-                                val (l0, l1, l2) = when (layer.adjKind) {
-                                    NativeEngineBridge.ADJ_BRIGHT_CONTRAST -> Triple("Brightness", "Contrast", "Exposure")
-                                    NativeEngineBridge.ADJ_COLOR_BALANCE -> Triple("Cyan/Red", "Mag/Green", "Yel/Blue")
-                                    NativeEngineBridge.ADJ_CURVES -> Triple("Contrast", "Midtones", "Fade")
-                                    NativeEngineBridge.ADJ_VIGNETTE -> Triple("Amount", "Radius", "Softness")
-                                    else -> Triple("Hue", "Saturation", "Lightness")
+
+                                // Rounded white thumbnail preview box (matching 121950)
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .shadow(3.dp, RoundedCornerShape(10.dp), clip = false)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isGroup) palette.surfaceMuted else Color.White)
+                                        .border(1.dp, palette.border.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when {
+                                        isGroup -> LayerFolderPlusGlyph(color = terracotta, modifier = Modifier.size(20.dp))
+                                        isAdj -> LayerAdjustSlidersGlyph(color = terracotta, modifier = Modifier.size(20.dp))
+                                        else -> {
+                                            // Subtle miniature ink-stroke preview mark inside white sheet thumbnail
+                                            Canvas(modifier = Modifier.fillMaxSize().padding(7.dp)) {
+                                                val p = Path().apply {
+                                                    moveTo(size.width * 0.25f, size.height * 0.22f)
+                                                    quadraticTo(size.width * 0.48f, size.height * 0.48f, size.width * 0.42f, size.height * 0.80f)
+                                                }
+                                                drawPath(p, Color(0xFF4B4B55).copy(alpha = 0.35f), style = Stroke(width = 1.6f, cap = StrokeCap.Round))
+                                            }
+                                        }
+                                    }
                                 }
-                                LabeledSlider(l0, String.format("%.2f", layer.adjP0), layer.adjP0, -1f..1f, palette, {
-                                    ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, it, layer.adjP1, layer.adjP2)
-                                })
-                                LabeledSlider(l1, String.format("%.2f", layer.adjP1), layer.adjP1, -1f..1f, palette, {
-                                    ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, layer.adjP0, it, layer.adjP2)
-                                })
-                                LabeledSlider(l2, String.format("%.2f", layer.adjP2), layer.adjP2, -1f..1f, palette, {
-                                    ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, layer.adjP0, layer.adjP1, it)
-                                })
+
+                                // Layer title + Normal · 100% metadata
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        titleText,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isAdj) terracotta else palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        metaTags,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                // Right Alpha-Lock checkerboard-lock icon
+                                if (!isGroup && !isAdj) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (layer.alphaLock) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                            .clickable { onSetLayerAlphaLock(layer.id, !layer.alphaLock) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        LayerAlphaLockGlyph(
+                                            locked = layer.alphaLock,
+                                            color = if (layer.alphaLock) terracotta else palette.textPrimary,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
+
+                                // Right Gear settings button
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(if (showGearDrawer) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .clickable {
+                                            onSetActiveLayer(layer.id)
+                                            expandedSettingsLayerId = if (expandedSettingsLayerId == layer.id) -1 else layer.id
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LayerGearGlyph(
+                                        color = if (showGearDrawer) terracotta else palette.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
-                            if (active && !isGroup) {
-                                LabeledSlider("Opacity", "${(layer.opacity * 100).roundToInt()}%", layer.opacity, 0f..1f, palette, { onSetLayerOpacity(layer.id, it) })
-                                if (profile.showBlendModes && !isAdj) {
+
+                            // Expandable inline layer settings (Adjustments, Clip, Mask, Group, Flip, Reorder, Merge, Delete)
+                            if (showGearDrawer) {
+                                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.5f)))
+                                if (isAdj) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        NativeEngineBridge.BLEND_MODE_NAMES.forEachIndexed { bIdx, bName ->
+                                        for (ak in 1..5) {
                                             StudioChip(
-                                                label = bName,
-                                                selected = layer.blendMode == bIdx,
+                                                label = NativeEngineBridge.ADJ_KIND_NAMES.getOrElse(ak) { "Adj" },
+                                                selected = layer.adjKind == ak,
                                                 palette = palette,
-                                                onClick = { onSetLayerBlendMode(layer.id, bIdx) },
+                                                onClick = { ext.onUpdateLayerAdjustment(layer.id, ak, 0f, 0f, 0f) },
                                                 modifier = Modifier,
                                             )
                                         }
+                                        StudioChip(
+                                            label = "Reset",
+                                            selected = false,
+                                            palette = palette,
+                                            onClick = { ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, 0f, 0f, 0f) },
+                                            modifier = Modifier,
+                                        )
                                     }
+                                    val (l0, l1, l2) = when (layer.adjKind) {
+                                        NativeEngineBridge.ADJ_BRIGHT_CONTRAST -> Triple("Brightness", "Contrast", "Exposure")
+                                        NativeEngineBridge.ADJ_COLOR_BALANCE -> Triple("Cyan/Red", "Mag/Green", "Yel/Blue")
+                                        NativeEngineBridge.ADJ_CURVES -> Triple("Contrast", "Midtones", "Fade")
+                                        NativeEngineBridge.ADJ_VIGNETTE -> Triple("Amount", "Radius", "Softness")
+                                        else -> Triple("Hue", "Saturation", "Lightness")
+                                    }
+                                    LabeledSlider(l0, String.format("%.2f", layer.adjP0), layer.adjP0, -1f..1f, palette, {
+                                        ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, it, layer.adjP1, layer.adjP2)
+                                    })
+                                    LabeledSlider(l1, String.format("%.2f", layer.adjP1), layer.adjP1, -1f..1f, palette, {
+                                        ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, layer.adjP0, it, layer.adjP2)
+                                    })
+                                    LabeledSlider(l2, String.format("%.2f", layer.adjP2), layer.adjP2, -1f..1f, palette, {
+                                        ext.onUpdateLayerAdjustment(layer.id, layer.adjKind, layer.adjP0, layer.adjP1, it)
+                                    })
                                 }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    if (!isAdj) {
+                                    if (!isGroup && !isAdj) {
                                         if (profile.showAlphaLockClip) {
-                                            StudioChip(label = "α Lock", selected = layer.alphaLock, palette = palette, onClick = { onSetLayerAlphaLock(layer.id, !layer.alphaLock) }, modifier = Modifier)
                                             StudioChip(label = "Clip", selected = layer.clipped, palette = palette, onClick = { onSetLayerClipped(layer.id, !layer.clipped) }, modifier = Modifier)
                                         }
                                         StudioChip(
@@ -3063,9 +3504,8 @@ private fun RightStudioDrawer(
                                                 curIdx + 1 < groupIds.size -> groupIds[curIdx + 1]
                                                 else -> 0
                                             }
-                                            val grpLabel = if (layer.groupId > 0) "Grp ${layer.groupId} ↻" else "+ Group"
                                             StudioChip(
-                                                label = grpLabel,
+                                                label = if (layer.groupId > 0) "Grp ${layer.groupId} ↻" else "+ Group",
                                                 selected = layer.groupId > 0,
                                                 palette = palette,
                                                 onClick = { ext.onToggleLayerGroup(layer.id, nextGrp, true) },
@@ -3074,15 +3514,24 @@ private fun RightStudioDrawer(
                                         }
                                         StudioChip(label = "Flip H", selected = false, palette = palette, onClick = { onFlipLayerHorizontal(layer.id) }, modifier = Modifier)
                                         StudioChip(label = "Flip V", selected = false, palette = palette, onClick = { onFlipLayerVertical(layer.id) }, modifier = Modifier)
-                                    } else if (profile.showAlphaLockClip) {
+                                    } else if (isAdj && profile.showAlphaLockClip) {
                                         StudioChip(label = "Clip", selected = layer.clipped, palette = palette, onClick = { onSetLayerClipped(layer.id, !layer.clipped) }, modifier = Modifier)
                                     }
                                     if (engineIdx > 0) {
                                         StudioChip(label = "Down", selected = false, palette = palette, onClick = { onReorderLayer(engineIdx, engineIdx - 1) }, modifier = Modifier)
-                                        if (!isAdj) StudioChip(label = "Merge ↓", selected = false, palette = palette, onClick = { onMergeLayerDown(layer.id) }, modifier = Modifier)
+                                        if (!isAdj && !isGroup) {
+                                            StudioChip(label = "Merge ↓", selected = false, palette = palette, onClick = { onMergeLayerDown(layer.id) }, modifier = Modifier)
+                                        }
                                     }
                                     if (engineIdx < state.layers.size - 1) {
                                         StudioChip(label = "Up", selected = false, palette = palette, onClick = { onReorderLayer(engineIdx, engineIdx + 1) }, modifier = Modifier)
+                                    }
+                                    if (profile.showLayerMerge && state.layers.size > 1) {
+                                        StudioChip(label = "Merge Vis", selected = false, palette = palette, onClick = onMergeVisibleLayers, modifier = Modifier)
+                                        StudioChip(label = "Flatten", selected = false, palette = palette, onClick = onFlattenAllLayers, modifier = Modifier)
+                                    }
+                                    if (state.layers.size > 1) {
+                                        StudioChip(label = "Delete", selected = false, palette = palette, onClick = { onDeleteLayer(layer.id) }, modifier = Modifier)
                                     }
                                 }
                             }
@@ -3103,7 +3552,7 @@ private fun RightStudioDrawer(
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // Live Paper Summary Card + 1-Tap Watercolor Paper Preset (matches CanvasSetupPopover.tsx)
@@ -3268,7 +3717,7 @@ private fun RightStudioDrawer(
                 val canUpscale = state.snapshot.canvasWidth < 3200 && state.snapshot.canvasHeight < 3200
 
                 Column(
-                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     // Canvas Dimensions & 2x HD Upscale Banner
@@ -3470,7 +3919,7 @@ private fun RightStudioDrawer(
                 }
             }
             DrawerTab.EXPORT -> {
-                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Export & Interchange", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                     ExportFormat.values().forEach { fmt ->
                         Column(
@@ -3670,3 +4119,202 @@ private fun EdgeRulersOverlay(palette: StudioPalette) {
         }
     }
 }
+
+@Composable
+private fun LayerEyeGlyph(visible: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.55.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val cy = h * 0.5f
+        val path = Path().apply {
+            moveTo(w * 0.1f, cy)
+            quadraticTo(w * 0.5f, h * 0.12f, w * 0.9f, cy)
+            quadraticTo(w * 0.5f, h * 0.88f, w * 0.1f, cy)
+            close()
+        }
+        drawPath(path, color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(color, radius = w * 0.13f, center = Offset(w * 0.5f, cy), style = Stroke(width = sw))
+        if (!visible) {
+            drawLine(color, Offset(w * 0.16f, h * 0.82f), Offset(w * 0.84f, h * 0.18f), strokeWidth = sw, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun LayerMagicWandGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(color, Offset(w * 0.18f, h * 0.84f), Offset(w * 0.78f, h * 0.24f), strokeWidth = sw * 1.1f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.63f, h * 0.39f), Offset(w * 0.74f, h * 0.50f), strokeWidth = sw, cap = StrokeCap.Round)
+        // Sparkle stars
+        drawLine(color, Offset(w * 0.30f, h * 0.14f), Offset(w * 0.30f, h * 0.32f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.21f, h * 0.23f), Offset(w * 0.39f, h * 0.23f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.76f, h * 0.68f), Offset(w * 0.76f, h * 0.84f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.68f, h * 0.76f), Offset(w * 0.84f, h * 0.76f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun LayerOpacityCirclesGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val r = size.minDimension * 0.32f
+        drawCircle(color, radius = r, center = Offset(size.width * 0.38f, size.height * 0.42f))
+        drawCircle(color.copy(alpha = 0.45f), radius = r, center = Offset(size.width * 0.62f, size.height * 0.60f))
+    }
+}
+
+@Composable
+private fun LayerDuplicateGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.35.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawRoundRect(color, Offset(w * 0.30f, h * 0.30f), Size(w * 0.58f, h * 0.58f), CornerRadius(2.dp.toPx()), style = Stroke(sw))
+        val back = Path().apply {
+            moveTo(w * 0.30f, h * 0.68f)
+            lineTo(w * 0.14f, h * 0.68f)
+            lineTo(w * 0.14f, h * 0.14f)
+            lineTo(w * 0.68f, h * 0.14f)
+            lineTo(w * 0.68f, h * 0.30f)
+        }
+        drawPath(back, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun LayerClearDiamondGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.50f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.50f)
+            lineTo(w * 0.58f, h * 0.78f)
+            lineTo(w * 0.30f, h * 0.78f)
+            lineTo(w * 0.14f, h * 0.56f)
+            close()
+        }
+        drawPath(path, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color, Offset(w * 0.24f, h * 0.84f), Offset(w * 0.84f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun LayerVectorNibGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val nib = Path().apply {
+            moveTo(w * 0.20f, h * 0.20f)
+            lineTo(w * 0.76f, h * 0.36f)
+            lineTo(w * 0.60f, h * 0.62f)
+            lineTo(w * 0.36f, h * 0.78f)
+            close()
+        }
+        drawPath(nib, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color, Offset(w * 0.20f, h * 0.20f), Offset(w * 0.48f, h * 0.48f), strokeWidth = sw * 0.9f)
+        drawCircle(color, radius = 1.6.dp.toPx(), center = Offset(w * 0.50f, h * 0.50f))
+    }
+}
+
+@Composable
+private fun LayerAdjustSlidersGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val ys = listOf(h * 0.22f, h * 0.50f, h * 0.78f)
+        val knobs = listOf(w * 0.35f, w * 0.68f, w * 0.42f)
+        ys.forEachIndexed { idx, y ->
+            drawLine(color, Offset(w * 0.12f, y), Offset(w * 0.88f, y), strokeWidth = sw, cap = StrokeCap.Round)
+            drawLine(color, Offset(knobs[idx], y - 2.6.dp.toPx()), Offset(knobs[idx], y + 2.6.dp.toPx()), strokeWidth = sw * 1.15f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun LayerFolderPlusGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val folder = Path().apply {
+            moveTo(w * 0.12f, h * 0.24f)
+            lineTo(w * 0.42f, h * 0.24f)
+            lineTo(w * 0.52f, h * 0.36f)
+            lineTo(w * 0.88f, h * 0.36f)
+            lineTo(w * 0.88f, h * 0.80f)
+            lineTo(w * 0.12f, h * 0.80f)
+            close()
+        }
+        drawPath(folder, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color, Offset(w * 0.50f, h * 0.48f), Offset(w * 0.50f, h * 0.68f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.40f, h * 0.58f), Offset(w * 0.60f, h * 0.58f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun LayerAlphaLockGlyph(locked: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cell = w * 0.24f
+        val checker = color.copy(alpha = 0.22f)
+        for (r in 0..3) {
+            for (c in 0..3) {
+                if ((r + c) % 2 == 0) {
+                    drawRect(checker, Offset(c * cell, r * cell), Size(cell, cell))
+                }
+            }
+        }
+        val sw = 1.45.dp.toPx()
+        val bodyTop = h * 0.46f
+        drawRoundRect(color, Offset(w * 0.24f, bodyTop), Size(w * 0.52f, h * 0.40f), CornerRadius(2.dp.toPx()))
+        val shackle = Path().apply {
+            if (locked) {
+                moveTo(w * 0.36f, bodyTop)
+                lineTo(w * 0.36f, h * 0.30f)
+                quadraticTo(w * 0.50f, h * 0.14f, w * 0.64f, h * 0.30f)
+                lineTo(w * 0.64f, bodyTop)
+            } else {
+                moveTo(w * 0.56f, bodyTop)
+                lineTo(w * 0.56f, h * 0.30f)
+                quadraticTo(w * 0.70f, h * 0.14f, w * 0.84f, h * 0.30f)
+                lineTo(w * 0.84f, h * 0.42f)
+            }
+        }
+        drawPath(shackle, color, style = Stroke(sw, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun LayerGearGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = 1.45.dp.toPx()
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val rInner = size.minDimension * 0.17f
+        val rOuter = size.minDimension * 0.32f
+        val rTooth = size.minDimension * 0.43f
+        drawCircle(color, radius = rInner, center = Offset(cx, cy), style = Stroke(sw))
+        drawCircle(color, radius = rOuter, center = Offset(cx, cy), style = Stroke(sw))
+        for (i in 0 until 8) {
+            val a = i * (kotlin.math.PI / 4.0)
+            val cosA = kotlin.math.cos(a).toFloat()
+            val sinA = kotlin.math.sin(a).toFloat()
+            drawLine(
+                color,
+                Offset(cx + cosA * rOuter, cy + sinA * rOuter),
+                Offset(cx + cosA * rTooth, cy + sinA * rTooth),
+                strokeWidth = sw * 1.15f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+

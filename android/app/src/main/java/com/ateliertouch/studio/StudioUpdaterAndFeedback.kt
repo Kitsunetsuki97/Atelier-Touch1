@@ -1,10 +1,12 @@
 package com.ateliertouch.studio
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,9 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,10 +36,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -754,12 +768,32 @@ fun StudioFeedbackModal(
 ) {
     var tab by remember { mutableStateOf("form") }
     var selectedCats by remember { mutableStateOf(setOf("brushes")) }
-    var rating by remember { mutableIntStateOf(5) }
+    var rating by remember { mutableIntStateOf(4) }
     var priority by remember { mutableStateOf("drawing_feel") }
     var notes by remember { mutableStateOf("") }
     var sentBanner by remember { mutableStateOf(false) }
 
     val dateFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
+
+    val cardSpecs = remember {
+        listOf(
+            Triple("brushes", "Brushes & Blending", "Stroke feel, wet paint, smudge"),
+            Triple("spen", "S Pen & Gestures", "Pressure, tilt, palm rejection"),
+            Triple("mobile_ui", "Menus & Scale", "Button layout, settings, scale"),
+            Triple("canvas", "Canvas & Guides", "Zoom/rotate locks, grid, ruler"),
+            Triple("layers", "Layers & Masks", "Blend modes, clipping, masks"),
+            Triple("performance", "Speed & Smoothness", "Lag, frame rate, load time"),
+            Triple("import_export", "Import & Export", "Brush bundles, PSD, PNG, JPG"),
+            Triple("feature_idea", "New Feature Idea", "Tools or workflows you want"),
+        )
+    }
+
+    val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val coralBg = if (palette.isDark) palette.accentSoft else Color(0xFFFCEEE9)
+    val coralBorder = if (palette.isDark) palette.accent else Color(0xFFF29F85)
+    val cardUnselectedBg = if (palette.isDark) palette.surfaceMuted else Color(0xFFFAFAFC)
+    val ctaBg = if (palette.isDark) Color(0xFFF4F4F6) else Color(0xFF141418)
+    val ctaFg = if (palette.isDark) Color(0xFF141418) else Color.White
 
     fun makeEntry(via: String) = LocalFeedbackEntry(
         id = "fb_${System.currentTimeMillis()}",
@@ -775,255 +809,501 @@ fun StudioFeedbackModal(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 18.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .widthIn(max = 520.dp)
+            .shadow(22.dp, sheetShape)
+            .clip(sheetShape)
             .background(palette.panelStrong)
-            .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-            .padding(16.dp),
+            .border(1.dp, palette.border, sheetShape)
+            .clickable(remember { MutableInteractionSource() }, null) {}
+            .navigationBarsPadding(),
     ) {
-        Column(modifier = Modifier.heightIn(max = 560.dp)) {
+        // Centered grab handle
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (palette.isDark) palette.border else Color(0xFFD2D2D8)),
+            )
+        }
+
+        // Header: Chat-Plus icon + Studio Feedback + New|Sent segmented pill + X
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
             ) {
-                Text("Feedback & Ideas", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Text(
-                    "Done",
-                    color = palette.accent,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable(onClick = onClose).padding(6.dp),
-                )
+                FeedbackChatPlusGlyph(color = palette.accent, modifier = Modifier.size(20.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        "Studio Feedback",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Tell us what to improve next",
+                        fontSize = 11.5.sp,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioChip(
-                    label = "Send Feedback",
-                    selected = tab == "form",
-                    palette = palette,
-                    onClick = { tab = "form" },
-                    modifier = Modifier.weight(1f),
-                )
-                StudioChip(
-                    label = "History (${state.feedbackHistory.size})",
-                    selected = tab == "history",
-                    palette = palette,
-                    onClick = { tab = "history" },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            if (tab == "form") {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (sentBanner) {
+                    listOf("form" to "New", "history" to "Sent").forEach { (id, label) ->
+                        val active = tab == id
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.accentSoft)
-                                .padding(10.dp),
+                                .clip(RoundedCornerShape(11.dp))
+                                .then(if (active) Modifier.shadow(2.dp, RoundedCornerShape(11.dp)) else Modifier)
+                                .background(if (active) palette.panelStrong else Color.Transparent)
+                                .clickable { tab = id }
+                                .padding(horizontal = 13.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text("Feedback saved to history — thank you!", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
-                        }
-                    }
-
-                    Text("Overall Experience", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        for (s in 1..5) {
-                            val active = s <= rating
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(if (active) palette.accentSoft else palette.surfaceMuted)
-                                    .border(1.dp, if (active) palette.accent else palette.border, CircleShape)
-                                    .clickable { rating = s },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    "★",
-                                    fontSize = 18.sp,
-                                    color = if (active) palette.accent else palette.textSecondary,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("$rating / 5", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-                    }
-
-                    Text("Areas (pick up to 6)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        FEEDBACK_CATEGORIES.forEach { opt ->
-                            val isSel = opt.id in selectedCats
-                            StudioChip(
-                                label = opt.label,
-                                selected = isSel,
-                                palette = palette,
-                                onClick = {
-                                    selectedCats = if (isSel) {
-                                        if (selectedCats.size > 1) selectedCats - opt.id else selectedCats
-                                    } else {
-                                        if (selectedCats.size < 6) selectedCats + opt.id else selectedCats
-                                    }
-                                },
-                                modifier = Modifier,
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) palette.textPrimary else palette.textSecondary,
                             )
                         }
                     }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FeedbackCloseGlyph(color = palette.textSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
 
-                    Text("Top Priority", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        FEEDBACK_PRIORITIES.forEach { opt ->
-                            StudioChip(
-                                label = opt.label,
-                                selected = priority == opt.id,
-                                palette = palette,
-                                onClick = { priority = opt.id },
-                                modifier = Modifier,
-                            )
-                        }
-                    }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border))
 
-                    Text("Notes or Bug Steps", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { if (it.length <= 1000) notes = it },
-                        minLines = 3,
-                        maxLines = 5,
-                        placeholder = { Text("Tell us what feels great, what broke, or what tool you want next…", fontSize = 12.sp) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+        if (tab == "form") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (sentBanner) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(coralBg)
+                            .border(1.dp, coralBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                     ) {
                         Text(
-                            if (state.feedbackCaptureBitmap != null) "Canvas snapshot attached" else "Optional canvas snapshot",
-                            fontSize = 11.sp,
-                            color = palette.textSecondary,
-                        )
-                        StudioChip(
-                            label = if (state.feedbackCaptureBitmap != null) "Retake" else "Capture Canvas",
-                            selected = state.feedbackCaptureBitmap != null,
-                            palette = palette,
-                            onClick = onCaptureCanvas,
-                        )
-                    }
-
-                    state.feedbackCaptureBitmap?.let { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Canvas snapshot",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(110.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
-                        )
-                    }
-
-                    Text(appContextSummary, fontSize = 10.sp, color = palette.textSecondary)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        StudioChip(
-                            label = "Email",
-                            selected = true,
-                            palette = palette,
-                            onClick = {
-                                onSaveAndSendEmail(makeEntry("Email"))
-                                notes = ""
-                                sentBanner = true
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        StudioChip(
-                            label = "GitHub Issue",
-                            selected = false,
-                            palette = palette,
-                            onClick = {
-                                onSaveAndOpenGithub(makeEntry("GitHub"))
-                                notes = ""
-                                sentBanner = true
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        StudioChip(
-                            label = "Save",
-                            selected = false,
-                            palette = palette,
-                            onClick = {
-                                onSaveOnly(makeEntry("Saved"))
-                                notes = ""
-                                sentBanner = true
-                            },
-                            modifier = Modifier.weight(0.75f),
+                            "Feedback saved to history — thank you!",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accent,
                         )
                     }
                 }
-            } else {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+
+                // Section 1: 2x4 Category cards
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (state.feedbackHistory.isEmpty()) {
-                        Text(
-                            "No feedback saved on this device yet.",
-                            fontSize = 12.sp,
-                            color = palette.textSecondary,
-                            modifier = Modifier.padding(vertical = 18.dp),
-                        )
-                    } else {
-                        state.feedbackHistory.forEach { item ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.surfaceMuted)
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        "1. What would you like improved?",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        "${selectedCats.size}/6 selected",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    cardSpecs.chunked(2).forEach { rowSpecs ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowSpecs.forEach { (id, title, subtitle) ->
+                                val isSel = id in selectedCats
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(15.dp))
+                                        .background(if (isSel) coralBg else cardUnselectedBg)
+                                        .border(
+                                            width = if (isSel) 1.2.dp else 1.dp,
+                                            color = if (isSel) coralBorder else palette.border,
+                                            shape = RoundedCornerShape(15.dp),
+                                        )
+                                        .clickable {
+                                            selectedCats = if (isSel) {
+                                                if (selectedCats.size > 1) selectedCats - id else selectedCats
+                                            } else {
+                                                if (selectedCats.size < 6) selectedCats + id else selectedCats
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            title,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isSel) {
+                                            Text(
+                                                "✓",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.accent,
+                                                modifier = Modifier.padding(start = 4.dp),
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        "${"★".repeat(item.rating)} · ${item.sentVia} · ${dateFmt.format(Date(item.createdAtMs))}",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.textPrimary,
-                                    )
-                                    Text(
-                                        "Delete",
-                                        fontSize = 10.5.sp,
-                                        color = palette.danger,
-                                        modifier = Modifier.clickable { onDeleteEntry(item.id) }.padding(4.dp),
+                                        subtitle,
+                                        fontSize = 11.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (item.notes.isNotBlank()) {
-                                    Text(item.notes, fontSize = 11.5.sp, color = palette.textPrimary)
-                                }
-                                Text(item.categories.joinToString(", "), fontSize = 10.sp, color = palette.textSecondary)
                             }
+                        }
+                    }
+                }
+
+                // Section 2: Smoothness star rating cards
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "2. How smooth does the app feel right now?",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        "$rating/5",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.accent,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    for (s in 1..5) {
+                        val active = s <= rating
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(if (active) coralBg else cardUnselectedBg)
+                                .border(
+                                    width = if (active) 1.2.dp else 1.dp,
+                                    color = if (active) coralBorder else palette.border,
+                                    shape = RoundedCornerShape(13.dp),
+                                )
+                                .clickable { rating = s },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FeedbackStarGlyph(
+                                filled = active,
+                                color = if (active) palette.accent else palette.textSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "$s",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) palette.accent else palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+
+                // Section 3 (below the fold): Priority, notes, snapshot & secondary send options
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "3. Top Priority & Details (Optional)",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FEEDBACK_PRIORITIES.forEach { opt ->
+                        StudioChip(
+                            label = opt.label,
+                            selected = priority == opt.id,
+                            palette = palette,
+                            onClick = { priority = opt.id },
+                            modifier = Modifier,
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { if (it.length <= 1000) notes = it },
+                    minLines = 3,
+                    maxLines = 5,
+                    placeholder = {
+                        Text(
+                            "Tell us what feels great, what broke, or what tool you want next…",
+                            fontSize = 12.sp,
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (state.feedbackCaptureBitmap != null) "Canvas snapshot attached" else "Optional canvas snapshot",
+                        fontSize = 11.5.sp,
+                        color = palette.textSecondary,
+                    )
+                    StudioChip(
+                        label = if (state.feedbackCaptureBitmap != null) "Retake" else "Capture Canvas",
+                        selected = state.feedbackCaptureBitmap != null,
+                        palette = palette,
+                        onClick = onCaptureCanvas,
+                        modifier = Modifier,
+                    )
+                }
+
+                state.feedbackCaptureBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Canvas snapshot",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp)),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StudioChip(
+                        label = "GitHub Issue",
+                        selected = false,
+                        palette = palette,
+                        onClick = {
+                            onSaveAndOpenGithub(makeEntry("GitHub"))
+                            notes = ""
+                            sentBanner = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioChip(
+                        label = "Save Locally",
+                        selected = false,
+                        palette = palette,
+                        onClick = {
+                            onSaveOnly(makeEntry("Saved"))
+                            notes = ""
+                            sentBanner = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Text(
+                    appContextSummary,
+                    fontSize = 10.sp,
+                    color = palette.textSecondary,
+                )
+            }
+
+            // Sticky footer with dark solid pill CTA matching screenshot
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ctaBg)
+                        .clickable {
+                            onSaveAndSendEmail(makeEntry("Email"))
+                            notes = ""
+                            sentBanner = true
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FeedbackSendGlyph(color = ctaFg, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Send Studio Feedback",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ctaFg,
+                    )
+                }
+            }
+        } else {
+            // Sent tab matching 121806
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (state.feedbackHistory.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardUnselectedBg)
+                            .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 24.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            "No feedback sent from this device yet.\nShare what you want improved next.",
+                            fontSize = 13.5.sp,
+                            color = palette.textSecondary,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 19.sp,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ctaBg)
+                                .clickable { tab = "form" }
+                                .padding(horizontal = 22.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FeedbackSendGlyph(color = ctaFg, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Write Studio Feedback",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ctaFg,
+                            )
+                        }
+                    }
+                } else {
+                    state.feedbackHistory.forEach { item ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cardUnselectedBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${"★".repeat(item.rating)} · ${item.sentVia} · ${dateFmt.format(Date(item.createdAtMs))}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    "Delete",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.danger,
+                                    modifier = Modifier.clickable { onDeleteEntry(item.id) }.padding(4.dp),
+                                )
+                            }
+                            if (item.notes.isNotBlank()) {
+                                Text(item.notes, fontSize = 12.sp, color = palette.textPrimary)
+                            }
+                            Text(
+                                item.categories.joinToString(" · "),
+                                fontSize = 10.5.sp,
+                                color = palette.accent,
+                            )
                         }
                     }
                 }
@@ -1031,3 +1311,86 @@ fun StudioFeedbackModal(
         }
     }
 }
+
+@Composable
+private fun FeedbackChatPlusGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.09f
+        val path = Path().apply {
+            moveTo(w * 0.14f, h * 0.18f)
+            lineTo(w * 0.86f, h * 0.18f)
+            lineTo(w * 0.86f, h * 0.72f)
+            lineTo(w * 0.42f, h * 0.72f)
+            lineTo(w * 0.22f, h * 0.88f)
+            lineTo(w * 0.22f, h * 0.72f)
+            lineTo(w * 0.14f, h * 0.72f)
+            close()
+        }
+        drawPath(path, color = color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // Plus inside bubble
+        drawLine(color, Offset(w * 0.50f, h * 0.33f), Offset(w * 0.50f, h * 0.57f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.38f, h * 0.45f), Offset(w * 0.62f, h * 0.45f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun FeedbackCloseGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.11f
+        drawLine(color, Offset(w * 0.22f, h * 0.22f), Offset(w * 0.78f, h * 0.78f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.22f, h * 0.78f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun FeedbackStarGlyph(filled: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.52f
+        val outerR = size.minDimension * 0.44f
+        val innerR = outerR * 0.44f
+        val path = Path()
+        for (i in 0 until 10) {
+            val angle = Math.toRadians(-90.0 + i * 36.0)
+            val r = if (i % 2 == 0) outerR else innerR
+            val x = cx + (r * kotlin.math.cos(angle)).toFloat()
+            val y = cy + (r * kotlin.math.sin(angle)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        if (filled) {
+            drawPath(path, color = color, style = Fill)
+        } else {
+            drawPath(path, color = color, style = Stroke(width = size.minDimension * 0.09f, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+private fun FeedbackSendGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.10f
+        // Bracket + arrow right icon matching the CTA glyph
+        val bracket = Path().apply {
+            moveTo(w * 0.52f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.82f)
+            lineTo(w * 0.52f, h * 0.82f)
+        }
+        drawPath(bracket, color = color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.62f, h * 0.50f), sw, StrokeCap.Round)
+        val arrow = Path().apply {
+            moveTo(w * 0.45f, h * 0.32f)
+            lineTo(w * 0.63f, h * 0.50f)
+            lineTo(w * 0.45f, h * 0.68f)
+        }
+        drawPath(arrow, color = color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+

@@ -1643,7 +1643,7 @@ fun EffectsSheet(
     }
 }
 
-// ---------- 4. Guides Modal (Symmetry + Perspective + Rulers) ----------
+// ---------- 4. Guides & Ruler 3-Tab Bottom Sheet (matches 120927 / 120932 / 120938) ----------
 @Composable
 fun GuidesModal(
     state: StudioUiState,
@@ -1652,74 +1652,535 @@ fun GuidesModal(
     onSetPerspective: (Int, Float) -> Unit,
     onToggleRulers: () -> Unit,
     onClose: () -> Unit,
+    onToggleQuickShape: () -> Unit = {},
+    onToggleMirrorCanvas: () -> Unit = {},
+    onSetProportionGrid: (ProportionGridMode) -> Unit = {},
+    onResetVPs: () -> Unit = {},
+    onToggleDraftingSnap: () -> Unit = {},
+    onToggleScaleBar: () -> Unit = {},
 ) {
-    StudioModalBackdrop(onDismiss = onClose) {
+    var activeTab by remember { mutableStateOf("guides") } // "guides" | "symmetry" | "ruler"
+    var snapLines by remember { mutableStateOf(true) }
+    var rulerUnit by remember { mutableStateOf("Heads") }
+    var headsCount by remember { mutableIntStateOf(8) }
+    var scaleBarOn by remember { mutableStateOf(state.precisionDrafting.mode != PrecisionDraftingMode.OFF) }
+
+    val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val softActiveBg = if (palette.isDark) Color(0xFF33201B) else Color(0xFFFCEEE9)
+    val softActiveBorder = if (palette.isDark) palette.accent.copy(alpha = 0.65f) else Color(0xFFF29F85)
+    val cardBg = if (palette.isDark) palette.surfaceMuted else Color(0xFFF9FAFB)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x30000000))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onClose,
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 390.dp)
-                .fillMaxWidth(0.90f)
-                .shadow(20.dp, RoundedCornerShape(22.dp))
-                .clip(RoundedCornerShape(22.dp))
+                .fillMaxWidth()
+                .widthIn(max = 500.dp)
+                .shadow(24.dp, sheetShape)
+                .clip(sheetShape)
                 .background(palette.panelStrong)
-                .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            StudioModalHeader("Drawing Guides", "Symmetry, Perspective & Rulers", palette, onClose)
-
-            Text("Symmetry Assist", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StudioCatalog.SYMMETRY_LABELS.forEachIndexed { idx, label ->
-                    StudioChip(label = label, selected = state.snapshot.symmetryMode == idx, palette = palette, onClick = { onSetSymmetry(idx) })
-                }
-            }
-
-            Text("Perspective Grid", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StudioCatalog.PERSPECTIVE_LABELS.forEachIndexed { idx, label ->
-                    StudioChip(
-                        label = label,
-                        selected = state.perspectiveMode == idx,
-                        palette = palette,
-                        onClick = { onSetPerspective(idx, state.perspectiveHorizonY) },
-                    )
-                }
-            }
-
-            if (state.perspectiveMode in 1..3) {
-                LabeledSlider(
-                    "Horizon Height",
-                    "${(state.perspectiveHorizonY * 100).roundToInt()}%",
-                    state.perspectiveHorizonY,
-                    0.15f..0.85f,
-                    palette,
-                    { onSetPerspective(state.perspectiveMode, it) },
+                .border(1.dp, palette.border, sheetShape)
+                .navigationBarsPadding()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = {},
                 )
-            }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Grab handle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(palette.textSecondary.copy(alpha = 0.28f)),
+            )
 
+            // Header: Compass + Guides & Ruler | Close ×
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Show Edge Rulers", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                Switch(
-                    checked = state.showRulers,
-                    onCheckedChange = { onToggleRulers() },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompassGlyph(palette.accent, Modifier.size(19.dp))
+                    Text("Guides & Ruler", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CloseGlyph(palette.textSecondary, Modifier.size(15.dp))
+                }
             }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.8.dp)
+                    .background(palette.border.copy(alpha = 0.65f)),
+            )
+
+            // 3-Segment Pill Tab Bar: Guides | Symmetry | Ruler
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("guides" to "Guides", "symmetry" to "Symmetry", "ruler" to "Ruler").forEach { (id, label) ->
+                    val sel = activeTab == id
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (sel) palette.accent else Color.Transparent)
+                            .clickable { activeTab = id }
+                            .padding(vertical = 10.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val fg = if (sel) Color.White else palette.textPrimary
+                        when (id) {
+                            "guides" -> CompassGlyph(fg, Modifier.size(15.dp))
+                            "symmetry" -> SymmetryGlyph(fg, Modifier.size(15.dp))
+                            else -> RadialActionGlyph("ruler", fg)
+                        }
+                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1)
+                    }
+                }
+            }
+
+            when (activeTab) {
+                "guides" -> {
+                    val perspOptions = listOf(
+                        NativeEngineBridge.PERSPECTIVE_OFF to "Off",
+                        NativeEngineBridge.PERSPECTIVE_1PT to "1-Pt",
+                        NativeEngineBridge.PERSPECTIVE_2PT to "2-Pt",
+                        NativeEngineBridge.PERSPECTIVE_3PT to "3-Pt",
+                        NativeEngineBridge.PERSPECTIVE_ISO to "Iso",
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Perspective", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        if (state.perspectiveMode != NativeEngineBridge.PERSPECTIVE_OFF) {
+                            Text(
+                                "Reset VPs",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onResetVPs)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    // 5-Segment Perspective Bar: Off | 1-Pt | 2-Pt | 3-Pt | Iso
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        perspOptions.forEach { (modeId, label) ->
+                            val sel = state.perspectiveMode == modeId
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) palette.accent else Color.Transparent)
+                                    .clickable { onSetPerspective(modeId, state.perspectiveHorizonY) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (sel) Color.White else palette.textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    // Contextual Snap Lines / Move VPs bar when perspective is active
+                    if (state.perspectiveMode != NativeEngineBridge.PERSPECTIVE_OFF) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (snapLines) softActiveBg else cardBg)
+                                    .border(1.dp, if (snapLines) softActiveBorder else palette.border, RoundedCornerShape(14.dp))
+                                    .clickable { snapLines = !snapLines }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "Snap Lines",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (snapLines) palette.accent else palette.textPrimary,
+                                )
+                            }
+                            if (state.perspectiveMode in 1..3) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(cardBg)
+                                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                        .clickable(onClick = onClose)
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "Move VPs",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.textPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Grid & QuickShape 2-Col Toggle Cards
+                    val gridOn = state.proportionGrid != ProportionGridMode.OFF
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        GuidesToggleCard(
+                            label = "Grid",
+                            active = gridOn,
+                            palette = palette,
+                            softActiveBg = softActiveBg,
+                            softActiveBorder = softActiveBorder,
+                            cardBg = cardBg,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSetProportionGrid(if (gridOn) ProportionGridMode.OFF else ProportionGridMode.GRID)
+                            },
+                            icon = { GridGlyph(palette.accent) },
+                        )
+                        GuidesToggleCard(
+                            label = "QuickShape",
+                            active = state.quickShapeEnabled,
+                            palette = palette,
+                            softActiveBg = softActiveBg,
+                            softActiveBorder = softActiveBorder,
+                            cardBg = cardBg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onToggleQuickShape,
+                            icon = { RadialActionGlyph("shapes", palette.accent) },
+                        )
+                    }
+
+                    // Full-Width Mirror Canvas Toggle Card
+                    GuidesToggleCard(
+                        label = "Mirror Canvas",
+                        active = state.viewFlipX,
+                        palette = palette,
+                        softActiveBg = softActiveBg,
+                        softActiveBorder = softActiveBorder,
+                        cardBg = cardBg,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onToggleMirrorCanvas,
+                        icon = { SymmetryGlyph(palette.accent, Modifier.size(17.dp)) },
+                    )
+                }
+
+                "symmetry" -> {
+                    val symCards = listOf(
+                        Triple(NativeEngineBridge.SYMMETRY_OFF, "Off", "Freehand"),
+                        Triple(NativeEngineBridge.SYMMETRY_VERTICAL, "Vertical", "Left & right"),
+                        Triple(NativeEngineBridge.SYMMETRY_HORIZONTAL, "Horizontal", "Top & bottom"),
+                        Triple(NativeEngineBridge.SYMMETRY_QUADRANT, "4× Quad", "Both axes"),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        symCards.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { (modeId, title, sub) ->
+                                    val sel = state.snapshot.symmetryMode == modeId
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (sel) softActiveBg else cardBg)
+                                            .border(1.dp, if (sel) softActiveBorder else palette.border, RoundedCornerShape(16.dp))
+                                            .clickable { onSetSymmetry(modeId) }
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                        Text(sub, fontSize = 12.sp, color = palette.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                        val radialSel = state.snapshot.symmetryMode == NativeEngineBridge.SYMMETRY_RADIAL_8
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (radialSel) softActiveBg else cardBg)
+                                .border(1.dp, if (radialSel) softActiveBorder else palette.border, RoundedCornerShape(16.dp))
+                                .clickable { onSetSymmetry(NativeEngineBridge.SYMMETRY_RADIAL_8) }
+                                .padding(horizontal = 14.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("8× Radial", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Text("Mandala circle", fontSize = 12.5.sp, color = palette.textSecondary)
+                        }
+                    }
+                }
+
+                else -> {
+                    // Ruler Tab (matches 120938)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        GuidesToggleCard(
+                            label = "Scale Bar",
+                            active = scaleBarOn,
+                            palette = palette,
+                            softActiveBg = softActiveBg,
+                            softActiveBorder = softActiveBorder,
+                            cardBg = cardBg,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                scaleBarOn = !scaleBarOn
+                                onToggleScaleBar()
+                            },
+                            icon = null,
+                        )
+                        GuidesToggleCard(
+                            label = "Edge Rulers",
+                            active = state.showRulers,
+                            palette = palette,
+                            softActiveBg = softActiveBg,
+                            softActiveBorder = softActiveBorder,
+                            cardBg = cardBg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onToggleRulers,
+                            icon = null,
+                        )
+                    }
+
+                    // 5-Segment Unit Selector: Heads | % | px | in | cm
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        listOf("Heads", "%", "px", "in", "cm").forEach { unit ->
+                            val sel = rulerUnit == unit
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) palette.accent else Color.Transparent)
+                                    .clickable {
+                                        rulerUnit = unit
+                                        if (unit == "Heads") onSetProportionGrid(ProportionGridMode.PORTRAIT_8H)
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    unit,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (sel) Color.White else palette.textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    // Heads / Canvas Slider + 7 Quick Count Tiles
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("$rulerUnit / Canvas", fontSize = 13.sp, color = palette.textSecondary)
+                            Text("$headsCount", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
+                        }
+                        Slider(
+                            value = headsCount.toFloat(),
+                            onValueChange = { headsCount = it.roundToInt().coerceIn(2, 12) },
+                            valueRange = 2f..12f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = if (palette.isDark) Color.White else Color(0xFF141418),
+                                activeTrackColor = palette.sliderTrack,
+                                inactiveTrackColor = palette.sliderTrack,
+                            ),
+                            modifier = Modifier.height(28.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(2, 3, 4, 5, 6, 8, 10).forEach { n ->
+                                val sel = headsCount == n
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) palette.accent else palette.surfaceMuted)
+                                        .clickable { headsCount = n }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "$n",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (sel) Color.White else palette.textPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom 2-Col Buttons: Golden φ | Snap
+                    val goldenOn = state.proportionGrid == ProportionGridMode.GOLDEN
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (palette.isDark) Color(0xFF332919) else Color(0xFFFDF0D5))
+                                .border(1.dp, if (goldenOn) palette.accent else Color(0xFFE8B86D), RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSetProportionGrid(if (goldenOn) ProportionGridMode.OFF else ProportionGridMode.GOLDEN)
+                                }
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "Golden φ",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (palette.isDark) Color(0xFFF5D38E) else Color(0xFF8C5311),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (state.precisionDrafting.snapEnabled) softActiveBg else cardBg)
+                                .border(1.dp, if (state.precisionDrafting.snapEnabled) softActiveBorder else palette.border, RoundedCornerShape(14.dp))
+                                .clickable(onClick = onToggleDraftingSnap)
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "Snap",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (state.precisionDrafting.snapEnabled) palette.accent else palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
         }
+    }
+}
+
+@Composable
+private fun GuidesToggleCard(
+    label: String,
+    active: Boolean,
+    palette: StudioPalette,
+    softActiveBg: Color,
+    softActiveBorder: Color,
+    cardBg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    icon: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) softActiveBg else cardBg)
+            .border(1.dp, if (active) softActiveBorder else palette.border, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            icon?.invoke()
+            Text(
+                label,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            if (active) "On" else "Off",
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (active) palette.textPrimary else palette.textSecondary,
+        )
     }
 }
 
@@ -1800,14 +2261,22 @@ fun GalleryModal(
     var customWidthText by remember { mutableStateOf("2400") }
     var customHeightText by remember { mutableStateOf("3200") }
 
-    val galleryBackdrop = if (palette.isDark) Color(0xFF121215) else Color(0xFFF3F4F6)
+    var galleryTab by remember { mutableStateOf("all") } // all | vector | trash
+    var showSaveTitleBar by remember { mutableStateOf(false) }
+    val terracotta = Color(0xFFE85D3F)
+    val galleryBackdrop = if (palette.isDark) Color(0xFF121215) else Color(0xFFF4F5F7)
     val headerBg = if (palette.isDark) Color(0xFF1B1D24) else Color.White
     val cardBg = if (palette.isDark) Color(0xFF1D2028) else Color.White
 
-    val filteredProjects = remember(state.projects, searchQuery, sortByName) {
+    val filteredProjects = remember(state.projects, searchQuery, sortByName, galleryTab) {
         val q = searchQuery.trim().lowercase()
-        val list = if (q.isEmpty()) state.projects else {
-            state.projects.filter { it.title.lowercase().contains(q) }
+        val base = when (galleryTab) {
+            "vector" -> state.projects.filter { it.title.lowercase().contains("vector") }
+            "trash" -> emptyList()
+            else -> state.projects
+        }
+        val list = if (q.isEmpty()) base else {
+            base.filter { it.title.lowercase().contains(q) || "${it.width}x${it.height}".contains(q) }
         }
         if (sortByName) list.sortedBy { it.title.lowercase() }
         else list.sortedByDescending { it.updatedAtMs }
@@ -1822,50 +2291,29 @@ fun GalleryModal(
                 interactionSource = remember { MutableInteractionSource() },
             ) {},
     ) {
-        // --- Top Bar matching web GalleryModal.tsx ---
-        Row(
+        // --- Clean White Top Header matching Screenshot_20261230_122002 ---
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(headerBg)
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Row 1: Folder icon + Gallery + [ All (N) | Vector (0) | Trash ]
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = if (showNewSelector) "New Canvas" else "Gallery",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary,
-                )
-                if (!showNewSelector) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.surfaceMuted)
-                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = "All (${state.projects.size})",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textSecondary,
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (showNewSelector) {
+                    Text(
+                        text = "New Canvas",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -1874,45 +2322,107 @@ fun GalleryModal(
                             .clickable { showNewSelector = false }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Text(
-                            "← Gallery",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary,
-                        )
+                        Text("← Gallery", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                     }
-                } else {
                     Box(
                         modifier = Modifier
-                            .shadow(4.dp, RoundedCornerShape(12.dp))
+                            .size(38.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(palette.accent)
-                            .clickable { showNewSelector = true }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .background(palette.surfaceMuted)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            "+ New Canvas",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
+                        CloseGlyph(color = palette.textPrimary, modifier = Modifier.size(16.dp))
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.surfaceMuted)
-                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                        .clickable(onClick = onClose)
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                ) {
+                } else {
+                    GalleryFolderGlyph(color = terracotta, modifier = Modifier.size(21.dp))
                     Text(
-                        "✕ Canvas",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "Gallery",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
                         color = palette.textPrimary,
                     )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(13.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(
+                            "all" to "All (${state.projects.size})",
+                            "vector" to "Vector (0)",
+                            "trash" to "🗑 Trash",
+                        ).forEach { (key, lbl) ->
+                            val sel = galleryTab == key
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) terracotta else Color.Transparent)
+                                    .clickable { galleryTab = key }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    lbl,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (sel) Color.White else palette.textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Row 2: Solid terracotta [+ New Canvas] + circular-rounded [×] (matches 122002!)
+            if (!showNewSelector) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(terracotta)
+                            .clickable { showNewSelector = true }
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("+", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                        Text("New Canvas", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceMuted)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CloseGlyph(color = palette.textPrimary, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (showSaveTitleBar) palette.accentSoft else palette.surfaceMuted)
+                            .border(1.dp, if (showSaveTitleBar) terracotta else palette.border, RoundedCornerShape(12.dp))
+                            .clickable { showSaveTitleBar = !showSaveTitleBar }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Save Current", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (showSaveTitleBar) terracotta else palette.textPrimary)
+                    }
                 }
             }
         }
@@ -1922,7 +2432,7 @@ fun GalleryModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(palette.border),
+                .background(palette.border.copy(alpha = 0.7f)),
         )
 
         if (showNewSelector) {
@@ -2185,100 +2695,160 @@ fun GalleryModal(
                 }
             }
         } else {
-            // --- Main Gallery Grid View ---
+            // --- Main Gallery View (matches Screenshot_20261230_122002 verbatim!) ---
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .navigationBarsPadding(),
             ) {
-                // Save Current Canvas bar
-                Row(
+                // Clean white toolbar band (Search + Recent + Import PSD / Import Package / Sync Folder)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(cardBg)
-                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .background(headerBg)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.surfaceMuted)
-                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    ) {
-                        BasicTextField(
-                            value = titleInput,
-                            onValueChange = { titleInput = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.accent)
-                            .clickable { onSaveCurrent(titleInput.ifBlank { "Untitled Sketch" }) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text("Save", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    }
-                }
-
-                // Search + Sort + Import/Export row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(cardBg)
-                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    ) {
-                        if (searchQuery.isEmpty()) {
-                            Text("Search artworks…", fontSize = 12.sp, color = palette.textSecondary)
+                    if (showSaveTitleBar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(13.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BasicTextField(
+                                value = titleInput,
+                                onValueChange = { titleInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(terracotta)
+                                    .clickable {
+                                        onSaveCurrent(titleInput.ifBlank { "Untitled Sketch" })
+                                        showSaveTitleBar = false
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                            ) {
+                                Text("Save", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
                         }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
-                    StudioChip(
-                        label = if (sortByName) "A–Z" else "Recent",
-                        selected = false,
-                        palette = palette,
-                        onClick = { sortByName = !sortByName },
-                    )
+
+                    // Search pill + Sort pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cardBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("🔍", fontSize = 13.sp, color = palette.textSecondary)
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text("Search artworks, sizes, or vector...", fontSize = 13.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cardBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .clickable { sortByName = !sortByName }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("⇅", fontSize = 13.sp, color = palette.textPrimary)
+                            Text(if (sortByName) "A–Z" else "Recent", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        }
+                    }
+
+                    // Import PSD | Import Package
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(cardBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(13.dp))
+                                .clickable(onClick = onImportPsd)
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Text("❖", fontSize = 13.sp, color = terracotta)
+                            Text("Import PSD", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(cardBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(13.dp))
+                                .clickable(onClick = onImportAtelier)
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Text("⊞", fontSize = 13.sp, color = terracotta)
+                            Text("Import Package", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        }
+                    }
+
+                    // Sync Folder (exports .atelier package)
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(cardBg)
+                                .border(1.dp, palette.border, RoundedCornerShape(13.dp))
+                                .clickable(onClick = onExportAtelier)
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            GalleryFolderGlyph(color = terracotta, modifier = Modifier.size(15.dp))
+                            Text("Sync Folder", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        }
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(label = "Import .PSD", selected = false, palette = palette, onClick = onImportPsd, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Import .atelier", selected = false, palette = palette, onClick = onImportAtelier, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Export .atelier", selected = false, palette = palette, onClick = onExportAtelier, modifier = Modifier.weight(1f))
-                }
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.65f)))
 
                 if (filteredProjects.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(
@@ -2286,10 +2856,11 @@ fun GalleryModal(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = if (state.projects.isEmpty()) {
-                                    "No saved artworks yet"
-                                } else {
-                                    "No matching artworks"
+                                text = when {
+                                    galleryTab == "trash" -> "Trash is empty"
+                                    galleryTab == "vector" -> "No vector artworks yet"
+                                    state.projects.isEmpty() -> "No saved artworks yet"
+                                    else -> "No matching artworks"
                                 },
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -2297,28 +2868,23 @@ fun GalleryModal(
                             )
                             Text(
                                 text = if (state.projects.isEmpty()) {
-                                    "Save your current sketch above or start a fresh canvas."
+                                    "Tap Save Current above or create a fresh canvas."
                                 } else {
-                                    "Try clearing your search filter."
+                                    "Try another tab or clear your search."
                                 },
                                 fontSize = 12.sp,
                                 color = palette.textSecondary,
                                 textAlign = TextAlign.Center,
                             )
-                            if (state.projects.isEmpty()) {
+                            if (state.projects.isEmpty() && galleryTab == "all") {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(palette.accent)
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(terracotta)
                                         .clickable { showNewSelector = true }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                 ) {
-                                    Text(
-                                        "+ Choose Canvas Size",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                    )
+                                    Text("+ New Canvas", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                 }
                             }
                         }
@@ -2326,8 +2892,9 @@ fun GalleryModal(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         items(filteredProjects, key = { it.id }) { proj ->
@@ -2336,22 +2903,34 @@ fun GalleryModal(
                                     if (File(path).exists()) BitmapFactory.decodeFile(path) else null
                                 }
                             }
+                            val isOpenCard = proj.title == state.currentProjectTitle || (filteredProjects.firstOrNull()?.id == proj.id && state.currentProjectTitle.isBlank())
+                            val ageLabel = remember(proj.updatedAtMs) {
+                                val diffMin = ((System.currentTimeMillis() - proj.updatedAtMs) / 60_000L).coerceAtLeast(0L)
+                                when {
+                                    diffMin < 2L -> "Just..."
+                                    diffMin < 60L -> "${diffMin}m"
+                                    diffMin < 1440L -> "${diffMin / 60L}h"
+                                    else -> "${diffMin / 1440L}d"
+                                }
+                            }
+
                             Column(
                                 modifier = Modifier
-                                    .shadow(2.dp, RoundedCornerShape(16.dp))
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .shadow(if (isOpenCard) 6.dp else 3.dp, RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(cardBg)
-                                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                                    .clickable { onOpenProject(proj) }
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .border(
+                                        width = if (isOpenCard) 1.6.dp else 1.dp,
+                                        color = if (isOpenCard) terracotta else palette.border,
+                                        shape = RoundedCornerShape(18.dp),
+                                    )
+                                    .clickable { onOpenProject(proj) },
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(0.85f)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(if (palette.isDark) Color(0xFF282B36) else Color(0xFFECEEF2)),
+                                        .aspectRatio(0.92f)
+                                        .background(if (palette.isDark) Color(0xFF282B36) else Color(0xFFF5F6F8)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (bmp != null) {
@@ -2361,51 +2940,94 @@ fun GalleryModal(
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(6.dp)
-                                                .shadow(3.dp, RoundedCornerShape(4.dp))
-                                                .clip(RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 24.dp)
                                                 .background(Color.White),
                                         )
                                     } else {
                                         CanvasProportionPreviewBox(
                                             width = proj.width,
                                             height = proj.height,
-                                            maxBoxDp = 42f,
-                                            selected = false,
+                                            maxBoxDp = 44f,
+                                            selected = isOpenCard,
                                             palette = palette,
                                         )
                                     }
+                                    if (isOpenCard) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(10.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(terracotta)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text("Open", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        }
+                                    }
                                 }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        proj.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${proj.width}×${proj.height} · 1L · $ageLabel",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(palette.border.copy(alpha = 0.5f)))
+
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            proj.title,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = palette.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            "${proj.width}×${proj.height}",
-                                            fontSize = 10.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = palette.textSecondary,
-                                        )
-                                    }
                                     Text(
-                                        "Del",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.danger,
+                                        "✎",
+                                        fontSize = 14.sp,
+                                        color = palette.textSecondary,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                titleInput = proj.title
+                                                showSaveTitleBar = true
+                                            }
+                                            .padding(4.dp),
+                                    )
+                                    Text(
+                                        "⧉",
+                                        fontSize = 14.sp,
+                                        color = palette.textSecondary,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onSaveCurrent("${proj.title} Copy") }
+                                            .padding(4.dp),
+                                    )
+                                    Text(
+                                        "🗑",
+                                        fontSize = 14.sp,
+                                        color = palette.textSecondary,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
                                             .clickable { onDeleteProject(proj) }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            .padding(4.dp),
                                     )
                                 }
                             }
@@ -2414,6 +3036,24 @@ fun GalleryModal(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GalleryFolderGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sw = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width; val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.10f, h * 0.22f)
+            lineTo(w * 0.40f, h * 0.22f)
+            lineTo(w * 0.50f, h * 0.34f)
+            lineTo(w * 0.90f, h * 0.34f)
+            lineTo(w * 0.90f, h * 0.80f)
+            lineTo(w * 0.10f, h * 0.80f)
+            close()
+        }
+        drawPath(path, color, style = sw)
     }
 }
 
@@ -2553,6 +3193,9 @@ fun QuickMenuOverlay(
     onDryWatercolor: () -> Unit,
     onToggleTheme: () -> Unit,
     onClose: () -> Unit,
+    onOpenCanvasSetup: () -> Unit = onOpenAdjustments,
+    onPickPhoto: () -> Unit = onToggleTrace,
+    onOpenPrompts: () -> Unit = onOpenPoses,
 ) {
     var activeGroup by remember { mutableStateOf("quick") }
     val groups = listOf("quick" to "Quick", "canvas" to "Canvas", "create" to "Create", "video" to "Video")
@@ -2568,12 +3211,12 @@ fun QuickMenuOverlay(
             RadialMenuAction("lasso", "Lasso", "lasso", active = state.toolMode == ToolMode.SELECT_LASSO, onClick = onToggleLasso),
         )
         "canvas" -> listOf(
+            RadialMenuAction("canvas", "Canvas", "sliders", onClick = onOpenCanvasSetup),
             RadialMenuAction("fit", "Fit $zoomPct%", "fit", onClick = onFitCanvas),
             RadialMenuAction("mirror", "Mirror", "mirror", active = state.viewFlipX, onClick = onFlipCanvas),
             RadialMenuAction("lockrot", "Lock Rot", "lock", active = state.lockRotation, onClick = onToggleLockRotation),
             RadialMenuAction("lockzoom", "Lock Zoom", "zoom", active = state.lockZoom, onClick = onToggleLockZoom),
-            RadialMenuAction("draft", "Drafting", "ruler", active = state.precisionDrafting.mode != PrecisionDraftingMode.OFF, onClick = onToggleDrafting),
-            RadialMenuAction("adjust", "Adjust", "sliders", onClick = onOpenAdjustments),
+            RadialMenuAction("photo", "Photo", "shapes", onClick = onPickPhoto),
         )
         "create" -> listOf(
             RadialMenuAction("trace", "Trace", "trace", active = state.reference.traceMode, onClick = onToggleTrace),
@@ -2581,15 +3224,12 @@ fun QuickMenuOverlay(
             RadialMenuAction("shapes", "Shapes", "shapes", active = state.toolMode == ToolMode.SHAPE, onClick = onToggleShapes),
             RadialMenuAction("filters", "Filters", "sparkle", onClick = onOpenEffects),
             RadialMenuAction("liquify", "Liquify", "wave", active = state.toolMode == ToolMode.LIQUIFY, onClick = onToggleLiquify),
-            RadialMenuAction("poses", "Poses", "person", onClick = onOpenPoses),
+            RadialMenuAction("prompts", "Prompts", "sparkle", onClick = onOpenPrompts),
         )
         else -> listOf(
             RadialMenuAction("videos", "Videos", "video", active = state.videoInspiration.visible, onClick = onToggleVideos),
             RadialMenuAction("replay", "Replay", "play", onClick = onOpenReplay),
             RadialMenuAction("animate", "Animate", "film", active = state.animEnabled, onClick = onToggleAnimAssist),
-            RadialMenuAction("timer", "Timer", "timer", active = state.poseTimerActive, onClick = onTogglePoseTimer),
-            RadialMenuAction("dry", "Dry Paint", "drop", onClick = onDryWatercolor),
-            RadialMenuAction("theme", if (palette.isDark) "Light" else "Dark", "sun", onClick = onToggleTheme),
         )
     }
 
@@ -2921,351 +3561,697 @@ fun ActionsSettingsSheet(
     onOpenCollabRoom: () -> Unit = {},
     onSetUiScale: (UiScaleMode, Float) -> Unit = { _, _ -> },
 ) {
-    StudioModalBackdrop(onDismiss = onClose) {
+    var activeTab by remember { mutableStateOf("layout") } // layout | gestures | spen | access
+    var autoDeviceScale by remember(state.uiScaleMode) { mutableStateOf(state.uiScaleMode == UiScaleMode.AUTO) }
+    var appearanceChoice by remember(state.themeMode) { mutableStateOf(if (state.themeMode == StudioThemeMode.DARK) "dark" else "light") }
+    var paperTintChoice by remember { mutableStateOf("Cool") }
+    var sideExtrasChoice by remember { mutableStateOf("QuickMenu") }
+    var nightPaperOn by remember { mutableStateOf(false) }
+    var fadeWhileDrawOn by remember { mutableStateOf(true) }
+    var brushOutlineOn by remember { mutableStateOf(true) }
+
+    val terracotta = Color(0xFFE85D3F)
+    val inkDark = Color(0xFF141418)
+    val softCoral = Color(0xFFFCEEE9)
+    val softCoralBorder = Color(0xFFF29F85)
+    val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+
+    val artistTierLabel = when (state.artistMode) {
+        ArtistMode.BEGINNER -> "Guided"
+        ArtistMode.CASUAL -> "Essentials"
+        ArtistMode.PRO -> "Studio"
+        ArtistMode.ADVANCED -> "Master Engine"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x52000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClose,
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth(0.92f)
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
                 .fillMaxHeight(0.84f)
-                .shadow(20.dp, RoundedCornerShape(22.dp))
-                .clip(RoundedCornerShape(22.dp))
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp)
+                .shadow(22.dp, sheetShape)
+                .clip(sheetShape)
                 .background(palette.panelStrong)
-                .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
+                .border(1.dp, palette.border, sheetShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
         ) {
-            StudioModalHeader(
-                title = "Studio Actions",
-                subtitle = "Atelier Touch v${state.appVersionName} Native (${state.abi})",
-                palette = palette,
-                onClose = onClose,
-            )
+            // Centered top grab pill (matches 121650/121725/121742!)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.border),
+                )
+            }
 
+            // Header: wrench + Studio Settings + [Feedback] + [Help] + [×]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("🔧", fontSize = 15.sp, color = terracotta)
+                Text(
+                    "Studio Settings",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
+                        .clickable(onClick = onOpenFeedback)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text("💬", fontSize = 11.sp, color = terracotta)
+                    Text("Feedback", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
+                        .clickable(onClick = onOpenHelpGuide)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text("?", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = terracotta)
+                    Text("Help", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CloseGlyph(color = palette.textPrimary, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.65f)))
+
+            // ARTIST MODE section (pinned cleanly above tabs like 121650/121725/121742!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("ARTIST MODE", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary, letterSpacing = 0.6.sp)
+                    Text(artistTierLabel, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = terracotta)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(13.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    ArtistMode.values().forEach { m ->
+                        val sel = state.artistMode == m
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) inkDark else Color.Transparent)
+                                .clickable { onSetArtistMode(m) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                m.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (sel) Color.White else palette.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Text(state.artistMode.summary, fontSize = 11.sp, color = palette.textSecondary, lineHeight = 15.sp)
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.65f)))
+
+            // 4-Tab Icon-Over-Label Segmented Bar: Layout | Gestures | S Pen | Access
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(15.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    Triple("layout", "Layout", "🎚"),
+                    Triple("gestures", "Gestures", "✋"),
+                    Triple("spen", "S Pen", "✒"),
+                    Triple("access", "Access", "♿"),
+                ).forEach { (key, lbl, glyph) ->
+                    val sel = activeTab == key
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (sel) terracotta else Color.Transparent)
+                            .clickable { activeTab = key }
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(glyph, fontSize = 13.sp, color = if (sel) Color.White else palette.textPrimary)
+                        Text(
+                            lbl,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (sel) Color.White else palette.textPrimary,
+                        )
+                    }
+                }
+            }
+
+            // Tab Body
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Artist Mode", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ArtistMode.values().forEach { m ->
-                        StudioChip(
-                            label = m.label,
-                            selected = state.artistMode == m,
-                            palette = palette,
-                            onClick = { onSetArtistMode(m) },
-                            modifier = Modifier.weight(1f),
+                when (activeTab) {
+                    "layout" -> {
+                        // Auto Device Scale card (matches 121650)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.surface)
+                                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("📱", fontSize = 15.sp, color = terracotta)
+                                Column {
+                                    Text("Auto Device Scale", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                    Text(
+                                        "${state.uiScaleMode.label} · ${(state.uiScaleFactor * 100f).roundToInt()}%",
+                                        fontSize = 11.5.sp,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = autoDeviceScale,
+                                onCheckedChange = { checked ->
+                                    autoDeviceScale = checked
+                                    if (checked) onSetUiScale(UiScaleMode.AUTO, UiScaleMode.AUTO.scale)
+                                    else onSetUiScale(UiScaleMode.BALANCED, 1.0f)
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = terracotta),
+                            )
+                        }
+
+                        // Clean Mode card (matches 121650)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.surface)
+                                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Clean Mode", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text("Hide advanced tools & menus", fontSize = 11.5.sp, color = palette.textSecondary)
+                            }
+                            Switch(
+                                checked = state.cleanMode,
+                                onCheckedChange = { onToggleCleanMode() },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = terracotta),
+                            )
+                        }
+
+                        // Resize & Arrange Toolbars card (matches 121650)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.surface)
+                                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                                .clickable(onClick = onOpenLayoutEditor)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Resize & Arrange Toolbars", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text("Scale trays or move them along edges", fontSize = 11.5.sp, color = palette.textSecondary)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(softCoral)
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                            ) {
+                                Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = terracotta)
+                            }
+                        }
+
+                        // Appearance 3-segment bar (System | Light | Dark with solid black active, matches 121725!)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Appearance", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.surfaceMuted)
+                                    .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf(
+                                    Triple("system", "System", "🖥"),
+                                    Triple("light", "Light", "☀"),
+                                    Triple("dark", "Dark", "🌙"),
+                                ).forEach { (key, lbl, ic) ->
+                                    val sel = appearanceChoice == key
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (sel) inkDark else Color.Transparent)
+                                            .clickable {
+                                                appearanceChoice = key
+                                                val wantDark = key == "dark"
+                                                if ((state.themeMode == StudioThemeMode.DARK) != wantDark) {
+                                                    onToggleTheme()
+                                                }
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                    ) {
+                                        Text(ic, fontSize = 12.sp, color = if (sel) Color.White else palette.textPrimary)
+                                        Text(lbl, fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) Color.White else palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Paper Tint (Display only): White | Cream | Sepia | Cool | Slate (matches 121725!)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Paper Tint", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                                Text("Display only", fontSize = 11.sp, color = palette.textSecondary)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.surfaceMuted)
+                                    .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf(
+                                    "White" to Color(0xFFFFFFFF),
+                                    "Cream" to Color(0xFFF6EFE0),
+                                    "Sepia" to Color(0xFFE7D7B7),
+                                    "Cool" to Color(0xFFE8EFF4),
+                                    "Slate" to Color(0xFFD2D7DF),
+                                ).forEach { (name, col) ->
+                                    val sel = paperTintChoice == name
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(if (sel) palette.surface else Color.Transparent)
+                                            .border(if (sel) 1.5.dp else 0.dp, if (sel) terracotta else Color.Transparent, RoundedCornerShape(11.dp))
+                                            .clickable { paperTintChoice = name }
+                                            .padding(vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(col)
+                                                .border(1.dp, palette.border, CircleShape),
+                                        )
+                                        Text(name, fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2-Column Toggle Cards: Night Paper / Right-Hand Bar + Fade While Draw / Brush Outline (matches 121725!)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Night Paper", nightPaperOn, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                nightPaperOn = !nightPaperOn
+                                onToggleTheme()
+                            }
+                            SettingsPillToggleCard("Right-Hand Bar", state.layoutConfig.railOnRight, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                onOpenLayoutEditor()
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Fade While Draw", fadeWhileDrawOn, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                fadeWhileDrawOn = !fadeWhileDrawOn
+                            }
+                            SettingsPillToggleCard("Brush Outline", brushOutlineOn, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                brushOutlineOn = !brushOutlineOn
+                            }
+                        }
+
+                        // Side Extras Button (QuickMenu | Dropper | Copy/Paste, matches 121742!)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Side Extras Button", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("QuickMenu", "Dropper", "Copy/Paste").forEach { item ->
+                                    val sel = sideExtrasChoice == item
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(if (sel) softCoral else palette.surface)
+                                            .border(1.dp, if (sel) softCoralBorder else palette.border, RoundedCornerShape(13.dp))
+                                            .clickable { sideExtrasChoice = item }
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(item, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.65f)))
+
+                        // App Updates row (matches 121742!)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text("App Updates", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text(
+                                    if (state.availableUpdate != null) "Update v${state.availableUpdate.versionName} ready" else "Local build · v${state.appVersionName}",
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.surface)
+                                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onOpenUpdates)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("↻", fontSize = 14.sp, color = terracotta)
+                                Text("Check", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            }
+                        }
+                        Text(
+                            "Link GitHub repo for updates",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = terracotta,
+                            modifier = Modifier.clickable(onClick = onOpenUpdates),
                         )
-                    }
-                }
-                Text(state.artistMode.summary, fontSize = 10.sp, color = palette.textSecondary)
 
-                // Dec 28 v0.6 Auto Device UI Overlay Scale (80% - 125%)
-                Text("Interface Scale (Canvas stays 1:1 native)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    UiScaleMode.values().forEach { mode ->
-                        StudioChip(
-                            label = mode.label,
-                            selected = state.uiScaleMode == mode,
+                        // Soft-coral Send Feedback & Ideas card (matches 121742!)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(softCoral)
+                                .border(1.dp, softCoralBorder, RoundedCornerShape(16.dp))
+                                .clickable(onClick = onOpenFeedback)
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("💬", fontSize = 15.sp, color = terracotta)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Send Feedback & Ideas", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text("Pick what to improve · attach in-app canvas...", fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text("Open", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = terracotta)
+                        }
+                    }
+
+                    "gestures" -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Lock Rotation", state.lockRotation, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleLockRotation)
+                            SettingsPillToggleCard("Lock Zoom", state.lockZoom, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleLockZoom)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Finger Blends", state.fingerBlendsWithStylus, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleFingerBlends)
+                            SettingsPillToggleCard("Haptics", state.hapticsEnabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleHaptics)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Audio FX", state.audioFeedbackEnabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleAudioFeedback)
+                            SettingsPillToggleCard("1-Touch Nav", state.singleTouchCompanion, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleSingleTouch)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("QuickShape", state.quickShapeEnabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleQuickShape)
+                            SettingsPillToggleCard("Vector Ink", state.vectorInkEnabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleVectorInk)
+                        }
+                        if (state.vectorStrokeCount > 0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StudioChip(label = "Rasterize Vec", selected = false, palette = palette, onClick = { onRasterizeVectors(); onClose() }, modifier = Modifier.weight(1f))
+                                StudioChip(label = "Export .SVG", selected = false, palette = palette, onClick = { onExportSvg(); onClose() }, modifier = Modifier.weight(1f))
+                                StudioChip(label = "Clear Vec", selected = false, palette = palette, onClick = onClearVectors, modifier = Modifier.weight(0.8f))
+                            }
+                        }
+
+                        Text("Studio Tools & Quick Actions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Fill", selected = state.toolMode == ToolMode.FILL, palette = palette, onClick = { onSelectToolMode(ToolMode.FILL); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Shape", selected = state.toolMode == ToolMode.SHAPE, palette = palette, onClick = { onSelectToolMode(ToolMode.SHAPE); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Liquify", selected = state.toolMode == ToolMode.LIQUIFY, palette = palette, onClick = { onSelectToolMode(ToolMode.LIQUIFY); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Select", selected = state.toolMode == ToolMode.SELECT_RECT, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_RECT); onClose() }, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Move", selected = state.toolMode == ToolMode.TRANSFORM, palette = palette, onClick = { onSelectToolMode(ToolMode.TRANSFORM); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Effects", selected = false, palette = palette, onClick = onOpenEffects, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Adjust", selected = false, palette = palette, onClick = onOpenAdjustments, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Text", selected = false, palette = palette, onClick = onOpenTextTool, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Lasso", selected = state.toolMode == ToolMode.SELECT_LASSO, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_LASSO); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Wand", selected = state.toolMode == ToolMode.SELECT_WAND, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_WAND); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Guides", selected = false, palette = palette, onClick = onOpenGuides, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Quick", selected = false, palette = palette, onClick = onOpenQuickMenu, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(
+                                label = if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) "Ruler / Arc" else "Drafting ON",
+                                selected = state.precisionDrafting.mode != PrecisionDraftingMode.OFF,
+                                palette = palette,
+                                onClick = onTogglePrecisionDrafting,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StudioChip(label = "Live Text", selected = state.textDraft.active, palette = palette, onClick = onOpenInteractiveText, modifier = Modifier.weight(1f))
+                        }
+                    }
+
+                    "spen" -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "S Pen Curve", selected = false, palette = palette, onClick = onOpenSPenCurve, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Smooth Curve", selected = false, palette = palette, onClick = onOpenSmoothingCurve, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Tip & Grain", selected = state.customTipActive || state.customGrainActive, palette = palette, onClick = onOpenTipGrain, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Dock & .ABR", selected = false, palette = palette, onClick = onOpenBrushFamily, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Brush Packs", selected = false, palette = palette, onClick = onOpenOnlineBrushes, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Scan (${state.brushFolderCount})", selected = false, palette = palette, onClick = onScanBrushFolder, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Import .ABR", selected = false, palette = palette, onClick = onImportAbr, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Import .PSD", selected = false, palette = palette, onClick = onImportPsd, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Quick Strip", state.layoutConfig.showQuickBrushStrip, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleQuickBrushStrip)
+                            SettingsPillToggleCard("Pencil Case", state.layoutConfig.showPencilCase, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onTogglePencilCase)
+                        }
+                    }
+
+                    else -> {
+                        Text("Interface Scale (Canvas stays 1:1 native)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            UiScaleMode.values().forEach { mode ->
+                                StudioChip(
+                                    label = mode.label,
+                                    selected = state.uiScaleMode == mode,
+                                    palette = palette,
+                                    onClick = { onSetUiScale(mode, mode.scale) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        LabeledSlider(
+                            label = "Overlay Scale",
+                            valueText = "${(state.uiScaleFactor * 100f).roundToInt()}%",
+                            value = state.uiScaleFactor,
+                            range = 0.80f..1.25f,
                             palette = palette,
-                            onClick = { onSetUiScale(mode, mode.scale) },
-                            modifier = Modifier.weight(1f),
+                            onValueChange = { v -> onSetUiScale(UiScaleMode.BALANCED, v) },
                         )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("B&W Check", state.valueCheckBW, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleValueCheckBW)
+                            SettingsPillToggleCard("Edge Rulers", state.showRulers, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleRulers)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsPillToggleCard("Animate", state.animEnabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onToggleAnimAssist)
+                            SettingsPillToggleCard("Page Assist", state.pageAssist.enabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f), onTogglePageAssist)
+                        }
+                        Text("Proportion Grid", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ProportionGridMode.values().forEach { mode ->
+                                StudioChip(label = mode.label, selected = state.proportionGrid == mode, palette = palette, onClick = { onSetProportionGrid(mode) })
+                            }
+                        }
+                        Text("Workspace, Study & Sync", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Gallery", selected = false, palette = palette, onClick = onOpenGallery, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Sketch Spark", selected = false, palette = palette, onClick = onOpenSketchSpark, modifier = Modifier.weight(1f))
+                            StudioChip(label = "2× HD", selected = false, palette = palette, onClick = onUpscaleCanvas2x, modifier = Modifier.weight(0.75f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Ref Image", selected = false, palette = palette, onClick = onPickReference, modifier = Modifier.weight(1f))
+                            StudioChip(label = if (state.reference.traceMode) "Trace: ON" else "Trace", selected = state.reference.traceMode, palette = palette, onClick = onToggleReferenceTrace, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Timelapse", selected = false, palette = palette, onClick = onOpenTimelapse, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Pose Browser", selected = false, palette = palette, onClick = onOpenOnlinePoses, modifier = Modifier.weight(1f))
+                            StudioChip(label = if (state.poseTimerActive) "Timer: ON" else "Pose Timer", selected = state.poseTimerActive, palette = palette, onClick = { onTogglePoseTimer(); onClose() }, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Videos", selected = state.videoInspiration.visible, palette = palette, onClick = onToggleVideoWindow, modifier = Modifier.weight(0.85f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Export .atelier", selected = false, palette = palette, onClick = onExportAtelier, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Import .atelier", selected = false, palette = palette, onClick = onImportAtelier, modifier = Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioChip(label = "Cloud Sync", selected = state.cloudSync.idToken != null, palette = palette, onClick = onOpenCloudSync, modifier = Modifier.weight(1f))
+                            StudioChip(label = if (state.collabRoom.connected) "Collab LIVE" else "Live Collab", selected = state.collabRoom.connected, palette = palette, onClick = onOpenCollabRoom, modifier = Modifier.weight(1f))
+                            StudioChip(label = "Splash", selected = false, palette = palette, onClick = { onReplaySplash(); onClose() }, modifier = Modifier.weight(0.7f))
+                        }
+                        Text("Export Artwork", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        ExportFormat.values().forEach { fmt ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StudioChip(label = "Save ${fmt.label}", selected = false, palette = palette, onClick = { onExport(fmt, false) }, modifier = Modifier.weight(1f))
+                                StudioChip(label = "Share ${fmt.label}", selected = true, palette = palette, onClick = { onExport(fmt, true) }, modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
-                }
-                LabeledSlider(
-                    label = "Overlay Scale",
-                    valueText = "${(state.uiScaleFactor * 100f).roundToInt()}%",
-                    value = state.uiScaleFactor,
-                    range = 0.80f..1.25f,
-                    palette = palette,
-                    onValueChange = { v -> onSetUiScale(UiScaleMode.BALANCED, v) },
-                )
-
-                // Toggles
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("Clean Mode", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                        Text("Hide advanced panels for calm sketching", fontSize = 10.sp, color = palette.textSecondary)
-                    }
-                    Switch(
-                        checked = state.cleanMode,
-                        onCheckedChange = { onToggleCleanMode() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Dark Studio Theme", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                    Switch(
-                        checked = state.themeMode == StudioThemeMode.DARK,
-                        onCheckedChange = { onToggleTheme() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Edge Rulers", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                    Switch(
-                        checked = state.showRulers,
-                        onCheckedChange = { onToggleRulers() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Animation Assist", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                    Switch(
-                        checked = state.animEnabled,
-                        onCheckedChange = { onToggleAnimAssist() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("Finger Blends w/ S Pen", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                        Text("Single finger smudges while stylus draws", fontSize = 10.sp, color = palette.textSecondary)
-                    }
-                    Switch(
-                        checked = state.fingerBlendsWithStylus,
-                        onCheckedChange = { onToggleFingerBlends() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("Haptic Feedback", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                        Text("Subtle ticks on undo, redo & timer finish", fontSize = 10.sp, color = palette.textSecondary)
-                    }
-                    Switch(
-                        checked = state.hapticsEnabled,
-                        onCheckedChange = { onToggleHaptics() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StudioChip(label = if (state.lockRotation) "Rot: Locked" else "Rot: Free", selected = state.lockRotation, palette = palette, onClick = onToggleLockRotation, modifier = Modifier.weight(1f))
-                    StudioChip(label = if (state.lockZoom) "Zoom: Locked" else "Zoom: Free", selected = state.lockZoom, palette = palette, onClick = onToggleLockZoom, modifier = Modifier.weight(1f))
-                    StudioChip(label = if (state.valueCheckBW) "B&W: ON" else "B&W Check", selected = state.valueCheckBW, palette = palette, onClick = onToggleValueCheckBW, modifier = Modifier.weight(1f))
-                }
-
-                Text("Proportion Grid", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ProportionGridMode.values().forEach { mode ->
-                        StudioChip(
-                            label = mode.label,
-                            selected = state.proportionGrid == mode,
-                            palette = palette,
-                            onClick = { onSetProportionGrid(mode) },
-                        )
-                    }
-                }
-
-                Text("Studio Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Fill", selected = state.toolMode == ToolMode.FILL, palette = palette, onClick = { onSelectToolMode(ToolMode.FILL); onClose() }, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Shape", selected = state.toolMode == ToolMode.SHAPE, palette = palette, onClick = { onSelectToolMode(ToolMode.SHAPE); onClose() }, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Liquify", selected = state.toolMode == ToolMode.LIQUIFY, palette = palette, onClick = { onSelectToolMode(ToolMode.LIQUIFY); onClose() }, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Select", selected = state.toolMode == ToolMode.SELECT_RECT, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_RECT); onClose() }, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Move", selected = state.toolMode == ToolMode.TRANSFORM, palette = palette, onClick = { onSelectToolMode(ToolMode.TRANSFORM); onClose() }, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Effects", selected = false, palette = palette, onClick = onOpenEffects, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Adjust", selected = false, palette = palette, onClick = onOpenAdjustments, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Text", selected = false, palette = palette, onClick = onOpenTextTool, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Lasso", selected = state.toolMode == ToolMode.SELECT_LASSO, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_LASSO); onClose() }, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Wand", selected = state.toolMode == ToolMode.SELECT_WAND, palette = palette, onClick = { onSelectToolMode(ToolMode.SELECT_WAND); onClose() }, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Guides", selected = false, palette = palette, onClick = onOpenGuides, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Quick", selected = false, palette = palette, onClick = onOpenQuickMenu, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = if (state.quickShapeEnabled) "QuickShape: ON" else "QuickShape", selected = state.quickShapeEnabled, palette = palette, onClick = onToggleQuickShape, modifier = Modifier.weight(1f))
-                    StudioChip(label = if (state.vectorInkEnabled) "Vector: ON (${state.vectorStrokeCount})" else "Vector Ink", selected = state.vectorInkEnabled, palette = palette, onClick = onToggleVectorInk, modifier = Modifier.weight(1f))
-                }
-                if (state.vectorStrokeCount > 0) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioChip(label = "Rasterize Vec", selected = false, palette = palette, onClick = { onRasterizeVectors(); onClose() }, modifier = Modifier.weight(1f))
-                        StudioChip(label = "Export .SVG", selected = false, palette = palette, onClick = { onExportSvg(); onClose() }, modifier = Modifier.weight(1f))
-                        StudioChip(label = "Clear Vec", selected = false, palette = palette, onClick = onClearVectors, modifier = Modifier.weight(0.8f))
-                    }
-                }
-
-                Text("Workspace", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StudioChip(label = "Gallery", selected = false, palette = palette, onClick = onOpenGallery, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Sketch Spark", selected = false, palette = palette, onClick = onOpenSketchSpark, modifier = Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StudioChip(label = "Ref Image", selected = false, palette = palette, onClick = onPickReference, modifier = Modifier.weight(1f))
-                    StudioChip(
-                        label = if (state.reference.traceMode) "Trace: ON" else "Trace: OFF",
-                        selected = state.reference.traceMode,
-                        palette = palette,
-                        onClick = onToggleReferenceTrace,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(label = "Timelapse (${state.timelapseFrames.size})", selected = false, palette = palette, onClick = onOpenTimelapse, modifier = Modifier.weight(1f))
-                    StudioChip(label = "2× HD", selected = false, palette = palette, onClick = onUpscaleCanvas2x, modifier = Modifier.weight(0.7f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(label = "Import .ABR", selected = false, palette = palette, onClick = onImportAbr, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Import .PSD", selected = false, palette = palette, onClick = onImportPsd, modifier = Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(label = "S Pen Curve", selected = false, palette = palette, onClick = onOpenSPenCurve, modifier = Modifier.weight(1f))
-                    StudioChip(label = if (state.poseTimerActive) "Timer: ON" else "Pose Timer", selected = state.poseTimerActive, palette = palette, onClick = { onTogglePoseTimer(); onClose() }, modifier = Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(label = "Scan (${state.brushFolderCount})", selected = false, palette = palette, onClick = onScanBrushFolder, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Help Guide", selected = false, palette = palette, onClick = onOpenHelpGuide, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Splash", selected = false, palette = palette, onClick = { onReplaySplash(); onClose() }, modifier = Modifier.weight(0.75f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(
-                        label = if (state.availableUpdate != null) "Update v${state.availableUpdate.versionName}!" else "Updates",
-                        selected = state.availableUpdate != null,
-                        palette = palette,
-                        onClick = onOpenUpdates,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioChip(
-                        label = "Send Feedback",
-                        selected = false,
-                        palette = palette,
-                        onClick = onOpenFeedback,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Text("Export Artwork", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                ExportFormat.values().forEach { fmt ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        StudioChip(label = "Save ${fmt.label}", selected = false, palette = palette, onClick = { onExport(fmt, false) }, modifier = Modifier.weight(1f))
-                        StudioChip(label = "Share ${fmt.label}", selected = true, palette = palette, onClick = { onExport(fmt, true) }, modifier = Modifier.weight(1f))
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-                Text("Drafting, Brush & Layout Studio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(
-                        label = if (state.precisionDrafting.mode == PrecisionDraftingMode.OFF) "Ruler / Arc" else "Drafting ON",
-                        selected = state.precisionDrafting.mode != PrecisionDraftingMode.OFF,
-                        palette = palette,
-                        onClick = onTogglePrecisionDrafting,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioChip(label = "Live Text", selected = state.textDraft.active, palette = palette, onClick = onOpenInteractiveText, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Tip & Grain", selected = state.customTipActive || state.customGrainActive, palette = palette, onClick = onOpenTipGrain, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Dock & .ABR", selected = false, palette = palette, onClick = onOpenBrushFamily, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Brush Packs", selected = false, palette = palette, onClick = onOpenOnlineBrushes, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Smooth Curve", selected = false, palette = palette, onClick = onOpenSmoothingCurve, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Layout & S Pen", selected = false, palette = palette, onClick = onOpenLayoutEditor, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Page Assist", selected = state.pageAssist.enabled, palette = palette, onClick = onTogglePageAssist, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Quick Strip", selected = state.layoutConfig.showQuickBrushStrip, palette = palette, onClick = onToggleQuickBrushStrip, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Pencil Case", selected = state.layoutConfig.showPencilCase, palette = palette, onClick = onTogglePencilCase, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "1-Touch Nav", selected = state.singleTouchCompanion, palette = palette, onClick = onToggleSingleTouch, modifier = Modifier.weight(1f))
-                    StudioChip(label = if (state.audioFeedbackEnabled) "Audio ON" else "Audio OFF", selected = state.audioFeedbackEnabled, palette = palette, onClick = onToggleAudioFeedback, modifier = Modifier.weight(1f))
-                }
-
-                Spacer(Modifier.height(6.dp))
-                Text("Study, Packages, Cloud & Live Collab", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Pose Browser", selected = false, palette = palette, onClick = onOpenOnlinePoses, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Video Window", selected = state.videoInspiration.visible, palette = palette, onClick = onToggleVideoWindow, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Export .atelier", selected = false, palette = palette, onClick = onExportAtelier, modifier = Modifier.weight(1f))
-                    StudioChip(label = "Import .atelier", selected = false, palette = palette, onClick = onImportAtelier, modifier = Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioChip(label = "Cloud Sync", selected = state.cloudSync.idToken != null, palette = palette, onClick = onOpenCloudSync, modifier = Modifier.weight(1f))
-                    StudioChip(
-                        label = if (state.collabRoom.connected) "Collab LIVE" else "Live Collab",
-                        selected = state.collabRoom.connected,
-                        palette = palette,
-                        onClick = onOpenCollabRoom,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPillToggleCard(
+    label: String,
+    active: Boolean,
+    palette: StudioPalette,
+    terracotta: Color,
+    softCoral: Color,
+    softCoralBorder: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active && !palette.isDark) softCoral else if (active) palette.accentSoft else palette.surface)
+            .border(1.dp, if (active) softCoralBorder else palette.border, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (active) terracotta else palette.surfaceMuted)
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+        ) {
+            Text(
+                if (active) "On" else "Off",
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) Color.White else palette.textSecondary,
+            )
         }
     }
 }
