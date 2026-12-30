@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -65,7 +67,27 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+private const val BRUSH_SIZE_MIN_PX = 1f
+private const val BRUSH_SIZE_MAX_PX = 500f
+
+internal fun perceptualSliderToSize(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    val raw = BRUSH_SIZE_MIN_PX * (BRUSH_SIZE_MAX_PX / BRUSH_SIZE_MIN_PX).pow(c)
+    return if (raw < 10f) {
+        (raw * 10f).roundToInt() / 10f
+    } else {
+        raw.roundToInt().toFloat()
+    }.coerceIn(BRUSH_SIZE_MIN_PX, BRUSH_SIZE_MAX_PX)
+}
+
+internal fun perceptualSizeToSlider(size: Float): Float {
+    val clamped = size.coerceIn(BRUSH_SIZE_MIN_PX, BRUSH_SIZE_MAX_PX)
+    return (ln(clamped / BRUSH_SIZE_MIN_PX) / ln(BRUSH_SIZE_MAX_PX / BRUSH_SIZE_MIN_PX)).coerceIn(0f, 1f)
+}
 
 /**
  * Pure Jetpack Compose Atelier Touch studio overlay.
@@ -168,6 +190,17 @@ data class StudioExtendedCallbacks(
     val onScanWatchFolder: () -> Unit = {},
     val onRasterizeVectorInk: () -> Unit = {},
     val onExportVectorSvg: () -> Unit = {},
+    // Intuitive Webapp Interaction Parity Callbacks
+    val onToggleFullscreenUi: () -> Unit = {},
+    val onSampleColorAtScreen: (Float, Float) -> Unit = { _, _ -> },
+    val onCommitSampleColorAtScreen: (Float, Float) -> Unit = { _, _ -> },
+    val onColorDropAtScreen: (Float, Float) -> Unit = { _, _ -> },
+    val onToggleAltBrushSize: (Int) -> Unit = {},
+    val onClearActiveLayerConfirmed: () -> Unit = {},
+    val onToggleFadeWhileDrawing: () -> Unit = {},
+    val onToggleBrushOutline: () -> Unit = {},
+    val onSetSideExtrasAction: (SideExtrasAction) -> Unit = {},
+    val onSetPaperDisplayTint: (PaperDisplayTint) -> Unit = {},
 )
 
 
@@ -345,8 +378,31 @@ fun StudioOverlay(
         )
     }
 
+    var colorDropDragScreenPos by remember { mutableStateOf<Offset?>(null) }
+    val chromeFadeAlpha by animateFloatAsState(
+        targetValue = if (
+            state.fadeWhileDrawing &&
+            state.isActivelyDrawing &&
+            state.activeModal == ActiveModal.NONE &&
+            !state.showColorPopover &&
+            !state.showRightDrawer &&
+            !state.showTopMenuDrop
+        ) 0.14f else 1f,
+        animationSpec = tween(durationMillis = if (state.isActivelyDrawing) 180 else 150),
+        label = "chromeFadeWhileDraw",
+    )
+
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
     Box(modifier = Modifier.fillMaxSize()) {
+        // Optional Display-Only Paper Tint Wash (zero touch interception)
+        if (state.paperDisplayTint != PaperDisplayTint.WHITE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(state.paperDisplayTint.overlayArgb)),
+            )
+        }
+
         // Optional Reference Image Trace overlay
         if (state.reference.visible && state.reference.traceMode) {
             ReferenceWindowOverlay(
@@ -429,7 +485,7 @@ fun StudioOverlay(
 
         // S Pen Hover Cursor Reticle & Barrel Action Badge
         HoverCursorOverlay(
-            active = state.hoverActive,
+            active = state.hoverActive && state.brushOutlineEnabled,
             x = state.hoverX,
             y = state.hoverY,
             brushSizePx = state.activeBrush.size,
@@ -466,12 +522,52 @@ fun StudioOverlay(
             onClose = { ext.onUpdateVideoWindow(state.videoInspiration.copy(visible = false)) },
         )
 
+        // --- FULLSCREEN DISTRACTION-FREE RESTORE PILL (4-finger tap or QuickMenu Hide UI) ---
+        AnimatedVisibility(
+            visible = state.fullscreenUiHidden,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { -it / 2 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .statusBarsPadding()
+                .padding(top = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .shadow(8.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.panelStrong.copy(alpha = 0.88f))
+                    .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+                    .clickable(onClick = ext.onToggleFullscreenUi)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent),
+                )
+                Text(
+                    text = "Exit Fullscreen",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+            }
+        }
+
         // --- COLLAPSIBLE TOP EDGE BAR + FLOATING ••• DROPDOWN (matches web TopFloatingMenu) ---
+        if (!state.fullscreenUiHidden) {
         if (state.topBarCollapsed) {
             CollapsedTopBarPill(
                 palette = palette,
                 onExpand = ext.onToggleTopBarCollapsed,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer { alpha = chromeFadeAlpha },
             )
         } else {
             val topGuidesActive = state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF ||
@@ -483,6 +579,7 @@ fun StudioOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = chromeFadeAlpha }
                     .displayCutoutPadding()
                     .statusBarsPadding()
                     .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
@@ -642,6 +739,7 @@ fun StudioOverlay(
                 }
             }
         }
+        } // end !state.fullscreenUiHidden (top bar)
 
         // --- FLOATING CENTER ••• DROPDOWN CARD + TAP-OUTSIDE SCRIM ---
         if (state.showTopMenuDrop && !state.topBarCollapsed) {
@@ -734,18 +832,24 @@ fun StudioOverlay(
             }
         }
 
-        // --- COLLAPSIBLE VERTICAL SLIDER RAIL WITH MAGNETIC NOTCHES, FINE MODE & Y-OFFSET GRIP ---
+        // --- COLLAPSIBLE VERTICAL SLIDER RAIL WITH PERCEPTUAL CURVE, MAGNETIC NOTCHES, FINE MODE & Y-OFFSET GRIP ---
         val railRight = state.layoutConfig.railOnRight
         val latestRailOffsetY by rememberUpdatedState(state.sliderRailOffsetYDp)
+        val latestShowSliders by rememberUpdatedState(state.showSliders)
+        val latestSideAction by rememberUpdatedState(state.sideExtrasAction)
+        val latestToolMode by rememberUpdatedState(state.toolMode)
+        val latestHasClipboard by rememberUpdatedState(state.hasClipboard)
+        if (!state.fullscreenUiHidden) {
         Column(
             modifier = Modifier
                 .align(if (railRight) Alignment.CenterEnd else Alignment.CenterStart)
+                .graphicsLayer { alpha = chromeFadeAlpha }
                 .offset(y = state.sliderRailOffsetYDp.dp)
                 .padding(start = if (railRight) 0.dp else 8.dp, end = if (railRight) 8.dp else 0.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Circular collapse/expand chevron button
+            // Circular collapse/expand chevron: tap OR flick outward to tuck, drag vertically to reposition rail!
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -753,7 +857,40 @@ fun StudioOverlay(
                     .clip(CircleShape)
                     .background(palette.panelStrong)
                     .border(1.dp, palette.border, CircleShape)
-                    .clickable(onClick = onToggleSliders),
+                    .pointerInput(railRight) {
+                        detectTapGestures(onTap = { onToggleSliders() })
+                    }
+                    .pointerInput(railRight) {
+                        var accumX = 0f
+                        var flickHandled = false
+                        detectDragGestures(
+                            onDragStart = {
+                                accumX = 0f
+                                flickHandled = false
+                            },
+                            onDragEnd = {
+                                accumX = 0f
+                                flickHandled = false
+                            },
+                            onDragCancel = {
+                                accumX = 0f
+                                flickHandled = false
+                            },
+                        ) { change, drag ->
+                            change.consume()
+                            accumX += drag.x
+                            val outwardThreshold = 26.dp.toPx()
+                            val flickedOutward = if (railRight) accumX > outwardThreshold else accumX < -outwardThreshold
+                            val flickedInward = if (railRight) accumX < -outwardThreshold else accumX > outwardThreshold
+                            if (!flickHandled && ((latestShowSliders && flickedOutward) || (!latestShowSliders && flickedInward))) {
+                                flickHandled = true
+                                onToggleSliders()
+                            } else if (!flickHandled) {
+                                val deltaDp = drag.y / density
+                                ext.onUpdateSliderRailOffsetY((latestRailOffsetY + deltaDp).coerceIn(-130f, 110f))
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 ChevronGlyph(
@@ -764,10 +901,10 @@ fun StudioOverlay(
             }
 
             if (state.showSliders) {
-                // Vertical Size Slider with magnetic saved notches & horizontal drag-away fine precision
-                val sizeNorm = ((state.activeBrush.size - 2f) / 498f).coerceIn(0f, 1f)
+                // Vertical Size Slider with Webapp Perceptual Logarithmic Curve + Magnetic Notches + Fine Mode
+                val sizeNorm = perceptualSizeToSlider(state.activeBrush.size)
                 val sizeNotchNorms = remember(state.savedSizeNotches) {
-                    state.savedSizeNotches.map { ((it - 2f) / 498f).coerceIn(0f, 1f) }
+                    state.savedSizeNotches.map { perceptualSizeToSlider(it) }
                 }
                 ScreenshotSizeSlider(
                     value = sizeNorm,
@@ -780,23 +917,41 @@ fun StudioOverlay(
                     onFineMode = { fine -> fineSliderActive = fine },
                     onNotchSnap = ext.onNotchSnapHaptic,
                     onDoubleTapNotch = { ext.onToggleSizeNotch(state.activeBrush.size) },
-                    onChange = { onUpdateBrush(state.activeBrush.copy(size = 2f + it * 498f)) },
+                    onChange = { onUpdateBrush(state.activeBrush.copy(size = perceptualSliderToSize(it))) },
                 )
 
-                // Side Extras button (tap = QuickMenu matching 120821/121725, long-press = Brush Studio)
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { onSetModal(ActiveModal.QUICK_MENU) },
-                                onLongPress = { onSetModal(ActiveModal.BRUSH_STUDIO) },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SparkleGlyph(palette.textPrimary)
+                // Side Extras button (hidden in Clean Mode; honors QuickMenu / Dropper / Copy-Paste setting; long-press = Brush Studio)
+                if (!state.cleanMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = {
+                                        when (latestSideAction) {
+                                            SideExtrasAction.QUICK_MENU -> onSetModal(ActiveModal.QUICK_MENU)
+                                            SideExtrasAction.EYEDROPPER -> onSelectToolMode(
+                                                if (latestToolMode == ToolMode.EYEDROPPER) ToolMode.BRUSH else ToolMode.EYEDROPPER,
+                                            )
+                                            SideExtrasAction.COPY_PASTE -> {
+                                                if (latestHasClipboard) onPasteClipboard() else onCopySelection()
+                                            }
+                                        }
+                                    },
+                                    onLongPress = { onSetModal(ActiveModal.BRUSH_STUDIO) },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SparkleGlyph(
+                            if (latestSideAction == SideExtrasAction.EYEDROPPER && state.toolMode == ToolMode.EYEDROPPER) {
+                                palette.accent
+                            } else {
+                                palette.textPrimary
+                            },
+                        )
+                    }
                 }
 
                 // Draggable tactile reposition pill handle (slides rail smoothly up/down)
@@ -841,21 +996,29 @@ fun StudioOverlay(
                 )
             }
         }
+        } // end !state.fullscreenUiHidden (slider rail)
 
-        // Floating pill readout + Pin Memory Notch button beside active rail slider
-        val activeReadout = draggingSlider ?: lastTouchedSlider
-        if (activeReadout == "size" || activeReadout == "opacity") {
-            val isSize = activeReadout == "size"
-            val nearExistingNotch = if (isSize) {
+        // Compact auto-fading Pin-Mark pill beside slider (ONLY appears briefly after releasing slider — no duplicate HUD while dragging!)
+        val showPostReleasePin = !state.fullscreenUiHidden &&
+            draggingSlider == null &&
+            (lastTouchedSlider == "size" || lastTouchedSlider == "opacity")
+        val pinIsSize = lastTouchedSlider == "size"
+        AnimatedVisibility(
+            visible = showPostReleasePin,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180)),
+            modifier = Modifier
+                .align(if (railRight) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(start = if (railRight) 0.dp else 52.dp, end = if (railRight) 52.dp else 0.dp)
+                .offset(y = (state.sliderRailOffsetYDp + if (pinIsSize) -66f else 94f).dp),
+        ) {
+            val nearExistingNotch = if (pinIsSize) {
                 state.savedSizeNotches.any { kotlin.math.abs(it - state.activeBrush.size) <= 6f }
             } else {
                 state.savedOpacityNotches.any { kotlin.math.abs(it - state.activeBrush.opacity) <= 0.04f }
             }
             Row(
                 modifier = Modifier
-                    .align(if (railRight) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(start = if (railRight) 0.dp else 52.dp, end = if (railRight) 52.dp else 0.dp)
-                    .offset(y = (state.sliderRailOffsetYDp + if (isSize) -66f else 94f).dp)
                     .shadow(10.dp, RoundedCornerShape(12.dp))
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xEE141418))
@@ -864,8 +1027,9 @@ fun StudioOverlay(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Text(
-                    text = if (isSize) {
-                        "${state.activeBrush.size.roundToInt()} px"
+                    text = if (pinIsSize) {
+                        if (state.activeBrush.size < 10f) "${"%.1f".format(state.activeBrush.size)} px"
+                        else "${state.activeBrush.size.roundToInt()} px"
                     } else {
                         "${(state.activeBrush.opacity * 100).roundToInt()}%"
                     },
@@ -873,20 +1037,12 @@ fun StudioOverlay(
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                 )
-                if (fineSliderActive) {
-                    Text(
-                        text = "FINE",
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF59E0B),
-                    )
-                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (nearExistingNotch) Color(0x38EF4444) else Color(0x38E85D3F))
                         .clickable {
-                            if (isSize) ext.onToggleSizeNotch(state.activeBrush.size)
+                            if (pinIsSize) ext.onToggleSizeNotch(state.activeBrush.size)
                             else ext.onToggleOpacityNotch(state.activeBrush.opacity)
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -952,13 +1108,16 @@ fun StudioOverlay(
                 ) {
                     Text(
                         text = if (draggingSlider == "size") {
-                            "Size · ${state.activeBrush.size.roundToInt()} px"
+                            val szLabel = if (state.activeBrush.size < 10f) "${"%.1f".format(state.activeBrush.size)} px"
+                            else "${state.activeBrush.size.roundToInt()} px"
+                            if (fineSliderActive) "Size · $szLabel · FINE" else "Size · $szLabel"
                         } else {
-                            "Opacity · ${(state.activeBrush.opacity * 100).roundToInt()}%"
+                            val opPct = "${(state.activeBrush.opacity * 100).roundToInt()}%"
+                            if (fineSliderActive) "Opacity · $opPct · FINE" else "Opacity · $opPct"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = if (fineSliderActive) Color(0xFFFCD34D) else Color.White,
                     )
                 }
             }
@@ -1052,9 +1211,9 @@ fun StudioOverlay(
             )
         }
         AnimatedVisibility(
-            visible = state.showQuickColors && !state.showColorPopover,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = state.showQuickColors && !state.showColorPopover && !state.fullscreenUiHidden,
+            enter = slideInVertically(spring(dampingRatio = 0.84f, stiffness = 500f)) { it / 3 } + scaleIn(initialScale = 0.92f, animationSpec = tween(160)) + fadeIn(tween(150)),
+            exit = slideOutVertically(tween(130)) { it / 4 } + scaleOut(targetScale = 0.94f, animationSpec = tween(130)) + fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
@@ -1082,9 +1241,9 @@ fun StudioOverlay(
             )
         }
         AnimatedVisibility(
-            visible = state.showValueRamp && !state.showColorPopover,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = state.showValueRamp && !state.showColorPopover && !state.fullscreenUiHidden,
+            enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = 500f)) { it / 3 } + scaleIn(initialScale = 0.92f, animationSpec = tween(160)) + fadeIn(tween(150)),
+            exit = slideOutVertically(tween(130)) { it / 4 } + scaleOut(targetScale = 0.94f, animationSpec = tween(130)) + fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
@@ -1110,9 +1269,11 @@ fun StudioOverlay(
         }
 
         // --- BOTTOM BAR: Color Swatch (left) + Frosted 5-Tool Dock w/ Eyedropper (center) ---
+        if (!state.fullscreenUiHidden) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = chromeFadeAlpha }
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -1131,7 +1292,11 @@ fun StudioOverlay(
                 )
             }
 
-            if (state.layoutConfig.showQuickBrushStrip) {
+            AnimatedVisibility(
+                visible = state.layoutConfig.showQuickBrushStrip,
+                enter = slideInVertically(spring(dampingRatio = 0.84f, stiffness = 500f)) { it / 2 } + fadeIn(tween(150)),
+                exit = slideOutVertically(tween(130)) { it / 2 } + fadeOut(tween(120)),
+            ) {
                 QuickBrushStripBar(
                     activeBrushId = state.activeBrush.brushId,
                     favoriteIds = state.favoriteBrushIds,
@@ -1219,7 +1384,7 @@ fun StudioOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                // Bottom-left Color Swatch: ^ toggles 30-swatch Quick Color Column; Tap = Color Studio; Hold = 5-step Value Ramp!
+                // Bottom-left Color Swatch: ^ toggles Quick Colors; Tap = Color Studio; Hold = Value Ramp; Drag onto canvas = ColorDrop Fill!
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         modifier = Modifier
@@ -1233,6 +1398,7 @@ fun StudioOverlay(
                             modifier = Modifier.size(12.dp),
                         )
                     }
+                    var swatchRootOrigin by remember { mutableStateOf(Offset.Zero) }
                     Box(
                         modifier = Modifier.size(50.dp),
                         contentAlignment = Alignment.Center,
@@ -1240,15 +1406,49 @@ fun StudioOverlay(
                         Box(
                             modifier = Modifier
                                 .size(46.dp)
+                                .onGloballyPositioned { coords -> swatchRootOrigin = coords.positionInRoot() }
                                 .shadow(10.dp, CircleShape)
                                 .clip(CircleShape)
                                 .background(if (palette.isDark) Color(0xFF252833) else Color.White)
-                                .border(1.dp, if (state.showValueRamp) palette.accent else palette.border, CircleShape)
+                                .border(1.dp, if (state.showValueRamp || colorDropDragScreenPos != null) palette.accent else palette.border, CircleShape)
                                 .pointerInput(Unit) {
                                     detectTapGestures(
                                         onTap = { onToggleColorPopover() },
                                         onLongPress = { ext.onToggleValueRamp() },
                                     )
+                                }
+                                .pointerInput(Unit) {
+                                    var totalDrag = Offset.Zero
+                                    var lastRootPos = Offset.Zero
+                                    var activeDrop = false
+                                    detectDragGestures(
+                                        onDragStart = { startLocal ->
+                                            totalDrag = Offset.Zero
+                                            activeDrop = false
+                                            lastRootPos = swatchRootOrigin + startLocal
+                                        },
+                                        onDragEnd = {
+                                            if (activeDrop) {
+                                                ext.onColorDropAtScreen(lastRootPos.x, lastRootPos.y)
+                                            }
+                                            colorDropDragScreenPos = null
+                                            activeDrop = false
+                                        },
+                                        onDragCancel = {
+                                            colorDropDragScreenPos = null
+                                            activeDrop = false
+                                        },
+                                    ) { change, drag ->
+                                        change.consume()
+                                        totalDrag += drag
+                                        lastRootPos = swatchRootOrigin + change.position
+                                        if (!activeDrop && kotlin.math.hypot(totalDrag.x, totalDrag.y) > 28.dp.toPx()) {
+                                            activeDrop = true
+                                        }
+                                        if (activeDrop) {
+                                            colorDropDragScreenPos = lastRootPos
+                                        }
+                                    }
                                 }
                                 .padding(3.dp)
                                 .clip(CircleShape)
@@ -1272,158 +1472,235 @@ fun StudioOverlay(
 
                 Spacer(Modifier.weight(0.45f))
 
-                // Bottom-center Frosted Pill Dock: ^ toggles Quick Brush Strip; 5 vertical studio tools + Eyedropper
+                // Bottom-center Frosted Pill Dock: ^ or swipe up/down toggles Quick Brush Strip; 5 studio tools + Tap/Drag Eyedropper
+                val latestLayoutConfig by rememberUpdatedState(state.layoutConfig)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onTap = {
-                                        ext.onUpdateLayoutConfig(
-                                            state.layoutConfig.copy(showQuickBrushStrip = !state.layoutConfig.showQuickBrushStrip),
-                                        )
-                                    },
-                                    onLongPress = { onToggleDockCollapsed() },
+                            .clickable {
+                                ext.onUpdateLayoutConfig(
+                                    state.layoutConfig.copy(showQuickBrushStrip = !state.layoutConfig.showQuickBrushStrip),
                                 )
                             }
                             .padding(horizontal = 12.dp, vertical = 2.dp),
                     ) {
                         ChevronGlyph(
-                            direction = if (state.layoutConfig.showQuickBrushStrip || state.dockCollapsed) "down" else "up",
+                            direction = if (state.layoutConfig.showQuickBrushStrip) "down" else "up",
                             color = if (state.layoutConfig.showQuickBrushStrip) palette.accent else palette.textPrimary.copy(alpha = 0.65f),
                             modifier = Modifier.size(13.dp),
                         )
                     }
-                    if (!state.dockCollapsed) {
-                        Row(
-                            modifier = Modifier
-                                .shadow(16.dp, RoundedCornerShape(32.dp))
-                                .clip(RoundedCornerShape(32.dp))
-                                .background(palette.panelBg)
-                                .border(1.dp, palette.border, RoundedCornerShape(32.dp))
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            state.dockSlots.forEachIndexed { idx, brushId ->
-                                val isActive = state.toolMode == ToolMode.BRUSH && state.activeDockSlot == idx
-                                val latestActive by rememberUpdatedState(isActive)
-                                val liftY by animateDpAsState(
-                                    targetValue = if (isActive) (-7).dp else 0.dp,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.72f,
-                                        stiffness = 480f,
-                                    ),
-                                    label = "dockLift",
-                                )
-                                val toolScale by animateFloatAsState(
-                                    targetValue = if (isActive) 1.08f else 1.0f,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.74f,
-                                        stiffness = 480f,
-                                    ),
-                                    label = "dockScale",
-                                )
-                                val activeHighlightBg by animateColorAsState(
-                                    targetValue = if (isActive) {
-                                        if (palette.isDark) Color(0x1EFFFFFF) else Color(0x11141418)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    animationSpec = tween(160),
-                                    label = "dockSlotBg",
-                                )
-                                val activeHighlightBorder by animateColorAsState(
-                                    targetValue = if (isActive) {
-                                        if (palette.isDark) Color(0x30FFFFFF) else Color(0x20141418)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    animationSpec = tween(160),
-                                    label = "dockSlotBorder",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 43.dp, height = 50.dp)
-                                        .clip(CircleShape)
-                                        .background(activeHighlightBg)
-                                        .border(
-                                            if (isActive) 1.dp else 0.dp,
-                                            activeHighlightBorder,
-                                            CircleShape,
-                                        )
-                                        .pointerInput(idx) {
-                                            detectTapGestures(
-                                                onTap = {
-                                                    if (latestActive) onSetModal(ActiveModal.BRUSH_LIBRARY)
-                                                    else onSelectDockSlot(idx)
-                                                },
-                                                onDoubleTap = {
-                                                    onSelectDockSlot(idx)
-                                                    onSetModal(ActiveModal.BRUSH_FAMILY)
-                                                },
-                                                onLongPress = {
-                                                    onSelectDockSlot(idx)
-                                                    ext.onToggleToolDynamicsPopover()
-                                                },
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(y = liftY)
-                                            .graphicsLayer {
-                                                scaleX = toolScale
-                                                scaleY = toolScale
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        VerticalDockToolGlyph(
-                                            brushId = brushId,
-                                            color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.78f),
-                                            activePigment = Color(state.colorArgb),
-                                            isActive = isActive,
-                                            isDark = palette.isDark,
-                                        )
-                                    }
-                                    if (isActive) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .padding(bottom = 3.dp)
-                                                .width(14.dp)
-                                                .height(2.5.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(if (brushId == "eraser") palette.textPrimary else Color(state.colorArgb)),
-                                        )
+                    Row(
+                        modifier = Modifier
+                            .shadow(16.dp, RoundedCornerShape(32.dp))
+                            .clip(RoundedCornerShape(32.dp))
+                            .background(palette.panelBg)
+                            .border(1.dp, palette.border, RoundedCornerShape(32.dp))
+                            .pointerInput(Unit) {
+                                var dyAccum = 0f
+                                var triggered = false
+                                detectDragGestures(
+                                    onDragStart = { dyAccum = 0f; triggered = false },
+                                    onDragEnd = { dyAccum = 0f; triggered = false },
+                                    onDragCancel = { dyAccum = 0f; triggered = false },
+                                ) { change, drag ->
+                                    dyAccum += drag.y
+                                    val thresh = 24.dp.toPx()
+                                    if (!triggered && dyAccum < -thresh && !latestLayoutConfig.showQuickBrushStrip) {
+                                        change.consume()
+                                        triggered = true
+                                        ext.onUpdateLayoutConfig(latestLayoutConfig.copy(showQuickBrushStrip = true))
+                                    } else if (!triggered && dyAccum > thresh && latestLayoutConfig.showQuickBrushStrip) {
+                                        change.consume()
+                                        triggered = true
+                                        ext.onUpdateLayoutConfig(latestLayoutConfig.copy(showQuickBrushStrip = false))
                                     }
                                 }
                             }
-                            // Eyedropper right inside the pill (matching screenshot!)
-                            val dropperActive = state.toolMode == ToolMode.EYEDROPPER
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        state.dockSlots.forEachIndexed { idx, brushId ->
+                            val isActive = state.toolMode == ToolMode.BRUSH && state.activeDockSlot == idx
+                            val latestActive by rememberUpdatedState(isActive)
+                            val latestBrushId by rememberUpdatedState(brushId)
+                            val liftY by animateDpAsState(
+                                targetValue = if (isActive) (-7).dp else 0.dp,
+                                animationSpec = spring(
+                                    dampingRatio = 0.72f,
+                                    stiffness = 480f,
+                                ),
+                                label = "dockLift",
+                            )
+                            val toolScale by animateFloatAsState(
+                                targetValue = if (isActive) 1.08f else 1.0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.74f,
+                                    stiffness = 480f,
+                                ),
+                                label = "dockScale",
+                            )
+                            val activeHighlightBg by animateColorAsState(
+                                targetValue = if (isActive) {
+                                    if (palette.isDark) Color(0x1EFFFFFF) else Color(0x11141418)
+                                } else {
+                                    Color.Transparent
+                                },
+                                animationSpec = tween(160),
+                                label = "dockSlotBg",
+                            )
+                            val activeHighlightBorder by animateColorAsState(
+                                targetValue = if (isActive) {
+                                    if (palette.isDark) Color(0x30FFFFFF) else Color(0x20141418)
+                                } else {
+                                    Color.Transparent
+                                },
+                                animationSpec = tween(160),
+                                label = "dockSlotBorder",
+                            )
                             Box(
                                 modifier = Modifier
-                                    .size(width = 40.dp, height = 50.dp)
+                                    .size(width = 43.dp, height = 50.dp)
                                     .clip(CircleShape)
-                                    .background(if (dropperActive) palette.accentSoft else Color.Transparent)
+                                    .background(activeHighlightBg)
                                     .border(
-                                        if (dropperActive) 1.dp else 0.dp,
-                                        if (dropperActive) palette.accent.copy(alpha = 0.45f) else Color.Transparent,
+                                        if (isActive) 1.dp else 0.dp,
+                                        activeHighlightBorder,
                                         CircleShape,
                                     )
-                                    .clickable { onSelectToolMode(if (dropperActive) ToolMode.BRUSH else ToolMode.EYEDROPPER) },
+                                    .pointerInput(idx) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                if (latestActive) onSetModal(ActiveModal.BRUSH_LIBRARY)
+                                                else onSelectDockSlot(idx)
+                                            },
+                                            onDoubleTap = {
+                                                if (latestBrushId == "eraser") {
+                                                    onSelectDockSlot(idx)
+                                                    ext.onClearActiveLayerConfirmed()
+                                                } else {
+                                                    ext.onToggleAltBrushSize(idx)
+                                                }
+                                            },
+                                            onLongPress = {
+                                                onSelectDockSlot(idx)
+                                                ext.onToggleToolDynamicsPopover()
+                                            },
+                                        )
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                EyedropperGlyph(if (dropperActive) palette.accent else palette.textPrimary)
+                                Box(
+                                    modifier = Modifier
+                                        .offset(y = liftY)
+                                        .graphicsLayer {
+                                            scaleX = toolScale
+                                            scaleY = toolScale
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    VerticalDockToolGlyph(
+                                        brushId = brushId,
+                                        color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.78f),
+                                        activePigment = Color(state.colorArgb),
+                                        isActive = isActive,
+                                        isDark = palette.isDark,
+                                    )
+                                }
+                                if (isActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 3.dp)
+                                            .width(14.dp)
+                                            .height(2.5.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (brushId == "eraser") palette.textPrimary else Color(state.colorArgb)),
+                                    )
+                                }
                             }
+                        }
+                        // Eyedropper right inside the pill: Tap to toggle OR press-and-drag directly onto canvas to live-sample!
+                        val dropperActive = state.toolMode == ToolMode.EYEDROPPER
+                        val latestDropperActive by rememberUpdatedState(dropperActive)
+                        var dropperRootOrigin by remember { mutableStateOf(Offset.Zero) }
+                        Box(
+                            modifier = Modifier
+                                .size(width = 40.dp, height = 50.dp)
+                                .onGloballyPositioned { coords -> dropperRootOrigin = coords.positionInRoot() }
+                                .clip(CircleShape)
+                                .background(if (dropperActive) palette.accentSoft else Color.Transparent)
+                                .border(
+                                    if (dropperActive) 1.dp else 0.dp,
+                                    if (dropperActive) palette.accent.copy(alpha = 0.45f) else Color.Transparent,
+                                    CircleShape,
+                                )
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            onSelectToolMode(if (latestDropperActive) ToolMode.BRUSH else ToolMode.EYEDROPPER)
+                                        },
+                                    )
+                                }
+                                .pointerInput(Unit) {
+                                    var dragStartedSampling = false
+                                    var lastRootPos = Offset.Zero
+                                    var totalDrag = Offset.Zero
+                                    detectDragGestures(
+                                        onDragStart = { startLocal ->
+                                            dragStartedSampling = false
+                                            totalDrag = Offset.Zero
+                                            lastRootPos = dropperRootOrigin + startLocal
+                                        },
+                                        onDragEnd = {
+                                            if (dragStartedSampling) {
+                                                ext.onCommitSampleColorAtScreen(lastRootPos.x, lastRootPos.y)
+                                            }
+                                            dragStartedSampling = false
+                                        },
+                                        onDragCancel = {
+                                            dragStartedSampling = false
+                                        },
+                                    ) { change, drag ->
+                                        change.consume()
+                                        totalDrag += drag
+                                        lastRootPos = dropperRootOrigin + change.position
+                                        if (!dragStartedSampling && kotlin.math.hypot(totalDrag.x, totalDrag.y) > 16.dp.toPx()) {
+                                            dragStartedSampling = true
+                                        }
+                                        if (dragStartedSampling) {
+                                            ext.onSampleColorAtScreen(lastRootPos.x, lastRootPos.y)
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EyedropperGlyph(if (dropperActive) palette.accent else palette.textPrimary)
                         }
                     }
                 }
 
                 Spacer(Modifier.weight(0.55f))
             }
+        }
+        } // end !state.fullscreenUiHidden (bottom dock)
+
+        // --- LIVE FLOATING COLORDROP DROPLET BADGE WHEN DRAGGING COLOR SWATCH ONTO CANVAS ---
+        colorDropDragScreenPos?.let { pos ->
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((pos.x - 24.dp.toPx()).roundToInt(), (pos.y - 68.dp.toPx()).roundToInt()) }
+                    .shadow(12.dp, CircleShape)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(2.dp, palette.accent, CircleShape)
+                    .padding(4.dp)
+                    .clip(CircleShape)
+                    .background(Color(state.colorArgb)),
+            )
         }
 
         // --- v0.6 5-TAB COLOR STUDIO BOTTOM SHEET + TAP-OUTSIDE SCRIM ---
@@ -1784,7 +2061,7 @@ fun StudioOverlay(
                 onToggleBW = onToggleValueCheckBW,
                 onCopy = onCopySelection,
                 onPaste = onPasteClipboard,
-                onToggleHideUi = ext.onToggleTopBarCollapsed,
+                onToggleHideUi = ext.onToggleFullscreenUi,
                 onToggleLasso = {
                     onSelectToolMode(if (state.toolMode == ToolMode.SELECT_LASSO) ToolMode.BRUSH else ToolMode.SELECT_LASSO)
                 },
@@ -1930,6 +2207,13 @@ fun StudioOverlay(
                 },
                 onOpenCloudSync = { onSetModal(ActiveModal.CLOUD_SYNC) },
                 onOpenCollabRoom = { onSetModal(ActiveModal.COLLAB_ROOM) },
+                onToggleRightHandRail = {
+                    ext.onUpdateLayoutConfig(state.layoutConfig.copy(railOnRight = !state.layoutConfig.railOnRight))
+                },
+                onToggleFadeWhileDrawing = ext.onToggleFadeWhileDrawing,
+                onToggleBrushOutline = ext.onToggleBrushOutline,
+                onSetSideExtrasAction = ext.onSetSideExtrasAction,
+                onSetPaperDisplayTint = ext.onSetPaperDisplayTint,
             )
             ActiveModal.TIMELAPSE -> TimelapseModal(
                 state = state, palette = palette,

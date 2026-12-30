@@ -106,18 +106,35 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     @Volatile private var autosaveInFlight = false
 
 
-    // 2-finger pinch/pan/rotate & 2/3-finger tap undo/redo
+    // 2-finger pinch/pan/rotate & 2/3/4-finger tap undo/redo/fullscreen
     private var twoFingerActive = false
     private var lastMidX = 0f
     private var lastMidY = 0f
     private var lastSpan = 0f
     private var lastAngle = 0f
+    private var pinchStartMs = 0L
+    private var pinchStartSpan = 0f
+    private var pinchSnappedFit = false
+    private var hasPreQuickPinchView = false
+    private var prePinchZoom = 1f
+    private var prePinchPanX = 0f
+    private var prePinchPanY = 0f
+    private var prePinchRotRad = 0f
+    private var rawRotationRad = 0f
+    private var snappedCardinalDeg = Int.MIN_VALUE
     private var multiTapStartMs = 0L
     private var multiTapMaxPointers = 0
     private var multiTapMoved = false
     private var multiTapStartX0 = 0f
     private var multiTapStartY0 = 0f
     private var multiTapSlopPx = 36f
+
+    // 1-finger touch-and-hold eyedropper + dock double-tap alternate brush size memory
+    private var touchHoldEyedropperRunnable: Runnable? = null
+    private var touchHoldStartX = 0f
+    private var touchHoldStartY = 0f
+    private var holdEyedropperActive = false
+    private val prevAltBrushSizes = HashMap<String, Float>()
 
     private var lastSnapshotEmitMs = 0L
     private var lastTimelapseCaptureMs = 0L
@@ -1035,6 +1052,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
         if (!strokeIsStylus) {
             if (actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                cancelTouchHoldEyedropper()
                 if (multiTapMaxPointers == 0) {
                     multiTapStartMs = event.eventTime
                     multiTapMoved = false
@@ -1044,11 +1062,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 multiTapMaxPointers = maxOf(multiTapMaxPointers, event.pointerCount)
             }
             if (event.pointerCount >= 2) {
+                cancelTouchHoldEyedropper()
                 if (strokeActive) finishActiveStroke()
                 if (hypot(event.getX(0) - multiTapStartX0, event.getY(0) - multiTapStartY0) > multiTapSlopPx) {
                     multiTapMoved = true
                 }
-                handleTwoFingerTransform(event)
+                if (event.pointerCount == 2) {
+                    handleTwoFingerTransform(event)
+                }
                 return true
             }
         }
@@ -1194,19 +1215,55 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val stab = cur.snapshot.stabilizer
                         val ropePx = if (stab >= 0.55f) (stab - 0.50f) * 32f else 0f
                         val velocityTaper = when (brushMode) {
-                            NativeEngineBridge.BRUSH_CALLIGRAPHY, NativeEngineBridge.BRUSH_ROTRING -> 0.42f
-                            NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.BRUSH_CHARCOAL -> 0.28f
+                            NativeEngineBridge.BRUSH_CALLIGRAPHY -> 0.54f
+                            NativeEngineBridge.BRUSH_ROTRING -> 0.14f
+                            NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.BRUSH_CHARCOAL -> 0.30f
                             else -> brushState.taper * 0.45f
                         }
                         val paintLoad = if (brushMode == NativeEngineBridge.BRUSH_OIL || brushMode == NativeEngineBridge.BRUSH_ACRYLIC) {
-                            (0.45f + brushState.flow * 0.55f).coerceIn(0.15f, 1.0f)
-                        } else 1.0f
-                        val roundness = when (brushMode) {
-                            NativeEngineBridge.BRUSH_CALLIGRAPHY -> 0.32f
-                            NativeEngineBridge.BRUSH_MARKER -> 0.46f
-                            else -> 1.0f
+                            (brushState.paintLoad * (0.55f + brushState.flow * 0.45f)).coerceIn(0.15f, 1.0f)
+                        } else {
+                            brushState.paintLoad.coerceIn(0.15f, 1.0f)
                         }
+                        val roundness = brushState.roundness.coerceIn(0.12f, 1.0f)
 
+                        strokeActive = true
+                        holdEyedropperActive = false
+                        if (cur.fadeWhileDrawing && !cur.isActivelyDrawing) {
+                            uiState.update { it.copy(isActivelyDrawing = true) }
+                        }
+                        // Arm Procreate/Webapp Touch-and-Hold Eyedropper (400ms stationary hold -> instant loupe!)
+                        cancelTouchHoldEyedropper()
+                        if (!barrelPressed && toolType != MotionEvent.TOOL_TYPE_ERASER) {
+                            touchHoldStartX = rawSx
+                            touchHoldStartY = rawSy
+                            val armedPointerId = pointerId
+                            val holdSx = sx
+                            val holdSy = sy
+                            val holdCx = cx.toInt()
+                            val holdCy = cy.toInt()
+                            val holdTask = Runnable {
+                                if (strokeActive && strokePointerId == armedPointerId && !twoFingerActive) {
+                                    // Cancel the single stationary dot cleanly and enter live loupe sampling
+                                    strokeActive = false
+                                    holdEyedropperActive = true
+                                    activeGestureToolMode = ToolMode.EYEDROPPER
+                                    strokeGeoPts.clear()
+                                    strokeXypPts.clear()
+                                    uiState.update { it.copy(isActivelyDrawing = false) }
+                                    glHandler.post {
+                                        bridge.endStroke()
+                                        bridge.undoTiles()
+                                        requestRender()
+                                        emitSnapshot()
+                                    }
+                                    sampleColorAndPreview(holdSx, holdSy, holdCx, holdCy)
+                                    performSubtleHaptic(view)
+                                }
+                            }
+                            touchHoldEyedropperRunnable = holdTask
+                            mainHandler.postDelayed(holdTask, 400L)
+                        }
                         glHandler.post {
                             bridge.setBrushParams(
                                 kernelId = kernelId,
@@ -1220,10 +1277,16 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                             bridge.setBrushExtraDynamics(eraserStyle, blendSubMode, bristleSpread, sampleAllLayers)
                             bridge.setBrushDynamicsEx(
                                 roundness = roundness,
+                                angleDeg = brushState.angleDeg,
+                                angleJitter = brushState.angleJitter,
+                                sizeJitter = brushState.sizeJitter,
+                                opacityJitter = brushState.opacityJitter,
+                                hueJitter = brushState.hueJitter,
                                 velocityTaper = velocityTaper,
                                 ropeRadiusPx = ropePx,
                                 paintLoad = paintLoad,
-                                usePaperAsGrain = brushState.grainAmount > 0.35f,
+                                usePaperAsGrain = brushState.grainAmount > 0.25f,
+                                dashStyle = brushState.dashStyle,
                             )
                             bridge.setMultiColorBrush(multiEnabled, multiMode, multiColors)
                             bridge.beginStroke(
@@ -1327,6 +1390,12 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     ToolMode.FILL, ToolMode.SHAPE, ToolMode.TRANSFORM, ToolMode.SELECT_WAND -> return true
                     ToolMode.BRUSH -> {
                         if (!strokeActive) return false
+                        if (touchHoldEyedropperRunnable != null) {
+                            val moveSlop = resources.displayMetrics.density * 12f
+                            if (hypot(rawSx - touchHoldStartX, rawSy - touchHoldStartY) > moveSlop) {
+                                cancelTouchHoldEyedropper()
+                            }
+                        }
                         val baseTs = event.eventTime.toDouble()
                         val toolType = event.getToolType(pIndex)
                         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
@@ -1409,6 +1478,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                cancelTouchHoldEyedropper()
                 if (swallowTouchUntilUp) {
                     swallowTouchUntilUp = false
                     strokePointerId = MotionEvent.INVALID_POINTER_ID
@@ -1420,14 +1490,17 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     return true
                 }
 
-                if (uiState.value.liquifyCursorActive || uiState.value.fingerTouchActive) {
-                    uiState.update { it.copy(liquifyCursorActive = false, fingerTouchActive = false) }
+                if (uiState.value.liquifyCursorActive || uiState.value.fingerTouchActive || uiState.value.isActivelyDrawing) {
+                    uiState.update { it.copy(liquifyCursorActive = false, fingerTouchActive = false, isActivelyDrawing = false) }
                 }
                 if (actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2 && !multiTapMoved) {
                     val elapsed = event.eventTime - multiTapStartMs
-                    if (elapsed in 1..280) {
-                        if (multiTapMaxPointers == 2) performUndo(view)
-                        else if (multiTapMaxPointers >= 3) performRedo(view)
+                    if (elapsed in 1..320) {
+                        when {
+                            multiTapMaxPointers == 2 -> performUndo(view)
+                            multiTapMaxPointers == 3 -> performRedo(view)
+                            multiTapMaxPointers >= 4 -> toggleFullscreenUi()
+                        }
                     }
                 } else if (actionMasked == MotionEvent.ACTION_UP) {
                     val pIndex = event.findPointerIndex(strokePointerId).coerceAtLeast(0)
@@ -1554,6 +1627,31 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         return false
     }
 
+    private fun cancelTouchHoldEyedropper() {
+        touchHoldEyedropperRunnable?.let { mainHandler.removeCallbacks(it) }
+        touchHoldEyedropperRunnable = null
+    }
+
+    private fun toggleFullscreenUi() {
+        var nextHidden = false
+        uiState.update { cur ->
+            nextHidden = !cur.fullscreenUiHidden
+            cur.copy(
+                fullscreenUiHidden = nextHidden,
+                showTopMenuDrop = false,
+                showColorPopover = false,
+                showQuickColors = false,
+                showValueRamp = false,
+                showToolDynamicsPopover = false,
+                showRightDrawer = false,
+                activeModal = ActiveModal.NONE,
+                layoutConfig = cur.layoutConfig.copy(showQuickBrushStrip = false),
+            )
+        }
+        performSubtleHaptic(surfaceView)
+        showToast(if (nextHidden) "Fullscreen · 4-finger tap or pill to restore" else "Studio UI restored")
+    }
+
     private fun sampleColorAndPreview(sx: Float, sy: Float, cx: Int, cy: Int) {
         glHandler.post {
             val sampled = bridge.sampleColorAt(cx, cy)
@@ -1571,10 +1669,51 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (!twoFingerActive) {
             twoFingerActive = true
             lastMidX = midX; lastMidY = midY; lastSpan = span; lastAngle = angle
+            pinchStartMs = event.eventTime
+            pinchStartSpan = span
+            pinchSnappedFit = false
+            rawRotationRad = rotationRad
+            snappedCardinalDeg = Int.MIN_VALUE
             return
         }
 
+        if (pinchSnappedFit) return
+
         val cur = uiState.value
+        val elapsedPinch = event.eventTime - pinchStartMs
+
+        // Webapp/Procreate Quick-Pinch In -> Snap cleanly to Fit Screen (and remember prior view!)
+        if (!cur.lockZoom && elapsedPinch in 1..270 && pinchStartSpan > 90f && span < pinchStartSpan * 0.62f) {
+            pinchSnappedFit = true
+            prePinchZoom = zoom
+            prePinchPanX = panX
+            prePinchPanY = panY
+            prePinchRotRad = rotationRad
+            hasPreQuickPinchView = true
+            glHandler.post { fitCanvasToViewport() }
+            performSubtleHaptic(surfaceView)
+            showToast("Fit to Screen")
+            return
+        }
+
+        // Reverse Quick-Pinch Out -> Return to Exact Previous Zoom/Pan/Rotation View!
+        if (!cur.lockZoom && hasPreQuickPinchView && elapsedPinch in 1..280 && pinchStartSpan < 260f && span > pinchStartSpan * 1.48f) {
+            pinchSnappedFit = true
+            zoom = prePinchZoom
+            panX = prePinchPanX
+            panY = prePinchPanY
+            rotationRad = prePinchRotRad
+            rawRotationRad = prePinchRotRad
+            hasPreQuickPinchView = false
+            val deg = (Math.toDegrees(rotationRad.toDouble()) % 360.0).toFloat()
+            lastReportedRotationDeg = deg
+            uiState.update { it.copy(canvasRotationDeg = deg, viewZoom = zoom) }
+            glHandler.post { requestRender() }
+            performSubtleHaptic(surfaceView)
+            showToast("Restored Previous View")
+            return
+        }
+
         val scaleFactor = if (cur.lockZoom) 1f else (span / lastSpan)
         val newZoom = (zoom * scaleFactor).coerceIn(0.08f, 12f)
         val actualScale = newZoom / zoom
@@ -1586,12 +1725,37 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         panY -= dy * (actualScale - 1f)
         zoom = newZoom
         if (!cur.lockRotation) {
-            rotationRad += (angle - lastAngle)
-            val rawDeg = Math.toDegrees(rotationRad.toDouble()) % 360.0
-            val normDeg = (if (rawDeg > 180.0) rawDeg - 360.0 else if (rawDeg < -180.0) rawDeg + 360.0 else rawDeg).toFloat()
-            if (kotlin.math.abs(normDeg - lastReportedRotationDeg) >= 0.5f) {
-                lastReportedRotationDeg = normDeg
-                uiState.update { it.copy(canvasRotationDeg = normDeg) }
+            var deltaAngle = angle - lastAngle
+            if (deltaAngle > PI.toFloat()) deltaAngle -= (2.0 * PI).toFloat()
+            if (deltaAngle < -PI.toFloat()) deltaAngle += (2.0 * PI).toFloat()
+            rawRotationRad += deltaAngle
+
+            val rawDegWrap = Math.toDegrees(rawRotationRad.toDouble()) % 360.0
+            val normRawDeg = (if (rawDegWrap > 180.0) rawDegWrap - 360.0 else if (rawDegWrap < -180.0) rawDegWrap + 360.0 else rawDegWrap).toFloat()
+
+            // Magnetic snap to cardinal angles (0°, ±90°, ±180°) within ±4.2° with subtle haptic click
+            val cardinals = intArrayOf(0, 90, -90, 180, -180)
+            var matchedCardinal = Int.MIN_VALUE
+            for (c in cardinals) {
+                if (kotlin.math.abs(normRawDeg - c) <= 4.2f) {
+                    matchedCardinal = c
+                    break
+                }
+            }
+            val effectiveDeg = if (matchedCardinal != Int.MIN_VALUE) {
+                if (snappedCardinalDeg != matchedCardinal) {
+                    snappedCardinalDeg = matchedCardinal
+                    performSubtleHaptic(surfaceView)
+                }
+                if (matchedCardinal == -180) 180f else matchedCardinal.toFloat()
+            } else {
+                snappedCardinalDeg = Int.MIN_VALUE
+                normRawDeg
+            }
+            rotationRad = (effectiveDeg * PI / 180.0).toFloat()
+            if (kotlin.math.abs(effectiveDeg - lastReportedRotationDeg) >= 0.4f) {
+                lastReportedRotationDeg = effectiveDeg
+                uiState.update { it.copy(canvasRotationDeg = effectiveDeg) }
             }
         }
         lastMidX = midX; lastMidY = midY; lastSpan = span; lastAngle = angle
@@ -1599,10 +1763,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
 
     private fun finishActiveStroke() {
+        cancelTouchHoldEyedropper()
         strokeActive = false
         strokeIsStylus = false
         strokePointerId = MotionEvent.INVALID_POINTER_ID
         sessionDirty = true
+        if (uiState.value.isActivelyDrawing) {
+            uiState.update { it.copy(isActivelyDrawing = false) }
+        }
         val cur = uiState.value
         val qsArr = if (cur.quickShapeEnabled && strokeGeoPts.size >= 12) strokeGeoPts.toFloatArray() else null
         val vecArr = if (cur.vectorInkEnabled && strokeXypPts.size >= 6) strokeXypPts.toFloatArray() else null
@@ -2137,6 +2305,12 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             grainAmount = m.defaultGrain,
             wetMix = m.defaultWetMix,
             kmMix = m.defaultKmMix,
+            roundness = m.defaultRoundness,
+            angleDeg = m.defaultAngleDeg,
+            angleJitter = m.defaultAngleJitter,
+            sizeJitter = m.defaultSizeJitter,
+            opacityJitter = m.defaultOpacityJitter,
+            paintLoad = m.defaultPaintLoad,
         )
     }
 
@@ -2157,8 +2331,31 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         return (relX * s + relY * c) + snap.canvasHeight * 0.5f
     }
 
-    private fun normalizePressure(raw: Float, isStylus: Boolean): Float =
-        if (isStylus) raw.coerceIn(0.02f, 1.0f) else raw.coerceIn(0.25f, 1.0f)
+    private fun normalizePressure(raw: Float, isStylus: Boolean): Float {
+        if (!isStylus) {
+            // Webapp parity: steady natural finger baseline so strokes taper cleanly by velocity instead of capacitive contact-area jumps
+            return 0.85f
+        }
+        val x = raw.coerceIn(0.02f, 1.0f)
+        val cur = uiState.value
+        val p1x = cur.sPenCurveP1X.coerceIn(0.05f, 0.95f)
+        val p1y = cur.sPenCurveP1Y.coerceIn(0.0f, 1.0f)
+        val p2x = cur.sPenCurveP2X.coerceIn(0.05f, 0.95f)
+        val p2y = cur.sPenCurveP2Y.coerceIn(0.0f, 1.0f)
+        // Solve cubic Bezier X(t) = x via 5 Newton/bisection steps, then evaluate Y(t)
+        var lo = 0f
+        var hi = 1f
+        var t = x
+        repeat(6) {
+            val u = 1f - t
+            val bx = 3f * u * u * t * p1x + 3f * u * t * t * p2x + t * t * t
+            if (bx < x) lo = t else hi = t
+            t = (lo + hi) * 0.5f
+        }
+        val u = 1f - t
+        val by = 3f * u * u * t * p1y + 3f * u * t * t * p2y + t * t * t
+        return by.coerceIn(0.02f, 1.0f)
+    }
 
     private fun normalizeTilt(rawRad: Float): Float =
         (rawRad / (PI.toFloat() * 0.5f)).coerceIn(0f, 1f)
@@ -3734,6 +3931,103 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
         },
         onExportVectorSvg = { exportVectorSvgFile() },
+        onToggleFullscreenUi = { toggleFullscreenUi() },
+        onSampleColorAtScreen = { sx, sy ->
+            val cx = screenToCanvasX(sx, sy).toInt()
+            val cy = screenToCanvasY(sx, sy).toInt()
+            sampleColorAndPreview(sx, sy, cx, cy)
+        },
+        onCommitSampleColorAtScreen = { sx, sy ->
+            val cx = screenToCanvasX(sx, sy).toInt()
+            val cy = screenToCanvasY(sx, sy).toInt()
+            glHandler.post {
+                val sampled = bridge.sampleColorAt(cx, cy)
+                mainHandler.post {
+                    uiState.update { st ->
+                        val next = listOf(sampled) + st.recentColors.filter { (it and 0x00FFFFFF) != (sampled and 0x00FFFFFF) }
+                        st.copy(
+                            previousColorArgb = if ((st.colorArgb and 0x00FFFFFF) != (sampled and 0x00FFFFFF)) st.colorArgb else st.previousColorArgb,
+                            colorArgb = sampled,
+                            recentColors = next.take(8),
+                            toolMode = ToolMode.BRUSH,
+                            loupeColorArgb = null,
+                        )
+                    }
+                    savePreferences()
+                    performSubtleHaptic(surfaceView)
+                }
+            }
+        },
+        onColorDropAtScreen = { sx, sy ->
+            val cur = uiState.value
+            val cx = screenToCanvasX(sx, sy).toInt()
+            val cy = screenToCanvasY(sx, sy).toInt()
+            if (cx in 0 until cur.snapshot.canvasWidth && cy in 0 until cur.snapshot.canvasHeight) {
+                glHandler.post {
+                    if (bridge.fillAt(cur.snapshot.activeLayerId, cx, cy, cur.colorArgb, cur.fillTolerance, cur.activeBrush.opacity)) {
+                        requestRender()
+                        emitSnapshot()
+                        maybeCaptureTimelapse()
+                        mainHandler.post { showToast("ColorDrop Fill") }
+                    }
+                }
+                performSubtleHaptic(surfaceView)
+            }
+        },
+        onToggleAltBrushSize = { slotIdx ->
+            val cur = uiState.value
+            val targetId = cur.dockSlots.getOrElse(slotIdx) { cur.activeBrush.brushId }
+            val currentSize = cur.perBrushTuning[targetId]?.size
+                ?: if (cur.activeBrush.brushId == targetId) cur.activeBrush.size else StudioCatalog.getBrush(targetId).defaultSize
+            val storedAlt = prevAltBrushSizes[targetId]
+            val nextSize = if (storedAlt != null && kotlin.math.abs(storedAlt - currentSize) >= 2f) {
+                storedAlt
+            } else if (currentSize >= 14f) {
+                6f
+            } else {
+                24f
+            }
+            prevAltBrushSizes[targetId] = currentSize
+            uiState.update { st ->
+                val switched = switchActiveBrush(st, targetId, dockSlotIdx = slotIdx, updateDockSlot = true)
+                val updatedBrush = switched.activeBrush.copy(size = nextSize)
+                switched.copy(
+                    activeBrush = updatedBrush,
+                    perBrushTuning = switched.perBrushTuning + (targetId to updatedBrush),
+                )
+            }
+            savePreferences()
+            performSubtleHaptic(surfaceView)
+            val label = StudioCatalog.getBrush(targetId).label
+            showToast("$label · ${nextSize.toInt()} px")
+        },
+        onClearActiveLayerConfirmed = {
+            val lid = uiState.value.snapshot.activeLayerId
+            glHandler.post {
+                bridge.clearLayer(lid)
+                requestRender()
+                emitSnapshot()
+            }
+            performSubtleHaptic(surfaceView)
+            showToast("Layer cleared · 2-finger tap to undo")
+        },
+        onToggleFadeWhileDrawing = {
+            uiState.update { it.copy(fadeWhileDrawing = !it.fadeWhileDrawing, isActivelyDrawing = false) }
+            performSubtleHaptic(surfaceView)
+        },
+        onToggleBrushOutline = {
+            uiState.update { it.copy(brushOutlineEnabled = !it.brushOutlineEnabled) }
+            performSubtleHaptic(surfaceView)
+        },
+        onSetSideExtrasAction = { act ->
+            uiState.update { it.copy(sideExtrasAction = act) }
+            performSubtleHaptic(surfaceView)
+            showToast("Side button: ${act.label}")
+        },
+        onSetPaperDisplayTint = { tint ->
+            uiState.update { it.copy(paperDisplayTint = tint) }
+            performSubtleHaptic(surfaceView)
+        },
     )
 
 

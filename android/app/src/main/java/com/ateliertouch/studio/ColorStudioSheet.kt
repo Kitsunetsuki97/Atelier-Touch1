@@ -3,6 +3,7 @@ package com.ateliertouch.studio
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.speech.tts.TextToSpeech
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -179,6 +181,36 @@ fun ColorStudioSheet(
     val isAlreadySaved = remember(state.savedSwatches, state.colorArgb) {
         state.savedSwatches.contains(state.colorArgb)
     }
+    val sheetContext = LocalContext.current
+    var speakActive by remember { mutableStateOf(false) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(sheetContext) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(sheetContext.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.language = Locale.getDefault()
+                ttsReady = true
+            }
+        }
+        ttsRef.value = engine
+        onDispose {
+            engine?.stop()
+            engine?.shutdown()
+            ttsRef.value = null
+            ttsReady = false
+        }
+    }
+    LaunchedEffect(speakActive, state.colorArgb, ttsReady) {
+        if (speakActive && ttsReady) {
+            ttsRef.value?.speak(
+                "${colorInfo.name}, ${colorInfo.toneSummary}",
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "atelier_pigment_readout",
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = modifier) {
         val compactScreen = maxHeight < 520.dp
@@ -291,14 +323,26 @@ fun ColorStudioSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // Speaker / Pigment Readout Toggle (matches 121845/121902)
-                    var speakActive by remember { mutableStateOf(false) }
+                    // Speaker / Live Pigment Voice Readout (Android TextToSpeech)
                     Box(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (speakActive) palette.accentSoft else Color.Transparent)
-                            .clickable { speakActive = !speakActive },
+                            .clickable {
+                                val next = !speakActive
+                                speakActive = next
+                                if (!next) {
+                                    ttsRef.value?.stop()
+                                } else if (ttsReady) {
+                                    ttsRef.value?.speak(
+                                        "${colorInfo.name}, ${colorInfo.toneSummary}",
+                                        TextToSpeech.QUEUE_FLUSH,
+                                        null,
+                                        "atelier_pigment_readout",
+                                    )
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         ColorSpeakerMiniIcon(
@@ -2050,7 +2094,6 @@ private fun MultiColorBrushTabContent(
     onPickColor: (Int) -> Unit,
 ) {
     var selectedStopIndex by remember { mutableIntStateOf(0) }
-    var acrossDirection by remember { mutableStateOf(mode == NativeEngineBridge.MULTI_MODE_RIBBON) }
     val safeStops = if (stops.size >= 2) stops else listOf(
         0xFFFF4D5A.toInt(), 0xFFFF9233.toInt(), 0xFFFFD83D.toInt(),
         0xFF3CD463.toInt(), 0xFF36BDF8.toInt(), 0xFF6B6BF5.toInt(), 0xFFD946EF.toInt(),
@@ -2157,72 +2200,40 @@ private fun MultiColorBrushTabContent(
             }
         }
 
-        // Side-by-side Blend Style (Soft | Bands | Step) & Direction (Along | Across) (matches 121918!)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1.15f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("Blend Style", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(palette.surfaceMuted)
-                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    listOf(
-                        "Soft" to NativeEngineBridge.MULTI_MODE_GRADIENT,
-                        "Bands" to NativeEngineBridge.MULTI_MODE_RIBBON,
-                        "Step" to NativeEngineBridge.MULTI_MODE_CYCLE,
-                    ).forEach { (lbl, m) ->
-                        val sel = mode == m
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) palette.accent else Color.Transparent)
-                                .clickable { onUpdateMultiColor(true, m, safeStops) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) Color.White else palette.textPrimary)
-                        }
-                    }
-                }
-            }
-            Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("Direction", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(palette.surfaceMuted)
-                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    listOf("Along" to false, "Across" to true).forEach { (lbl, isAcross) ->
-                        val sel = acrossDirection == isAcross
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) palette.accent else Color.Transparent)
-                                .clickable {
-                                    acrossDirection = isAcross
-                                    val mappedMode = if (isAcross) NativeEngineBridge.MULTI_MODE_RIBBON else NativeEngineBridge.MULTI_MODE_GRADIENT
-                                    onUpdateMultiColor(true, mappedMode, safeStops)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) Color.White else palette.textPrimary)
-                        }
+        // Native C++20 Multi-Color Brush Mode: Gradient (along stroke) | Ribbon (across brush) | Step (cycle per dab)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("Stroke Mode", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(palette.surfaceMuted)
+                    .border(1.dp, palette.border, RoundedCornerShape(11.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                listOf(
+                    "Gradient" to NativeEngineBridge.MULTI_MODE_GRADIENT,
+                    "Ribbon" to NativeEngineBridge.MULTI_MODE_RIBBON,
+                    "Step" to NativeEngineBridge.MULTI_MODE_CYCLE,
+                ).forEach { (lbl, m) ->
+                    val sel = mode == m
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) palette.accent else Color.Transparent)
+                            .clickable { onUpdateMultiColor(true, m, safeStops) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            lbl,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (sel) Color.White else palette.textPrimary,
+                        )
                     }
                 }
             }

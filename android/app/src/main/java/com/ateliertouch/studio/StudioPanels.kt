@@ -1658,9 +1658,14 @@ fun BrushStudioModal(
                     }
                 }
 
-                LabeledSlider("Size", "${b.size.roundToInt()} px", b.size, 2f..500f, palette, {
-                    onUpdateBrush(b.copy(size = it))
-                })
+                LabeledSlider(
+                    "Size",
+                    "${b.size.roundToInt()} px",
+                    perceptualSizeToSlider(b.size),
+                    0f..1f,
+                    palette,
+                    { onUpdateBrush(b.copy(size = perceptualSliderToSize(it))) },
+                )
                 LabeledSlider("Opacity", "${(b.opacity * 100).roundToInt()}%", b.opacity, 0.05f..1f, palette, {
                     onUpdateBrush(b.copy(opacity = it))
                 })
@@ -1670,8 +1675,14 @@ fun BrushStudioModal(
                 LabeledSlider("Hardness", "${(b.hardness * 100).roundToInt()}%", b.hardness, 0.02f..1f, palette, {
                     onUpdateBrush(b.copy(hardness = it))
                 })
-                LabeledSlider("Spacing", "${(b.spacing * 100).roundToInt()}%", b.spacing, 0.05f..1.2f, palette, {
+                LabeledSlider("Spacing", "${(b.spacing * 100).roundToInt()}%", b.spacing, 0.04f..1.2f, palette, {
                     onUpdateBrush(b.copy(spacing = it))
+                })
+                LabeledSlider("Roundness", "${(b.roundness * 100).roundToInt()}%", b.roundness, 0.12f..1f, palette, {
+                    onUpdateBrush(b.copy(roundness = it))
+                })
+                LabeledSlider("Nib Angle", "${b.angleDeg.roundToInt()}°", b.angleDeg, -90f..90f, palette, {
+                    onUpdateBrush(b.copy(angleDeg = it))
                 })
                 LabeledSlider("Scatter", "${(b.scatter * 100).roundToInt()}%", b.scatter, 0f..1f, palette, {
                     onUpdateBrush(b.copy(scatter = it))
@@ -1679,12 +1690,46 @@ fun BrushStudioModal(
                 LabeledSlider("Taper", "${(b.taper * 100).roundToInt()}%", b.taper, 0f..1f, palette, {
                     onUpdateBrush(b.copy(taper = it))
                 })
+                LabeledSlider("Size Jitter", "${(b.sizeJitter * 100).roundToInt()}%", b.sizeJitter, 0f..1f, palette, {
+                    onUpdateBrush(b.copy(sizeJitter = it))
+                })
+                LabeledSlider("Opacity Jitter", "${(b.opacityJitter * 100).roundToInt()}%", b.opacityJitter, 0f..1f, palette, {
+                    onUpdateBrush(b.copy(opacityJitter = it))
+                })
+                LabeledSlider("Angle Jitter", "${(b.angleJitter * 100).roundToInt()}%", b.angleJitter, 0f..1f, palette, {
+                    onUpdateBrush(b.copy(angleJitter = it))
+                })
+                LabeledSlider("Color Jitter", "${(b.hueJitter * 100).roundToInt()}%", b.hueJitter, 0f..1f, palette, {
+                    onUpdateBrush(b.copy(hueJitter = it))
+                })
+                LabeledSlider("Paint Load", "${(b.paintLoad * 100).roundToInt()}%", b.paintLoad, 0.15f..1f, palette, {
+                    onUpdateBrush(b.copy(paintLoad = it))
+                })
                 LabeledSlider("Paper Grain", "${(b.grainAmount * 100).roundToInt()}%", b.grainAmount, 0f..1f, palette, {
                     onUpdateBrush(b.copy(grainAmount = it))
                 })
                 LabeledSlider("Wet Mix", "${(b.wetMix * 100).roundToInt()}%", b.wetMix, 0f..1f, palette, {
                     onUpdateBrush(b.copy(wetMix = it))
                 })
+
+                Spacer(Modifier.height(2.dp))
+                Text("Stroke Style", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("Solid" to 0, "Dash" to 1, "Dot" to 2, "Dash·Dot" to 3).forEach { (label, styleId) ->
+                        StudioChip(
+                            label = label,
+                            selected = b.dashStyle == styleId,
+                            palette = palette,
+                            onClick = { onUpdateBrush(b.copy(dashStyle = styleId)) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier
@@ -1895,10 +1940,8 @@ fun GuidesModal(
     onToggleScaleBar: () -> Unit = {},
 ) {
     var activeTab by remember { mutableStateOf("guides") } // "guides" | "symmetry" | "ruler"
-    var snapLines by remember { mutableStateOf(true) }
-    var rulerUnit by remember { mutableStateOf("Heads") }
-    var headsCount by remember { mutableIntStateOf(8) }
-    var scaleBarOn by remember { mutableStateOf(state.precisionDrafting.mode != PrecisionDraftingMode.OFF) }
+    val snapEnabled = state.precisionDrafting.snapEnabled
+    val scaleBarOn = state.precisionDrafting.mode != PrecisionDraftingMode.OFF
 
     val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     val softActiveBg = if (palette.isDark) Color(0xFF33201B) else Color(0xFFFCEEE9)
@@ -2078,9 +2121,9 @@ fun GuidesModal(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (snapLines) softActiveBg else cardBg)
-                                    .border(1.dp, if (snapLines) softActiveBorder else palette.border, RoundedCornerShape(14.dp))
-                                    .clickable { snapLines = !snapLines }
+                                    .background(if (snapEnabled) softActiveBg else cardBg)
+                                    .border(1.dp, if (snapEnabled) softActiveBorder else palette.border, RoundedCornerShape(14.dp))
+                                    .clickable(onClick = onToggleDraftingSnap)
                                     .padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -2088,7 +2131,7 @@ fun GuidesModal(
                                     "Snap Lines",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (snapLines) palette.accent else palette.textPrimary,
+                                    color = if (snapEnabled) palette.accent else palette.textPrimary,
                                 )
                             }
                             if (state.perspectiveMode in 1..3) {
@@ -2209,23 +2252,20 @@ fun GuidesModal(
                 }
 
                 else -> {
-                    // Ruler Tab (matches 120938)
+                    // Ruler & Proportion Guides Tab — every control drives real canvas overlays & drafting snap
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         GuidesToggleCard(
-                            label = "Scale Bar",
+                            label = "Straightedge",
                             active = scaleBarOn,
                             palette = palette,
                             softActiveBg = softActiveBg,
                             softActiveBorder = softActiveBorder,
                             cardBg = cardBg,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                scaleBarOn = !scaleBarOn
-                                onToggleScaleBar()
-                            },
+                            onClick = onToggleScaleBar,
                             icon = null,
                         )
                         GuidesToggleCard(
@@ -2241,83 +2281,34 @@ fun GuidesModal(
                         )
                     }
 
-                    // 5-Segment Unit Selector: Heads | % | px | in | cm
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.surfaceMuted)
-                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        listOf("Heads", "%", "px", "in", "cm").forEach { unit ->
-                            val sel = rulerUnit == unit
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (sel) palette.accent else Color.Transparent)
-                                    .clickable {
-                                        rulerUnit = unit
-                                        if (unit == "Heads") onSetProportionGrid(ProportionGridMode.PORTRAIT_8H)
-                                    }
-                                    .padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    unit,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (sel) Color.White else palette.textPrimary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-
-                    // Heads / Canvas Slider + 7 Quick Count Tiles
+                    // Live Proportion & Composition Grid Selector (wired directly to canvas overlay)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("$rulerUnit / Canvas", fontSize = 13.sp, color = palette.textSecondary)
-                            Text("$headsCount", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.accent)
-                        }
-                        Slider(
-                            value = headsCount.toFloat(),
-                            onValueChange = { headsCount = it.roundToInt().coerceIn(2, 12) },
-                            valueRange = 2f..12f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = if (palette.isDark) Color.White else Color(0xFF141418),
-                                activeTrackColor = palette.sliderTrack,
-                                inactiveTrackColor = palette.sliderTrack,
-                            ),
-                            modifier = Modifier.height(28.dp),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf(2, 3, 4, 5, 6, 8, 10).forEach { n ->
-                                val sel = headsCount == n
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (sel) palette.accent else palette.surfaceMuted)
-                                        .clickable { headsCount = n }
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        "$n",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (sel) Color.White else palette.textPrimary,
-                                    )
+                        Text("Proportion Overlay", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                        ProportionGridMode.values().toList().chunked(3).forEach { rowModes ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowModes.forEach { gridMode ->
+                                    val sel = state.proportionGrid == gridMode
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (sel) softActiveBg else cardBg)
+                                            .border(1.dp, if (sel) softActiveBorder else palette.border, RoundedCornerShape(12.dp))
+                                            .clickable { onSetProportionGrid(gridMode) }
+                                            .padding(vertical = 11.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            gridMode.label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (sel) palette.accent else palette.textPrimary,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2352,17 +2343,17 @@ fun GuidesModal(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (state.precisionDrafting.snapEnabled) softActiveBg else cardBg)
-                                .border(1.dp, if (state.precisionDrafting.snapEnabled) softActiveBorder else palette.border, RoundedCornerShape(14.dp))
+                                .background(if (snapEnabled) softActiveBg else cardBg)
+                                .border(1.dp, if (snapEnabled) softActiveBorder else palette.border, RoundedCornerShape(14.dp))
                                 .clickable(onClick = onToggleDraftingSnap)
                                 .padding(vertical = 13.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "Snap",
+                                if (snapEnabled) "Snap On" else "Snap Off",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (state.precisionDrafting.snapEnabled) palette.accent else palette.textPrimary,
+                                color = if (snapEnabled) palette.accent else palette.textPrimary,
                             )
                         }
                     }
@@ -2496,22 +2487,16 @@ fun GalleryModal(
     var customWidthText by remember { mutableStateOf("2400") }
     var customHeightText by remember { mutableStateOf("3200") }
 
-    var galleryTab by remember { mutableStateOf("all") } // all | vector | trash
     var showSaveTitleBar by remember { mutableStateOf(false) }
     val terracotta = Color(0xFFE85D3F)
     val galleryBackdrop = if (palette.isDark) Color(0xFF121215) else Color(0xFFF4F5F7)
     val headerBg = if (palette.isDark) Color(0xFF1B1D24) else Color.White
     val cardBg = if (palette.isDark) Color(0xFF1D2028) else Color.White
 
-    val filteredProjects = remember(state.projects, searchQuery, sortByName, galleryTab) {
+    val filteredProjects = remember(state.projects, searchQuery, sortByName) {
         val q = searchQuery.trim().lowercase()
-        val base = when (galleryTab) {
-            "vector" -> state.projects.filter { it.title.lowercase().contains("vector") }
-            "trash" -> emptyList()
-            else -> state.projects
-        }
-        val list = if (q.isEmpty()) base else {
-            base.filter { it.title.lowercase().contains(q) || "${it.width}x${it.height}".contains(q) }
+        val list = if (q.isEmpty()) state.projects else {
+            state.projects.filter { it.title.lowercase().contains(q) || "${it.width}x${it.height}".contains(q) }
         }
         if (sortByName) list.sortedBy { it.title.lowercase() }
         else list.sortedByDescending { it.updatedAtMs }
@@ -2577,41 +2562,24 @@ fun GalleryModal(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary,
+                        modifier = Modifier.weight(1f),
                     )
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(13.dp))
+                            .clip(RoundedCornerShape(11.dp))
                             .background(palette.surfaceMuted)
-                            .border(1.dp, palette.border, RoundedCornerShape(13.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .border(1.dp, palette.border, RoundedCornerShape(11.dp))
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        listOf(
-                            "all" to "All (${state.projects.size})",
-                            "vector" to "Vector (0)",
-                            "trash" to "🗑 Trash",
-                        ).forEach { (key, lbl) ->
-                            val sel = galleryTab == key
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (sel) terracotta else Color.Transparent)
-                                    .clickable { galleryTab = key }
-                                    .padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    lbl,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (sel) Color.White else palette.textPrimary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
+                        val count = state.projects.size
+                        Text(
+                            text = if (count == 1) "1 Artwork" else "$count Artworks",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -3092,12 +3060,7 @@ fun GalleryModal(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = when {
-                                    galleryTab == "trash" -> "Trash is empty"
-                                    galleryTab == "vector" -> "No vector artworks yet"
-                                    state.projects.isEmpty() -> "No saved artworks yet"
-                                    else -> "No matching artworks"
-                                },
+                                text = if (state.projects.isEmpty()) "No saved artworks yet" else "No matching artworks",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.textPrimary,
@@ -3106,13 +3069,13 @@ fun GalleryModal(
                                 text = if (state.projects.isEmpty()) {
                                     "Tap Save Current above or create a fresh canvas."
                                 } else {
-                                    "Try another tab or clear your search."
+                                    "Clear your search to see all artworks."
                                 },
                                 fontSize = 12.sp,
                                 color = palette.textSecondary,
                                 textAlign = TextAlign.Center,
                             )
-                            if (state.projects.isEmpty() && galleryTab == "all") {
+                            if (state.projects.isEmpty()) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(13.dp))
@@ -3796,15 +3759,15 @@ fun ActionsSettingsSheet(
     onOpenCloudSync: () -> Unit = {},
     onOpenCollabRoom: () -> Unit = {},
     onSetUiScale: (UiScaleMode, Float) -> Unit = { _, _ -> },
+    onToggleRightHandRail: () -> Unit = {},
+    onToggleFadeWhileDrawing: () -> Unit = {},
+    onToggleBrushOutline: () -> Unit = {},
+    onSetSideExtrasAction: (SideExtrasAction) -> Unit = {},
+    onSetPaperDisplayTint: (PaperDisplayTint) -> Unit = {},
 ) {
     var activeTab by remember { mutableStateOf("layout") } // layout | gestures | spen | access
     var autoDeviceScale by remember(state.uiScaleMode) { mutableStateOf(state.uiScaleMode == UiScaleMode.AUTO) }
-    var appearanceChoice by remember(state.themeMode) { mutableStateOf(if (state.themeMode == StudioThemeMode.DARK) "dark" else "light") }
-    var paperTintChoice by remember { mutableStateOf("Cool") }
-    var sideExtrasChoice by remember { mutableStateOf("QuickMenu") }
-    var nightPaperOn by remember { mutableStateOf(false) }
-    var fadeWhileDrawOn by remember { mutableStateOf(true) }
-    var brushOutlineOn by remember { mutableStateOf(true) }
+    val isDark = state.themeMode == StudioThemeMode.DARK
 
     val terracotta = Color(0xFFE85D3F)
     val inkDark = Color(0xFF141418)
@@ -4109,7 +4072,7 @@ fun ActionsSettingsSheet(
                             }
                         }
 
-                        // Appearance 3-segment bar (System | Light | Dark with solid black active, matches 121725!)
+                        // Appearance 2-segment bar (Light | Dark — genuinely wired to studio theme!)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Appearance", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                             Row(
@@ -4123,11 +4086,10 @@ fun ActionsSettingsSheet(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 listOf(
-                                    Triple("system", "System", "🖥"),
-                                    Triple("light", "Light", "☀"),
-                                    Triple("dark", "Dark", "🌙"),
-                                ).forEach { (key, lbl, ic) ->
-                                    val sel = appearanceChoice == key
+                                    Triple(false, "Light", "☀"),
+                                    Triple(true, "Dark", "🌙"),
+                                ).forEach { (wantDark, lbl, ic) ->
+                                    val sel = isDark == wantDark
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
@@ -4135,11 +4097,7 @@ fun ActionsSettingsSheet(
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(if (sel) inkDark else Color.Transparent)
                                             .clickable {
-                                                appearanceChoice = key
-                                                val wantDark = key == "dark"
-                                                if ((state.themeMode == StudioThemeMode.DARK) != wantDark) {
-                                                    onToggleTheme()
-                                                }
+                                                if (isDark != wantDark) onToggleTheme()
                                             },
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
@@ -4151,7 +4109,7 @@ fun ActionsSettingsSheet(
                             }
                         }
 
-                        // Paper Tint (Display only): White | Cream | Sepia | Cool | Slate (matches 121725!)
+                        // Paper Tint (Display only): White | Cream | Sepia | Cool | Slate — wired to live canvas overlay!
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -4170,20 +4128,20 @@ fun ActionsSettingsSheet(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 listOf(
-                                    "White" to Color(0xFFFFFFFF),
-                                    "Cream" to Color(0xFFF6EFE0),
-                                    "Sepia" to Color(0xFFE7D7B7),
-                                    "Cool" to Color(0xFFE8EFF4),
-                                    "Slate" to Color(0xFFD2D7DF),
-                                ).forEach { (name, col) ->
-                                    val sel = paperTintChoice == name
+                                    PaperDisplayTint.WHITE to Color(0xFFFFFFFF),
+                                    PaperDisplayTint.CREAM to Color(0xFFF6EFE0),
+                                    PaperDisplayTint.SEPIA to Color(0xFFE7D7B7),
+                                    PaperDisplayTint.COOL to Color(0xFFE8EFF4),
+                                    PaperDisplayTint.SLATE to Color(0xFFD2D7DF),
+                                ).forEach { (tint, col) ->
+                                    val sel = state.paperDisplayTint == tint
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(11.dp))
                                             .background(if (sel) palette.panelStrong else Color.Transparent)
                                             .border(if (sel) 1.5.dp else 0.dp, if (sel) terracotta else Color.Transparent, RoundedCornerShape(11.dp))
-                                            .clickable { paperTintChoice = name }
+                                            .clickable { onSetPaperDisplayTint(tint) }
                                             .padding(vertical = 8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -4195,48 +4153,47 @@ fun ActionsSettingsSheet(
                                                 .background(col)
                                                 .border(1.dp, palette.border, CircleShape),
                                         )
-                                        Text(name, fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = palette.textPrimary)
+                                        Text(tint.label, fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = palette.textPrimary)
                                     }
                                 }
                             }
                         }
 
-                        // 2-Column Toggle Cards: Night Paper / Right-Hand Bar + Fade While Draw / Brush Outline (matches 121725!)
+                        // Real 2-Column Toggle Cards (zero duplicate or fake toggles!)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingsPillToggleCard("Night Paper", nightPaperOn, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
-                                nightPaperOn = !nightPaperOn
-                                onToggleTheme()
-                            }
                             SettingsPillToggleCard("Right-Hand Bar", state.layoutConfig.railOnRight, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
-                                onOpenLayoutEditor()
+                                onToggleRightHandRail()
+                            }
+                            SettingsPillToggleCard("Fade While Draw", state.fadeWhileDrawing, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                onToggleFadeWhileDrawing()
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingsPillToggleCard("Fade While Draw", fadeWhileDrawOn, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
-                                fadeWhileDrawOn = !fadeWhileDrawOn
+                            SettingsPillToggleCard("Brush Outline", state.brushOutlineEnabled, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                onToggleBrushOutline()
                             }
-                            SettingsPillToggleCard("Brush Outline", brushOutlineOn, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
-                                brushOutlineOn = !brushOutlineOn
+                            SettingsPillToggleCard("Edge Rulers", state.showRulers, palette, terracotta, softCoral, softCoralBorder, Modifier.weight(1f)) {
+                                onToggleRulers()
                             }
                         }
 
-                        // Side Extras Button (QuickMenu | Dropper | Copy/Paste, matches 121742!)
+                        // Side Extras Button (QuickMenu | Dropper | Copy/Paste — wired to left rail sparkle button!)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Side Extras Button", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("QuickMenu", "Dropper", "Copy/Paste").forEach { item ->
-                                    val sel = sideExtrasChoice == item
+                                SideExtrasAction.values().forEach { act ->
+                                    val sel = state.sideExtrasAction == act
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(13.dp))
                                             .background(if (sel) softCoral else palette.panelStrong)
                                             .border(1.dp, if (sel) softCoralBorder else palette.border, RoundedCornerShape(13.dp))
-                                            .clickable { sideExtrasChoice = item }
+                                            .clickable { onSetSideExtrasAction(act) }
                                             .padding(vertical = 12.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(item, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                        Text(act.label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                                     }
                                 }
                             }
@@ -4439,7 +4396,6 @@ fun ActionsSettingsSheet(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StudioChip(label = "Cloud Sync", selected = state.cloudSync.idToken != null, palette = palette, onClick = onOpenCloudSync, modifier = Modifier.weight(1f))
                             StudioChip(label = if (state.collabRoom.connected) "Collab LIVE" else "Live Collab", selected = state.collabRoom.connected, palette = palette, onClick = onOpenCollabRoom, modifier = Modifier.weight(1f))
-                            StudioChip(label = "Splash", selected = false, palette = palette, onClick = { onReplaySplash(); onClose() }, modifier = Modifier.weight(0.7f))
                         }
                         Text("Export Artwork", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                         ExportFormat.values().forEach { fmt ->

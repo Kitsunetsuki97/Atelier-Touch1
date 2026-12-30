@@ -210,7 +210,7 @@ fun ToolDynamicsPopover(
                             }
                         }
                         QuickSizeRow(brush, palette, onUpdateBrush)
-                        LabeledSlider("Size", "${brush.size.roundToInt()} px", brush.size, 2f..240f, palette, { onUpdateBrush(brush.copy(size = it)) })
+                        LabeledSlider("Size", "${brush.size.roundToInt()} px", perceptualSizeToSlider(brush.size), 0f..1f, palette, { onUpdateBrush(brush.copy(size = perceptualSliderToSize(it))) })
                         LabeledSlider("Strength", "${(brush.opacity * 100f).roundToInt()}%", brush.opacity, 0.05f..1f, palette, { onUpdateBrush(brush.copy(opacity = it)) })
                         LabeledSlider("Edge Hardness", "${(brush.hardness * 100f).roundToInt()}%", brush.hardness, 0f..1f, palette, { onUpdateBrush(brush.copy(hardness = it)) })
                         LabeledSlider("Paper Grain", "${(brush.grainAmount * 100f).roundToInt()}%", brush.grainAmount, 0f..1f, palette, { onUpdateBrush(brush.copy(grainAmount = it)) })
@@ -263,7 +263,7 @@ fun ToolDynamicsPopover(
                             )
                         }
                         QuickSizeRow(brush, palette, onUpdateBrush)
-                        LabeledSlider("Size", "${brush.size.roundToInt()} px", brush.size, 4f..220f, palette, { onUpdateBrush(brush.copy(size = it)) })
+                        LabeledSlider("Size", "${brush.size.roundToInt()} px", perceptualSizeToSlider(brush.size), 0f..1f, palette, { onUpdateBrush(brush.copy(size = perceptualSliderToSize(it))) })
                         LabeledSlider("Pull Strength", "${(brush.opacity * 100f).roundToInt()}%", brush.opacity, 0.05f..1f, palette, { onUpdateBrush(brush.copy(opacity = it)) })
                         LabeledSlider("Softness", "${((1f - brush.hardness) * 100f).roundToInt()}%", 1f - brush.hardness, 0f..1f, palette, { onUpdateBrush(brush.copy(hardness = 1f - it)) })
                         LabeledSlider("Grain Rub", "${(brush.grainAmount * 100f).roundToInt()}%", brush.grainAmount, 0f..1f, palette, { onUpdateBrush(brush.copy(grainAmount = it)) })
@@ -327,7 +327,7 @@ fun ToolDynamicsPopover(
                                         )
                                     }
                                 }
-                                LabeledSlider("Size", "${brush.size.roundToInt()} px", brush.size, 1f..240f, palette, { onUpdateBrush(brush.copy(size = it)) })
+                                LabeledSlider("Size", "${brush.size.roundToInt()} px", perceptualSizeToSlider(brush.size), 0f..1f, palette, { onUpdateBrush(brush.copy(size = perceptualSliderToSize(it))) })
                                 LabeledSlider("Opacity", "${(brush.opacity * 100f).roundToInt()}%", brush.opacity, 0.05f..1f, palette, { onUpdateBrush(brush.copy(opacity = it)) })
                                 LabeledSlider("Flow", "${(brush.flow * 100f).roundToInt()}%", brush.flow, 0.05f..1f, palette, { onUpdateBrush(brush.copy(flow = it)) })
                                 LabeledSlider("Hardness", "${(brush.hardness * 100f).roundToInt()}%", brush.hardness, 0f..1f, palette, { onUpdateBrush(brush.copy(hardness = it)) })

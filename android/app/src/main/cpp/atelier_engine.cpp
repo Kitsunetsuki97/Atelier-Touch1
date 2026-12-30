@@ -810,16 +810,26 @@ void AtelierEngine::stampDabLocked(
 
     const bool hasCustomKernel = (brushParams_.kernel != StampKernel::Round && mode != BrushMode::Eraser && mode != BrushMode::Smudge);
     const float stampSeed = nextRandLocked();
-    const float nibRoundness = clampf(brushParams_.roundness, 0.12f, 1.0f);
+    const bool isGraphiteMedium = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal || mode == BrushMode::Pastel);
+    const bool isFixedNib = (mode == BrushMode::Calligraphy || mode == BrushMode::Marker);
+    const float baseRoundness = clampf(brushParams_.roundness, 0.12f, 1.0f);
+    // Side-shading tilt flattens graphite/charcoal lead naturally (matches webapp brushEngine.ts)
+    const float nibRoundness = (isGraphiteMedium && tilt > 0.08f)
+        ? clampf(baseRoundness * (1.0f - tilt * 0.34f), 0.38f, 1.0f)
+        : baseRoundness;
     const float angleOffsetRad = brushParams_.angleDeg * (kPi / 180.0f) +
-        (brushParams_.angleJitter > 0.005f ? (nextRandLocked() * 2.0f - 1.0f) * kPi * brushParams_.angleJitter : 0.0f);
-    const bool isAnisotropic = !hasCustomKernel && (mode == BrushMode::Calligraphy || mode == BrushMode::Marker || nibRoundness < 0.98f);
-    const float nibAngle = ((mode == BrushMode::Calligraphy) ? -0.61f : dirAngle) + angleOffsetRad;
+        (!isFixedNib && brushParams_.angleJitter > 0.005f
+            ? (nextRandLocked() * 2.0f - 1.0f) * kPi * brushParams_.angleJitter
+            : 0.0f);
+    const float nibAngle = isFixedNib
+        ? ((std::fabs(brushParams_.angleDeg) > 0.5f ? angleOffsetRad : -0.56f))
+        : (dirAngle + angleOffsetRad);
     const float cosA = std::cos(-nibAngle);
     const float sinA = std::sin(-nibAngle);
     const float aspectY = (mode == BrushMode::Calligraphy)
-        ? std::min(0.34f, nibRoundness)
-        : (mode == BrushMode::Marker ? std::min(0.45f, nibRoundness) : nibRoundness);
+        ? std::min(0.42f, nibRoundness)
+        : (mode == BrushMode::Marker ? std::min(0.48f, nibRoundness) : nibRoundness);
+    const bool isAnisotropic = (aspectY < 0.985f);
 
     const float pad = radius + 1.5f;
     // Dec 28 Outside-Canvas Entry Guard: never stamp edge artifacts or empty undo deltas when outside document bounds
@@ -855,7 +865,7 @@ void AtelierEngine::stampDabLocked(
         mode == BrushMode::Acrylic
     );
     const bool useBristle = (mode == BrushMode::Oil || mode == BrushMode::Acrylic || brushParams_.bristleSpread > 0.12f);
-    const bool useBristleReservoir = useBristle && !hasCustomKernel && customTipAlpha_.empty() &&
+    const bool useBristleReservoir = useBristle && customTipAlpha_.empty() &&
         mode != BrushMode::Eraser && mode != BrushMode::Smudge;
     const bool useKM = brushParams_.kmMix || (mode == BrushMode::PigmentKM || mode == BrushMode::Oil || mode == BrushMode::Watercolor);
 
@@ -994,9 +1004,39 @@ void AtelierEngine::stampDabLocked(
     const int32_t endTx = x1 / kTileSize;
     const int32_t startTy = y0 / kTileSize;
     const int32_t endTy = y1 / kTileSize;
-    const float effAlpha = ((mode == BrushMode::Airbrush)
-        ? alpha * 0.22f
-        : (mode == BrushMode::Marker ? alpha * 0.34f : (mode == BrushMode::Watercolor ? alpha * 0.28f : alpha))) * clampf(brushParams_.flow, 0.05f, 1.0f);
+
+    // Spacing-compensated per-dab flow matching webapp brushEngine.ts (lines 958-989)
+    const float effSpacing = clampf(
+        std::max(0.5f / std::max(0.5f, stroke_.baseSize), stroke_.spacing),
+        0.02f,
+        1.0f
+    );
+    float spacingFlow = 1.0f;
+    if (mode == BrushMode::Eraser) {
+        if (brushParams_.eraserStyle == 2) spacingFlow = clampf(0.24f + effSpacing * 0.90f, 0.22f, 0.46f);
+        else if (brushParams_.eraserStyle == 3) spacingFlow = clampf(0.42f + effSpacing * 1.40f, 0.38f, 0.68f);
+        else if (brushParams_.eraserStyle == 1) spacingFlow = clampf(std::sqrt(effSpacing) * 0.82f, 0.28f, 0.65f);
+    } else if (mode == BrushMode::Airbrush) {
+        spacingFlow = clampf(std::sqrt(effSpacing) * 0.48f, 0.10f, 0.42f);
+    } else if (mode == BrushMode::Watercolor) {
+        spacingFlow = clampf(std::sqrt(effSpacing) * 0.74f, 0.20f, 0.64f);
+    } else if (mode == BrushMode::Marker) {
+        spacingFlow = clampf(std::sqrt(effSpacing) * 0.88f, 0.26f, 0.78f);
+    } else if (isGraphiteMedium) {
+        spacingFlow = clampf(0.32f + effSpacing * 1.85f, 0.26f, 0.72f);
+    } else if (mode == BrushMode::Oil || mode == BrushMode::Acrylic) {
+        spacingFlow = clampf(0.48f + effSpacing * 1.95f, 0.42f, 0.92f);
+    } else if (mode == BrushMode::Paint) {
+        spacingFlow = clampf(0.45f + effSpacing * 2.10f, 0.40f, 0.95f);
+    }
+
+    const float effAlpha = clampf(alpha * clampf(brushParams_.flow, 0.05f, 1.0f) * spacingFlow, 0.004f, 1.0f);
+    // Zero-allocation per-stroke opacity ceiling via pendingStrokeDeltas_ beforePixels!
+    // Prevents overlapping dabs in a single stroke from self-darkening past the chosen Opacity slider.
+    const bool capStrokeOpacity = !layer.alphaLock &&
+        mode != BrushMode::Eraser && mode != BrushMode::WaterLift && mode != BrushMode::Smudge &&
+        alpha < 0.992f;
+    const float strokeOpacityCap = clampf(alpha, 0.01f, 1.0f);
 
     for (int32_t ty = startTy; ty <= endTy; ++ty) {
         const int32_t tileOriginY = ty * kTileSize;
@@ -1019,27 +1059,41 @@ void AtelierEngine::stampDabLocked(
                 captureTileBeforeStrokeLocked(layer, key);
             }
 
+            const uint8_t* beforePixels = nullptr;
+            if (capStrokeOpacity) {
+                auto bit = pendingStrokeDeltas_.find(key);
+                if (bit != pendingStrokeDeltas_.end() && bit->second.hadBefore &&
+                    bit->second.beforePixels.size() >= kTileBytes) {
+                    beforePixels = bit->second.beforePixels.data();
+                }
+            }
+
             uint8_t* pixels = it->second.pixels.data();
             bool modified = false;
 
             for (int32_t py = py0; py <= py1; ++py) {
                 const float dy = (static_cast<float>(py) + 0.5f) - cy;
                 const float dy2 = dy * dy;
-                const int32_t ly = py - tileOriginY;
-                uint8_t* rowPtr = pixels + (ly * kTileSize * 4);
+                const int32_t lyTile = py - tileOriginY;
+                uint8_t* rowPtr = pixels + (lyTile * kTileSize * 4);
+                const uint8_t* beforeRowPtr = beforePixels ? (beforePixels + (lyTile * kTileSize * 4)) : nullptr;
 
                 for (int32_t px = px0; px <= px1; ++px) {
                     if (selection_.mode != 0 && !isPixelSelectedLocked(px, py)) continue;
                     const float dx = (static_cast<float>(px) + 0.5f) - cx;
                     float dist2 = dx * dx + dy2;
                     float normDist = 0.0f;
+                    float lxLocal = 0.0f;
+                    float lyLocal = 0.0f;
 
-                    if (isAnisotropic) {
+                    if (isAnisotropic || hasCustomKernel || !customTipAlpha_.empty()) {
                         const float rx = dx * cosA - dy * sinA;
                         const float ry = (dx * sinA + dy * cosA) / aspectY;
                         dist2 = rx * rx + ry * ry;
                         if (dist2 > radius2) continue;
                         normDist = std::sqrt(dist2) * invR;
+                        lxLocal = rx * invR;
+                        lyLocal = ry * invR;
                     } else {
                         if (dist2 > radius2) continue;
                         normDist = std::sqrt(dist2) * invR;
@@ -1047,12 +1101,8 @@ void AtelierEngine::stampDabLocked(
 
                     float falloff = 0.0f;
                     if (customTipW_ > 0 && customTipH_ > 0 && !customTipAlpha_.empty()) {
-                        const float rotC = std::cos(-dirAngle);
-                        const float rotS = std::sin(-dirAngle);
-                        const float lx = (dx * rotC - dy * rotS) * invR;
-                        const float ly = (dx * rotS + dy * rotC) * invR;
-                        const float u = (lx * 0.5f + 0.5f) * static_cast<float>(customTipW_ - 1);
-                        const float v = (ly * 0.5f + 0.5f) * static_cast<float>(customTipH_ - 1);
+                        const float u = (lxLocal * 0.5f + 0.5f) * static_cast<float>(customTipW_ - 1);
+                        const float v = (lyLocal * 0.5f + 0.5f) * static_cast<float>(customTipH_ - 1);
                         if (u >= 0.0f && v >= 0.0f && u <= static_cast<float>(customTipW_ - 1) && v <= static_cast<float>(customTipH_ - 1)) {
                             const int32_t ix0 = clampi(static_cast<int32_t>(u), 0, customTipW_ - 1);
                             const int32_t iy0 = clampi(static_cast<int32_t>(v), 0, customTipH_ - 1);
@@ -1067,32 +1117,32 @@ void AtelierEngine::stampDabLocked(
                             falloff = (a00 * (1.0f - fx) + a10 * fx) * (1.0f - fy) + (a01 * (1.0f - fx) + a11 * fx) * fy;
                         }
                     } else if (hasCustomKernel) {
-                        const float rotC = std::cos(-dirAngle);
-                        const float rotS = std::sin(-dirAngle);
-                        const float lx = (dx * rotC - dy * rotS) * invR;
-                        const float ly = (dx * rotS + dy * rotC) * invR;
-                        falloff = evalStampKernel(brushParams_.kernel, lx, ly, innerEdge, stampSeed, px, py);
+                        falloff = evalStampKernel(brushParams_.kernel, lxLocal, lyLocal, innerEdge, stampSeed, px, py);
                     } else {
                         falloff = 1.0f - smoothstep(innerEdge, 1.0f, normDist);
                     }
 
                     // Watercolor capillary edge pigment bloom
                     if (mode == BrushMode::Watercolor) {
-                        const float edgeRing = 1.0f + 0.42f * smoothstep(0.62f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
+                        const float edgeRing = 1.0f + 0.36f * smoothstep(0.62f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
                         falloff *= edgeRing;
                     }
                     // Multi-Bristle Reservoir modulation for Oil, Acrylic & Bristle Spread fan
                     int32_t bristleIdx = -1;
-                    if (useBristle && !hasCustomKernel && customTipAlpha_.empty()) {
+                    if (useBristle && customTipAlpha_.empty()) {
                         const float perp = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
                         const float uPerp = clampf((perp * invR) * 0.5f + 0.5f, 0.0f, 0.999f);
                         bristleIdx = clampi(static_cast<int32_t>(uPerp * StrokeState::kBristleCount), 0, StrokeState::kBristleCount - 1);
-                        const float spread = std::max(0.35f, brushParams_.bristleSpread);
-                        const float freq = 1.25f + spread * 1.45f;
-                        const float depth = 0.28f + spread * 0.42f;
-                        const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(perp * freq));
                         const float bLoad = useBristleReservoir ? stroke_.bristleLoad[bristleIdx] : 1.0f;
-                        falloff *= streak * (0.45f + 0.55f * bLoad);
+                        if (!hasCustomKernel) {
+                            const float spread = std::max(0.35f, brushParams_.bristleSpread);
+                            const float freq = 1.25f + spread * 1.45f;
+                            const float depth = 0.28f + spread * 0.42f;
+                            const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(perp * freq));
+                            falloff *= streak * (0.45f + 0.55f * bLoad);
+                        } else {
+                            falloff *= (0.55f + 0.45f * bLoad);
+                        }
                     }
                     // Custom Bitmap Grain or Paper Tooth interaction
                     if (customGrainW_ > 0 && customGrainH_ > 0 && !customGrainAlpha_.empty()) {
@@ -1103,17 +1153,18 @@ void AtelierEngine::stampDabLocked(
                         falloff *= (1.0f - gMix) + gVal * gMix;
                     } else if (useGrain || brushParams_.grainAmount > 0.05f) {
                         const float tooth = samplePaperTooth(paperPreset_, px, py);
+                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.52f;
                         const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
-                            ? (0.28f + 0.42f * (1.0f - effAlpha))
-                            : (mode == BrushMode::Pencil ? 0.16f + tilt * 0.25f : 0.0f);
+                            ? clampf(0.24f + 0.36f * pressLift, 0.10f, 0.62f)
+                            : (mode == BrushMode::Pencil ? clampf(0.18f + 0.30f * pressLift + tilt * 0.18f, 0.08f, 0.62f) : 0.0f);
                         const float gMask = mode == BrushMode::Watercolor
-                            ? (0.72f + 0.38f * tooth)
-                            : clampf((tooth - threshold) / std::max(0.08f, 1.0f - threshold), 0.12f, 1.0f);
-                        const float gMix = useGrain ? 1.0f : clampf(brushParams_.grainAmount * 0.65f, 0.0f, 1.0f);
+                            ? (0.74f + 0.34f * tooth)
+                            : clampf((tooth - threshold) / std::max(0.10f, 1.0f - threshold), 0.10f, 1.0f);
+                        const float gMix = clampf(brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : (useGrain ? 0.65f : 0.0f), 0.0f, 1.0f);
                         falloff *= (1.0f - gMix) + gMask * gMix;
                     }
 
-                    const float a = clampf(effAlpha * falloff, 0.0f, 1.0f);
+                    float a = clampf(effAlpha * falloff, 0.0f, 1.0f);
                     if (a <= 0.001f) continue;
 
                     // Multi-Color Ribbon mode or Per-Bristle Oil Reservoir pigment carryover
@@ -1141,7 +1192,7 @@ void AtelierEngine::stampDabLocked(
                         if (mit == layer.maskTiles.end()) {
                             mit = layer.maskTiles.emplace(key, std::vector<uint8_t>(static_cast<std::size_t>(kTileSize) * kTileSize, 255)).first;
                         }
-                        const std::size_t mIdx = static_cast<std::size_t>(ly) * kTileSize + static_cast<std::size_t>(px - tileOriginX);
+                        const std::size_t mIdx = static_cast<std::size_t>(lyTile) * kTileSize + static_cast<std::size_t>(px - tileOriginX);
                         const float curM = static_cast<float>(mit->second[mIdx]) * (1.0f / 255.0f);
                         const float lum = (0.299f * pixSrcR + 0.587f * pixSrcG + 0.114f * pixSrcB) * (1.0f / 255.0f);
                         const bool hideMask = (mode == BrushMode::Eraser) || (lum < 0.35f);
@@ -1151,9 +1202,22 @@ void AtelierEngine::stampDabLocked(
                         continue;
                     }
 
-                    uint8_t* p = rowPtr + ((px - tileOriginX) * 4);
+                    const int32_t colOff = (px - tileOriginX) * 4;
+                    uint8_t* p = rowPtr + colOff;
                     const float dA = static_cast<float>(p[3]) * (1.0f / 255.0f);
                     if (layer.alphaLock && dA <= 0.001f) continue;
+
+                    // Apply zero-allocation per-stroke opacity ceiling against beforePixels so overlapping dabs never over-darken
+                    if (capStrokeOpacity) {
+                        const float beforeA = beforeRowPtr ? (static_cast<float>(beforeRowPtr[colOff + 3]) * (1.0f / 255.0f)) : 0.0f;
+                        const float maxStrokeA = beforeA + strokeOpacityCap * (1.0f - beforeA);
+                        if (dA >= maxStrokeA - 0.0015f) continue;
+                        const float uncappedOutA = a + dA * (1.0f - a);
+                        if (uncappedOutA > maxStrokeA) {
+                            a = clampf((maxStrokeA - dA) / std::max(0.001f, 1.0f - dA), 0.0f, a);
+                            if (a <= 0.001f) continue;
+                        }
+                    }
 
                     const float invA = 1.0f - a;
 
@@ -1199,11 +1263,28 @@ void AtelierEngine::stampDabLocked(
                         const float invBlend = 1.0f - blend;
                         const bool keepAlpha = layer.alphaLock || (brushParams_.blendSubMode == 2);
                         const float nextA = keepAlpha ? dA : (smudgeA * blend + dA * invBlend);
-                        const float targetA = keepAlpha ? dA : smudgeA;
-                        p[0] = floatToByte((smudgeR * targetA) * blend + dR * invBlend);
-                        p[1] = floatToByte((smudgeG * targetA) * blend + dG * invBlend);
-                        p[2] = floatToByte((smudgeB * targetA) * blend + dB * invBlend);
-                        p[3] = floatToByte(nextA);
+                        const bool useKmSmudge = (brushParams_.kmMix || brushParams_.blendSubMode == 2) && dA > 0.02f && smudgeA > 0.02f;
+                        if (useKmSmudge) {
+                            const float invDA = 1.0f / dA;
+                            const uint8_t dR8 = floatToByte(clampf(dR * invDA, 0.0f, 1.0f));
+                            const uint8_t dG8 = floatToByte(clampf(dG * invDA, 0.0f, 1.0f));
+                            const uint8_t dB8 = floatToByte(clampf(dB * invDA, 0.0f, 1.0f));
+                            const uint8_t sR8 = floatToByte(clampf(smudgeR, 0.0f, 1.0f));
+                            const uint8_t sG8 = floatToByte(clampf(smudgeG, 0.0f, 1.0f));
+                            const uint8_t sB8 = floatToByte(clampf(smudgeB, 0.0f, 1.0f));
+                            uint8_t mR8 = sR8, mG8 = sG8, mB8 = sB8;
+                            mixKubelkaMunk7BandRgb(dR8, dG8, dB8, sR8, sG8, sB8, clampf(blend, 0.0f, 1.0f), mR8, mG8, mB8);
+                            p[0] = floatToByte((static_cast<float>(mR8) * (1.0f / 255.0f)) * nextA);
+                            p[1] = floatToByte((static_cast<float>(mG8) * (1.0f / 255.0f)) * nextA);
+                            p[2] = floatToByte((static_cast<float>(mB8) * (1.0f / 255.0f)) * nextA);
+                            p[3] = floatToByte(nextA);
+                        } else {
+                            const float targetA = keepAlpha ? dA : smudgeA;
+                            p[0] = floatToByte((smudgeR * targetA) * blend + dR * invBlend);
+                            p[1] = floatToByte((smudgeG * targetA) * blend + dG * invBlend);
+                            p[2] = floatToByte((smudgeB * targetA) * blend + dB * invBlend);
+                            p[3] = floatToByte(nextA);
+                        }
                     } else if (useKM) {
                         if (dA <= 0.005f) {
                             p[0] = floatToByte(pixSrcRf * a);
@@ -1315,12 +1396,31 @@ bool AtelierEngine::beginStrokeEx(
     const uint8_t srcR = static_cast<uint8_t>((argb >> 16) & 0xFFu);
     const uint8_t srcG = static_cast<uint8_t>((argb >> 8) & 0xFFu);
     const uint8_t srcB = static_cast<uint8_t>(argb & 0xFFu);
-    const float tiltBoost = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal)
+
+    // Per-brush pressure-to-size & pressure-to-opacity calibration matching webapp brushes.ts
+    float sizeP = 0.30f + 0.70f * p;
+    float opP = 0.65f + 0.35f * p;
+    switch (mode) {
+        case BrushMode::Rotring:     sizeP = 0.84f + 0.16f * p; opP = 0.92f + 0.08f * p; break;
+        case BrushMode::Calligraphy: sizeP = 0.14f + 0.86f * p; opP = 0.88f + 0.12f * p; break;
+        case BrushMode::Marker:      sizeP = 0.86f + 0.14f * p; opP = 0.84f + 0.16f * p; break;
+        case BrushMode::Pencil:
+        case BrushMode::Charcoal:
+        case BrushMode::Pastel:      sizeP = 0.34f + 0.66f * p; opP = 0.24f + 0.76f * std::pow(p, 0.88f); break;
+        case BrushMode::Airbrush:    sizeP = 0.55f + 0.45f * p; opP = 0.18f + 0.82f * p; break;
+        case BrushMode::Watercolor:  sizeP = 0.42f + 0.58f * p; opP = 0.32f + 0.68f * p; break;
+        case BrushMode::Oil:
+        case BrushMode::Acrylic:     sizeP = 0.38f + 0.62f * p; opP = 0.54f + 0.46f * p; break;
+        case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * p; opP = 0.50f + 0.50f * p; break;
+        default: break;
+    }
+    const float tiltBoost = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
         ? (1.0f + stroke_.lastTilt * 1.15f)
-        : (1.0f + stroke_.lastTilt * 0.35f);
-    const float startTaper = 1.0f - clampf(brushParams_.taper * 0.35f, 0.0f, 0.35f);
-    const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * p) * tiltBoost * startTaper);
-    stampWithSymmetryLocked(*layer, x, y, radius, stroke_.baseOpacity, stroke_.hardness, srcR, srcG, srcB, azimuth, stroke_.lastTilt, mode);
+        : (1.0f + stroke_.lastTilt * 0.30f);
+    const float startTaper = 1.0f - clampf(brushParams_.taper * 0.42f, 0.0f, 0.42f);
+    const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * startTaper);
+    const float dabOpacity = clampf(stroke_.baseOpacity * opP, 0.015f, 1.0f);
+    stampWithSymmetryLocked(*layer, x, y, radius, dabOpacity, stroke_.hardness, srcR, srcG, srcB, azimuth, stroke_.lastTilt, mode);
     return true;
 }
 
@@ -1452,12 +1552,29 @@ int32_t AtelierEngine::moveStroke(
         }
         const float pp = startP + (nextP - startP) * t;
         const float tt = startTilt + (nextTilt - startTilt) * t;
-        const float tiltBoost = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal)
+        float sizeP = 0.30f + 0.70f * pp;
+        float opP = 0.65f + 0.35f * pp;
+        switch (stroke_.mode) {
+            case BrushMode::Rotring:     sizeP = 0.84f + 0.16f * pp; opP = 0.92f + 0.08f * pp; break;
+            case BrushMode::Calligraphy: sizeP = 0.14f + 0.86f * pp; opP = 0.88f + 0.12f * pp; break;
+            case BrushMode::Marker:      sizeP = 0.86f + 0.14f * pp; opP = 0.84f + 0.16f * pp; break;
+            case BrushMode::Pencil:
+            case BrushMode::Charcoal:
+            case BrushMode::Pastel:      sizeP = 0.34f + 0.66f * pp; opP = 0.24f + 0.76f * std::pow(pp, 0.88f); break;
+            case BrushMode::Airbrush:    sizeP = 0.55f + 0.45f * pp; opP = 0.18f + 0.82f * pp; break;
+            case BrushMode::Watercolor:  sizeP = 0.42f + 0.58f * pp; opP = 0.32f + 0.68f * pp; break;
+            case BrushMode::Oil:
+            case BrushMode::Acrylic:     sizeP = 0.38f + 0.62f * pp; opP = 0.54f + 0.46f * pp; break;
+            case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * pp; opP = 0.50f + 0.50f * pp; break;
+            default: break;
+        }
+        const float tiltBoost = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal || stroke_.mode == BrushMode::Pastel)
             ? (1.0f + tt * 1.15f)
-            : (1.0f + tt * 0.35f);
-        const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * pp) * tiltBoost * velScale);
+            : (1.0f + tt * 0.30f);
+        const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * velScale);
+        const float dabOpacity = clampf(stroke_.baseOpacity * opP, 0.015f, 1.0f);
         stroke_.strokeDist += stepTravel;
-        stampWithSymmetryLocked(*layer, px, py, radius, stroke_.baseOpacity, stroke_.hardness, srcR, srcG, srcB, dirAngle, tt, stroke_.mode);
+        stampWithSymmetryLocked(*layer, px, py, radius, dabOpacity, stroke_.hardness, srcR, srcG, srcB, dirAngle, tt, stroke_.mode);
     }
 
     stroke_.lastX = nextX;
@@ -1484,17 +1601,21 @@ void AtelierEngine::endStroke() {
             const float nx = stroke_.lastVelX / speed;
             const float ny = stroke_.lastVelY / speed;
             const float tailLen = clampf(speed * 14.0f * brushParams_.taper, 2.0f, stroke_.baseSize * 2.2f);
-            const int32_t tailSteps = clampi(static_cast<int32_t>(std::ceil(tailLen / std::max(1.0f, stroke_.baseSize * 0.22f))), 2, 8);
+            const int32_t tailSteps = clampi(static_cast<int32_t>(std::ceil(tailLen / std::max(1.0f, stroke_.baseSize * 0.20f))), 2, 8);
             const uint8_t srcR = static_cast<uint8_t>((stroke_.argb >> 16) & 0xFFu);
             const uint8_t srcG = static_cast<uint8_t>((stroke_.argb >> 8) & 0xFFu);
             const uint8_t srcB = static_cast<uint8_t>(stroke_.argb & 0xFFu);
-            const float baseR = std::max(0.45f, stroke_.baseSize * 0.5f * (0.25f + 0.75f * stroke_.smoothedPressure));
+            const float pp = stroke_.smoothedPressure;
+            const float sizeP = (stroke_.mode == BrushMode::Rotring) ? (0.84f + 0.16f * pp)
+                : (stroke_.mode == BrushMode::Calligraphy ? (0.14f + 0.86f * pp)
+                : (stroke_.mode == BrushMode::Marker ? (0.86f + 0.14f * pp) : (0.34f + 0.66f * pp)));
+            const float baseR = std::max(0.45f, stroke_.baseSize * 0.5f * sizeP);
             for (int32_t i = 1; i <= tailSteps; ++i) {
                 const float frac = static_cast<float>(i) / static_cast<float>(tailSteps);
                 const float fade = (1.0f - frac) * (1.0f - frac);
                 const float px = stroke_.lastX + nx * (tailLen * frac);
                 const float py = stroke_.lastY + ny * (tailLen * frac);
-                const float r = std::max(0.35f, baseR * (0.12f + 0.88f * fade));
+                const float r = std::max(0.35f, baseR * (0.10f + 0.90f * fade));
                 const float op = stroke_.baseOpacity * (0.15f + 0.85f * fade);
                 stampWithSymmetryLocked(*layer, px, py, r, op, stroke_.hardness, srcR, srcG, srcB, stroke_.lastDirAngle, stroke_.lastTilt, stroke_.mode);
             }

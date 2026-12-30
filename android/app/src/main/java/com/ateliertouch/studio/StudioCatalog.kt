@@ -37,6 +37,12 @@ data class BrushCatalogEntry(
     val defaultWetMix: Float = 0.0f,
     val defaultKmMix: Boolean = false,
     val isUtility: Boolean = false,
+    val defaultRoundness: Float = 1.0f,
+    val defaultAngleDeg: Float = 0.0f,
+    val defaultAngleJitter: Float = 0.0f,
+    val defaultSizeJitter: Float = 0.0f,
+    val defaultOpacityJitter: Float = 0.0f,
+    val defaultPaintLoad: Float = 1.0f,
 )
 
 data class BrushVariantPreset(
@@ -153,25 +159,25 @@ data class EffectDescriptor(
 object StudioCatalog {
     // 61 procedural brushes + 3 studio utilities (eraser, blend, fill handled as tools/utilities)
     val ALL_BRUSHES: List<BrushCatalogEntry> = listOf(
-        // --- SKETCH ---
-        BrushCatalogEntry("pencil", "Pencil", "Pencil", BrushCategory.SKETCH, "Fine graphite pencil with tilt shading.", NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.KERNEL_PENCIL_GRAIN, 12f, 0.85f, 0.65f, 0.12f, 0f, 0.55f, 0.82f, 0.55f),
-        BrushCatalogEntry("pen", "Rotring", "Rotring", BrushCategory.SKETCH, "Precision technical pen with crisp ink lines.", NativeEngineBridge.BRUSH_ROTRING, NativeEngineBridge.KERNEL_TECHNICAL_INK, 7f, 0.98f, 0.95f, 0.08f, 0f, 0.25f, 1.0f, 0.02f),
-        BrushCatalogEntry("ink", "Pen Brush", "Ink", BrushCategory.SKETCH, "Fluid calligraphy brush pen reactive to pressure.", NativeEngineBridge.BRUSH_CALLIGRAPHY, NativeEngineBridge.KERNEL_CALLIGRAPHY_NIB, 18f, 0.96f, 0.88f, 0.10f, 0f, 0.72f, 0.96f, 0.05f),
-        BrushCatalogEntry("marker", "Felt Pen", "Marker", BrushCategory.SKETCH, "Smooth layering alcohol chisel marker.", NativeEngineBridge.BRUSH_MARKER, NativeEngineBridge.KERNEL_CHISEL_MARKER, 28f, 0.70f, 0.82f, 0.12f, 0f, 0.20f, 0.70f, 0.08f),
-        BrushCatalogEntry("charcoal", "Charcoal", "Charcoal", BrushCategory.SKETCH, "Velvety compressed charcoal with dusty shading.", NativeEngineBridge.BRUSH_CHARCOAL, NativeEngineBridge.KERNEL_CHARCOAL_DUST, 34f, 0.78f, 0.48f, 0.16f, 0.06f, 0.40f, 0.75f, 0.72f),
-        BrushCatalogEntry("pastel", "Oil Pastel", "Pastel", BrushCategory.SKETCH, "Rich textured oil pastel with buttery tooth.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_PASTEL_WAX, 30f, 0.82f, 0.58f, 0.15f, 0.04f, 0.35f, 0.80f, 0.68f),
-        BrushCatalogEntry("crayon", "Crayon", "Crayon", BrushCategory.SKETCH, "Waxy paper-tooth dry crayon with organic edges.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_CRAYON_ROUGH, 24f, 0.84f, 0.62f, 0.15f, 0.05f, 0.30f, 0.82f, 0.76f),
+        // --- SKETCH (calibrated to webapp brushes.ts) ---
+        BrushCatalogEntry("pencil", "Pencil", "Pencil", BrushCategory.SKETCH, "Porous graphite pencil with warm paper tooth & tilt shading.", NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.KERNEL_PENCIL_GRAIN, 12f, 0.90f, 0.56f, 0.075f, 0.05f, 0.28f, 0.78f, 0.72f, defaultRoundness = 0.84f, defaultAngleJitter = 0.75f, defaultSizeJitter = 0.12f, defaultOpacityJitter = 0.14f),
+        BrushCatalogEntry("pen", "Rotring", "Rotring", BrushCategory.SKETCH, "Precision technical pen with crisp ink lines.", NativeEngineBridge.BRUSH_ROTRING, NativeEngineBridge.KERNEL_TECHNICAL_INK, 6f, 0.98f, 0.96f, 0.055f, 0f, 0.16f, 1.0f, 0.0f),
+        BrushCatalogEntry("ink", "Pen Brush", "Ink", BrushCategory.SKETCH, "Fluid calligraphy brush pen reactive to pressure.", NativeEngineBridge.BRUSH_CALLIGRAPHY, NativeEngineBridge.KERNEL_CALLIGRAPHY_NIB, 18f, 0.98f, 0.90f, 0.06f, 0f, 0.78f, 0.98f, 0.04f, defaultRoundness = 0.34f, defaultAngleDeg = -32f),
+        BrushCatalogEntry("marker", "Felt Pen", "Marker", BrushCategory.SKETCH, "Smooth layering alcohol chisel marker.", NativeEngineBridge.BRUSH_MARKER, NativeEngineBridge.KERNEL_CHISEL_MARKER, 28f, 0.62f, 0.84f, 0.08f, 0f, 0.12f, 0.82f, 0.06f, defaultRoundness = 0.42f, defaultAngleDeg = -28f),
+        BrushCatalogEntry("charcoal", "Charcoal", "Charcoal", BrushCategory.SKETCH, "Velvety compressed charcoal with dusty shading.", NativeEngineBridge.BRUSH_CHARCOAL, NativeEngineBridge.KERNEL_CHARCOAL_DUST, 32f, 0.82f, 0.44f, 0.095f, 0.06f, 0.32f, 0.76f, 0.78f, defaultRoundness = 0.78f, defaultAngleJitter = 0.85f, defaultSizeJitter = 0.14f, defaultOpacityJitter = 0.18f),
+        BrushCatalogEntry("pastel", "Oil Pastel", "Pastel", BrushCategory.SKETCH, "Rich textured oil pastel with buttery tooth.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_PASTEL_WAX, 28f, 0.86f, 0.56f, 0.09f, 0.04f, 0.24f, 0.84f, 0.72f, defaultRoundness = 0.76f, defaultAngleJitter = 0.55f, defaultSizeJitter = 0.08f),
+        BrushCatalogEntry("crayon", "Crayon", "Crayon", BrushCategory.SKETCH, "Waxy paper-tooth dry crayon with organic edges.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_CRAYON_ROUGH, 24f, 0.86f, 0.60f, 0.095f, 0.05f, 0.24f, 0.82f, 0.80f, defaultRoundness = 0.82f, defaultAngleJitter = 0.65f, defaultSizeJitter = 0.10f),
 
-        // --- PAINT ---
-        BrushCatalogEntry("brush", "Brush", "Brush", BrushCategory.PAINT, "Smooth studio round brush with pressure taper.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ROUND, 26f, 0.92f, 0.68f, 0.14f, 0f, 0.55f, 0.90f, 0.12f),
-        BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with live capillary physics.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.58f, 0.32f, 0.18f, 0.04f, 0.30f, 0.55f, 0.50f, 0.58f, true),
-        BrushCatalogEntry("clear_water", "Clear Water", "H2O", BrushCategory.PAINT, "Pre-wet puddles & reactivate settled watercolor pigment.", NativeEngineBridge.BRUSH_CLEAR_WATER, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 58f, 0.72f, 0.24f, 0.16f, 0.02f, 0.20f, 0.70f, 0.30f, 0.95f, false),
-        BrushCatalogEntry("water_lift", "Thirsty Lift", "Lift", BrushCategory.PAINT, "Blot & lift soft highlights off paper peaks.", NativeEngineBridge.BRUSH_WATER_LIFT, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 40f, 0.65f, 0.30f, 0.16f, 0.02f, 0.25f, 0.65f, 0.55f, 0.45f, false),
-        BrushCatalogEntry("oil", "Oil", "Oil", BrushCategory.PAINT, "Wet bristle brush with Kubelka-Munk pigment mixing.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_OIL_BRISTLE, 34f, 0.88f, 0.58f, 0.14f, 0.02f, 0.40f, 0.85f, 0.38f, 0.62f, true),
-        BrushCatalogEntry("acrylic", "Acrylic", "Acrylic", BrushCategory.PAINT, "Thick opaque acrylic flat with bristle coverage.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_ACRYLIC_FLAT, 32f, 0.95f, 0.78f, 0.14f, 0f, 0.35f, 0.95f, 0.25f, 0.22f, true),
-        BrushCatalogEntry("gouache", "Gouache Matte", "Gouache", BrushCategory.PAINT, "Velvety opaque matte flat poster paint.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_GOUACHE_MATTE, 30f, 0.96f, 0.80f, 0.13f, 0f, 0.30f, 0.96f, 0.28f, 0.10f, true),
-        BrushCatalogEntry("paletteKnife", "Palette Knife", "Knife", BrushCategory.PAINT, "Sculpted impasto paint slab and steel streaks.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_PALETTE_KNIFE, 48f, 0.90f, 0.84f, 0.16f, 0.03f, 0.20f, 0.88f, 0.32f, 0.70f, true),
-        BrushCatalogEntry("airbrush", "Airbrush", "Air", BrushCategory.PAINT, "Soft feathered spray cone with fine mist.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_AIRBRUSH_MIST, 64f, 0.42f, 0.10f, 0.12f, 0.06f, 0.20f, 0.38f, 0.08f),
+        // --- PAINT (calibrated to webapp brushes.ts) ---
+        BrushCatalogEntry("brush", "Brush", "Brush", BrushCategory.PAINT, "Smooth studio round brush with pressure taper.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ROUND, 26f, 0.92f, 0.68f, 0.08f, 0f, 0.52f, 0.90f, 0.10f),
+        BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with live capillary physics.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.56f, 0.28f, 0.10f, 0.03f, 0.24f, 0.58f, 0.48f, 0.58f, true, defaultRoundness = 0.88f, defaultAngleJitter = 0.60f),
+        BrushCatalogEntry("clear_water", "Clear Water", "H2O", BrushCategory.PAINT, "Pre-wet puddles & reactivate settled watercolor pigment.", NativeEngineBridge.BRUSH_CLEAR_WATER, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 58f, 0.72f, 0.24f, 0.12f, 0.02f, 0.20f, 0.70f, 0.30f, 0.95f, false),
+        BrushCatalogEntry("water_lift", "Thirsty Lift", "Lift", BrushCategory.PAINT, "Blot & lift soft highlights off paper peaks.", NativeEngineBridge.BRUSH_WATER_LIFT, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 40f, 0.65f, 0.30f, 0.12f, 0.02f, 0.25f, 0.65f, 0.55f, 0.45f, false),
+        BrushCatalogEntry("oil", "Oil", "Oil", BrushCategory.PAINT, "Wet bristle brush with Kubelka-Munk pigment mixing.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_OIL_BRISTLE, 34f, 0.90f, 0.60f, 0.085f, 0.02f, 0.34f, 0.88f, 0.36f, 0.64f, true, defaultRoundness = 0.68f, defaultPaintLoad = 0.86f),
+        BrushCatalogEntry("acrylic", "Acrylic", "Acrylic", BrushCategory.PAINT, "Thick opaque acrylic flat with bristle coverage.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_ACRYLIC_FLAT, 32f, 0.95f, 0.78f, 0.085f, 0f, 0.30f, 0.94f, 0.24f, 0.24f, true, defaultRoundness = 0.62f, defaultPaintLoad = 0.92f),
+        BrushCatalogEntry("gouache", "Gouache Matte", "Gouache", BrushCategory.PAINT, "Velvety opaque matte flat poster paint.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_GOUACHE_MATTE, 30f, 0.96f, 0.80f, 0.08f, 0f, 0.26f, 0.95f, 0.28f, 0.12f, true, defaultRoundness = 0.74f, defaultPaintLoad = 0.95f),
+        BrushCatalogEntry("paletteKnife", "Palette Knife", "Knife", BrushCategory.PAINT, "Sculpted impasto paint slab and steel streaks.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_PALETTE_KNIFE, 48f, 0.92f, 0.88f, 0.09f, 0.02f, 0.16f, 0.90f, 0.28f, 0.72f, true, defaultRoundness = 0.36f, defaultPaintLoad = 0.84f),
+        BrushCatalogEntry("airbrush", "Airbrush", "Air", BrushCategory.PAINT, "Soft feathered spray cone with fine mist.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_AIRBRUSH_MIST, 64f, 0.45f, 0.06f, 0.08f, 0.04f, 0.16f, 0.40f, 0.04f),
 
         // --- NATURE ---
         BrushCatalogEntry("grass", "Grass", "Grass", BrushCategory.NATURE, "Organic tapered grass blades along your path.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_GRASS_BLADE, 38f, 0.92f, 0.78f, 0.34f, 0.35f, 0.50f, 0.90f, 0.15f),
@@ -233,8 +239,8 @@ object StudioCatalog {
         BrushCatalogEntry("bokeh", "Bokeh & Lens", "Bokeh", BrushCategory.FX, "Creamy photographic light bokeh orbs.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_BOKEH_DISC, 72f, 0.48f, 0.45f, 0.62f, 0.68f, 0.0f, 0.46f, 0.0f),
 
         // --- UTILITIES (for dock slot assignment) ---
-        BrushCatalogEntry("eraser", "Eraser", "Eraser", BrushCategory.SKETCH, "Clean active-layer eraser.", NativeEngineBridge.BRUSH_ERASER, NativeEngineBridge.KERNEL_ROUND, 36f, 1.0f, 0.82f, 0.12f, 0f, 0.20f, 1.0f, 0.0f, isUtility = true),
-        BrushCatalogEntry("blend", "Smudge / Blend", "Blend", BrushCategory.PAINT, "Smudge & diffuse underlying pigment.", NativeEngineBridge.BRUSH_SMUDGE, NativeEngineBridge.KERNEL_ROUND, 38f, 0.75f, 0.38f, 0.14f, 0f, 0.20f, 0.72f, 0.10f, defaultWetMix = 0.8f, isUtility = true),
+        BrushCatalogEntry("eraser", "Eraser", "Eraser", BrushCategory.SKETCH, "Clean active-layer eraser.", NativeEngineBridge.BRUSH_ERASER, NativeEngineBridge.KERNEL_ROUND, 36f, 1.0f, 0.86f, 0.08f, 0f, 0.12f, 1.0f, 0.0f, isUtility = true),
+        BrushCatalogEntry("blend", "Smudge / Blend", "Blend", BrushCategory.PAINT, "Smudge & diffuse underlying pigment.", NativeEngineBridge.BRUSH_SMUDGE, NativeEngineBridge.KERNEL_ROUND, 38f, 0.72f, 0.32f, 0.09f, 0f, 0.18f, 0.76f, 0.12f, defaultWetMix = 0.8f, defaultKmMix = true, isUtility = true),
     )
 
     val BRUSH_BY_ID: Map<String, BrushCatalogEntry> = ALL_BRUSHES.associateBy { it.id }

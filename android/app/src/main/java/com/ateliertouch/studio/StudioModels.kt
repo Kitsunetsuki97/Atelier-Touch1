@@ -134,12 +134,20 @@ data class BrushTuningState(
     val opacity: Float = 0.90f,
     val flow: Float = 0.88f,
     val hardness: Float = 0.68f,
-    val spacing: Float = 0.14f,
+    val spacing: Float = 0.08f,
     val scatter: Float = 0.0f,
     val taper: Float = 0.45f,
-    val grainAmount: Float = 0.35f,
+    val grainAmount: Float = 0.55f,
     val wetMix: Float = 0.0f,
     val kmMix: Boolean = false,
+    val roundness: Float = 1.0f,
+    val angleDeg: Float = 0.0f,
+    val angleJitter: Float = 0.0f,
+    val sizeJitter: Float = 0.0f,
+    val opacityJitter: Float = 0.0f,
+    val hueJitter: Float = 0.0f,
+    val paintLoad: Float = 1.0f,
+    val dashStyle: Int = 0,
 )
 
 data class ProjectEntry(
@@ -245,6 +253,20 @@ enum class UiScaleMode(val label: String, val scale: Float) {
     COMPACT("Compact", 0.88f),
     BALANCED("Balanced", 1.0f),
     LARGE("Large", 1.14f),
+}
+
+enum class SideExtrasAction(val label: String) {
+    QUICK_MENU("QuickMenu"),
+    EYEDROPPER("Dropper"),
+    COPY_PASTE("Copy/Paste"),
+}
+
+enum class PaperDisplayTint(val label: String, val overlayArgb: Long) {
+    WHITE("White", 0x00000000L),
+    CREAM("Cream", 0x1AF6E4B8L),
+    SEPIA("Sepia", 0x24D8B580L),
+    COOL("Cool", 0x16B4D2EAL),
+    SLATE("Slate", 0x207D8B9EL),
 }
 
 data class FingerOffsetState(
@@ -519,6 +541,13 @@ data class StudioUiState(
     val pendingWatchFiles: List<String> = emptyList(),
     val watchPromptDismissed: Boolean = false,
     val recoveredSessionBanner: Boolean = false,
+    // Intuitive Webapp Interaction Parity State
+    val fullscreenUiHidden: Boolean = false,
+    val isActivelyDrawing: Boolean = false,
+    val fadeWhileDrawing: Boolean = true,
+    val brushOutlineEnabled: Boolean = true,
+    val sideExtrasAction: SideExtrasAction = SideExtrasAction.QUICK_MENU,
+    val paperDisplayTint: PaperDisplayTint = PaperDisplayTint.WHITE,
 )
 
 data class ImportedAbrBrush(
