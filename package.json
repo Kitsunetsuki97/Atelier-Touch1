@@ -9,7 +9,9 @@
     "start": "NODE_ENV=production node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && python3 scripts/check_android_kotlin.py",
+    "check:kotlin": "python3 scripts/check_android_kotlin.py",
+    "hooks:install": "git config core.hooksPath .githooks && chmod +x .githooks/pre-push scripts/check_android_kotlin.py",
     "android:sync": "npm run build && rm -rf android/app/src/main/assets/public && mkdir -p android/app/src/main/assets && cp -r dist android/app/src/main/assets/public",
     "android:build": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "android:release": "npm run android:sync && cd android && ./gradlew assembleRelease"

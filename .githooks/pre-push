@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+echo "[pre-push] Running Atelier Touch Android Kotlin verification..."
+python3 "${REPO_ROOT}/scripts/check_android_kotlin.py" --compile
+echo "[pre-push] Kotlin check passed. Proceeding with push."

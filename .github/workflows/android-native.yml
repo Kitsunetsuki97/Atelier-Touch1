@@ -63,6 +63,9 @@ jobs:
         fi
         echo "Verified zero WebView, Capacitor, Cordova, and dist/ staging."
 
+    - name: Pre-flight Kotlin contract, enum, visibility & import check
+      run: python3 scripts/check_android_kotlin.py
+
     - name: Set up JDK 21
       uses: actions/setup-java@v5
       with:

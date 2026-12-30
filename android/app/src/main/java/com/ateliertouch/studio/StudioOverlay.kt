@@ -1555,7 +1555,7 @@ fun StudioOverlay(
                 onExport = onExport,
                 ext = ext,
                 onClose = onToggleRightDrawer,
-                onOpenHelp = { onSetModal(ActiveModal.HELP) },
+                onOpenHelp = { onSetModal(ActiveModal.HELP_GUIDE) },
                 onToggleVectorInk = onToggleVectorInk,
             )
         }
