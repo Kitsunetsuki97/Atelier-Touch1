@@ -1,12 +1,20 @@
 package com.ateliertouch.studio
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -475,8 +483,9 @@ fun StudioOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -643,12 +652,19 @@ fun StudioOverlay(
         }
         AnimatedVisibility(
             visible = state.showTopMenuDrop && !state.topBarCollapsed,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+            ) + fadeIn(tween(150)),
+            exit = scaleOut(
+                targetScale = 0.95f,
+                animationSpec = tween(120),
+            ) + fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .displayCutoutPadding()
                 .statusBarsPadding()
-                .padding(top = 56.dp),
+                .padding(top = 68.dp),
         ) {
             TopCenterDropdownCard(
                 state = state,
@@ -682,8 +698,9 @@ fun StudioOverlay(
                 onStop = onPoseTimerStop,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(top = if (state.toolMode != ToolMode.BRUSH || state.hasSelection) 114.dp else 54.dp),
+                    .padding(top = if (state.toolMode != ToolMode.BRUSH || state.hasSelection) 126.dp else 68.dp),
             )
         }
 
@@ -692,8 +709,9 @@ fun StudioOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(top = 56.dp, start = 58.dp, end = 16.dp),
+                    .padding(top = 68.dp, start = 58.dp, end = 16.dp),
             ) {
                 ContextToolSubBar(
                     state = state,
@@ -1292,37 +1310,53 @@ fun StudioOverlay(
                                 val isActive = state.toolMode == ToolMode.BRUSH && state.activeDockSlot == idx
                                 val latestActive by rememberUpdatedState(isActive)
                                 val liftY by animateDpAsState(
-                                    targetValue = if (isActive) (-4).dp else 0.dp,
+                                    targetValue = if (isActive) (-7).dp else 0.dp,
                                     animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium,
+                                        dampingRatio = 0.72f,
+                                        stiffness = 480f,
                                     ),
                                     label = "dockLift",
                                 )
                                 val toolScale by animateFloatAsState(
                                     targetValue = if (isActive) 1.08f else 1.0f,
                                     animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium,
+                                        dampingRatio = 0.74f,
+                                        stiffness = 480f,
                                     ),
                                     label = "dockScale",
                                 )
-                                val activeHighlightBg = if (palette.isDark) Color(0x1EFFFFFF) else Color(0x11141418)
-                                val activeHighlightBorder = if (palette.isDark) Color(0x30FFFFFF) else Color(0x20141418)
+                                val activeHighlightBg by animateColorAsState(
+                                    targetValue = if (isActive) {
+                                        if (palette.isDark) Color(0x1EFFFFFF) else Color(0x11141418)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    animationSpec = tween(160),
+                                    label = "dockSlotBg",
+                                )
+                                val activeHighlightBorder by animateColorAsState(
+                                    targetValue = if (isActive) {
+                                        if (palette.isDark) Color(0x30FFFFFF) else Color(0x20141418)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    animationSpec = tween(160),
+                                    label = "dockSlotBorder",
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size(width = 43.dp, height = 50.dp)
                                         .clip(CircleShape)
-                                        .background(if (isActive) activeHighlightBg else Color.Transparent)
+                                        .background(activeHighlightBg)
                                         .border(
                                             if (isActive) 1.dp else 0.dp,
-                                            if (isActive) activeHighlightBorder else Color.Transparent,
+                                            activeHighlightBorder,
                                             CircleShape,
                                         )
                                         .pointerInput(idx) {
                                             detectTapGestures(
                                                 onTap = {
-                                                    if (latestActive) ext.onToggleToolDynamicsPopover()
+                                                    if (latestActive) onSetModal(ActiveModal.BRUSH_LIBRARY)
                                                     else onSelectDockSlot(idx)
                                                 },
                                                 onDoubleTap = {
@@ -1331,7 +1365,7 @@ fun StudioOverlay(
                                                 },
                                                 onLongPress = {
                                                     onSelectDockSlot(idx)
-                                                    onSetModal(ActiveModal.BRUSH_LIBRARY)
+                                                    ext.onToggleToolDynamicsPopover()
                                                 },
                                             )
                                         },
@@ -1402,12 +1436,18 @@ fun StudioOverlay(
         }
         AnimatedVisibility(
             visible = state.showColorPopover,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+            ) { it / 4 } + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                animationSpec = tween(160),
+            ) { it / 5 } + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .displayCutoutPadding()
+                .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(top = 64.dp, start = 6.dp, end = 6.dp, bottom = 2.dp),
         ) {
             ColorStudioSheet(
                 state = state,
@@ -1435,8 +1475,14 @@ fun StudioOverlay(
         }
         AnimatedVisibility(
             visible = state.showToolDynamicsPopover && !state.showColorPopover && state.activeModal == ActiveModal.NONE,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+            ) + fadeIn(tween(150)),
+            exit = scaleOut(
+                targetScale = 0.95f,
+                animationSpec = tween(120),
+            ) + fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
@@ -1513,13 +1559,18 @@ fun StudioOverlay(
         }
         AnimatedVisibility(
             visible = state.showRightDrawer,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+            ) { it / 4 } + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                animationSpec = tween(160),
+            ) { it / 5 } + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .displayCutoutPadding()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(top = 64.dp, start = 10.dp, end = 10.dp),
+                .padding(top = 84.dp, start = 10.dp, end = 10.dp),
         ) {
             RightStudioDrawer(
                 state = state,
@@ -1591,8 +1642,9 @@ fun StudioOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(top = 58.dp)
+                    .padding(top = 68.dp)
                     .shadow(8.dp, RoundedCornerShape(20.dp))
                     .clip(RoundedCornerShape(20.dp))
                     .background(palette.panelStrong)
@@ -1603,8 +1655,32 @@ fun StudioOverlay(
             }
         }
 
-        // --- MODALS ---
-        when (state.activeModal) {
+        // --- MODALS (smooth webapp-style spring slide + fade) ---
+        AnimatedContent(
+            targetState = state.activeModal,
+            transitionSpec = {
+                when {
+                    targetState == ActiveModal.NONE -> {
+                        fadeIn(tween(120)) togetherWith (
+                            slideOutVertically(animationSpec = tween(150)) { it / 8 } + fadeOut(tween(130))
+                        )
+                    }
+                    initialState == ActiveModal.NONE -> {
+                        (
+                            slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+                            ) { it / 7 } + fadeIn(tween(180))
+                        ) togetherWith fadeOut(tween(120))
+                    }
+                    else -> {
+                        fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                    }
+                }
+            },
+            label = "studioModalHost",
+            modifier = Modifier.fillMaxSize(),
+        ) { modal ->
+        when (modal) {
             ActiveModal.BRUSH_LIBRARY -> BrushLibraryModal(
                 state = state, palette = palette, profile = profile,
                 onSelectBrush = {
@@ -2008,6 +2084,7 @@ fun StudioOverlay(
             )
             ActiveModal.NONE -> Unit
         }
+        }
 
         // --- FLOATING UPDATE AVAILABLE BANNER (above studio, below splash) ---
         val availUpd = state.availableUpdate
@@ -2021,8 +2098,9 @@ fun StudioOverlay(
                 onDismiss = onDismissUpdateBanner,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(top = 54.dp),
+                    .padding(top = 68.dp),
             )
         }
 
@@ -2035,8 +2113,9 @@ fun StudioOverlay(
                 onDismiss = ext.onDismissWatchPrompt,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(top = if (availUpd != null && !state.updateBannerDismissed) 128.dp else 54.dp),
+                    .padding(top = if (availUpd != null && !state.updateBannerDismissed) 140.dp else 68.dp),
             )
         }
 
@@ -2392,232 +2471,14 @@ private fun VerticalDockToolGlyph(
     isActive: Boolean,
     isDark: Boolean,
 ) {
-    Canvas(modifier = Modifier.size(width = 21.dp, height = 37.dp)) {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val sw = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thinSw = 0.85.dp.toPx()
-        val bodyFill = if (isDark) Color(0xFF282D3A) else Color(0xFFF5F6F9)
-        val collarFill = if (isDark) Color(0xFF394052) else Color(0xFFE5E8EF)
-        val tipTint = if (isActive) Color(0xFFE55A3C) else color.copy(alpha = 0.45f)
-
-        when (brushId) {
-            "pencil" -> {
-                // Wooden pencil with cone, graphite point & spiral grip stripes (matches screenshot slot 1)
-                val body = Path().apply {
-                    moveTo(cx, h * 0.08f)
-                    lineTo(w * 0.78f, h * 0.34f)
-                    lineTo(w * 0.78f, h * 0.95f)
-                    lineTo(w * 0.22f, h * 0.95f)
-                    lineTo(w * 0.22f, h * 0.34f)
-                    close()
-                }
-                drawPath(body, bodyFill)
-                val tip = Path().apply {
-                    moveTo(cx, h * 0.08f)
-                    lineTo(w * 0.62f, h * 0.20f)
-                    lineTo(w * 0.38f, h * 0.20f)
-                    close()
-                }
-                drawPath(tip, tipTint)
-                drawPath(body, color, style = sw)
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.48f), Offset(w * 0.78f, h * 0.39f), strokeWidth = thinSw)
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.65f), Offset(w * 0.78f, h * 0.56f), strokeWidth = thinSw)
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.73f), strokeWidth = thinSw)
-            }
-            "pen" -> {
-                // Technical drafting pen: needle nib + stepped collar + pocket clip
-                drawLine(tipTint, Offset(cx, h * 0.05f), Offset(cx, h * 0.22f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                val nose = Path().apply {
-                    moveTo(w * 0.36f, h * 0.22f)
-                    lineTo(w * 0.64f, h * 0.22f)
-                    lineTo(w * 0.72f, h * 0.36f)
-                    lineTo(w * 0.28f, h * 0.36f)
-                    close()
-                }
-                drawPath(nose, collarFill)
-                drawPath(nose, color, style = sw)
-                drawRect(bodyFill, Offset(w * 0.26f, h * 0.36f), Size(w * 0.48f, h * 0.59f))
-                drawRect(color, Offset(w * 0.26f, h * 0.36f), Size(w * 0.48f, h * 0.59f), style = sw)
-                drawLine(color, Offset(w * 0.26f, h * 0.50f), Offset(w * 0.74f, h * 0.50f), strokeWidth = thinSw)
-                val clip = Path().apply {
-                    moveTo(w * 0.74f, h * 0.54f)
-                    lineTo(w * 0.87f, h * 0.54f)
-                    lineTo(w * 0.87f, h * 0.82f)
-                }
-                drawPath(clip, color, style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-            "ink" -> {
-                // Split calligraphy fountain nib with breather hole & grip barrel
-                val nib = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    lineTo(w * 0.76f, h * 0.32f)
-                    lineTo(w * 0.66f, h * 0.46f)
-                    lineTo(w * 0.34f, h * 0.46f)
-                    lineTo(w * 0.24f, h * 0.32f)
-                    close()
-                }
-                drawPath(nib, if (isActive) activePigment.copy(alpha = 0.22f) else collarFill)
-                drawPath(nib, color, style = sw)
-                drawLine(color, Offset(cx, h * 0.08f), Offset(cx, h * 0.28f), strokeWidth = thinSw)
-                drawCircle(color, 1.3.dp.toPx(), Offset(cx, h * 0.29f))
-                drawRect(bodyFill, Offset(w * 0.30f, h * 0.46f), Size(w * 0.40f, h * 0.49f))
-                drawRect(color, Offset(w * 0.30f, h * 0.46f), Size(w * 0.40f, h * 0.49f), style = sw)
-            }
-            "marker" -> {
-                // Chisel-tip alcohol marker: beveled nib + collar + clean cylindrical body
-                val nib = Path().apply {
-                    moveTo(w * 0.32f, h * 0.19f)
-                    lineTo(w * 0.68f, h * 0.10f)
-                    lineTo(w * 0.68f, h * 0.30f)
-                    lineTo(w * 0.32f, h * 0.30f)
-                    close()
-                }
-                drawPath(nib, if (isActive) activePigment.copy(alpha = 0.75f) else collarFill)
-                drawPath(nib, color, style = sw)
-                drawRect(collarFill, Offset(w * 0.26f, h * 0.30f), Size(w * 0.48f, h * 0.11f))
-                drawRect(color, Offset(w * 0.26f, h * 0.30f), Size(w * 0.48f, h * 0.11f), style = sw)
-                drawRect(bodyFill, Offset(w * 0.22f, h * 0.41f), Size(w * 0.56f, h * 0.54f))
-                drawRect(color, Offset(w * 0.22f, h * 0.41f), Size(w * 0.56f, h * 0.54f), style = sw)
-            }
-            "pastel", "charcoal", "crayon" -> {
-                // Compressed dry stick (chalk / charcoal / crayon) with paper sleeve band
-                val stickTip = Path().apply {
-                    moveTo(w * 0.28f, h * 0.14f)
-                    lineTo(w * 0.72f, h * 0.10f)
-                    lineTo(w * 0.74f, h * 0.36f)
-                    lineTo(w * 0.26f, h * 0.36f)
-                    close()
-                }
-                drawPath(stickTip, if (isActive) activePigment.copy(alpha = 0.55f) else collarFill)
-                drawPath(stickTip, color, style = sw)
-                drawRect(bodyFill, Offset(w * 0.24f, h * 0.36f), Size(w * 0.52f, h * 0.59f))
-                drawRect(color, Offset(w * 0.24f, h * 0.36f), Size(w * 0.52f, h * 0.59f), style = sw)
-                drawLine(color, Offset(w * 0.24f, h * 0.48f), Offset(w * 0.76f, h * 0.48f), strokeWidth = thinSw)
-                drawLine(color, Offset(w * 0.24f, h * 0.78f), Offset(w * 0.76f, h * 0.78f), strokeWidth = thinSw)
-            }
-            "water", "clear_water", "water_lift" -> {
-                // Pointed mop watercolor brush with water-blue ferrule band
-                val mop = Path().apply {
-                    moveTo(cx, h * 0.05f)
-                    cubicTo(w * 0.90f, h * 0.26f, w * 0.86f, h * 0.48f, w * 0.68f, h * 0.56f)
-                    lineTo(w * 0.32f, h * 0.56f)
-                    cubicTo(w * 0.14f, h * 0.48f, w * 0.10f, h * 0.26f, cx, h * 0.05f)
-                    close()
-                }
-                val washFill = if (brushId == "clear_water") Color(0x450EA5E9) else if (isActive) activePigment.copy(alpha = 0.35f) else Color(0x280EA5E9)
-                drawPath(mop, washFill)
-                drawPath(mop, color, style = sw)
-                drawRect(Color(0xFF0EA5E9).copy(alpha = 0.45f), Offset(w * 0.31f, h * 0.56f), Size(w * 0.38f, h * 0.11f))
-                drawRect(color, Offset(w * 0.31f, h * 0.56f), Size(w * 0.38f, h * 0.11f), style = sw)
-                drawRect(bodyFill, Offset(w * 0.36f, h * 0.67f), Size(w * 0.28f, h * 0.28f))
-                drawRect(color, Offset(w * 0.36f, h * 0.67f), Size(w * 0.28f, h * 0.28f), style = sw)
-            }
-            "acrylic", "gouache", "oil" -> {
-                // Flat square hog-bristle studio brush with bristle striations
-                drawRect(if (isActive) activePigment.copy(alpha = 0.32f) else bodyFill, Offset(w * 0.20f, h * 0.10f), Size(w * 0.60f, h * 0.38f))
-                drawRect(color, Offset(w * 0.20f, h * 0.10f), Size(w * 0.60f, h * 0.38f), style = sw)
-                drawLine(color.copy(alpha = 0.5f), Offset(w * 0.38f, h * 0.12f), Offset(w * 0.38f, h * 0.46f), strokeWidth = thinSw)
-                drawLine(color.copy(alpha = 0.5f), Offset(w * 0.62f, h * 0.12f), Offset(w * 0.62f, h * 0.46f), strokeWidth = thinSw)
-                drawRect(collarFill, Offset(w * 0.24f, h * 0.48f), Size(w * 0.52f, h * 0.14f))
-                drawRect(color, Offset(w * 0.24f, h * 0.48f), Size(w * 0.52f, h * 0.14f), style = sw)
-                val handle = Path().apply {
-                    moveTo(w * 0.34f, h * 0.62f); lineTo(w * 0.66f, h * 0.62f)
-                    lineTo(w * 0.60f, h * 0.95f); lineTo(w * 0.40f, h * 0.95f); close()
-                }
-                drawPath(handle, bodyFill)
-                drawPath(handle, color, style = sw)
-            }
-            "paletteKnife" -> {
-                // Steel trowel palette knife blade + wooden handle
-                val blade = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    lineTo(w * 0.78f, h * 0.26f)
-                    lineTo(w * 0.66f, h * 0.58f)
-                    lineTo(w * 0.34f, h * 0.58f)
-                    lineTo(w * 0.22f, h * 0.26f)
-                    close()
-                }
-                drawPath(blade, collarFill)
-                drawPath(blade, color, style = sw)
-                drawLine(color.copy(alpha = 0.45f), Offset(cx, h * 0.12f), Offset(cx, h * 0.54f), strokeWidth = thinSw)
-                drawRect(bodyFill, Offset(w * 0.38f, h * 0.58f), Size(w * 0.24f, h * 0.37f))
-                drawRect(color, Offset(w * 0.38f, h * 0.58f), Size(w * 0.24f, h * 0.37f), style = sw)
-            }
-            "airbrush" -> {
-                // Precision airbrush cone nozzle + side gravity paint cup
-                val cone = Path().apply {
-                    moveTo(cx, h * 0.07f)
-                    lineTo(w * 0.68f, h * 0.38f)
-                    lineTo(w * 0.32f, h * 0.38f)
-                    close()
-                }
-                drawPath(cone, collarFill)
-                drawPath(cone, color, style = sw)
-                // Side gravity cup
-                drawRect(if (isActive) activePigment.copy(alpha = 0.55f) else bodyFill, Offset(w * 0.66f, h * 0.44f), Size(w * 0.22f, h * 0.18f))
-                drawRect(color, Offset(w * 0.66f, h * 0.44f), Size(w * 0.22f, h * 0.18f), style = sw)
-                drawRect(bodyFill, Offset(w * 0.32f, h * 0.38f), Size(w * 0.34f, h * 0.57f))
-                drawRect(color, Offset(w * 0.32f, h * 0.38f), Size(w * 0.34f, h * 0.57f), style = sw)
-            }
-            "eraser" -> {
-                // Studio block eraser with beveled top & protective sleeve
-                val rubber = Path().apply {
-                    moveTo(w * 0.24f, h * 0.16f)
-                    lineTo(w * 0.54f, h * 0.08f)
-                    lineTo(w * 0.76f, h * 0.18f)
-                    lineTo(w * 0.76f, h * 0.38f)
-                    lineTo(w * 0.24f, h * 0.38f)
-                    close()
-                }
-                drawPath(rubber, collarFill)
-                drawPath(rubber, color, style = sw)
-                drawLine(color.copy(alpha = 0.6f), Offset(w * 0.54f, h * 0.08f), Offset(w * 0.54f, h * 0.38f), strokeWidth = thinSw)
-                drawRect(bodyFill, Offset(w * 0.21f, h * 0.38f), Size(w * 0.58f, h * 0.57f))
-                drawRect(color, Offset(w * 0.21f, h * 0.38f), Size(w * 0.58f, h * 0.57f), style = sw)
-                drawLine(color, Offset(w * 0.21f, h * 0.49f), Offset(w * 0.79f, h * 0.49f), strokeWidth = thinSw)
-            }
-            "blend" -> {
-                // Rolled paper tortillon blending stump
-                val stump = Path().apply {
-                    moveTo(cx, h * 0.08f)
-                    lineTo(w * 0.76f, h * 0.44f)
-                    lineTo(w * 0.72f, h * 0.95f)
-                    lineTo(w * 0.28f, h * 0.95f)
-                    lineTo(w * 0.24f, h * 0.44f)
-                    close()
-                }
-                drawPath(stump, bodyFill)
-                drawPath(stump, color, style = sw)
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.28f, h * 0.55f), Offset(w * 0.74f, h * 0.45f), strokeWidth = thinSw)
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.28f, h * 0.74f), Offset(w * 0.72f, h * 0.64f), strokeWidth = thinSw)
-            }
-            else -> {
-                // Classic studio round brush: teardrop bristle tuft + ferrule + handle
-                val tuft = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    cubicTo(w * 0.86f, h * 0.24f, w * 0.84f, h * 0.46f, w * 0.67f, h * 0.55f)
-                    lineTo(w * 0.33f, h * 0.55f)
-                    cubicTo(w * 0.16f, h * 0.46f, w * 0.14f, h * 0.24f, cx, h * 0.06f)
-                    close()
-                }
-                drawPath(tuft, if (isActive) activePigment.copy(alpha = 0.24f) else bodyFill)
-                drawPath(tuft, color, style = sw)
-                drawRect(collarFill, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f))
-                drawRect(color, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f), style = sw)
-                val handle = Path().apply {
-                    moveTo(w * 0.33f, h * 0.67f)
-                    lineTo(w * 0.67f, h * 0.67f)
-                    lineTo(w * 0.62f, h * 0.95f)
-                    lineTo(w * 0.38f, h * 0.95f)
-                    close()
-                }
-                drawPath(handle, bodyFill)
-                drawPath(handle, color, style = sw)
-            }
-        }
-    }
+    WebappToolFamilyGlyph(
+        family = brushIdToWebappFamily(brushId),
+        active = isActive,
+        accentColor = if (isActive && brushId != "eraser" && brushId != "blend") activePigment else null,
+        strokeColor = color,
+        isDark = isDark,
+        modifier = Modifier.size(width = 22.dp, height = 39.dp),
+    )
 }
 
 @Composable
@@ -2918,7 +2779,11 @@ private fun RightStudioDrawer(
 ) {
     var peekSheet by remember { mutableStateOf(false) }
     var expandedSettingsLayerId by remember { mutableIntStateOf(-1) }
-    val sheetAlpha by animateFloatAsState(targetValue = if (peekSheet) 0.28f else 0.98f, label = "layerSheetPeek")
+    val sheetAlpha by animateFloatAsState(
+        targetValue = if (peekSheet) 0.24f else 0.98f,
+        animationSpec = tween(durationMillis = 180),
+        label = "layerSheetPeek",
+    )
     val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
     val inkDark = Color(0xFF141418)
     val terracotta = Color(0xFFE85D3F)
@@ -2927,7 +2792,7 @@ private fun RightStudioDrawer(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 480.dp)
-            .fillMaxHeight(0.86f)
+            .fillMaxHeight(0.68f)
             .graphicsLayer { alpha = sheetAlpha }
             .shadow(20.dp, sheetShape)
             .clip(sheetShape)

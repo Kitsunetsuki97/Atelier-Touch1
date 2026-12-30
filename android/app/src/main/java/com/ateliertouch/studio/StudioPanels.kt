@@ -1,6 +1,15 @@
 package com.ateliertouch.studio
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,6 +44,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -291,6 +301,7 @@ private data class BrushFamilyGroup(
     val iconKind: String,
     val previewKind: String,
     val brushIds: List<String>,
+    val featuredLabel: String = "",
 )
 
 @Composable
@@ -319,17 +330,24 @@ fun BrushLibraryModal(
     val allowedBrushes = remember(profile.allowedBrushIds) {
         StudioCatalog.ALL_BRUSHES.filter { it.id in profile.allowedBrushIds && !it.isUtility }
     }
+    val allLookupById = remember(profile.allowedBrushIds) {
+        StudioCatalog.ALL_BRUSHES
+            .filter { it.id in profile.allowedBrushIds || it.id == "blend" }
+            .associateBy { it.id }
+    }
     val allowedById = remember(allowedBrushes) { allowedBrushes.associateBy { it.id } }
 
-    val familyGroups = remember(allowedBrushes) {
+    val familyGroups = remember(allowedBrushes, allLookupById) {
         val coreGroups = listOf(
-            BrushFamilyGroup("pencils", "Pencils", "pencil", "pencil", listOf("pencil", "charcoal", "crayon")),
-            BrushFamilyGroup("sketching", "Sketching", "sketch", "sketch", listOf("pencil", "pen", "charcoal")),
-            BrushFamilyGroup("pastels", "Pastels", "pastel", "pastel", listOf("pastel", "charcoal", "crayon")),
-            BrushFamilyGroup("inking", "Inking", "ink", "ink", listOf("pen", "ink")),
-            BrushFamilyGroup("markers", "Markers", "marker", "marker", listOf("marker")),
-            BrushFamilyGroup("painting", "Painting", "paint", "paint", listOf("brush", "oil", "acrylic", "gouache", "paletteKnife", "airbrush")),
-            BrushFamilyGroup("watercolor", "Watercolor", "water", "watercolor", listOf("water", "clear_water", "water_lift", "waterSurface")),
+            BrushFamilyGroup("pencils", "Pencils", "pencil", "pencil", listOf("pencil", "charcoal", "crayon"), "Fluffy Colored Pencil"),
+            BrushFamilyGroup("sketching", "Sketching", "rotring", "sketch", listOf("pen", "pencil"), "Technical Lead"),
+            BrushFamilyGroup("pastels", "Pastels", "pastel", "pastel", listOf("pastel", "charcoal", "crayon"), "Vine Charcoal"),
+            BrushFamilyGroup("inking", "Inking", "ink", "ink", listOf("ink", "pen"), "Fineliner"),
+            BrushFamilyGroup("markers", "Markers", "marker", "marker", listOf("marker"), "Bullet Marker"),
+            BrushFamilyGroup("painting", "Painting", "paint", "paint", listOf("oil", "acrylic", "gouache", "brush", "paletteKnife"), "Oil Glaze"),
+            BrushFamilyGroup("watercolor", "Watercolor", "water", "watercolor", listOf("water", "clear_water", "water_lift", "waterSurface"), "Water Lift"),
+            BrushFamilyGroup("airbrush", "Airbrush", "airbrush", "airbrush", listOf("airbrush", "splatter"), "Splatter"),
+            BrushFamilyGroup("blend", "Blend", "smudge", "blend", listOf("blend"), "Smudge"),
         )
         val extraCats = listOf(
             Triple("nature", "Nature & Organic", BrushCategory.NATURE),
@@ -340,10 +358,15 @@ fun BrushLibraryModal(
             Triple("fx", "Atmosphere & FX", BrushCategory.FX),
         ).mapNotNull { (id, title, cat) ->
             val ids = allowedBrushes.filter { it.category == cat }.map { it.id }
-            if (ids.isEmpty()) null else BrushFamilyGroup(id, title, "paint", id, ids)
+            val iconKind = when (cat) {
+                BrushCategory.PATTERNS -> "patterns"
+                BrushCategory.FX -> "fx"
+                else -> "paint"
+            }
+            if (ids.isEmpty()) null else BrushFamilyGroup(id, title, iconKind, id, ids)
         }
         (coreGroups + extraCats).mapNotNull { grp ->
-            val present = grp.brushIds.filter { it in allowedById }
+            val present = grp.brushIds.filter { it in allLookupById }
             if (present.isEmpty()) null else grp.copy(brushIds = present)
         }
     }
@@ -351,13 +374,24 @@ fun BrushLibraryModal(
     val flatBrushes = remember(viewMode, search, allowedBrushes, state.favoriteBrushIds) {
         val q = search.trim().lowercase()
         val base = when (viewMode) {
-            "favorites" -> state.favoriteBrushIds.mapNotNull { allowedById[it] }.distinctBy { it.id }
+            "favorites" -> state.favoriteBrushIds.mapNotNull { allLookupById[it] }.distinctBy { it.id }
             else -> allowedBrushes
         }
-        if (q.isEmpty()) base else allowedBrushes.filter {
+        if (q.isEmpty()) base else allLookupById.values.filter {
             it.label.lowercase().contains(q) || it.desc.lowercase().contains(q) || it.category.label.lowercase().contains(q)
         }
     }
+
+    val sheetAlpha by animateFloatAsState(
+        targetValue = if (peeking) 0.22f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "brushLibPeekAlpha",
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (peeking) 0.04f else 0.18f,
+        animationSpec = tween(durationMillis = 180),
+        label = "brushLibScrimAlpha",
+    )
 
     val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val sheetSurface = if (palette.isDark) Color(0xFF191C24) else Color(0xFFFCFCFD)
@@ -365,20 +399,23 @@ fun BrushLibraryModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(if (peeking) 0x0A000000 else 0x34000000))
+            .background(Color.Black.copy(alpha = scrimAlpha))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
                 onClick = onClose,
-            ),
+            )
+            .displayCutoutPadding()
+            .statusBarsPadding()
+            .padding(top = 68.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .fillMaxHeight(0.84f)
-                .alpha(if (peeking) 0.28f else 1f)
+                .fillMaxHeight(0.68f)
+                .graphicsLayer { alpha = sheetAlpha }
                 .shadow(24.dp, sheetShape)
                 .clip(sheetShape)
                 .background(sheetSurface)
@@ -602,8 +639,12 @@ fun BrushLibraryModal(
                 }
             }
 
-            // Expandable Search Bar
-            if (searchOpen) {
+            // Smoothly expandable Search Bar
+            AnimatedVisibility(
+                visible = searchOpen,
+                enter = expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f)) + fadeIn(tween(140)),
+                exit = shrinkVertically(animationSpec = tween(150)) + fadeOut(tween(120)),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -634,43 +675,6 @@ fun BrushLibraryModal(
                     .background(palette.border.copy(alpha = 0.75f)),
             )
 
-            // Active Brush Sub-Variants Strip (matching web BRUSH_STAMP_PRESETS families)
-            val activeVariants = remember(state.activeBrush.brushId) {
-                StudioCatalog.variantsFor(state.activeBrush.brushId)
-            }
-            if (activeVariants.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Variants",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textSecondary,
-                    )
-                    activeVariants.forEach { variant ->
-                        StudioChip(
-                            label = variant.label,
-                            selected = state.activeVariantId == variant.id,
-                            palette = palette,
-                            onClick = { onSelectVariant(variant) },
-                            modifier = Modifier,
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.6.dp)
-                        .background(palette.border.copy(alpha = 0.55f)),
-                )
-            }
-
             // 3. Main Scrollable List (Accordion Families OR Flat Search / Favorites / All)
             LazyColumn(
                 modifier = Modifier
@@ -680,25 +684,39 @@ fun BrushLibraryModal(
                 if (viewMode == "families" && search.isBlank()) {
                     items(familyGroups, key = { it.id }) { grp ->
                         val isExpanded = expandedFamilyId == grp.id
-                        val familyBrushes = grp.brushIds.mapNotNull { allowedById[it] }
+                        val familyBrushes = grp.brushIds.mapNotNull { allLookupById[it] }
+                        val familyVariants = remember(grp.id, familyBrushes) {
+                            familyBrushes.flatMap { StudioCatalog.variantsFor(it.id) }
+                        }
+                        val totalPresets = (familyBrushes.size + familyVariants.size).coerceAtLeast(familyBrushes.size)
                         val hasActive = familyBrushes.any { it.id == state.activeBrush.brushId }
-                        val firstBrushName = familyBrushes.firstOrNull()?.label ?: ""
+                        val activeRowHighlight by animateColorAsState(
+                            targetValue = when {
+                                hasActive -> if (palette.isDark) Color(0xFF2D201E) else Color(0xFFFCEEE9)
+                                isExpanded -> palette.surfaceMuted.copy(alpha = 0.45f)
+                                else -> Color.Transparent
+                            },
+                            animationSpec = tween(durationMillis = 180),
+                            label = "familyRowBg",
+                        )
+                        val subtitleFeatured = grp.featuredLabel.ifEmpty { familyBrushes.firstOrNull()?.label ?: "" }
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (hasActive && !isExpanded) palette.accentSoft.copy(alpha = 0.35f) else Color.Transparent)
+                                    .background(activeRowHighlight)
                                     .clickable {
                                         expandedFamilyId = if (isExpanded) null else grp.id
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 BrushFamilyToolSilhouette(
                                     kind = grp.iconKind,
-                                    color = palette.textPrimary.copy(alpha = 0.78f),
+                                    color = if (palette.isDark) Color(0xFFE7E9F0) else Color(0xFF1A1B20),
                                     isDark = palette.isDark,
+                                    active = hasActive || isExpanded,
                                 )
                                 Spacer(Modifier.width(14.dp))
                                 Column(
@@ -713,7 +731,7 @@ fun BrushLibraryModal(
                                         maxLines = 1,
                                     )
                                     Text(
-                                        text = "${familyBrushes.size} · $firstBrushName",
+                                        text = "$totalPresets · $subtitleFeatured",
                                         fontSize = 11.5.sp,
                                         color = palette.textSecondary,
                                         maxLines = 1,
@@ -725,7 +743,7 @@ fun BrushLibraryModal(
                                     isDark = palette.isDark,
                                     modifier = Modifier
                                         .width(114.dp)
-                                        .height(26.dp),
+                                        .height(28.dp),
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Canvas(modifier = Modifier.size(12.dp)) {
@@ -743,14 +761,18 @@ fun BrushLibraryModal(
                                 }
                             }
 
-                            // Expanded inline brushes for this family
-                            if (isExpanded) {
+                            // Smooth animated accordion for inline brushes & sub-variants
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f)) + fadeIn(tween(140)),
+                                exit = shrinkVertically(animationSpec = tween(150)) + fadeOut(tween(110)),
+                            ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(palette.surfaceMuted.copy(alpha = 0.55f))
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        .background(palette.surfaceMuted.copy(alpha = 0.52f))
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     familyBrushes.forEach { entry ->
                                         BrushLibraryEntryRow(
@@ -762,6 +784,26 @@ fun BrushLibraryModal(
                                             onSelect = { onSelectBrush(entry.id) },
                                             onToggleFavorite = { onToggleFavorite(entry.id) },
                                         )
+                                        val entryVariants = StudioCatalog.variantsFor(entry.id)
+                                        if (entryVariants.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState())
+                                                    .padding(start = 6.dp, bottom = 2.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                entryVariants.forEach { variant ->
+                                                    StudioChip(
+                                                        label = variant.label,
+                                                        selected = state.activeVariantId == variant.id,
+                                                        palette = palette,
+                                                        onClick = { onSelectVariant(variant) },
+                                                        modifier = Modifier,
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -798,6 +840,8 @@ fun BrushLibraryModal(
                                 "marker" -> "marker"
                                 "pastel", "charcoal", "crayon" -> "pastel"
                                 "water", "clear_water", "water_lift", "waterSurface" -> "watercolor"
+                                "airbrush", "splatter" -> "airbrush"
+                                "blend" -> "blend"
                                 else -> "paint"
                             }
                             Column(
@@ -914,9 +958,10 @@ fun BrushLibraryModal(
                 ) {
                     BrushFamilyToolSilhouette(
                         kind = "smudge",
-                        color = palette.accent,
+                        color = if (palette.isDark) Color(0xFFE7E9F0) else Color(0xFF1A1B20),
                         isDark = palette.isDark,
                         compact = true,
+                        active = true,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -947,9 +992,10 @@ fun BrushLibraryModal(
                 ) {
                     BrushFamilyToolSilhouette(
                         kind = "eraser",
-                        color = if (eraserActive) palette.accent else palette.textPrimary.copy(alpha = 0.78f),
+                        color = if (eraserActive) palette.accent else (if (palette.isDark) Color(0xFFE7E9F0) else Color(0xFF1A1B20)),
                         isDark = palette.isDark,
                         compact = true,
+                        active = eraserActive,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -1059,143 +1105,310 @@ private fun BrushLibraryEntryRow(
     }
 }
 
+internal fun brushIdToWebappFamily(brushId: String): String = when (brushId) {
+    "pencil" -> "pencil"
+    "pen" -> "rotring"
+    "ink" -> "ink"
+    "marker" -> "marker"
+    "charcoal" -> "charcoal"
+    "pastel", "crayon" -> "pastel"
+    "water", "clear_water", "water_lift", "waterSurface" -> "water"
+    "airbrush", "splatter", "clouds", "light", "smoke" -> "airbrush"
+    "blend" -> "smudge"
+    "eraser" -> "eraser"
+    "halftone", "stripes", "gridPattern", "hatch", "chains", "fencing", "rope", "lace" -> "patterns"
+    "bubbles", "sparkles", "stars", "fire", "bokeh" -> "fx"
+    else -> "paint"
+}
+
+/**
+ * Exact 1:1 Jetpack Compose Canvas port of src/components/AccordionToolGlyphs.tsx FamilyToolGlyph
+ * (viewBox="0 0 36 64"), shared by both the 5-slot bottom dock and the Brush Library rows.
+ */
+@Composable
+internal fun WebappToolFamilyGlyph(
+    family: String,
+    active: Boolean,
+    accentColor: Color?,
+    strokeColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier.size(width = 22.dp, height = 39.dp),
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 36f
+        val sy = size.height / 64f
+        val u = (sx + sy) * 0.5f
+
+        val stroke = strokeColor
+        val barrel = if (isDark) Color(0xFF282D3A) else Color(0xFFFFFFFF)
+        val ferrule = if (isDark) Color(0xFF3E4554) else Color(0xFFE7E9F0)
+        val sheen = if (isDark) Color(0x45FFFFFF) else Color(0xCCFFFFFF)
+        val coral = Color(0xFFE85D3F)
+        val coloredTipFamily = family == "marker" || family == "paint" || family == "acrylic" || family == "pastel" || family == "water"
+        val tipFill = if (accentColor != null && coloredTipFamily) accentColor else ferrule
+        val tipStroke = stroke
+
+        fun x(v: Float) = v * sx
+        fun y(v: Float) = v * sy
+        fun sw(v: Float, cap: StrokeCap = StrokeCap.Butt, join: StrokeJoin = StrokeJoin.Miter) =
+            Stroke(width = (v * u).coerceAtLeast(0.8f), cap = cap, join = join)
+
+        when (family) {
+            "pencil" -> {
+                drawLine(stroke, Offset(x(18f), y(4f)), Offset(x(18f), y(11f)), strokeWidth = 1.7f * u, cap = StrokeCap.Round)
+                val lead = Path().apply {
+                    moveTo(x(16.2f), y(11f)); lineTo(x(19.8f), y(11f)); lineTo(x(20.8f), y(18f)); lineTo(x(15.2f), y(18f)); close()
+                }
+                drawPath(lead, stroke)
+                val cone = Path().apply {
+                    moveTo(x(15.2f), y(18f)); lineTo(x(12.6f), y(26f)); lineTo(x(23.4f), y(26f)); lineTo(x(20.8f), y(18f)); close()
+                }
+                drawPath(cone, barrel)
+                drawPath(cone, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawRect(ferrule, Offset(x(12.6f), y(26f)), Size(x(10.8f), y(10f)))
+                drawRect(stroke, Offset(x(12.6f), y(26f)), Size(x(10.8f), y(10f)), style = sw(1.5f))
+                drawLine(stroke.copy(alpha = 0.5f), Offset(x(12.6f), y(29.5f)), Offset(x(23.4f), y(29.5f)), strokeWidth = 1f * u)
+                drawLine(stroke.copy(alpha = 0.5f), Offset(x(12.6f), y(32.5f)), Offset(x(23.4f), y(32.5f)), strokeWidth = 1f * u)
+                drawRoundRect(barrel, Offset(x(12.6f), y(36f)), Size(x(10.8f), y(28f)), CornerRadius(0.8f * u))
+                drawRoundRect(stroke, Offset(x(12.6f), y(36f)), Size(x(10.8f), y(28f)), CornerRadius(0.8f * u), style = sw(1.5f))
+                drawLine(stroke.copy(alpha = 0.35f), Offset(x(16.2f), y(36f)), Offset(x(16.2f), y(64f)), strokeWidth = 1f * u)
+                drawLine(stroke.copy(alpha = 0.35f), Offset(x(19.8f), y(36f)), Offset(x(19.8f), y(64f)), strokeWidth = 1f * u)
+                drawLine(sheen.copy(alpha = 0.5f), Offset(x(14.4f), y(38f)), Offset(x(14.4f), y(62f)), strokeWidth = 1.1f * u)
+                val clip = Path().apply {
+                    moveTo(x(23.4f), y(40f)); lineTo(x(26.2f), y(40f)); lineTo(x(26.2f), y(53f)); lineTo(x(23.4f), y(53f))
+                }
+                drawPath(clip, ferrule)
+                drawPath(clip, stroke, style = sw(1.3f, join = StrokeJoin.Round))
+            }
+            "rotring", "sketch" -> {
+                drawLine(stroke, Offset(x(18f), y(3.5f)), Offset(x(18f), y(11f)), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+                drawRoundRect(stroke, Offset(x(16f), y(11f)), Size(x(4f), y(5f)), CornerRadius(0.6f * u))
+                val collar = Path().apply {
+                    moveTo(x(14.5f), y(16f)); lineTo(x(21.5f), y(16f)); lineTo(x(22.5f), y(23f)); lineTo(x(13.5f), y(23f)); close()
+                }
+                drawPath(collar, ferrule)
+                drawPath(collar, stroke, style = sw(1.4f, join = StrokeJoin.Round))
+                drawRect(ferrule, Offset(x(13f), y(23f)), Size(x(10f), y(7.5f)))
+                drawRect(stroke, Offset(x(13f), y(23f)), Size(x(10f), y(7.5f)), style = sw(1.4f))
+                drawLine(stroke.copy(alpha = 0.55f), Offset(x(13f), y(25.5f)), Offset(x(23f), y(25.5f)), strokeWidth = 0.9f * u)
+                drawLine(stroke.copy(alpha = 0.55f), Offset(x(13f), y(28f)), Offset(x(23f), y(28f)), strokeWidth = 0.9f * u)
+                drawRect(if (active) coral else stroke, Offset(x(13f), y(30.5f)), Size(x(10f), y(3.2f)))
+                drawRoundRect(barrel, Offset(x(13f), y(33.7f)), Size(x(10f), y(30.3f)), CornerRadius(0.9f * u))
+                drawRoundRect(stroke, Offset(x(13f), y(33.7f)), Size(x(10f), y(30.3f)), CornerRadius(0.9f * u), style = sw(1.5f))
+                drawLine(sheen.copy(alpha = 0.5f), Offset(x(15.3f), y(36f)), Offset(x(15.3f), y(62f)), strokeWidth = 1.1f * u)
+                val clip = Path().apply {
+                    moveTo(x(23f), y(36.5f)); lineTo(x(25.8f), y(36.5f)); lineTo(x(25.8f), y(52f)); lineTo(x(23f), y(52f))
+                }
+                drawPath(clip, ferrule)
+                drawPath(clip, stroke, style = sw(1.3f, join = StrokeJoin.Round))
+            }
+            "ink" -> {
+                val nib = Path().apply {
+                    moveTo(x(18f), y(5f))
+                    cubicTo(x(15.5f), y(14f), x(11f), y(20f), x(11f), y(25f))
+                    cubicTo(x(11f), y(29.5f), x(13f), y(33f), x(13.8f), y(36f))
+                    lineTo(x(22.2f), y(36f))
+                    cubicTo(x(23f), y(33f), x(25f), y(29.5f), x(25f), y(25f))
+                    cubicTo(x(25f), y(20f), x(20.5f), y(14f), x(18f), y(5f))
+                    close()
+                }
+                drawPath(nib, ferrule)
+                drawPath(nib, stroke, style = sw(1.6f, join = StrokeJoin.Round))
+                drawLine(stroke, Offset(x(18f), y(5.5f)), Offset(x(18f), y(21.5f)), strokeWidth = 1.4f * u)
+                drawCircle(stroke, 2f * u, Offset(x(18f), y(23.5f)))
+                drawRoundRect(ferrule, Offset(x(12.4f), y(36f)), Size(x(11.2f), y(6f)), CornerRadius(1f * u))
+                drawRoundRect(stroke, Offset(x(12.4f), y(36f)), Size(x(11.2f), y(6f)), CornerRadius(1f * u), style = sw(1.5f))
+                val body = Path().apply {
+                    moveTo(x(12.4f), y(42f)); lineTo(x(23.6f), y(42f)); lineTo(x(24.4f), y(64f)); lineTo(x(11.6f), y(64f)); close()
+                }
+                drawPath(body, barrel)
+                drawPath(body, stroke, style = sw(1.5f))
+                drawLine(sheen.copy(alpha = 0.5f), Offset(x(14.8f), y(44f)), Offset(x(14.2f), y(62f)), strokeWidth = 1.2f * u)
+            }
+            "marker" -> {
+                val nib = Path().apply {
+                    moveTo(x(12.5f), y(15f)); lineTo(x(23.5f), y(8f)); lineTo(x(23.5f), y(22f)); lineTo(x(12.5f), y(22f)); close()
+                }
+                drawPath(nib, tipFill)
+                drawPath(nib, tipStroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(sheen.copy(alpha = 0.7f), Offset(x(14.8f), y(15.2f)), Offset(x(20.8f), y(11.4f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+                drawRoundRect(ferrule, Offset(x(10.5f), y(22f)), Size(x(15f), y(7f)), CornerRadius(1.5f * u))
+                drawRoundRect(stroke, Offset(x(10.5f), y(22f)), Size(x(15f), y(7f)), CornerRadius(1.5f * u), style = sw(1.5f))
+                drawRoundRect(barrel, Offset(x(9.5f), y(29f)), Size(x(17f), y(35f)), CornerRadius(2f * u))
+                drawRoundRect(stroke, Offset(x(9.5f), y(29f)), Size(x(17f), y(35f)), CornerRadius(2f * u), style = sw(1.6f))
+                drawRoundRect(tipFill.copy(alpha = if (accentColor != null) 0.95f else 0.72f), Offset(x(12f), y(36f)), Size(x(12f), y(4.5f)), CornerRadius(1f * u))
+                drawRoundRect(tipStroke.copy(alpha = 0.65f), Offset(x(12f), y(36f)), Size(x(12f), y(4.5f)), CornerRadius(1f * u), style = sw(0.6f))
+                drawLine(sheen.copy(alpha = 0.45f), Offset(x(12.2f), y(44f)), Offset(x(12.2f), y(61f)), strokeWidth = 1.3f * u, cap = StrokeCap.Round)
+            }
+            "pastel" -> {
+                val stick = Path().apply {
+                    moveTo(x(11.5f), y(11.5f)); lineTo(x(24.5f), y(7.5f)); lineTo(x(24.5f), y(27f)); lineTo(x(11.5f), y(27f)); close()
+                }
+                drawPath(stick, tipFill)
+                drawPath(stick, tipStroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(sheen.copy(alpha = 0.7f), Offset(x(14.5f), y(16f)), Offset(x(17.5f), y(14f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+                drawLine(sheen.copy(alpha = 0.7f), Offset(x(15.5f), y(22f)), Offset(x(20.5f), y(19f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+                drawRoundRect(barrel, Offset(x(10.5f), y(27f)), Size(x(15f), y(37f)), CornerRadius(1.5f * u))
+                drawRoundRect(stroke, Offset(x(10.5f), y(27f)), Size(x(15f), y(37f)), CornerRadius(1.5f * u), style = sw(1.6f))
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(10.5f), y(34f)), Offset(x(25.5f), y(34f)), strokeWidth = 1.2f * u)
+                drawLine(sheen.copy(alpha = 0.45f), Offset(x(13.2f), y(37f)), Offset(x(13.2f), y(61f)), strokeWidth = 1.2f * u)
+            }
+            "charcoal" -> {
+                val stick = Path().apply {
+                    moveTo(x(12.5f), y(9f)); lineTo(x(23.5f), y(6.5f)); lineTo(x(23.5f), y(22f)); lineTo(x(12.5f), y(22f)); close()
+                }
+                drawPath(stick, if (active) stroke else ferrule)
+                drawPath(stick, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(sheen.copy(alpha = 0.55f), Offset(x(15.5f), y(12f)), Offset(x(20f), y(10.8f)), strokeWidth = 1f * u)
+                drawRoundRect(barrel, Offset(x(11f), y(22f)), Size(x(14f), y(42f)), CornerRadius(1.4f * u))
+                drawRoundRect(stroke, Offset(x(11f), y(22f)), Size(x(14f), y(42f)), CornerRadius(1.4f * u), style = sw(1.6f))
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(11f), y(31f)), Offset(x(25f), y(31f)), strokeWidth = 1.1f * u)
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(11f), y(35f)), Offset(x(25f), y(35f)), strokeWidth = 1.1f * u)
+                drawLine(sheen.copy(alpha = 0.45f), Offset(x(13.8f), y(25f)), Offset(x(13.8f), y(61f)), strokeWidth = 1.1f * u)
+            }
+            "water" -> {
+                val mop = Path().apply {
+                    moveTo(x(18f), y(5f))
+                    cubicTo(x(12.8f), y(11.5f), x(10.2f), y(18.8f), x(11.5f), y(25.5f))
+                    cubicTo(x(12.2f), y(29f), x(13f), y(31.2f), x(13.4f), y(33f))
+                    lineTo(x(22.6f), y(33f))
+                    cubicTo(x(23f), y(31.2f), x(23.8f), y(29f), x(24.5f), y(25.5f))
+                    cubicTo(x(25.8f), y(18.8f), x(23.2f), y(11.5f), x(18f), y(5f))
+                    close()
+                }
+                drawPath(mop, tipFill.copy(alpha = if (accentColor != null) 0.82f else 0.45f))
+                drawPath(mop, tipStroke, style = sw(1.5f, join = StrokeJoin.Round))
+                val sheenArc = Path().apply {
+                    moveTo(x(15.4f), y(13f))
+                    cubicTo(x(13.8f), y(16.5f), x(13.4f), y(20.5f), x(14f), y(24.5f))
+                }
+                drawPath(sheenArc, sheen.copy(alpha = 0.75f), style = sw(1.3f, cap = StrokeCap.Round))
+                drawRoundRect(ferrule, Offset(x(12.6f), y(33f)), Size(x(10.8f), y(8f)), CornerRadius(1f * u))
+                drawRoundRect(stroke, Offset(x(12.6f), y(33f)), Size(x(10.8f), y(8f)), CornerRadius(1f * u), style = sw(1.5f))
+                val handle = Path().apply {
+                    moveTo(x(12.6f), y(41f)); lineTo(x(23.4f), y(41f)); lineTo(x(21.5f), y(64f)); lineTo(x(14.5f), y(64f)); close()
+                }
+                drawPath(handle, barrel)
+                drawPath(handle, stroke, style = sw(1.5f))
+            }
+            "airbrush" -> {
+                drawCircle((if (active) coral else stroke).copy(alpha = 0.9f), 1.4f * u, Offset(x(18f), y(5.5f)))
+                drawCircle(stroke.copy(alpha = 0.65f), 1.0f * u, Offset(x(13.5f), y(9f)))
+                drawCircle(stroke.copy(alpha = 0.65f), 1.0f * u, Offset(x(22.5f), y(9f)))
+                drawCircle(stroke.copy(alpha = 0.45f), 0.8f * u, Offset(x(11f), y(5f)))
+                drawCircle(stroke.copy(alpha = 0.45f), 0.8f * u, Offset(x(25f), y(5f)))
+                val nozzle = Path().apply {
+                    moveTo(x(16f), y(14f)); lineTo(x(20f), y(14f)); lineTo(x(21.8f), y(25f)); lineTo(x(14.2f), y(25f)); close()
+                }
+                drawPath(nozzle, ferrule)
+                drawPath(nozzle, stroke, style = sw(1.4f, join = StrokeJoin.Round))
+                drawRoundRect(ferrule, Offset(x(12.5f), y(25f)), Size(x(11f), y(8f)), CornerRadius(1.2f * u))
+                drawRoundRect(stroke, Offset(x(12.5f), y(25f)), Size(x(11f), y(8f)), CornerRadius(1.2f * u), style = sw(1.5f))
+                drawRoundRect(barrel, Offset(x(14.5f), y(33f)), Size(x(7f), y(31f)), CornerRadius(2f * u))
+                drawRoundRect(stroke, Offset(x(14.5f), y(33f)), Size(x(7f), y(31f)), CornerRadius(2f * u), style = sw(1.5f))
+                drawRoundRect(ferrule, Offset(x(21.5f), y(36f)), Size(x(4f), y(8f)), CornerRadius(1f * u))
+                drawRoundRect(stroke, Offset(x(21.5f), y(36f)), Size(x(4f), y(8f)), CornerRadius(1f * u), style = sw(1.2f))
+                drawLine(sheen.copy(alpha = 0.5f), Offset(x(16.4f), y(35f)), Offset(x(16.4f), y(61f)), strokeWidth = 1.1f * u)
+            }
+            "smudge", "blend" -> {
+                val stump = Path().apply {
+                    moveTo(x(18f), y(6f)); lineTo(x(24.5f), y(29f)); lineTo(x(22.5f), y(64f)); lineTo(x(13.5f), y(64f)); lineTo(x(11.5f), y(29f)); close()
+                }
+                drawPath(stump, barrel)
+                drawPath(stump, stroke, style = sw(1.6f, join = StrokeJoin.Round))
+                val tip = Path().apply {
+                    moveTo(x(18f), y(6f)); lineTo(x(21f), y(17f)); lineTo(x(15f), y(17f)); close()
+                }
+                drawPath(tip, (if (active) coral else stroke).copy(alpha = 0.85f))
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(12.2f), y(29f)), Offset(x(23.8f), y(29f)), strokeWidth = 1f * u)
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(13.2f), y(42f)), Offset(x(22.8f), y(36f)), strokeWidth = 1f * u)
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(13.5f), y(52f)), Offset(x(22.5f), y(46f)), strokeWidth = 1f * u)
+            }
+            "eraser" -> {
+                val rubber = Path().apply {
+                    moveTo(x(9.5f), y(14f)); lineTo(x(20.5f), y(9f)); lineTo(x(26.5f), y(13f)); lineTo(x(26.5f), y(31f)); lineTo(x(9.5f), y(31f)); close()
+                }
+                drawPath(rubber, ferrule)
+                drawPath(rubber, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(20.5f), y(9f)), Offset(x(20.5f), y(31f)), strokeWidth = 1.1f * u)
+                drawRoundRect(barrel, Offset(x(9f), y(31f)), Size(x(18f), y(33f)), CornerRadius(2f * u))
+                drawRoundRect(stroke, Offset(x(9f), y(31f)), Size(x(18f), y(33f)), CornerRadius(2f * u), style = sw(1.6f))
+                drawLine(stroke.copy(alpha = 0.5f), Offset(x(9f), y(38f)), Offset(x(27f), y(38f)), strokeWidth = 1.2f * u)
+                drawLine(sheen.copy(alpha = 0.45f), Offset(x(12f), y(41f)), Offset(x(12f), y(61f)), strokeWidth = 1.2f * u)
+            }
+            "patterns" -> {
+                val dotFill = if (active) Color.White else barrel
+                drawRoundRect(stroke, Offset(x(9.5f), y(6f)), Size(x(17f), y(52f)), CornerRadius(1.5f * u))
+                for (cy in listOf(12f, 18f, 24f, 30f, 36f, 42f, 48f, 54f)) {
+                    drawCircle(dotFill, 1.45f * u, Offset(x(13.5f), y(cy)))
+                    drawCircle(dotFill.copy(alpha = if (cy.toInt() % 12 == 0) 0.95f else 0.72f), 1.45f * u, Offset(x(18f), y(cy)))
+                    drawCircle(dotFill, 1.45f * u, Offset(x(22.5f), y(cy)))
+                }
+            }
+            "fx" -> {
+                val star = Path().apply {
+                    moveTo(x(18f), y(6f)); lineTo(x(20.4f), y(13.4f)); lineTo(x(27.8f), y(15.8f))
+                    lineTo(x(20.4f), y(18.2f)); lineTo(x(18f), y(25.6f)); lineTo(x(15.6f), y(18.2f))
+                    lineTo(x(8.2f), y(15.8f)); lineTo(x(15.6f), y(13.4f)); close()
+                }
+                drawPath(star, if (active) Color(0xFFF5B841) else ferrule)
+                drawPath(star, stroke, style = sw(1.2f, join = StrokeJoin.Round))
+                drawCircle(stroke.copy(alpha = 0.8f), 2f * u, Offset(x(26.5f), y(9.5f)))
+                drawCircle(stroke.copy(alpha = 0.7f), 1.6f * u, Offset(x(9.5f), y(23.5f)))
+                drawRect(barrel, Offset(x(16f), y(29f)), Size(x(4f), y(35f)))
+                drawRect(stroke, Offset(x(16f), y(29f)), Size(x(4f), y(35f)), style = sw(1.5f))
+            }
+            else -> {
+                // Painting / Acrylic / Oil pointed artist brush
+                val tuft = Path().apply {
+                    moveTo(x(18f), y(4f))
+                    cubicTo(x(15.2f), y(10.5f), x(12f), y(16f), x(12.6f), y(22f))
+                    cubicTo(x(13f), y(26.2f), x(13.8f), y(29f), x(14f), y(31f))
+                    lineTo(x(22f), y(31f))
+                    cubicTo(x(22.2f), y(29f), x(23f), y(26.2f), x(23.4f), y(22f))
+                    cubicTo(x(24f), y(16f), x(20.8f), y(10.5f), x(18f), y(4f))
+                    close()
+                }
+                drawPath(tuft, tipFill)
+                drawPath(tuft, tipStroke, style = sw(1.4f, join = StrokeJoin.Round))
+                val hi = Path().apply {
+                    moveTo(x(16.2f), y(11f))
+                    cubicTo(x(15.2f), y(14.5f), x(14.8f), y(18f), x(15f), y(21.5f))
+                }
+                drawPath(hi, sheen.copy(alpha = 0.65f), style = sw(1.1f, cap = StrokeCap.Round))
+                drawRoundRect(ferrule, Offset(x(13f), y(31f)), Size(x(10f), y(10f)), CornerRadius(1f * u))
+                drawRoundRect(stroke, Offset(x(13f), y(31f)), Size(x(10f), y(10f)), CornerRadius(1f * u), style = sw(1.5f))
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(13f), y(34.5f)), Offset(x(23f), y(34.5f)), strokeWidth = 1.1f * u)
+                val handle = Path().apply {
+                    moveTo(x(13f), y(41f)); lineTo(x(23f), y(41f)); lineTo(x(22.2f), y(64f)); lineTo(x(13.8f), y(64f)); close()
+                }
+                drawPath(handle, barrel)
+                drawPath(handle, stroke, style = sw(1.5f))
+                drawLine(sheen.copy(alpha = 0.45f), Offset(x(15.3f), y(43f)), Offset(x(15.6f), y(62f)), strokeWidth = 1.1f * u)
+            }
+        }
+    }
+}
+
 @Composable
 private fun BrushFamilyToolSilhouette(
     kind: String,
     color: Color,
     isDark: Boolean,
     compact: Boolean = false,
+    active: Boolean = false,
 ) {
-    Canvas(modifier = Modifier.size(width = if (compact) 16.dp else 22.dp, height = if (compact) 26.dp else 38.dp)) {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val sw = Stroke(width = (if (compact) 1.05f else 1.2f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thinSw = (if (compact) 0.75f else 0.85f).dp.toPx()
-        val fillSoft = if (isDark) Color(0xFF282D3A) else Color(0xFFF3F4F7)
-        val collarFill = if (isDark) Color(0xFF394052) else Color(0xFFE4E7EE)
-
-        when (kind) {
-            "pencil", "sketch" -> {
-                drawLine(color, Offset(cx, h * 0.04f), Offset(cx, h * 0.22f), strokeWidth = 1.3.dp.toPx(), cap = StrokeCap.Round)
-                val cone = Path().apply {
-                    moveTo(w * 0.36f, h * 0.22f)
-                    lineTo(w * 0.64f, h * 0.22f)
-                    lineTo(w * 0.72f, h * 0.38f)
-                    lineTo(w * 0.28f, h * 0.38f)
-                    close()
-                }
-                drawPath(cone, collarFill)
-                drawPath(cone, color, style = sw)
-                drawRect(fillSoft, Offset(w * 0.28f, h * 0.38f), Size(w * 0.44f, h * 0.56f))
-                drawRect(color, Offset(w * 0.28f, h * 0.38f), Size(w * 0.44f, h * 0.56f), style = sw)
-                drawLine(color, Offset(w * 0.28f, h * 0.54f), Offset(w * 0.72f, h * 0.54f), thinSw)
-                if (kind == "pencil") {
-                    val clip = Path().apply {
-                        moveTo(w * 0.72f, h * 0.56f)
-                        lineTo(w * 0.86f, h * 0.56f)
-                        lineTo(w * 0.86f, h * 0.82f)
-                    }
-                    drawPath(clip, color, style = sw)
-                }
-            }
-            "pastel", "marker" -> {
-                val nib = Path().apply {
-                    moveTo(w * 0.28f, h * 0.18f)
-                    lineTo(w * 0.72f, h * 0.08f)
-                    lineTo(w * 0.72f, h * 0.32f)
-                    lineTo(w * 0.28f, h * 0.32f)
-                    close()
-                }
-                drawPath(nib, collarFill)
-                drawPath(nib, color, style = sw)
-                if (kind == "marker") {
-                    drawRect(collarFill, Offset(w * 0.24f, h * 0.32f), Size(w * 0.52f, h * 0.10f))
-                    drawRect(color, Offset(w * 0.24f, h * 0.32f), Size(w * 0.52f, h * 0.10f), style = sw)
-                    drawRect(fillSoft, Offset(w * 0.20f, h * 0.42f), Size(w * 0.60f, h * 0.52f))
-                    drawRect(color, Offset(w * 0.20f, h * 0.42f), Size(w * 0.60f, h * 0.52f), style = sw)
-                } else {
-                    drawRect(fillSoft, Offset(w * 0.22f, h * 0.32f), Size(w * 0.56f, h * 0.62f))
-                    drawRect(color, Offset(w * 0.22f, h * 0.32f), Size(w * 0.56f, h * 0.62f), style = sw)
-                    drawLine(color, Offset(w * 0.22f, h * 0.46f), Offset(w * 0.78f, h * 0.46f), thinSw)
-                }
-            }
-            "ink" -> {
-                val nib = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    lineTo(w * 0.78f, h * 0.42f)
-                    lineTo(w * 0.66f, h * 0.60f)
-                    lineTo(w * 0.34f, h * 0.60f)
-                    lineTo(w * 0.22f, h * 0.42f)
-                    close()
-                }
-                drawPath(nib, fillSoft)
-                drawPath(nib, color, style = sw)
-                drawLine(color, Offset(cx, h * 0.08f), Offset(cx, h * 0.38f), thinSw)
-                drawCircle(color, 1.3.dp.toPx(), Offset(cx, h * 0.40f))
-                val barrel = Path().apply {
-                    moveTo(w * 0.33f, h * 0.60f)
-                    lineTo(w * 0.67f, h * 0.60f)
-                    lineTo(w * 0.70f, h * 0.95f)
-                    lineTo(w * 0.30f, h * 0.95f)
-                    close()
-                }
-                drawPath(barrel, collarFill)
-                drawPath(barrel, color, style = sw)
-            }
-            "smudge" -> {
-                val stump = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    lineTo(w * 0.76f, h * 0.42f)
-                    lineTo(w * 0.72f, h * 0.95f)
-                    lineTo(w * 0.28f, h * 0.95f)
-                    lineTo(w * 0.24f, h * 0.42f)
-                    close()
-                }
-                drawPath(stump, fillSoft)
-                drawPath(stump, color, style = sw)
-                drawLine(color.copy(alpha = 0.65f), Offset(w * 0.27f, h * 0.56f), Offset(w * 0.74f, h * 0.46f), thinSw)
-                drawLine(color.copy(alpha = 0.65f), Offset(w * 0.28f, h * 0.74f), Offset(w * 0.72f, h * 0.64f), thinSw)
-            }
-            "eraser" -> {
-                val tip = Path().apply {
-                    moveTo(w * 0.24f, h * 0.16f)
-                    lineTo(w * 0.54f, h * 0.08f)
-                    lineTo(w * 0.76f, h * 0.18f)
-                    lineTo(w * 0.76f, h * 0.38f)
-                    lineTo(w * 0.24f, h * 0.38f)
-                    close()
-                }
-                drawPath(tip, collarFill)
-                drawPath(tip, color, style = sw)
-                drawRect(fillSoft, Offset(w * 0.22f, h * 0.38f), Size(w * 0.56f, h * 0.56f))
-                drawRect(color, Offset(w * 0.22f, h * 0.38f), Size(w * 0.56f, h * 0.56f), style = sw)
-                drawLine(color, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), thinSw)
-            }
-            else -> {
-                val tuft = Path().apply {
-                    moveTo(cx, h * 0.06f)
-                    cubicTo(w * 0.86f, h * 0.24f, w * 0.84f, h * 0.46f, w * 0.66f, h * 0.55f)
-                    lineTo(w * 0.34f, h * 0.55f)
-                    cubicTo(w * 0.16f, h * 0.46f, w * 0.14f, h * 0.24f, cx, h * 0.06f)
-                    close()
-                }
-                drawPath(tuft, fillSoft)
-                drawPath(tuft, color, style = sw)
-                drawRect(collarFill, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f))
-                drawRect(color, Offset(w * 0.32f, h * 0.55f), Size(w * 0.36f, h * 0.12f), style = sw)
-                val handle = Path().apply {
-                    moveTo(w * 0.34f, h * 0.67f)
-                    lineTo(w * 0.66f, h * 0.67f)
-                    lineTo(w * 0.62f, h * 0.95f)
-                    lineTo(w * 0.38f, h * 0.95f)
-                    close()
-                }
-                drawPath(handle, fillSoft)
-                drawPath(handle, color, style = sw)
-            }
-        }
-    }
+    WebappToolFamilyGlyph(
+        family = kind,
+        active = active,
+        accentColor = null,
+        strokeColor = color,
+        isDark = isDark,
+        modifier = Modifier.size(
+            width = if (compact) 16.dp else 22.dp,
+            height = if (compact) 28.dp else 39.dp,
+        ),
+    )
 }
 
 @Composable
@@ -1210,32 +1423,48 @@ private fun BrushStrokeWavePreview(
         val ink = if (isDark) Color(0xFFE5E7EB) else Color(0xFF2B2E36)
 
         if (kind == "watercolor") {
-            // Soft luminous watercolor wash pill with organic wet blooms (matches Chrome_123331!)
-            val cr = CornerRadius(h * 0.46f, h * 0.46f)
+            // Soft feathered periwinkle watercolor wash pill (matches Screenshot_20261230_135900!)
+            val cr = CornerRadius(h * 0.48f, h * 0.48f)
             drawRoundRect(
-                color = Color(0xFF8AB8F0).copy(alpha = 0.28f),
-                topLeft = Offset(w * 0.04f, h * 0.14f),
-                size = Size(w * 0.92f, h * 0.72f),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFACC9F6).copy(alpha = 0.40f),
+                        Color(0xFF8FB4F2).copy(alpha = 0.56f),
+                        Color(0xFFC8DCFA).copy(alpha = 0.48f),
+                        Color(0xFF9AC0F5).copy(alpha = 0.42f),
+                    ),
+                    start = Offset(w * 0.04f, 0f),
+                    end = Offset(w * 0.96f, h),
+                ),
+                topLeft = Offset(w * 0.05f, h * 0.14f),
+                size = Size(w * 0.90f, h * 0.72f),
                 cornerRadius = cr,
             )
-            drawRoundRect(
-                color = Color(0xFF6B9EE8).copy(alpha = 0.24f),
-                topLeft = Offset(w * 0.08f, h * 0.22f),
-                size = Size(w * 0.84f, h * 0.56f),
-                cornerRadius = cr,
-            )
-            val washPath = Path().apply {
-                moveTo(w * 0.12f, h * 0.64f)
-                cubicTo(w * 0.36f, h * 0.34f, w * 0.64f, h * 0.68f, w * 0.88f, h * 0.38f)
+            val bloom = Path().apply {
+                moveTo(w * 0.12f, h * 0.68f)
+                cubicTo(w * 0.36f, h * 0.32f, w * 0.62f, h * 0.70f, w * 0.88f, h * 0.34f)
             }
-            drawPath(washPath, Color(0xFF5A92E6).copy(alpha = 0.38f), style = Stroke(h * 0.34f, cap = StrokeCap.Round))
-            drawRoundRect(
-                color = Color(0xFF4B84DB).copy(alpha = 0.22f),
-                topLeft = Offset(w * 0.04f, h * 0.14f),
-                size = Size(w * 0.92f, h * 0.72f),
-                cornerRadius = cr,
-                style = Stroke(1.dp.toPx()),
-            )
+            drawPath(bloom, Color(0xFF7CA7EE).copy(alpha = 0.28f), style = Stroke(h * 0.36f, cap = StrokeCap.Round))
+            drawPath(bloom, Color(0xFFFFFFFF).copy(alpha = if (isDark) 0.12f else 0.35f), style = Stroke(h * 0.14f, cap = StrokeCap.Round))
+            return@Canvas
+        }
+
+        if (kind == "airbrush") {
+            // Organic splatter / mist constellation along S-arc (matches Screenshot_20261230_135900!)
+            for (i in 0..38) {
+                val t = i / 38f
+                val x = w * (0.06f + t * 0.88f)
+                val baseY = h * (0.52f + sin(t * 2.0 * PI).toFloat() * 0.18f)
+                val spreadY = (((i * 67 + 13) % 19) - 9) * (h * 0.042f)
+                val spreadX = (((i * 29 + 5) % 9) - 4) * 0.65.dp.toPx()
+                val radius = when {
+                    i % 7 == 0 -> 2.15.dp.toPx()
+                    i % 3 == 0 -> 1.35.dp.toPx()
+                    else -> 0.78.dp.toPx()
+                }
+                val a = if (i % 5 == 0) 0.82f else if (i % 2 == 0) 0.56f else 0.36f
+                drawCircle(ink.copy(alpha = a), radius, Offset(x + spreadX, (baseY + spreadY).coerceIn(2f, h - 2f)))
+            }
             return@Canvas
         }
 
@@ -1245,10 +1474,16 @@ private fun BrushStrokeWavePreview(
         }
 
         when (kind) {
+            "blend" -> {
+                // Soft feathered multi-pass dark smudge band (matches Screenshot_20261230_135900!)
+                drawPath(wave, ink.copy(alpha = 0.12f), style = Stroke(12.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave, ink.copy(alpha = 0.26f), style = Stroke(9.2.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave, ink.copy(alpha = 0.55f), style = Stroke(6.8.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave, ink.copy(alpha = 0.82f), style = Stroke(4.4.dp.toPx(), cap = StrokeCap.Round))
+            }
             "pencil" -> {
                 drawPath(wave, ink.copy(alpha = 0.24f), style = Stroke(5.8.dp.toPx(), cap = StrokeCap.Round))
                 drawPath(wave, ink.copy(alpha = 0.58f), style = Stroke(3.4.dp.toPx(), cap = StrokeCap.Round))
-                // Fine graphite grain speckles along wave
                 for (i in 0..28) {
                     val t = i / 28f
                     val x = w * (0.07f + t * 0.86f)
@@ -1311,7 +1546,7 @@ fun BrushStudioModal(
             modifier = Modifier
                 .widthIn(max = 400.dp)
                 .fillMaxWidth(0.90f)
-                .fillMaxHeight(0.84f)
+                .fillMaxHeight(0.72f)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
@@ -1527,7 +1762,7 @@ fun EffectsSheet(
             modifier = Modifier
                 .widthIn(max = 440.dp)
                 .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.78f)
+                .fillMaxHeight(0.68f)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
@@ -2296,8 +2531,9 @@ fun GalleryModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(headerBg)
+                .displayCutoutPadding()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Row 1: Folder icon + Gallery + [ All (N) | Vector (0) | Trash ]
@@ -3591,14 +3827,17 @@ fun ActionsSettingsSheet(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClose,
-            ),
+            )
+            .displayCutoutPadding()
+            .statusBarsPadding()
+            .padding(top = 68.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
-                .fillMaxHeight(0.84f)
+                .fillMaxHeight(0.72f)
                 .navigationBarsPadding()
                 .padding(horizontal = 10.dp)
                 .shadow(22.dp, sheetShape)

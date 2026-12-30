@@ -170,8 +170,9 @@ fun CollapsedTopBarPill(
 ) {
     Box(
         modifier = modifier
+            .displayCutoutPadding()
             .statusBarsPadding()
-            .padding(top = 6.dp)
+            .padding(top = 12.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onExpand)
             .padding(horizontal = 24.dp, vertical = 10.dp),

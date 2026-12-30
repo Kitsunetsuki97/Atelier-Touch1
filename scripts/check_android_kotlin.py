@@ -326,6 +326,7 @@ def run_static_checks() -> list[str]:
         ext_imports = {
             "navigationBarsPadding": "androidx.compose.foundation.layout.navigationBarsPadding",
             "statusBarsPadding": "androidx.compose.foundation.layout.statusBarsPadding",
+            "displayCutoutPadding": "androidx.compose.foundation.layout.displayCutoutPadding",
             "widthIn": "androidx.compose.foundation.layout.widthIn",
             "heightIn": "androidx.compose.foundation.layout.heightIn",
             "fillMaxHeight": "androidx.compose.foundation.layout.fillMaxHeight",
@@ -353,6 +354,17 @@ def run_static_checks() -> list[str]:
             "StrokeCap": "androidx.compose.ui.graphics.StrokeCap",
             "StrokeJoin": "androidx.compose.ui.graphics.StrokeJoin",
             "CornerRadius": "androidx.compose.ui.geometry.CornerRadius",
+            "AnimatedContent": "androidx.compose.animation.AnimatedContent",
+            "AnimatedVisibility": "androidx.compose.animation.AnimatedVisibility",
+            "animateColorAsState": "androidx.compose.animation.animateColorAsState",
+            "animateFloatAsState": "androidx.compose.animation.core.animateFloatAsState",
+            "slideInVertically": "androidx.compose.animation.slideInVertically",
+            "slideOutVertically": "androidx.compose.animation.slideOutVertically",
+            "scaleIn": "androidx.compose.animation.scaleIn",
+            "scaleOut": "androidx.compose.animation.scaleOut",
+            "expandVertically": "androidx.compose.animation.expandVertically",
+            "shrinkVertically": "androidx.compose.animation.shrinkVertically",
+            "togetherWith": "androidx.compose.animation.togetherWith",
         }
         for sym, req in sym_imports.items():
             if re.search(rf"(?<![.\w]){sym}(?![\w])", clean) and not has_imp(req):

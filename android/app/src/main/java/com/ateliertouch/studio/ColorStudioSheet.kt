@@ -3,6 +3,8 @@ package com.ateliertouch.studio
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -169,13 +171,18 @@ fun ColorStudioSheet(
     }
 
     var peekTransparent by remember { mutableStateOf(false) }
+    val sheetPeekAlpha by animateFloatAsState(
+        targetValue = if (peekTransparent) 0.22f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "colorSheetPeekAlpha",
+    )
     val isAlreadySaved = remember(state.savedSwatches, state.colorArgb) {
         state.savedSwatches.contains(state.colorArgb)
     }
 
     BoxWithConstraints(modifier = modifier) {
         val compactScreen = maxHeight < 520.dp
-        val sheetMaxH = if (compactScreen) (maxHeight - 8.dp).coerceAtLeast(320.dp) else (maxHeight * 0.78f).coerceIn(480.dp, 640.dp)
+        val sheetMaxH = if (compactScreen) (maxHeight - 8.dp).coerceAtLeast(320.dp) else (maxHeight * 0.68f).coerceIn(400.dp, 550.dp)
         val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
 
         Column(
@@ -183,7 +190,7 @@ fun ColorStudioSheet(
                 .fillMaxWidth()
                 .widthIn(max = 430.dp)
                 .heightIn(max = sheetMaxH)
-                .alpha(if (peekTransparent) 0.22f else 1f)
+                .alpha(sheetPeekAlpha)
                 .shadow(22.dp, sheetShape)
                 .clip(sheetShape)
                 .background(palette.panelStrong)
