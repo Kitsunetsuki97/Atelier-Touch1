@@ -689,7 +689,7 @@ private fun QuickTonesTabContent(palette: StudioPalette, onPickColor: (Int) -> U
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.surface)
+                .background(palette.panelStrong)
                 .border(1.dp, palette.border, RoundedCornerShape(14.dp))
                 .padding(5.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1165,7 +1165,7 @@ private fun TemperatureColorWheelTab(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (showHsbSliders) palette.accentSoft else palette.surface)
+                            .background(if (showHsbSliders) palette.accentSoft else palette.panelStrong)
                             .border(1.dp, if (showHsbSliders) palette.accent else palette.border, RoundedCornerShape(8.dp))
                             .clickable { showHsbSliders = !showHsbSliders }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1991,7 +1991,7 @@ private fun PorcelainMixingDishContent(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surface)
+                    .background(palette.panelStrong)
                     .border(1.dp, palette.border, RoundedCornerShape(12.dp))
                     .clickable { onSaveMixedSwatch(mixedPreviewArgb) },
                 contentAlignment = Alignment.Center,
@@ -2003,7 +2003,7 @@ private fun PorcelainMixingDishContent(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surface)
+                    .background(palette.panelStrong)
                     .border(1.dp, palette.border, RoundedCornerShape(12.dp))
                     .clickable {
                         pixels.fill(0)
@@ -2078,7 +2078,7 @@ private fun MultiColorBrushTabContent(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(11.dp))
-                    .background(if (enabled) palette.accent else palette.surface)
+                    .background(if (enabled) palette.accent else palette.panelStrong)
                     .border(1.dp, if (enabled) palette.accent else palette.border, RoundedCornerShape(11.dp))
                     .clickable { onUpdateMultiColor(!enabled, mode, safeStops) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -2120,7 +2120,7 @@ private fun MultiColorBrushTabContent(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(if (isSelected) Color(0xFFFCEEE9) else palette.surface)
+                            .background(if (isSelected) Color(0xFFFCEEE9) else palette.panelStrong)
                             .border(
                                 width = if (isSelected) 1.4.dp else 1.dp,
                                 color = if (isSelected) Color(0xFFF29F85) else palette.border,
@@ -2298,7 +2298,7 @@ private fun MultiColorBrushTabContent(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.surface)
+                        .background(palette.panelStrong)
                         .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                         .clickable {
                             val next = safeStops + activeArgb
@@ -2422,7 +2422,7 @@ private fun PalettesTabContent(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(11.dp))
-                    .background(palette.surface)
+                    .background(palette.panelStrong)
                     .border(1.dp, palette.border, RoundedCornerShape(11.dp))
                     .clickable {
                         onSavePalette(

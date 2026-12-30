@@ -1779,7 +1779,7 @@ fun GuidesModal(
                         NativeEngineBridge.PERSPECTIVE_1PT to "1-Pt",
                         NativeEngineBridge.PERSPECTIVE_2PT to "2-Pt",
                         NativeEngineBridge.PERSPECTIVE_3PT to "3-Pt",
-                        NativeEngineBridge.PERSPECTIVE_ISO to "Iso",
+                        NativeEngineBridge.PERSPECTIVE_ISOMETRIC to "Iso",
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -3790,7 +3790,7 @@ fun ActionsSettingsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(palette.surface)
+                                .background(palette.panelStrong)
                                 .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -3827,7 +3827,7 @@ fun ActionsSettingsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(palette.surface)
+                                .background(palette.panelStrong)
                                 .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -3849,7 +3849,7 @@ fun ActionsSettingsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(palette.surface)
+                                .background(palette.panelStrong)
                                 .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                                 .clickable(onClick = onOpenLayoutEditor)
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -3942,7 +3942,7 @@ fun ActionsSettingsSheet(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(11.dp))
-                                            .background(if (sel) palette.surface else Color.Transparent)
+                                            .background(if (sel) palette.panelStrong else Color.Transparent)
                                             .border(if (sel) 1.5.dp else 0.dp, if (sel) terracotta else Color.Transparent, RoundedCornerShape(11.dp))
                                             .clickable { paperTintChoice = name }
                                             .padding(vertical = 8.dp),
@@ -3991,7 +3991,7 @@ fun ActionsSettingsSheet(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(13.dp))
-                                            .background(if (sel) softCoral else palette.surface)
+                                            .background(if (sel) softCoral else palette.panelStrong)
                                             .border(1.dp, if (sel) softCoralBorder else palette.border, RoundedCornerShape(13.dp))
                                             .clickable { sideExtrasChoice = item }
                                             .padding(vertical = 12.dp),
@@ -4023,7 +4023,7 @@ fun ActionsSettingsSheet(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.surface)
+                                    .background(palette.panelStrong)
                                     .border(1.dp, palette.border, RoundedCornerShape(12.dp))
                                     .clickable(onClick = onOpenUpdates)
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -4230,7 +4230,7 @@ private fun SettingsPillToggleCard(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active && !palette.isDark) softCoral else if (active) palette.accentSoft else palette.surface)
+            .background(if (active && !palette.isDark) softCoral else if (active) palette.accentSoft else palette.panelStrong)
             .border(1.dp, if (active) softCoralBorder else palette.border, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),

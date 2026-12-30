@@ -1556,6 +1556,7 @@ fun StudioOverlay(
                 ext = ext,
                 onClose = onToggleRightDrawer,
                 onOpenHelp = { onSetModal(ActiveModal.HELP) },
+                onToggleVectorInk = onToggleVectorInk,
             )
         }
 
@@ -2913,6 +2914,7 @@ private fun RightStudioDrawer(
     ext: StudioExtendedCallbacks = StudioExtendedCallbacks(),
     onClose: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
+    onToggleVectorInk: () -> Unit = {},
 ) {
     var peekSheet by remember { mutableStateOf(false) }
     var expandedSettingsLayerId by remember { mutableIntStateOf(-1) }
@@ -3105,7 +3107,7 @@ private fun RightStudioDrawer(
                         }
 
                         // Blend Mode horizontal pill row (active = solid dark ink #141418)
-                        if (profile.showBlendModes && activeLayer.kind == NativeEngineBridge.LAYER_KIND_NORMAL) {
+                        if (profile.showBlendModes && activeLayer.kind == NativeEngineBridge.LAYER_KIND_RASTER) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3117,7 +3119,7 @@ private fun RightStudioDrawer(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSelected) inkDark else palette.surface)
+                                            .background(if (isSelected) inkDark else palette.panelStrong)
                                             .border(
                                                 1.dp,
                                                 if (isSelected) inkDark else palette.border,
@@ -3146,11 +3148,11 @@ private fun RightStudioDrawer(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (profile.showAlphaLockClip && activeLayer.kind == NativeEngineBridge.LAYER_KIND_NORMAL) {
+                            if (profile.showAlphaLockClip && activeLayer.kind == NativeEngineBridge.LAYER_KIND_RASTER) {
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (activeLayer.alphaLock) palette.accentSoft else palette.surface)
+                                        .background(if (activeLayer.alphaLock) palette.accentSoft else palette.panelStrong)
                                         .border(
                                             1.dp,
                                             if (activeLayer.alphaLock) palette.accent.copy(alpha = 0.6f) else palette.border,
@@ -3169,11 +3171,11 @@ private fun RightStudioDrawer(
                                     )
                                 }
                             }
-                            if (activeLayer.kind == NativeEngineBridge.LAYER_KIND_NORMAL) {
+                            if (activeLayer.kind == NativeEngineBridge.LAYER_KIND_RASTER) {
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(palette.surface)
+                                        .background(palette.panelStrong)
                                         .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                                         .clickable { onDuplicateLayer(activeLayer.id) }
                                         .padding(horizontal = 13.dp, vertical = 7.dp),
@@ -3186,7 +3188,7 @@ private fun RightStudioDrawer(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(palette.surface)
+                                        .background(palette.panelStrong)
                                         .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                                         .clickable { onClearLayer(activeLayer.id) }
                                         .padding(horizontal = 13.dp, vertical = 7.dp),
@@ -3229,7 +3231,7 @@ private fun RightStudioDrawer(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(if (state.vectorInkEnabled) palette.accentSoft else Color.Transparent)
-                            .clickable { ext.onToggleVectorInk(!state.vectorInkEnabled) },
+                            .clickable(onClick = onToggleVectorInk),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                     ) {
@@ -3304,7 +3306,7 @@ private fun RightStudioDrawer(
                             else if (layer.maskEnabled) add("Mask")
                         }.joinToString(" · ")
                         val rowIndentDp = (if (layer.groupId > 0 && !isGroup) 14.dp else 0.dp) + (if (layer.clipped && !isGroup) 10.dp else 0.dp)
-                        val cardBg = if (active) Color(0xFFFCEEE9) else palette.surface
+                        val cardBg = if (active) Color(0xFFFCEEE9) else palette.panelStrong
                         val cardBorder = if (active) Color(0xFFF29F85) else palette.border
 
                         Column(
