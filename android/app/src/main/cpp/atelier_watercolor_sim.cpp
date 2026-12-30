@@ -422,16 +422,16 @@ void WatercolorFluidSim::injectPigmentDab(
 
             const float soft = 1.0f - organicD * organicD;
             // Subtle capillary rim boost right inside stroke perimeter
-            const float rim = 1.0f + 0.32f * std::exp(-std::pow((organicD - 0.80f) / 0.16f, 2.0f));
-            const float valleyBoost = 0.76f + 0.44f * (1.0f - ph);
-            const float depA = clampF(alpha * soft * rim * valleyBoost * 0.42f, 0.0f, 0.65f);
+            const float rim = 1.0f + 0.36f * std::exp(-std::pow((organicD - 0.80f) / 0.16f, 2.0f));
+            const float valleyBoost = 0.78f + 0.44f * (1.0f - ph);
+            const float depA = clampF(alpha * soft * rim * valleyBoost * 0.50f, 0.0f, 0.72f);
             if (depA <= 0.001f) continue;
 
             const float existingWater = water_[idx];
             const bool isWetOnWet = existingWater > kWaterThreshold;
 
             // Watercolor always carries its own water vehicle onto the paper
-            const float nextW = clampF(existingWater + wetAdd * soft * 0.48f, 0.0f, 1.0f);
+            const float nextW = clampF(existingWater + wetAdd * soft * 0.54f, 0.0f, 1.0f);
             water_[idx] = nextW;
 
             if (isWetOnWet || nextW > kWaterThreshold) {
@@ -682,7 +682,7 @@ void WatercolorFluidSim::stepOnce() {
                 }
 
                 // Flow mobility scales with water wetness; slightly slows near drying rim to deposit backrun fringe
-                const float flowRate = clampF(0.24f * wCur * (touchesDry ? 0.65f : 1.0f), 0.02f, 0.34f);
+                const float flowRate = clampF(0.30f * wCur * (touchesDry ? 0.68f : 1.0f), 0.025f, 0.38f);
                 if (wSum > 0.0001f) {
                     const float outA = aCur * flowRate;
                     const float outR = mR_[idx] * flowRate;
@@ -709,7 +709,7 @@ void WatercolorFluidSim::stepOnce() {
                 const float valleyTrap = 0.65f + 0.85f * (1.0f - ph);
                 const float settleRate = (wCur <= kWaterThreshold * 1.25f)
                     ? 0.55f
-                    : clampF((0.026f + 0.075f * dryFactor) * valleyTrap, 0.015f, 0.35f);
+                    : clampF((0.022f + 0.068f * dryFactor) * valleyTrap, 0.012f, 0.34f);
                 const float dR = nR_[idx] * settleRate;
                 const float dG = nG_[idx] * settleRate;
                 const float dB = nB_[idx] * settleRate;
@@ -719,8 +719,8 @@ void WatercolorFluidSim::stepOnce() {
                 anyPigment = true;
             }
 
-            // 4. Natural gentle evaporation (slightly faster on exposed paper peaks)
-            const float evap = 0.0020f + 0.0012f * ph;
+            // 4. Natural gentle evaporation (allows visible wet-on-wet blooming before drying cleanly)
+            const float evap = 0.0014f + 0.0009f * ph;
             nextWater_[idx] = std::max(0.0f, nextWater_[idx] - evap);
             if (nextWater_[idx] < 0.004f) nextWater_[idx] = 0.0f;
         }

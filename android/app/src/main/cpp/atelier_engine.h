@@ -163,6 +163,7 @@ struct StrokeState {
     double lastTimestampMs = 0.0;
     int64_t dabCount = 0;
     float strokeDist = 0.0f;
+    float spacingResidual = 0.0f;
     uint32_t rngState = 0x9E3779B9u;
 
     // Carryover pigment for Smudge / Oil modes (linear premultiplied RGBA)

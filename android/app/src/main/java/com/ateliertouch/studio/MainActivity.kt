@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Log
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
@@ -41,10 +42,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -90,11 +93,18 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var strokePointerId = MotionEvent.INVALID_POINTER_ID
     private var strokeIsStylus = false
     private var sawStylusThisSession = false
+    @Volatile private var stylusHoverActive = false
+    @Volatile private var lastStylusEventMs = 0L
+    private var strokeStartMs = 0L
+    private var strokeStartScreenX = 0f
+    private var strokeStartScreenY = 0f
+    private var strokeMovedBeyondSlop = false
     private var activeGestureToolMode = ToolMode.BRUSH
     private var shapeStartCanvasX = 0f
     private var shapeStartCanvasY = 0f
     private var lastLiquifyCanvasX = 0f
     private var lastLiquifyCanvasY = 0f
+    private var lastLiquifyCursorUiMs = 0L
     private val lassoPts = ArrayList<Float>(128)
     private val strokeGeoPts = ArrayList<Float>(256)
     private val strokeXypPts = ArrayList<Float>(384)
@@ -104,6 +114,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var swallowTouchUntilUp = false
     @Volatile private var sessionDirty = false
     @Volatile private var autosaveInFlight = false
+    private var periodicAutosaveRunnable: Runnable? = null
+
+    // Zero-allocation thread-safe motion sample staging (UI -> GL) to prevent 120Hz/240Hz S Pen buffer races
+    private val motionStageLock = Any()
+    private val motionStageDrainPosted = AtomicBoolean(false)
+    private var motionStageCount = 0
+    private var motionStageBaseTs = 0.0
+    private val stageX = FloatArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageY = FloatArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageP = FloatArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageTilt = FloatArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageAzimuth = FloatArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageDtMs = FloatArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageToolType = IntArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
+    private val stageAction = IntArray(NativeEngineBridge.MOTION_BATCH_CAPACITY)
 
 
     // 2-finger pinch/pan/rotate & 2/3/4-finger tap undo/redo/fullscreen
@@ -143,6 +168,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var poseTimerRunnable: Runnable? = null
     private var lastReportedRotationDeg = 0f
 
+    private fun resolveDisplayName(uri: Uri, fallback: String): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { fallback } ?: fallback
+    }
+
     private val pickAbrLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -150,10 +190,12 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             ioExecutor.execute {
                 try {
                     val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "BrushPack.abr"
+                    val fileName = resolveDisplayName(uri, "BrushPack.abr")
                     val rawName = fileName.substringBeforeLast('.').ifBlank { "Brush_Pack" }
                     if (bytes != null && bytes.size >= 8) {
                         importBrushFileBytes(fileName, rawName, bytes, activateFirst = true, announce = true)
+                    } else {
+                        mainHandler.post { showToast("Empty or unreadable brush pack") }
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Brush pack import failed", t)
@@ -169,8 +211,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (uri != null) {
             ioExecutor.execute {
                 try {
+                    val fileName = resolveDisplayName(uri, "Artwork.psd")
                     val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    if (bytes != null && bytes.isNotEmpty()) {
+                    if (bytes != null && bytes.size >= 26) {
                         glHandler.post {
                             val count = bridge.importPsdBytes(bytes)
                             if (count > 0) {
@@ -178,11 +221,17 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 fittedOnce = false
                                 fitCanvasToViewport()
                                 emitSnapshot()
-                                mainHandler.post { showToast("Imported $count layer(s) from .PSD") }
+                                sessionDirty = true
+                                mainHandler.post {
+                                    uiState.update { it.copy(currentProjectTitle = fileName.substringBeforeLast('.').ifBlank { it.currentProjectTitle }) }
+                                    showToast("Imported $count layer(s) from $fileName")
+                                }
                             } else {
                                 mainHandler.post { showToast("Unsupported or corrupt .PSD") }
                             }
                         }
+                    } else {
+                        mainHandler.post { showToast("Invalid or empty .PSD file") }
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "PSD import failed", t)
@@ -203,22 +252,28 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (uri != null) {
             ioExecutor.execute {
                 try {
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        glHandler.post {
-                            val result = AtelierPackageCodec.importProject(stream, bridge)
-                            if (result != null) {
-                                applySavedEngineSettings()
-                                fittedOnce = false
-                                fitCanvasToViewport()
-                                emitSnapshot()
-                                mainHandler.post {
-                                    uiState.update { it.copy(currentProjectTitle = result.first) }
-                                    showToast("Opened \"${result.first}\" (${result.second} layers)")
-                                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
-                                }
-                            } else {
-                                mainHandler.post { showToast("Invalid .atelier package") }
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    if (bytes == null || bytes.size < 32) {
+                        mainHandler.post { showToast("Invalid .atelier package") }
+                        return@execute
+                    }
+                    glHandler.post {
+                        val result = ByteArrayInputStream(bytes).use { stream ->
+                            AtelierPackageCodec.importProject(stream, bridge)
+                        }
+                        if (result != null) {
+                            applySavedEngineSettings()
+                            fittedOnce = false
+                            fitCanvasToViewport()
+                            emitSnapshot()
+                            sessionDirty = true
+                            mainHandler.post {
+                                uiState.update { it.copy(currentProjectTitle = result.first) }
+                                showToast("Opened \"${result.first}\" (${result.second} layers)")
+                                StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
                             }
+                        } else {
+                            mainHandler.post { showToast("Invalid .atelier package") }
                         }
                     }
                 } catch (t: Throwable) {
@@ -492,8 +547,19 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         prefs.edit().putFloat(KEY_STABILIZER, amount).apply()
                     },
                     onSetPressureGamma = { gamma ->
+                        // Keep linear Bezier when adjusting gamma directly so pressure curve is never double-applied
+                        uiState.update {
+                            it.copy(
+                                sPenCurveP1X = 0.25f,
+                                sPenCurveP1Y = 0.25f,
+                                sPenCurveP2X = 0.75f,
+                                sPenCurveP2Y = 0.75f,
+                                sPenCurvePreset = "Gamma",
+                            )
+                        }
                         glHandler.post { bridge.setPressureGamma(gamma); emitSnapshot() }
                         prefs.edit().putFloat(KEY_PRESSURE_GAMMA, gamma).apply()
+                        savePreferences()
                     },
                     onImportAbr = { pickAbrLauncher.launch("*/*") },
                     onSelectColorTab = { tab -> uiState.update { it.copy(colorTab = tab) } },
@@ -897,7 +963,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     onScanBrushFolder = {
                         scanWatchFolder(announce = true)
                     },
-                    onUpdateSPenCurve = { p1x, p1y, p2x, p2y, presetName, gamma ->
+                    onUpdateSPenCurve = { p1x, p1y, p2x, p2y, presetName, _ ->
                         uiState.update {
                             it.copy(
                                 sPenCurveP1X = p1x,
@@ -907,8 +973,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 sPenCurvePreset = presetName,
                             )
                         }
-                        prefs.edit().putFloat(KEY_PRESSURE_GAMMA, gamma).apply()
-                        glHandler.post { bridge.setPressureGamma(gamma) }
+                        // Exact Bezier curve is evaluated directly in normalizePressure(); keep engine gamma at 1.0f to avoid double-warping!
+                        prefs.edit().putFloat(KEY_PRESSURE_GAMMA, 1.0f).apply()
+                        glHandler.post { bridge.setPressureGamma(1.0f); emitSnapshot() }
                         savePreferences()
                     },
                     onTogglePoseTimer = {
@@ -1053,6 +1120,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (!strokeIsStylus) {
             if (actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                 cancelTouchHoldEyedropper()
+                swallowTouchUntilUp = false
                 if (multiTapMaxPointers == 0) {
                     multiTapStartMs = event.eventTime
                     multiTapMoved = false
@@ -1063,7 +1131,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
             if (event.pointerCount >= 2) {
                 cancelTouchHoldEyedropper()
-                if (strokeActive) finishActiveStroke()
+                if (strokeActive) {
+                    val elapsedStroke = event.eventTime - strokeStartMs
+                    if (!strokeMovedBeyondSlop && elapsedStroke in 0..190L) {
+                        cancelStrayFingerStroke()
+                    } else {
+                        finishActiveStroke()
+                    }
+                }
                 if (hypot(event.getX(0) - multiTapStartX0, event.getY(0) - multiTapStartY0) > multiTapSlopPx) {
                     multiTapMoved = true
                 }
@@ -1118,6 +1193,23 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val pointerId = event.getPointerId(actionIndex)
                 val toolType = event.getToolType(actionIndex)
                 val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+                if (isStylus) {
+                    sawStylusThisSession = true
+                    lastStylusEventMs = event.eventTime
+                    // Request raw unbuffered S Pen motion delivery to minimize ink-to-glass latency
+                    view.requestUnbufferedDispatch(event)
+                } else {
+                    // Smart S Pen palm rejection: ignore broad palm rests & accidental finger touches during stylus hover or right after lift
+                    val density = resources.displayMetrics.density
+                    val isBroadPalm = event.getTouchMajor(actionIndex) > 42f * density &&
+                        event.getTouchMinor(actionIndex) > 26f * density
+                    val stylusGuardActive = stylusHoverActive ||
+                        (lastStylusEventMs > 0L && (event.eventTime - lastStylusEventMs) in 0L..320L)
+                    if (isBroadPalm || stylusGuardActive) {
+                        swallowTouchUntilUp = true
+                        return true
+                    }
+                }
                 val barrelPressed = isStylus && ((event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
                 if (barrelPressed && cur.sPenBarrelAction == SPenBarrelAction.UNDO) {
                     performUndo(view)
@@ -1130,6 +1222,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
                 strokePointerId = pointerId
                 strokeIsStylus = isStylus
+                strokeStartMs = event.eventTime
+                strokeStartScreenX = event.getX(actionIndex)
+                strokeStartScreenY = event.getY(actionIndex)
+                strokeMovedBeyondSlop = false
 
                 val rawSx = event.getX(actionIndex)
                 val rawSy = event.getY(actionIndex)
@@ -1177,6 +1273,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         return true
                     }
                     ToolMode.BRUSH -> {
+                        clearMotionStage()
                         strokeActive = true
                         strokeGeoPts.clear()
                         strokeXypPts.clear()
@@ -1245,6 +1342,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                             val holdTask = Runnable {
                                 if (strokeActive && strokePointerId == armedPointerId && !twoFingerActive) {
                                     // Cancel the single stationary dot cleanly and enter live loupe sampling
+                                    clearMotionStage()
                                     strokeActive = false
                                     holdEyedropperActive = true
                                     activeGestureToolMode = ToolMode.EYEDROPPER
@@ -1346,9 +1444,15 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         return true
                     }
                     ToolMode.LIQUIFY -> {
-                        uiState.update { it.copy(liquifyCursorActive = true, liquifyCursorX = sx, liquifyCursorY = sy, viewZoom = zoom) }
-                        val dx = cx - lastLiquifyCanvasX
-                        val dy = cy - lastLiquifyCanvasY
+                        val nowUi = event.eventTime
+                        if (nowUi - lastLiquifyCursorUiMs >= 16L) {
+                            lastLiquifyCursorUiMs = nowUi
+                            uiState.update { it.copy(liquifyCursorActive = true, liquifyCursorX = sx, liquifyCursorY = sy, viewZoom = zoom) }
+                        }
+                        val startLx = lastLiquifyCanvasX
+                        val startLy = lastLiquifyCanvasY
+                        val dx = cx - startLx
+                        val dy = cy - startLy
                         if (hypot(dx, dy) > 1.5f) {
                             val s = uiState.value
                             val lid = s.snapshot.activeLayerId
@@ -1356,7 +1460,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                             val r = s.liquifyRadius
                             val str = s.liquifyStrength
                             glHandler.post {
-                                bridge.liquifyAt(lid, mode, lastLiquifyCanvasX, lastLiquifyCanvasY, dx, dy, r, str)
+                                bridge.liquifyAt(lid, mode, startLx, startLy, dx, dy, r, str)
                                 requestRender()
                             }
                             lastLiquifyCanvasX = cx
@@ -1390,59 +1494,60 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     ToolMode.FILL, ToolMode.SHAPE, ToolMode.TRANSFORM, ToolMode.SELECT_WAND -> return true
                     ToolMode.BRUSH -> {
                         if (!strokeActive) return false
+                        val moveSlop = resources.displayMetrics.density * 14f
+                        if (!strokeMovedBeyondSlop && hypot(rawSx - strokeStartScreenX, rawSy - strokeStartScreenY) > moveSlop) {
+                            strokeMovedBeyondSlop = true
+                        }
                         if (touchHoldEyedropperRunnable != null) {
-                            val moveSlop = resources.displayMetrics.density * 12f
-                            if (hypot(rawSx - touchHoldStartX, rawSy - touchHoldStartY) > moveSlop) {
+                            val holdSlop = resources.displayMetrics.density * 12f
+                            if (hypot(rawSx - touchHoldStartX, rawSy - touchHoldStartY) > holdSlop) {
                                 cancelTouchHoldEyedropper()
                             }
                         }
                         val baseTs = event.eventTime.toDouble()
                         val toolType = event.getToolType(pIndex)
                         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+                        if (isStylus) lastStylusEventMs = event.eventTime
                         val historyCount = event.historySize
-                        var writeCount = 0
 
-                        for (h in 0 until historyCount) {
-                            if (writeCount >= NativeEngineBridge.MOTION_BATCH_CAPACITY) break
-                            val (hxOff, hyOff) = applyFingerOffsetScreen(
-                                event.getHistoricalX(pIndex, h),
-                                event.getHistoricalY(pIndex, h),
-                                isStylus,
-                                curMove.fingerOffset,
-                            )
-                            val (hcx, hcy) = snapPointToPrecisionTool(
-                                screenToCanvasX(hxOff, hyOff),
-                                screenToCanvasY(hxOff, hyOff),
-                                curMove.snapshot.canvasWidth,
-                                curMove.snapshot.canvasHeight,
-                                curMove.precisionDrafting,
-                            )
-                            bridge.writeMotionSample(
-                                index = writeCount,
-                                x = hcx,
-                                y = hcy,
-                                pressure = normalizePressure(event.getHistoricalPressure(pIndex, h), isStylus),
-                                tilt = normalizeTilt(event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pIndex, h)),
-                                azimuth = event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pIndex, h),
-                                dtMs = (event.getHistoricalEventTime(h).toDouble() - baseTs).toFloat(),
-                                toolType = toolType,
-                                action = MotionEvent.ACTION_MOVE,
-                            )
-                            writeCount++
-                        }
-
-                        if (writeCount < NativeEngineBridge.MOTION_BATCH_CAPACITY) {
-                            bridge.writeMotionSample(
-                                index = writeCount,
-                                x = cx, y = cy,
-                                pressure = normalizePressure(event.getPressure(pIndex), isStylus),
-                                tilt = normalizeTilt(event.getAxisValue(MotionEvent.AXIS_TILT, pIndex)),
-                                azimuth = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pIndex),
-                                dtMs = 0f,
-                                toolType = toolType,
-                                action = MotionEvent.ACTION_MOVE,
-                            )
-                            writeCount++
+                        synchronized(motionStageLock) {
+                            motionStageBaseTs = baseTs
+                            for (h in 0 until historyCount) {
+                                if (motionStageCount >= NativeEngineBridge.MOTION_BATCH_CAPACITY) break
+                                val (hxOff, hyOff) = applyFingerOffsetScreen(
+                                    event.getHistoricalX(pIndex, h),
+                                    event.getHistoricalY(pIndex, h),
+                                    isStylus,
+                                    curMove.fingerOffset,
+                                )
+                                val (hcx, hcy) = snapPointToPrecisionTool(
+                                    screenToCanvasX(hxOff, hyOff),
+                                    screenToCanvasY(hxOff, hyOff),
+                                    curMove.snapshot.canvasWidth,
+                                    curMove.snapshot.canvasHeight,
+                                    curMove.precisionDrafting,
+                                )
+                                val idx = motionStageCount++
+                                stageX[idx] = hcx
+                                stageY[idx] = hcy
+                                stageP[idx] = normalizePressure(event.getHistoricalPressure(pIndex, h), isStylus)
+                                stageTilt[idx] = normalizeTilt(event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pIndex, h))
+                                stageAzimuth[idx] = event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pIndex, h)
+                                stageDtMs[idx] = (event.getHistoricalEventTime(h).toDouble() - baseTs).toFloat()
+                                stageToolType[idx] = toolType
+                                stageAction[idx] = MotionEvent.ACTION_MOVE
+                            }
+                            if (motionStageCount < NativeEngineBridge.MOTION_BATCH_CAPACITY) {
+                                val idx = motionStageCount++
+                                stageX[idx] = cx
+                                stageY[idx] = cy
+                                stageP[idx] = normalizePressure(event.getPressure(pIndex), isStylus)
+                                stageTilt[idx] = normalizeTilt(event.getAxisValue(MotionEvent.AXIS_TILT, pIndex))
+                                stageAzimuth[idx] = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pIndex)
+                                stageDtMs[idx] = 0f
+                                stageToolType[idx] = toolType
+                                stageAction[idx] = MotionEvent.ACTION_MOVE
+                            }
                         }
 
                         if (strokeGeoPts.size < 2048) {
@@ -1467,10 +1572,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         }
                         lastCollabStrokeX = cx
                         lastCollabStrokeY = cy
-                        val count = writeCount
-                        glHandler.post {
-                            bridge.pushMotionBatch(count, baseTs)
-                            requestRender()
+                        if (motionStageDrainPosted.compareAndSet(false, true)) {
+                            glHandler.post {
+                                drainMotionStageOnGl()
+                                requestRender()
+                            }
                         }
                         return true
                     }
@@ -1519,13 +1625,16 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                             performSubtleHaptic(view)
                         }
                         ToolMode.FILL -> {
+                            val sampleAll = cur.sampleAllLayers
                             glHandler.post {
-                                if (bridge.fillAt(cur.snapshot.activeLayerId, cx.toInt(), cy.toInt(), cur.colorArgb, cur.fillTolerance, cur.activeBrush.opacity)) {
+                                if (bridge.fillAtEx(cur.snapshot.activeLayerId, cx.toInt(), cy.toInt(), cur.colorArgb, cur.fillTolerance, cur.activeBrush.opacity, sampleAll, 1)) {
+                                    sessionDirty = true
                                     requestRender()
                                     emitSnapshot()
                                     maybeCaptureTimelapse()
                                 }
                             }
+                            scheduleDebouncedAutosave()
                             performSubtleHaptic(view)
                         }
                         ToolMode.SHAPE -> {
@@ -1608,6 +1717,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     uiState.update { it.copy(loupeColorArgb = null) }
                 }
 
+                if (strokeIsStylus) lastStylusEventMs = event.eventTime
                 multiTapMaxPointers = 0
                 multiTapMoved = false
                 twoFingerActive = false
@@ -1762,6 +1872,72 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         requestRender()
     }
 
+    private fun drainMotionStageOnGl() {
+        motionStageDrainPosted.set(false)
+        var count = 0
+        var baseTs = 0.0
+        synchronized(motionStageLock) {
+            count = motionStageCount
+            if (count > 0) {
+                baseTs = motionStageBaseTs
+                for (i in 0 until count) {
+                    bridge.writeMotionSample(
+                        index = i,
+                        x = stageX[i],
+                        y = stageY[i],
+                        pressure = stageP[i],
+                        tilt = stageTilt[i],
+                        azimuth = stageAzimuth[i],
+                        dtMs = stageDtMs[i],
+                        toolType = stageToolType[i],
+                        action = stageAction[i],
+                    )
+                }
+                motionStageCount = 0
+            }
+        }
+        if (count > 0) {
+            bridge.pushMotionBatch(count, baseTs)
+        }
+    }
+
+    private fun clearMotionStage() {
+        synchronized(motionStageLock) {
+            motionStageCount = 0
+        }
+        motionStageDrainPosted.set(false)
+    }
+
+    private fun cancelStrayFingerStroke() {
+        cancelTouchHoldEyedropper()
+        clearMotionStage()
+        strokeActive = false
+        strokeIsStylus = false
+        strokePointerId = MotionEvent.INVALID_POINTER_ID
+        strokeGeoPts.clear()
+        strokeXypPts.clear()
+        if (uiState.value.isActivelyDrawing) {
+            uiState.update { it.copy(isActivelyDrawing = false) }
+        }
+        glHandler.post {
+            bridge.endStroke()
+            bridge.undoTiles()
+            requestRender()
+            emitSnapshot()
+        }
+    }
+
+    private fun scheduleDebouncedAutosave() {
+        periodicAutosaveRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (!strokeActive && sessionDirty && !autosaveInFlight) {
+                saveAutosaveSessionAsync()
+            }
+        }
+        periodicAutosaveRunnable = r
+        mainHandler.postDelayed(r, 12_000L)
+    }
+
     private fun finishActiveStroke() {
         cancelTouchHoldEyedropper()
         strokeActive = false
@@ -1782,6 +1958,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         strokeGeoPts.clear()
         strokeXypPts.clear()
         glHandler.post {
+            drainMotionStageOnGl()
             bridge.endStroke()
             if (vecArr != null) {
                 val id = bridge.addVectorStroke(argb, bSize, bOp, bTaper, cur.snapshot.stabilizer, vecArr)
@@ -1805,6 +1982,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             emitSnapshot()
             maybeCaptureTimelapse()
         }
+        scheduleDebouncedAutosave()
     }
 
     private fun stampTextToCanvas(
@@ -2094,14 +2272,21 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             val layers = bridge.readLayers()
             val id = UUID.randomUUID().toString()
             val atelierFile = File(projectsDir(), "${id}.atelier")
-            AtelierPackageCodec.exportProjectToFile(
-                outFile = atelierFile,
+            val atelierTmp = File(projectsDir(), "${id}.atelier.tmp")
+            val savedPkg = AtelierPackageCodec.exportProjectToFile(
+                outFile = atelierTmp,
                 title = title,
                 bridge = bridge,
                 layers = layers,
                 canvasW = snap.canvasWidth,
                 canvasH = snap.canvasHeight,
             )
+            if (savedPkg) {
+                if (atelierFile.exists()) atelierFile.delete()
+                atelierTmp.renameTo(atelierFile)
+            } else {
+                atelierTmp.delete()
+            }
             val fullBmp = Bitmap.createBitmap(snap.canvasWidth, snap.canvasHeight, Bitmap.Config.ARGB_8888)
             val thumbBmp = Bitmap.createBitmap(320, ((snap.canvasHeight.toFloat() / snap.canvasWidth.coerceAtLeast(1)) * 320).toInt().coerceIn(160, 480), Bitmap.Config.ARGB_8888)
             val okFull = bridge.exportToBitmap(fullBmp)
@@ -3065,7 +3250,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         bridge.setBackground(prefs.getInt(KEY_BG_ARGB, 0xFFFFFFFF.toInt()), prefs.getBoolean(KEY_BG_TRANSPARENT, false))
         bridge.setSymmetryMode(prefs.getInt(KEY_SYMMETRY, NativeEngineBridge.SYMMETRY_OFF))
         bridge.setStabilizer(prefs.getFloat(KEY_STABILIZER, 0.25f))
-        bridge.setPressureGamma(prefs.getFloat(KEY_PRESSURE_GAMMA, 1.0f))
+        val hasCustomBezier = kotlin.math.abs(cur.sPenCurveP1X - cur.sPenCurveP1Y) > 0.02f ||
+            kotlin.math.abs(cur.sPenCurveP2X - cur.sPenCurveP2Y) > 0.02f
+        bridge.setPressureGamma(if (hasCustomBezier) 1.0f else prefs.getFloat(KEY_PRESSURE_GAMMA, 1.0f))
         bridge.setBrushExtraDynamics(cur.eraserStyle, cur.blendSubMode, cur.bristleSpread, cur.sampleAllLayers)
         bridge.setMultiColorBrush(cur.multiColorEnabled, cur.multiColorMode, cur.multiColorStops.toIntArray())
         val pm = prefs.getInt(KEY_PERSPECTIVE, NativeEngineBridge.PERSPECTIVE_OFF)
@@ -3157,6 +3344,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onDestroy() {
         stopAnimationPlayback()
         stopPoseTimer()
+        periodicAutosaveRunnable?.let { mainHandler.removeCallbacks(it) }
+        periodicAutosaveRunnable = null
         collabClient?.disconnect()
         collabClient = null
         toastClearRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -3397,6 +3586,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val barrel = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
         return when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                stylusHoverActive = true
+                lastStylusEventMs = event.eventTime
+                sawStylusThisSession = true
                 uiState.update {
                     it.copy(
                         hoverActive = true,
@@ -3410,6 +3602,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 true
             }
             MotionEvent.ACTION_HOVER_EXIT -> {
+                stylusHoverActive = false
+                lastStylusEventMs = event.eventTime
                 uiState.update { it.copy(hoverActive = false, sPenBarrelHeld = false) }
                 true
             }

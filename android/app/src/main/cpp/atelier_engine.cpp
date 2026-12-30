@@ -885,12 +885,14 @@ void AtelierEngine::stampDabLocked(
             // Gently deplete bristle paint load along stroke distance & blend wet underlying pigment into bristles
             const float deplete = (mode == BrushMode::Oil) ? (0.0018f / std::max(0.20f, loadRate)) : (0.0011f / std::max(0.20f, loadRate));
             float underR = 0.0f, underG = 0.0f, underB = 0.0f, underA = 0.0f;
-            if (mode == BrushMode::Oil && brushParams_.wetMix > 0.05f) {
+            const bool wetPickup = (mode == BrushMode::Oil && brushParams_.wetMix > 0.05f) ||
+                                   (mode == BrushMode::Acrylic && brushParams_.wetMix > 0.15f);
+            if (wetPickup) {
                 sampleRegionLocked(layer, cx, cy, std::max(2.0f, radius * 0.6f), underR, underG, underB, underA);
             }
             for (int32_t b = 0; b < StrokeState::kBristleCount; ++b) {
                 stroke_.bristleLoad[b] = std::max(0.14f, stroke_.bristleLoad[b] - deplete * (0.75f + 0.5f * ((b * 37) % 10) * 0.1f));
-                if (underA > 0.05f && mode == BrushMode::Oil) {
+                if (underA > 0.05f && wetPickup) {
                     const float invU = 1.0f / underA;
                     const uint8_t uR = floatToByte(linearToSrgb(underR * invU));
                     const uint8_t uG = floatToByte(linearToSrgb(underG * invU));
@@ -899,7 +901,10 @@ void AtelierEngine::stampDabLocked(
                     const uint8_t cG = floatToByte(stroke_.bristleCarryG[b]);
                     const uint8_t cB = floatToByte(stroke_.bristleCarryB[b]);
                     uint8_t mR = cR, mG = cG, mB = cB;
-                    mixKubelkaMunk7BandRgb(cR, cG, cB, uR, uG, uB, clampf(brushParams_.wetMix * 0.14f, 0.02f, 0.20f), mR, mG, mB);
+                    const float wetW = (mode == BrushMode::Oil)
+                        ? clampf(brushParams_.wetMix * 0.16f, 0.02f, 0.24f)
+                        : clampf(brushParams_.wetMix * 0.10f, 0.02f, 0.14f);
+                    mixKubelkaMunk7BandRgb(cR, cG, cB, uR, uG, uB, wetW, mR, mG, mB);
                     stroke_.bristleCarryR[b] = static_cast<float>(mR) * (1.0f / 255.0f);
                     stroke_.bristleCarryG[b] = static_cast<float>(mG) * (1.0f / 255.0f);
                     stroke_.bristleCarryB[b] = static_cast<float>(mB) * (1.0f / 255.0f);
@@ -966,18 +971,26 @@ void AtelierEngine::stampDabLocked(
 
     float smudgeR = 0.0f, smudgeG = 0.0f, smudgeB = 0.0f, smudgeA = 0.0f;
     if (mode == BrushMode::Smudge) {
+        const float sampleR = (brushParams_.blendSubMode == 1) ? std::max(2.0f, radius * 1.15f) : radius;
         if (brushParams_.sampleAllLayers) {
-            sampleCompositeRegionLocked(cx, cy, radius, smudgeR, smudgeG, smudgeB, smudgeA);
+            sampleCompositeRegionLocked(cx, cy, sampleR, smudgeR, smudgeG, smudgeB, smudgeA);
         } else {
-            sampleRegionLocked(layer, cx, cy, radius, smudgeR, smudgeG, smudgeB, smudgeA);
+            sampleRegionLocked(layer, cx, cy, sampleR, smudgeR, smudgeG, smudgeB, smudgeA);
         }
         // Water Blend subtly hydrates paper under the blend stroke
         if (brushParams_.blendSubMode == 2) {
-            watercolorSim_.depositWaterDab(cx, cy, radius * 0.9f, clampf(alpha * 0.25f, 0.06f, 0.40f), 0.55f);
+            watercolorSim_.depositWaterDab(cx, cy, radius * 0.9f, clampf(alpha * 0.28f, 0.06f, 0.44f), 0.58f);
         }
-        const float pickup = (brushParams_.blendSubMode == 1) ? 0.88f
-            : (brushParams_.blendSubMode == 2 ? 0.52f : 0.28f);
+        // Longer pigment carry when wetMix is higher; instant clean pickup if entering paint from transparent canvas
+        const float pullMod = 1.0f - clampf(brushParams_.wetMix, 0.0f, 1.0f) * 0.52f;
+        const float pickup = (brushParams_.blendSubMode == 1) ? 0.86f
+            : (brushParams_.blendSubMode == 2 ? (0.48f * pullMod) : clampf(0.32f * pullMod, 0.12f, 0.45f));
         if (!stroke_.carryInitialized) {
+            if (smudgeA <= 0.01f) {
+                ++totalDabsStamped_;
+                ++stroke_.dabCount;
+                return;
+            }
             stroke_.carryR = smudgeR;
             stroke_.carryG = smudgeG;
             stroke_.carryB = smudgeB;
@@ -1506,9 +1519,12 @@ int32_t AtelierEngine::moveStroke(
     const float baseStep = std::max(0.5f, stroke_.baseSize * stroke_.spacing);
     const float maxContinuousGap = (stroke_.mode == BrushMode::Splatter)
         ? std::max(6.0f, stroke_.baseSize * 0.45f)
-        : std::max(0.55f, stroke_.baseSize * 0.25f);
+        : std::max(0.65f, stroke_.baseSize * 0.25f);
     const float stepDist = std::min(baseStep, maxContinuousGap);
-    const int32_t steps = clampi(static_cast<int32_t>(std::ceil(dist / stepDist)), 1, 512);
+
+    // Exact physical distance-remainder accumulator: prevents 120Hz/240Hz slow S-Pen strokes from over-stamping!
+    const float availDist = stroke_.spacingResidual + dist;
+    const int32_t steps = clampi(static_cast<int32_t>(std::floor(availDist / stepDist)), 0, 512);
 
     const uint8_t srcR = static_cast<uint8_t>((stroke_.argb >> 16) & 0xFFu);
     const uint8_t srcG = static_cast<uint8_t>((stroke_.argb >> 8) & 0xFFu);
@@ -1536,9 +1552,18 @@ int32_t AtelierEngine::moveStroke(
     const float p1x = stroke_.histX[1], p2x = stroke_.histX[2], p3x = stroke_.histX[3];
     const float p1y = stroke_.histY[1], p2y = stroke_.histY[2], p3y = stroke_.histY[3];
 
-    const float stepTravel = dist / static_cast<float>(steps);
+    // Smooth Hermite entry-taper ramp over initial stroke length so tapered inks/pencils start crisp, never stubby
+    const float entryTaperLen = (brushParams_.taper > 0.06f &&
+        stroke_.mode != BrushMode::Eraser && stroke_.mode != BrushMode::Smudge &&
+        stroke_.mode != BrushMode::ClearWater && stroke_.mode != BrushMode::WaterLift)
+        ? std::max(4.0f, stroke_.baseSize * 1.45f * brushParams_.taper)
+        : 0.0f;
+    const float minEntryScale = 1.0f - clampf(brushParams_.taper * 0.58f, 0.0f, 0.58f);
+
+    const float invDist = 1.0f / std::max(0.0001f, dist);
     for (int32_t i = 1; i <= steps; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const float sampleAlong = static_cast<float>(i) * stepDist - stroke_.spacingResidual;
+        const float t = clampf(sampleAlong * invDist, 0.0f, 1.0f);
         float px = startX + dx * t;
         float py = startY + dy * t;
         if (useSpline) {
@@ -1571,12 +1596,19 @@ int32_t AtelierEngine::moveStroke(
         const float tiltBoost = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal || stroke_.mode == BrushMode::Pastel)
             ? (1.0f + tt * 1.15f)
             : (1.0f + tt * 0.30f);
-        const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * velScale);
+        stroke_.strokeDist += stepDist;
+        float entryScale = 1.0f;
+        if (entryTaperLen > 0.0f && stroke_.strokeDist < entryTaperLen) {
+            const float u = clampf(stroke_.strokeDist / entryTaperLen, 0.0f, 1.0f);
+            const float smoothU = u * u * (3.0f - 2.0f * u);
+            entryScale = minEntryScale + (1.0f - minEntryScale) * smoothU;
+        }
+        const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * velScale * entryScale);
         const float dabOpacity = clampf(stroke_.baseOpacity * opP, 0.015f, 1.0f);
-        stroke_.strokeDist += stepTravel;
         stampWithSymmetryLocked(*layer, px, py, radius, dabOpacity, stroke_.hardness, srcR, srcG, srcB, dirAngle, tt, stroke_.mode);
     }
 
+    stroke_.spacingResidual = clampf(availDist - static_cast<float>(steps) * stepDist, 0.0f, stepDist);
     stroke_.lastX = nextX;
     stroke_.lastY = nextY;
     stroke_.smoothedX = nextX;
@@ -1593,15 +1625,15 @@ void AtelierEngine::endStroke() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!stroke_.active && pendingStrokeDeltas_.empty()) return;
     if (Layer* layer = findLayerLocked(stroke_.layerId)) {
-        // Finish-stroke graceful exit taper along exit tangent (ported from brushEngine.ts finishStrokeTaper)
+        // Finish-stroke graceful exit taper along exit tangent (guarded so single-tap dots stay clean dots)
         const float speed = std::hypot(stroke_.lastVelX, stroke_.lastVelY);
-        if (stroke_.active && brushParams_.taper > 0.08f && speed > 0.18f &&
+        if (stroke_.active && stroke_.dabCount >= 2 && brushParams_.taper > 0.08f && speed > 0.16f &&
             stroke_.mode != BrushMode::Eraser && stroke_.mode != BrushMode::Smudge &&
             stroke_.mode != BrushMode::ClearWater && stroke_.mode != BrushMode::WaterLift) {
             const float nx = stroke_.lastVelX / speed;
             const float ny = stroke_.lastVelY / speed;
-            const float tailLen = clampf(speed * 14.0f * brushParams_.taper, 2.0f, stroke_.baseSize * 2.2f);
-            const int32_t tailSteps = clampi(static_cast<int32_t>(std::ceil(tailLen / std::max(1.0f, stroke_.baseSize * 0.20f))), 2, 8);
+            const float tailLen = clampf(speed * 15.0f * brushParams_.taper, 2.0f, stroke_.baseSize * 2.4f);
+            const int32_t tailSteps = clampi(static_cast<int32_t>(std::ceil(tailLen / std::max(0.85f, stroke_.baseSize * 0.16f))), 2, 10);
             const uint8_t srcR = static_cast<uint8_t>((stroke_.argb >> 16) & 0xFFu);
             const uint8_t srcG = static_cast<uint8_t>((stroke_.argb >> 8) & 0xFFu);
             const uint8_t srcB = static_cast<uint8_t>(stroke_.argb & 0xFFu);
@@ -1615,8 +1647,8 @@ void AtelierEngine::endStroke() {
                 const float fade = (1.0f - frac) * (1.0f - frac);
                 const float px = stroke_.lastX + nx * (tailLen * frac);
                 const float py = stroke_.lastY + ny * (tailLen * frac);
-                const float r = std::max(0.35f, baseR * (0.10f + 0.90f * fade));
-                const float op = stroke_.baseOpacity * (0.15f + 0.85f * fade);
+                const float r = std::max(0.30f, baseR * (0.08f + 0.92f * fade));
+                const float op = stroke_.baseOpacity * (0.12f + 0.88f * fade);
                 stampWithSymmetryLocked(*layer, px, py, r, op, stroke_.hardness, srcR, srcG, srcB, stroke_.lastDirAngle, stroke_.lastTilt, stroke_.mode);
             }
         }
@@ -3225,44 +3257,68 @@ std::string AtelierEngine::recognizeAndDrawQuickShape(int32_t layerId, const std
     RecognizedShape shape = recognizeDrawnShape(rawPts);
     if (shape.kind == RecognizedShapeKind::None) return "";
 
+    // Replace the just-finished rough hand-drawn stroke cleanly instead of drawing double lines on top of it
+    undoTiles();
+
+    const auto drawAtomicPolyline = [&](const std::vector<Point2D>& pts, bool closed) {
+        if (pts.size() < 2) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        Layer* layer = findLayerLocked(layerId);
+        if (!layer) return;
+        pendingStrokeDeltas_.clear();
+        const uint8_t r8 = static_cast<uint8_t>((argb >> 16) & 0xFFu);
+        const uint8_t g8 = static_cast<uint8_t>((argb >> 8) & 0xFFu);
+        const uint8_t b8 = static_cast<uint8_t>(argb & 0xFFu);
+        const float rad = std::max(0.75f, strokeWidth * 0.5f);
+        const float step = std::max(0.8f, rad * 0.35f);
+        const std::size_t segCount = closed ? pts.size() : (pts.size() - 1);
+        for (std::size_t s = 0; s < segCount; ++s) {
+            const Point2D& a = pts[s];
+            const Point2D& b = pts[(s + 1) % pts.size()];
+            const float dx = b.x - a.x;
+            const float dy = b.y - a.y;
+            const float len = std::hypot(dx, dy);
+            const float angle = std::atan2(dy, dx);
+            const int32_t nSteps = clampi(static_cast<int32_t>(std::ceil(len / step)), 1, 2048);
+            for (int32_t i = 0; i <= nSteps; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(nSteps);
+                stampWithSymmetryLocked(*layer, a.x + dx * t, a.y + dy * t, rad, opacity, 0.92f, r8, g8, b8, angle, 0.0f, BrushMode::Paint);
+            }
+        }
+        finishPendingDeltasLocked(*layer);
+    };
+
     switch (shape.kind) {
         case RecognizedShapeKind::Line:
             drawPrecisionShape(layerId, PrecisionShapeKind::Line, argb, argb, true, false, strokeWidth, opacity, 0.0f, 4, shape.x0, shape.y0, shape.x1, shape.y1);
             break;
         case RecognizedShapeKind::Circle:
-            drawPrecisionShape(layerId, PrecisionShapeKind::Ellipse, argb, argb, true, fillShape, strokeWidth, opacity, 0.0f, 4, shape.cx - shape.rx, shape.cy - shape.ry, shape.cx + shape.rx, shape.cy + shape.ry);
-            break;
         case RecognizedShapeKind::Oval:
             drawPrecisionShape(layerId, PrecisionShapeKind::Ellipse, argb, argb, true, fillShape, strokeWidth, opacity, 0.0f, 4, shape.cx - shape.rx, shape.cy - shape.ry, shape.cx + shape.rx, shape.cy + shape.ry);
             break;
         case RecognizedShapeKind::Arc: {
-            // Render smooth quadratic Bezier arc segments via precision line calls
-            constexpr int kSegs = 24;
-            float px = shape.x0, py = shape.y0;
-            for (int i = 1; i <= kSegs; ++i) {
+            constexpr int kSegs = 28;
+            std::vector<Point2D> arcPts;
+            arcPts.reserve(kSegs + 1);
+            for (int i = 0; i <= kSegs; ++i) {
                 const float t = static_cast<float>(i) / static_cast<float>(kSegs);
                 const float b0 = (1.0f - t) * (1.0f - t);
                 const float b1 = 2.0f * (1.0f - t) * t;
                 const float b2 = t * t;
-                const float nx = b0 * shape.x0 + b1 * shape.cx + b2 * shape.x1;
-                const float ny = b0 * shape.y0 + b1 * shape.cy + b2 * shape.y1;
-                drawPrecisionShape(layerId, PrecisionShapeKind::Line, argb, argb, true, false, strokeWidth, opacity, 0.0f, 4, px, py, nx, ny);
-                px = nx; py = ny;
+                arcPts.push_back(Point2D{
+                    b0 * shape.x0 + b1 * shape.cx + b2 * shape.x1,
+                    b0 * shape.y0 + b1 * shape.cy + b2 * shape.y1
+                });
             }
+            drawAtomicPolyline(arcPts, false);
             break;
         }
         case RecognizedShapeKind::Triangle:
         case RecognizedShapeKind::Square:
         case RecognizedShapeKind::Rectangle:
-        case RecognizedShapeKind::Polygon: {
-            const std::size_t n = shape.vertices.size();
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto& a = shape.vertices[i];
-                const auto& b = shape.vertices[(i + 1) % n];
-                drawPrecisionShape(layerId, PrecisionShapeKind::Line, argb, argb, true, false, strokeWidth, opacity, 0.0f, 4, a.x, a.y, b.x, b.y);
-            }
+        case RecognizedShapeKind::Polygon:
+            drawAtomicPolyline(shape.vertices, true);
             break;
-        }
         default:
             return "";
     }
