@@ -113,8 +113,6 @@ inline float fbmPaper(float x, float y, int octaves) noexcept {
     return norm > 0.0f ? (sum / norm) : 0.5f;
 }
 
-constexpr int32_t kNbrDx[8] = { -1, 1,  0, 0, -1,  1, -1, 1 };
-constexpr int32_t kNbrDy[8] = {  0, 0, -1, 1, -1, -1,  1, 1 };
 constexpr float   kNbrW[8]  = { 1.0f, 1.0f, 1.0f, 1.0f, 0.68f, 0.68f, 0.68f, 0.68f };
 
 } // namespace

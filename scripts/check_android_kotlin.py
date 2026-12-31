@@ -580,6 +580,24 @@ def run_static_checks() -> list[str]:
                     ln = clean[: pos].count("\n") + 1
                     errors.append(f"[BAD_RETURN_LABEL] {fn}:{ln} return@{m.group(1)} inside named lambda argument")
 
+        # Invalid qualified Compose DrawScope extension calls (must be imported & called unqualified)
+        for m in re.finditer(r"androidx\.compose\.ui\.graphics\.drawscope\.(withTransform|translate|rotate|scale|clipRect|clipPath)\s*\(", clean):
+            ln = clean[: m.start()].count("\n") + 1
+            errors.append(f"[QUALIFIED_EXT_CALL] {fn}:{ln} '{m.group(0)}' must be imported and called unqualified on DrawScope")
+
+        # Public data classes exposing private-in-file types
+        private_types = set(re.findall(r"(?m)^\s*private\s+(?:data\s+class|enum\s+class|class|interface|object)\s+([A-Z]\w*)\b", clean))
+        if private_types:
+            for m in re.finditer(r"(?m)^(?!\s*private\b)(?:\s*(?:public|internal)\s+)?data\s+class\s+([A-Z]\w*)\s*\(", clean):
+                end = find_matching_paren(clean, m.end() - 1)
+                if end == -1:
+                    continue
+                sig_body = clean[m.end() : end]
+                for pt in private_types:
+                    if re.search(rf":\s*[^,=]*\b{re.escape(pt)}\b", sig_body):
+                        ln = clean[: m.start()].count("\n") + 1
+                        errors.append(f"[PRIVATE_TYPE_EXPOSED] {fn}:{ln} public data class {m.group(1)} exposes private type '{pt}'")
+
     # 3. 16 KB ELF alignment & ABI config checks
     if os.path.exists(CMAKE_PATH):
         cmake = open(CMAKE_PATH, encoding="utf-8").read()

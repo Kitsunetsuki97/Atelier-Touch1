@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -233,7 +234,7 @@ fun BrushStudioTestPad(
                 dabs.forEach { d ->
                     val rx = d.radius
                     val ry = (d.radius * d.roundness).coerceAtLeast(1f)
-                    androidx.compose.ui.graphics.drawscope.withTransform({
+                    withTransform({
                         translate(left = d.x, top = d.y)
                         rotate(degrees = d.angleDeg, pivot = Offset.Zero)
                         scale(scaleX = 1f, scaleY = ry / rx.coerceAtLeast(0.5f), pivot = Offset.Zero)

@@ -376,7 +376,7 @@ object AtelierPackageCodec {
     }
 }
 
-private data class PoseFigureSpec(
+data class PoseFigureSpec(
     val id: String,
     val title: String,
     val category: String,
