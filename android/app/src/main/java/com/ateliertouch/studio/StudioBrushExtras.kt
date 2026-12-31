@@ -1068,30 +1068,31 @@ fun OnlineBrushBrowserModal(
                                 selected = !isInstalled,
                                 palette = palette,
                                 onClick = {
-                                    if (isInstalling) return@StudioChip
-                                    installingItemId = item.id
-                                    OnlineReferenceFetcher.loadFullAsync(item) { fullBmp ->
-                                        installingItemId = null
-                                        if (fullBmp != null && !fullBmp.isRecycled) {
-                                            val rawMask = ProceduralTipGrainFactory.extractAlphaFromBitmap(fullBmp, 96)
-                                            fullBmp.recycle()
-                                            val feathered = featherTipMask96(rawMask, 96)
-                                            val tuning = BrushTuningState(
-                                                brushId = "acrylic",
-                                                size = 44f,
-                                                opacity = 0.88f,
-                                                flow = 0.85f,
-                                                hardness = 0.55f,
-                                                spacing = 0.28f,
-                                                scatter = 0.22f,
-                                                taper = 0.35f,
-                                                grainAmount = 0.32f,
-                                                wetMix = 0.12f,
-                                                kmMix = false,
-                                                angleJitter = 0.45f,
-                                                sizeJitter = 0.18f,
-                                            )
-                                            onInstallAndUse(item.id, tuning, feathered, item.title.take(24))
+                                    if (!isInstalling) {
+                                        installingItemId = item.id
+                                        OnlineReferenceFetcher.loadFullAsync(item) { fullBmp ->
+                                            installingItemId = null
+                                            if (fullBmp != null && !fullBmp.isRecycled) {
+                                                val rawMask = ProceduralTipGrainFactory.extractAlphaFromBitmap(fullBmp, 96)
+                                                fullBmp.recycle()
+                                                val feathered = featherTipMask96(rawMask, 96)
+                                                val tuning = BrushTuningState(
+                                                    brushId = "acrylic",
+                                                    size = 44f,
+                                                    opacity = 0.88f,
+                                                    flow = 0.85f,
+                                                    hardness = 0.55f,
+                                                    spacing = 0.28f,
+                                                    scatter = 0.22f,
+                                                    taper = 0.35f,
+                                                    grainAmount = 0.32f,
+                                                    wetMix = 0.12f,
+                                                    kmMix = false,
+                                                    angleJitter = 0.45f,
+                                                    sizeJitter = 0.18f,
+                                                )
+                                                onInstallAndUse(item.id, tuning, feathered, item.title.take(24))
+                                            }
                                         }
                                     }
                                 },

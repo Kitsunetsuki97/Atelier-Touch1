@@ -362,7 +362,7 @@ data class CollabPingPulse(
     val colorArgb: Int,
     val x: Float,
     val y: Float,
-    val createdAtMs: Long,
+    val createdAtMs: Long = System.currentTimeMillis(),
 )
 
 data class CollabRoomState(

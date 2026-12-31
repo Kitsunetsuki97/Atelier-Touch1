@@ -390,6 +390,196 @@ def run_static_checks() -> list[str]:
                 ln = clean[: m.start()].count("\n") + 1
                 errors.append(f"[UNRESOLVED_GLYPH] {fn}:{ln} calls unresolved '{g}'")
 
+    # 2b. Data class constructor & top-level Composable parameter/trailing-lambda checks + return@Label inside named lambdas
+    def find_matching_paren(src: str, start_idx: int) -> int:
+        d = 0
+        for idx in range(start_idx, len(src)):
+            if src[idx] == "(":
+                d += 1
+            elif src[idx] == ")":
+                d -= 1
+                if d == 0:
+                    return idx
+        return -1
+
+    def split_call_args(body: str) -> list[str]:
+        parts: list[str] = []
+        cur: list[str] = []
+        dp = db = dc = 0
+        for ch in body:
+            if ch == "(":
+                dp += 1
+            elif ch == ")":
+                dp -= 1
+            elif ch == "[":
+                db += 1
+            elif ch == "]":
+                db -= 1
+            elif ch == "{":
+                dc += 1
+            elif ch == "}":
+                dc -= 1
+            if ch == "," and dp == 0 and db == 0 and dc == 0:
+                parts.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(ch)
+        tail = "".join(cur).strip()
+        if tail:
+            parts.append(tail)
+        return parts
+
+    def has_default_val(chunk: str) -> bool:
+        dp = db = dc = da = 0
+        i = 0
+        while i < len(chunk):
+            ch = chunk[i]
+            if ch == "-" and i + 1 < len(chunk) and chunk[i + 1] == ">":
+                i += 2
+                continue
+            if ch == "(":
+                dp += 1
+            elif ch == ")":
+                dp -= 1
+            elif ch == "[":
+                db += 1
+            elif ch == "]":
+                db -= 1
+            elif ch == "{":
+                dc += 1
+            elif ch == "}":
+                dc -= 1
+            elif ch == "<":
+                da += 1
+            elif ch == ">" and da > 0:
+                da -= 1
+            elif ch == "=" and dp == 0 and db == 0 and dc == 0 and da == 0:
+                nxt = chunk[i + 1] if i + 1 < len(chunk) else ""
+                prv = chunk[i - 1] if i > 0 else ""
+                if nxt != "=" and prv not in ("!", "=", "<", ">"):
+                    return True
+            i += 1
+        return False
+
+    dc_sigs: dict[str, list[tuple[str, bool]]] = {}
+    comp_sigs: dict[str, list[list[tuple[str, bool, bool]]]] = {}
+    for clean in clean_files.values():
+        for m in re.finditer(r"\bdata\s+class\s+([A-Z]\w*)\s*\(", clean):
+            end = find_matching_paren(clean, m.end() - 1)
+            if end == -1:
+                continue
+            params: list[tuple[str, bool]] = []
+            for ch in split_top_level_commas(clean[m.end() : end]):
+                pm = re.search(r"\b(?:val|var)\s+(\w+)\s*:", ch)
+                if pm:
+                    params.append((pm.group(1), has_default_val(ch)))
+            dc_sigs[m.group(1)] = params
+
+        for m in re.finditer(r"(?m)^(?:@\w+(?:\([^)]*\))?\s*\n)*\s*(?:private\s+|internal\s+)?fun\s+([A-Z]\w*)\s*\(", clean):
+            end = find_matching_paren(clean, m.end() - 1)
+            if end == -1:
+                continue
+            cparams: list[tuple[str, bool, bool]] = []
+            for ch in split_top_level_commas(clean[m.end() : end]):
+                ch2 = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", ch)
+                pm = re.match(r"(\w+)\s*:(.*)", ch2, re.S)
+                if pm:
+                    cparams.append((pm.group(1), has_default_val(ch), "->" in pm.group(2)))
+            comp_sigs.setdefault(m.group(1), []).append(cparams)
+
+    for fn, clean in clean_files.items():
+        # Data class constructor checks
+        for dc_name, params in dc_sigs.items():
+            pnames = [p[0] for p in params]
+            req = [p[0] for p in params if not p[1]]
+            for m in re.finditer(rf"(?<!\.)\b{re.escape(dc_name)}\s*\(", clean):
+                prefix = clean[max(0, m.start() - 25) : m.start()]
+                if re.search(r"\b(class|fun|typealias)\s+$", prefix):
+                    continue
+                end = find_matching_paren(clean, m.end() - 1)
+                if end == -1:
+                    continue
+                args = split_call_args(clean[m.end() : end])
+                pos, named, unk = 0, set(), []
+                for a in args:
+                    nm = re.match(r"^(\w+)\s*=(?!=)", a)
+                    if nm:
+                        k = nm.group(1)
+                        named.add(k)
+                        if k not in pnames:
+                            unk.append(k)
+                    else:
+                        pos += 1
+                covered = set(pnames[:pos]) | named
+                missing = [r for r in req if r not in covered]
+                if unk or missing:
+                    ln = clean[: m.start()].count("\n") + 1
+                    errors.append(f"[BAD_DATACLASS_CALL] {fn}:{ln} {dc_name}(...) unknown={unk} missing={missing}")
+
+        # Top-level Composable call argument & trailing-lambda checks
+        for cname, overloads in comp_sigs.items():
+            for m in re.finditer(rf"(?<![.\w]){re.escape(cname)}\s*\(", clean):
+                prefix = clean[max(0, m.start() - 20) : m.start()]
+                if re.search(r"\bfun\s+$", prefix):
+                    continue
+                end = find_matching_paren(clean, m.end() - 1)
+                if end == -1:
+                    continue
+                args = split_call_args(clean[m.end() : end])
+                has_trail = clean[end + 1 : end + 25].lstrip().startswith("{")
+                matched = False
+                first_err = None
+                for cparams in overloads:
+                    pnames = [p[0] for p in cparams]
+                    req = [p[0] for p in cparams if not p[1]]
+                    pos, named, unk = 0, set(), []
+                    for a in args:
+                        nm = re.match(r"^(\w+)\s*=(?!=)", a)
+                        if nm:
+                            k = nm.group(1)
+                            named.add(k)
+                            if k not in pnames:
+                                unk.append(k)
+                        else:
+                            pos += 1
+                    covered = set(pnames[:pos]) | named
+                    trail_bad = False
+                    if has_trail:
+                        if not cparams or not cparams[-1][2]:
+                            trail_bad = True
+                        else:
+                            covered.add(cparams[-1][0])
+                    missing = [r for r in req if r not in covered]
+                    if not unk and not missing and not trail_bad and pos <= len(pnames):
+                        matched = True
+                        break
+                    if first_err is None:
+                        first_err = (unk, missing, trail_bad)
+                if not matched and first_err is not None:
+                    ln = clean[: m.start()].count("\n") + 1
+                    errors.append(
+                        f"[BAD_COMPOSABLE_CALL] {fn}:{ln} {cname}(...) unknown={first_err[0]} missing={first_err[1]} badTrailingLambda={first_err[2]}"
+                    )
+
+        # Invalid return@Label inside named lambda arguments (param = { ... return@Outer ... })
+        for m in re.finditer(r"\breturn@(\w+)", clean):
+            pos = m.start()
+            depth = 0
+            enclosing = -1
+            for idx in range(pos - 1, -1, -1):
+                if clean[idx] == "}":
+                    depth += 1
+                elif clean[idx] == "{":
+                    if depth == 0:
+                        enclosing = idx
+                        break
+                    depth -= 1
+            if enclosing != -1:
+                before = " ".join(clean[max(0, enclosing - 80) : enclosing].split())
+                if re.search(r"\b\w+\s*=\s*$", before):
+                    ln = clean[: pos].count("\n") + 1
+                    errors.append(f"[BAD_RETURN_LABEL] {fn}:{ln} return@{m.group(1)} inside named lambda argument")
+
     # 3. 16 KB ELF alignment & ABI config checks
     if os.path.exists(CMAKE_PATH):
         cmake = open(CMAKE_PATH, encoding="utf-8").read()

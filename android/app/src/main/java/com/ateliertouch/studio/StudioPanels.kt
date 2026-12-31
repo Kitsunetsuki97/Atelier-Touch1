@@ -2132,7 +2132,7 @@ fun EffectsSheet(
                             value = hueDeg,
                             range = -180f..180f,
                             palette = palette,
-                            onChange = { v ->
+                            onValueChange = { v ->
                                 hueDeg = v
                                 dispatchCurrentPreview()
                             },
@@ -2143,7 +2143,7 @@ fun EffectsSheet(
                             value = satDelta,
                             range = -1f..1f,
                             palette = palette,
-                            onChange = { v ->
+                            onValueChange = { v ->
                                 satDelta = v
                                 dispatchCurrentPreview()
                             },
@@ -2154,7 +2154,7 @@ fun EffectsSheet(
                             value = lightDelta,
                             range = -1f..1f,
                             palette = palette,
-                            onChange = { v ->
+                            onValueChange = { v ->
                                 lightDelta = v
                                 dispatchCurrentPreview()
                             },
@@ -2292,7 +2292,7 @@ fun EffectsSheet(
                             value = blurRadius,
                             range = 0f..28f,
                             palette = palette,
-                            onChange = { v ->
+                            onValueChange = { v ->
                                 blurRadius = v
                                 dispatchCurrentPreview()
                             },
@@ -2363,24 +2363,44 @@ fun EffectsSheet(
                         }
 
                         if (selectedEffect.hasP0) {
-                            LabeledSlider(selectedEffect.p0Label, String.format("%.2f", p0), p0, selectedEffect.p0Min..selectedEffect.p0Max, palette) {
-                                p0 = it; dispatchCurrentPreview()
-                            }
+                            LabeledSlider(
+                                label = selectedEffect.p0Label,
+                                valueText = String.format("%.2f", p0),
+                                value = p0,
+                                range = selectedEffect.p0Min..selectedEffect.p0Max,
+                                palette = palette,
+                                onValueChange = { p0 = it; dispatchCurrentPreview() },
+                            )
                         }
                         if (selectedEffect.hasP1) {
-                            LabeledSlider(selectedEffect.p1Label, String.format("%.2f", p1), p1, selectedEffect.p1Min..selectedEffect.p1Max, palette) {
-                                p1 = it; dispatchCurrentPreview()
-                            }
+                            LabeledSlider(
+                                label = selectedEffect.p1Label,
+                                valueText = String.format("%.2f", p1),
+                                value = p1,
+                                range = selectedEffect.p1Min..selectedEffect.p1Max,
+                                palette = palette,
+                                onValueChange = { p1 = it; dispatchCurrentPreview() },
+                            )
                         }
                         if (selectedEffect.hasP2) {
-                            LabeledSlider(selectedEffect.p2Label, String.format("%.2f", p2), p2, selectedEffect.p2Min..selectedEffect.p2Max, palette) {
-                                p2 = it; dispatchCurrentPreview()
-                            }
+                            LabeledSlider(
+                                label = selectedEffect.p2Label,
+                                valueText = String.format("%.2f", p2),
+                                value = p2,
+                                range = selectedEffect.p2Min..selectedEffect.p2Max,
+                                palette = palette,
+                                onValueChange = { p2 = it; dispatchCurrentPreview() },
+                            )
                         }
                         if (selectedEffect.hasP3) {
-                            LabeledSlider(selectedEffect.p3Label, String.format("%.0f°", p3), p3, selectedEffect.p3Min..selectedEffect.p3Max, palette) {
-                                p3 = it; dispatchCurrentPreview()
-                            }
+                            LabeledSlider(
+                                label = selectedEffect.p3Label,
+                                valueText = String.format("%.0f°", p3),
+                                value = p3,
+                                range = selectedEffect.p3Min..selectedEffect.p3Max,
+                                palette = palette,
+                                onValueChange = { p3 = it; dispatchCurrentPreview() },
+                            )
                         }
                     }
                 }

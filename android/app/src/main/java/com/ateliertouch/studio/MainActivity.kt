@@ -4756,12 +4756,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             val py = if (lastCollabStrokeY > 1f) lastCollabStrokeY else snap.canvasHeight * 0.5f
             val sender = room.selfName.ifBlank { "Artist" }
             collabClient?.sendPing(sender, room.selfColorArgb, px, py)
+            val now = System.currentTimeMillis()
             val pulse = CollabPingPulse(
-                id = System.currentTimeMillis(),
+                id = now,
                 sender = sender,
                 colorArgb = room.selfColorArgb,
                 x = px,
                 y = py,
+                createdAtMs = now,
             )
             uiState.update { it.copy(collabRoom = it.collabRoom.copy(activePing = pulse)) }
             mainHandler.postDelayed({
@@ -5204,19 +5206,20 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 }
             },
             onRemoteStroke = { argb, size, opacity, x0, y0, x1, y1 ->
-                if (!uiState.value.collabRoom.receiveRemoteStrokes) return@NativeCollabSocketClient
-                val lid = uiState.value.snapshot.activeLayerId
-                glHandler.post {
-                    bridge.drawShape(
-                        layerId = lid,
-                        shapeKind = NativeEngineBridge.SHAPE_LINE,
-                        argb = argb,
-                        size = size,
-                        opacity = opacity,
-                        hardness = 0.8f,
-                        x0 = x0, y0 = y0, x1 = x1, y1 = y1,
-                    )
-                    requestRender()
+                if (uiState.value.collabRoom.receiveRemoteStrokes) {
+                    val lid = uiState.value.snapshot.activeLayerId
+                    glHandler.post {
+                        bridge.drawShape(
+                            layerId = lid,
+                            shapeKind = NativeEngineBridge.SHAPE_LINE,
+                            argb = argb,
+                            size = size,
+                            opacity = opacity,
+                            hardness = 0.8f,
+                            x0 = x0, y0 = y0, x1 = x1, y1 = y1,
+                        )
+                        requestRender()
+                    }
                 }
             },
             onChat = { msg ->

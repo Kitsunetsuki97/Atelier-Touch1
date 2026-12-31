@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -470,11 +471,9 @@ data class OnlineReferenceItem(
 object OnlineReferenceFetcher {
     private val ioPool = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val thumbCache = object : LinkedHashMap<String, Bitmap>(48, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 48
-    }
+    private val thumbCache = LruCache<String, Bitmap>(48)
 
-    fun getCachedThumb(url: String): Bitmap? = synchronized(thumbCache) { thumbCache[url] }
+    fun getCachedThumb(url: String): Bitmap? = if (url.isBlank()) null else thumbCache.get(url)
 
     private fun httpGetText(urlStr: String, timeoutMs: Int = 8500): String? {
         var conn: HttpURLConnection? = null
@@ -563,7 +562,7 @@ object OnlineReferenceFetcher {
         ioPool.execute {
             val bmp = downloadBitmapSafe(url, maxDimPx = 360, timeoutMs = 8000)
             if (bmp != null) {
-                synchronized(thumbCache) { thumbCache[url] = bmp }
+                thumbCache.put(url, bmp)
             }
             mainHandler.post { onReady(bmp) }
         }
@@ -1146,12 +1145,13 @@ fun OnlinePoseBrowserModal(
                                             selected = true,
                                             palette = palette,
                                             onClick = {
-                                                if (loadingItemId != null) return@StudioChip
-                                                loadingItemId = item.id
-                                                OnlineReferenceFetcher.loadFullAsync(item) { full ->
-                                                    loadingItemId = null
-                                                    if (full != null) dispatchBitmap(full, asTrace = true, asLayer = false, title = item.title, sourceLbl = item.sourceLabel)
-                                                    else errorMsg = "Failed to download full image."
+                                                if (loadingItemId == null) {
+                                                    loadingItemId = item.id
+                                                    OnlineReferenceFetcher.loadFullAsync(item) { full ->
+                                                        loadingItemId = null
+                                                        if (full != null) dispatchBitmap(full, asTrace = true, asLayer = false, title = item.title, sourceLbl = item.sourceLabel)
+                                                        else errorMsg = "Failed to download full image."
+                                                    }
                                                 }
                                             },
                                             modifier = Modifier.weight(1f),
@@ -1161,12 +1161,13 @@ fun OnlinePoseBrowserModal(
                                             selected = false,
                                             palette = palette,
                                             onClick = {
-                                                if (loadingItemId != null) return@StudioChip
-                                                loadingItemId = item.id
-                                                OnlineReferenceFetcher.loadFullAsync(item) { full ->
-                                                    loadingItemId = null
-                                                    if (full != null) dispatchBitmap(full, asTrace = false, asLayer = false, title = item.title, sourceLbl = item.sourceLabel)
-                                                    else errorMsg = "Failed to download full image."
+                                                if (loadingItemId == null) {
+                                                    loadingItemId = item.id
+                                                    OnlineReferenceFetcher.loadFullAsync(item) { full ->
+                                                        loadingItemId = null
+                                                        if (full != null) dispatchBitmap(full, asTrace = false, asLayer = false, title = item.title, sourceLbl = item.sourceLabel)
+                                                        else errorMsg = "Failed to download full image."
+                                                    }
                                                 }
                                             },
                                             modifier = Modifier.weight(1f),
@@ -1177,12 +1178,13 @@ fun OnlinePoseBrowserModal(
                                                 selected = false,
                                                 palette = palette,
                                                 onClick = {
-                                                    if (loadingItemId != null) return@StudioChip
-                                                    loadingItemId = item.id
-                                                    OnlineReferenceFetcher.loadFullAsync(item) { full ->
-                                                        loadingItemId = null
-                                                        if (full != null) dispatchBitmap(full, asTrace = false, asLayer = true, title = item.title, sourceLbl = item.sourceLabel)
-                                                        else errorMsg = "Failed to download full image."
+                                                    if (loadingItemId == null) {
+                                                        loadingItemId = item.id
+                                                        OnlineReferenceFetcher.loadFullAsync(item) { full ->
+                                                            loadingItemId = null
+                                                            if (full != null) dispatchBitmap(full, asTrace = false, asLayer = true, title = item.title, sourceLbl = item.sourceLabel)
+                                                            else errorMsg = "Failed to download full image."
+                                                        }
                                                     }
                                                 },
                                             )
