@@ -97,10 +97,29 @@ export interface CollabCursorUpdate {
   drawing: boolean;
 }
 
+export interface CollabPingEvent {
+  id: string;
+  clientId: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  ts: number;
+}
+
+export interface CollabRoomSettingsPayload {
+  roomLocked: boolean;
+  hostId?: string;
+  updatedBy?: string;
+}
+
 export interface CollabRoomJoinedPayload {
   roomCode: string;
   selfId: string;
   selfColor: string;
+  hostId?: string;
+  roomLocked?: boolean;
+  maxParticipants?: number;
   canvasWidth: number;
   canvasHeight: number;
   bgMode: string;
@@ -115,6 +134,8 @@ export interface CollabClientEvents {
   onJoined?: (payload: CollabRoomJoinedPayload) => void;
   onPresence?: (participants: CollabParticipantInfo[], info?: { joinedName?: string; leftName?: string }) => void;
   onCursor?: (update: CollabCursorUpdate) => void;
+  onPing?: (ping: CollabPingEvent) => void;
+  onRoomSettings?: (settings: CollabRoomSettingsPayload) => void;
   onLiveStroke?: (chunk: CollabLiveStrokeChunk) => void;
   onOpApplied?: (op: CollabOp) => void;
   onOpUndone?: (targetOpId: string, authorId: string) => void;
@@ -157,6 +178,7 @@ export class CollabSocketClient {
   private lastJoinPayload: {
     roomCode: string;
     name: string;
+    color?: string;
     clientId: string;
     canvasWidth: number;
     canvasHeight: number;
@@ -175,6 +197,7 @@ export class CollabSocketClient {
   public connectAndJoin(params: {
     roomCode: string;
     name: string;
+    color?: string;
     clientId: string;
     canvasWidth: number;
     canvasHeight: number;
@@ -250,6 +273,16 @@ export class CollabSocketClient {
           break;
         case 'cursor:update':
           this.events.onCursor?.(msg as unknown as CollabCursorUpdate);
+          break;
+        case 'cursor:ping':
+          this.events.onPing?.(msg as unknown as CollabPingEvent);
+          break;
+        case 'room:settings':
+          this.events.onRoomSettings?.({
+            roomLocked: Boolean(msg.roomLocked),
+            hostId: typeof msg.hostId === 'string' ? msg.hostId : undefined,
+            updatedBy: typeof msg.updatedBy === 'string' ? msg.updatedBy : undefined,
+          });
           break;
         case 'stroke:live':
           this.events.onLiveStroke?.(msg as unknown as CollabLiveStrokeChunk);

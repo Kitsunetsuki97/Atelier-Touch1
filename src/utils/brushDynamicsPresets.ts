@@ -97,20 +97,67 @@ export interface BrushStudioRecipe {
   id: string;
   label: string;
   desc: string;
+  badge?: string;
   settingsPatch: Partial<ToolSettings>;
   shaderPatch: Partial<BrushShaderParams>;
+}
+
+export interface QuickBrushFavorite {
+  id: string;
+  label: string;
+  createdAt: number;
+  settingsPatch: Partial<ToolSettings>;
+  shaderPatch: Partial<BrushShaderParams>;
+}
+
+const QUICK_FAVORITES_STORAGE_KEY = 'atelier_brush_studio_quick_favorites_v1';
+export const MAX_QUICK_BRUSH_FAVORITES = 6;
+
+export function loadQuickBrushFavorites(): QuickBrushFavorite[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(QUICK_FAVORITES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is QuickBrushFavorite =>
+          item &&
+          typeof item.id === 'string' &&
+          typeof item.label === 'string' &&
+          typeof item.settingsPatch === 'object' &&
+          typeof item.shaderPatch === 'object'
+      )
+      .slice(0, MAX_QUICK_BRUSH_FAVORITES);
+  } catch {
+    return [];
+  }
+}
+
+export function saveQuickBrushFavorites(favorites: QuickBrushFavorite[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      QUICK_FAVORITES_STORAGE_KEY,
+      JSON.stringify(favorites.slice(0, MAX_QUICK_BRUSH_FAVORITES))
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
 }
 
 export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
   {
     id: 'inker',
     label: 'Crisp Inker',
-    desc: 'High-contrast tapered ink nib',
+    desc: 'High-contrast tapered ink nib with smooth calligraphic tips',
+    badge: 'Ink',
     settingsPatch: {
-      smoothing: 0.62,
-      streamline: 0.56,
-      taper: 0.82,
-      thinness: 0.46,
+      smoothing: 0.64,
+      streamline: 0.58,
+      taper: 0.86,
+      thinness: 0.58,
       mixSpeed: 0,
       wetness: 0,
     },
@@ -119,25 +166,56 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
       tipShape: 'round',
       proceduralTipId: undefined,
       tipImageDataUrl: undefined,
-      spacing: 0.08,
+      spacing: 0.075,
       hardness: 0.96,
       roundness: 1,
       scatter: 0,
       grainDepth: 0,
-      pressureSize: 0.85,
+      pressureSize: 0.86,
       pressureOpacity: 0.06,
       tiltSize: 0,
     },
   },
   {
+    id: 'calligraphy',
+    label: 'Calligraphy Nib',
+    desc: 'Flexible pointed calligraphic nib with organic pressure swells',
+    badge: 'Nib',
+    settingsPatch: {
+      smoothing: 0.74,
+      streamline: 0.7,
+      taper: 0.88,
+      thinness: 0.76,
+      mixSpeed: 0,
+      wetness: 0,
+    },
+    shaderPatch: {
+      enabled: true,
+      tipShape: 'calligraphyNib',
+      proceduralTipId: undefined,
+      tipImageDataUrl: undefined,
+      spacing: 0.05,
+      hardness: 0.95,
+      roundness: 0.48,
+      angle: -28,
+      followStrokeAngle: false,
+      nibAngleMode: 'fixedAngle',
+      grainDepth: 0,
+      pressureSize: 0.88,
+      pressureOpacity: 0.08,
+      tiltAngle: 0.42,
+    },
+  },
+  {
     id: 'pencil',
     label: 'Dry Pencil',
-    desc: 'Textured graphite with tilt shading',
+    desc: 'Textured graphite charcoal with tilt shading',
+    badge: 'Sketch',
     settingsPatch: {
       smoothing: 0.22,
       streamline: 0.12,
-      taper: 0.5,
-      thinness: 0.3,
+      taper: 0.54,
+      thinness: 0.34,
       mixSpeed: 0,
       wetness: 0,
     },
@@ -146,7 +224,7 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
       tipShape: 'charcoal',
       proceduralTipId: undefined,
       tipImageDataUrl: undefined,
-      spacing: 0.12,
+      spacing: 0.11,
       hardness: 0.72,
       roundness: 0.78,
       scatter: 0.06,
@@ -160,11 +238,13 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
   {
     id: 'painterly',
     label: 'Wet Painter',
-    desc: 'Rich bristle stroke with pigment mix',
+    desc: 'Rich bristle stroke with Kubelka-Munk pigment mix',
+    badge: 'Paint',
     settingsPatch: {
-      smoothing: 0.44,
-      streamline: 0.25,
-      taper: 0.65,
+      smoothing: 0.46,
+      streamline: 0.28,
+      taper: 0.66,
+      thinness: 0.36,
       mixSpeed: 0.68,
       mixDryPaint: true,
       pigmentMixing: true,
@@ -176,10 +256,11 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
       tipShape: 'bristle',
       proceduralTipId: undefined,
       tipImageDataUrl: undefined,
-      spacing: 0.1,
+      spacing: 0.095,
       hardness: 0.64,
       roundness: 0.72,
       followStrokeAngle: true,
+      nibAngleMode: 'followStroke',
       grainDepth: 0.28,
       pressureSize: 0.58,
       pressureOpacity: 0.42,
@@ -189,11 +270,13 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
   {
     id: 'airbrush',
     label: 'Soft Glow',
-    desc: 'Feathered low-hardness airbrush',
+    desc: 'Feathered cumulus cloud airbrush for smooth shading',
+    badge: 'Soft',
     settingsPatch: {
       smoothing: 0.48,
       streamline: 0.3,
       taper: 0.88,
+      thinness: 0.25,
       mixSpeed: 0,
       wetness: 0,
     },
@@ -202,51 +285,88 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
       tipShape: 'cloud',
       proceduralTipId: undefined,
       tipImageDataUrl: undefined,
-      spacing: 0.14,
-      hardness: 0.06,
-      roundness: 1,
-      scatter: 0.04,
+      spacing: 0.16,
+      hardness: 0.1,
+      roundness: 0.94,
+      scatter: 0.08,
+      angleJitter: 0.65,
       grainDepth: 0,
-      pressureSize: 0.32,
-      pressureOpacity: 0.85,
+      pressureSize: 0.36,
+      pressureOpacity: 0.82,
       tiltSize: 0,
     },
   },
   {
-    id: 'calligraphy',
-    label: 'Flat Nib',
-    desc: 'Angled chisel calligraphy ribbon',
+    id: 'botanical',
+    label: 'Botanical Leaf',
+    desc: 'Scattered organic foliage stamp with directional flow',
+    badge: 'Stamp',
     settingsPatch: {
-      smoothing: 0.72,
-      streamline: 0.68,
-      taper: 0.45,
-      thinness: 0.55,
+      smoothing: 0.36,
+      streamline: 0.22,
+      taper: 0.5,
+      thinness: 0.3,
       mixSpeed: 0,
+      wetness: 0,
     },
     shaderPatch: {
       enabled: true,
-      tipShape: 'chisel',
+      tipShape: 'leaf',
       proceduralTipId: undefined,
       tipImageDataUrl: undefined,
-      spacing: 0.06,
-      hardness: 0.95,
-      roundness: 0.26,
-      angle: -34,
-      followStrokeAngle: false,
+      spacing: 0.44,
+      hardness: 0.9,
+      roundness: 0.96,
+      followStrokeAngle: true,
+      nibAngleMode: 'followStroke',
+      scatter: 0.28,
+      angleJitter: 0.35,
+      sizeJitter: 0.3,
       grainDepth: 0,
-      pressureSize: 0.55,
-      pressureOpacity: 0.08,
-      tiltAngle: 0.4,
+      pressureSize: 0.62,
+      pressureOpacity: 0.25,
+    },
+  },
+  {
+    id: 'starburst',
+    label: 'Starburst FX',
+    desc: 'Luminous 4-point sparkle stamp with radiant scatter',
+    badge: 'FX',
+    settingsPatch: {
+      smoothing: 0.32,
+      streamline: 0.18,
+      taper: 0.42,
+      thinness: 0.25,
+      mixSpeed: 0,
+      wetness: 0,
+    },
+    shaderPatch: {
+      enabled: true,
+      tipShape: 'starburst',
+      proceduralTipId: undefined,
+      tipImageDataUrl: undefined,
+      spacing: 0.62,
+      hardness: 0.88,
+      roundness: 1,
+      scatter: 0.46,
+      angleJitter: 0.45,
+      sizeJitter: 0.48,
+      opacityJitter: 0.24,
+      grainDepth: 0,
+      pressureSize: 0.58,
+      pressureOpacity: 0.36,
     },
   },
   {
     id: 'grain',
     label: 'Organic Grain',
-    desc: 'Expressive dry tooth & subtle scatter',
+    desc: 'Expressive spatter droplets & dry paper tooth',
+    badge: 'Grain',
     settingsPatch: {
       smoothing: 0.3,
       streamline: 0.18,
       taper: 0.6,
+      thinness: 0.32,
       mixSpeed: 0.18,
       wetness: 0.12,
     },
@@ -255,12 +375,12 @@ export const STUDIO_BRUSH_RECIPES: BrushStudioRecipe[] = [
       tipShape: 'spatter',
       proceduralTipId: undefined,
       tipImageDataUrl: undefined,
-      spacing: 0.18,
-      hardness: 0.76,
-      roundness: 0.84,
-      scatter: 0.24,
-      angleJitter: 0.55,
-      sizeJitter: 0.22,
+      spacing: 0.26,
+      hardness: 0.78,
+      roundness: 0.88,
+      scatter: 0.3,
+      angleJitter: 0.7,
+      sizeJitter: 0.26,
       grainDepth: 0.64,
       grainScale: 1.3,
       pressureSize: 0.6,

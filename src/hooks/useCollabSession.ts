@@ -10,6 +10,7 @@ import {
   CollabLiveStrokeChunk,
   CollabOp,
   CollabParticipantInfo,
+  CollabPingEvent,
   CollabRoomJoinedPayload,
   CollabSocketClient,
   generateRoomCode,
@@ -21,6 +22,7 @@ import { createId, createOffscreenCanvas, releaseCanvas } from '../utils/studioH
 import type { LayerTransformRecord } from '../utils/nonDestructiveTransform';
 
 export interface CollabPartnerCursorState {
+  clientId: string;
   name: string;
   color: string;
   x: number;
@@ -105,12 +107,47 @@ export function useCollabSession({
   const collabDisplayNameRef = useRef<string>(collabDisplayName);
   collabDisplayNameRef.current = collabDisplayName;
 
+  const [collabSelfColor, setCollabSelfColor] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('atelier_collab_color');
+      if (saved && /^#[0-9A-Fa-f]{6}$/.test(saved)) return saved.toUpperCase();
+    } catch {
+      // ignore
+    }
+    return '#E85D3F';
+  });
+  const collabSelfColorRef = useRef<string>(collabSelfColor);
+  collabSelfColorRef.current = collabSelfColor;
+
   const [collabParticipants, setCollabParticipants] = useState<CollabParticipantInfo[]>([]);
-  const [collabPartnerCursor, setCollabPartnerCursor] =
-    useState<CollabPartnerCursorState | null>(null);
+  const [collabPartnerCursors, setCollabPartnerCursors] = useState<
+    Record<string, CollabPartnerCursorState>
+  >({});
   const [collabMessages, setCollabMessages] = useState<CollabChatMessage[]>([]);
   const [collabUnreadCount, setCollabUnreadCount] = useState<number>(0);
   const [collabError, setCollabError] = useState<string | null>(null);
+
+  const [collabShowCursors, setCollabShowCursors] = useState<boolean>(true);
+  const [collabBroadcastStrokes, setCollabBroadcastStrokes] = useState<boolean>(true);
+  const collabBroadcastStrokesRef = useRef<boolean>(true);
+  collabBroadcastStrokesRef.current = collabBroadcastStrokes;
+
+  const [collabReceiveStrokes, setCollabReceiveStrokes] = useState<boolean>(true);
+  const collabReceiveStrokesRef = useRef<boolean>(true);
+  collabReceiveStrokesRef.current = collabReceiveStrokes;
+
+  const [collabMuteAlerts, setCollabMuteAlerts] = useState<boolean>(false);
+  const collabMuteAlertsRef = useRef<boolean>(false);
+  collabMuteAlertsRef.current = collabMuteAlerts;
+
+  const [collabRoomLocked, setCollabRoomLocked] = useState<boolean>(false);
+  const collabRoomLockedRef = useRef<boolean>(false);
+  collabRoomLockedRef.current = collabRoomLocked;
+
+  const [collabHostId, setCollabHostId] = useState<string | null>(null);
+  const [collabMaxParticipants, setCollabMaxParticipants] = useState<number>(4);
+  const [collabActivePing, setCollabActivePing] = useState<CollabPingEvent | null>(null);
+  const collabPingTimerRef = useRef<number | null>(null);
 
   const collabClientRef = useRef<CollabSocketClient | null>(null);
   const collabLayerIdRef = useRef<string | null>(null);
@@ -175,6 +212,10 @@ export function useCollabSession({
       setCollabError(null);
       setCollabRoomCode(payload.roomCode);
       setCollabParticipants(payload.participants);
+      if (payload.selfColor) setCollabSelfColor(payload.selfColor);
+      setCollabRoomLocked(Boolean(payload.roomLocked));
+      setCollabHostId(payload.hostId ?? null);
+      setCollabMaxParticipants(payload.maxParticipants ?? 4);
 
       // Deduplicate & seed room messages
       const seenMsgs = new Set<string>();
@@ -337,30 +378,72 @@ export function useCollabSession({
       },
       onPresence: (participants, info) => {
         setCollabParticipants(participants);
+        const activeIds = new Set(participants.map((p) => p.clientId));
+        setCollabPartnerCursors((prev) => {
+          const next: Record<string, CollabPartnerCursorState> = {};
+          for (const [cid, cur] of Object.entries(prev)) {
+            if (activeIds.has(cid)) {
+              const updated = participants.find((p) => p.clientId === cid);
+              next[cid] = updated
+                ? { ...cur, name: updated.name, color: updated.color }
+                : cur;
+            }
+          }
+          return next;
+        });
         const hasPartner = participants.some((p) => p.clientId !== collabSelfIdRef.current);
         if (!hasPartner) {
-          setCollabPartnerCursor(null);
           clearCollabLiveCanvas();
           scheduleComposite();
         }
-        if (info?.joinedName) {
-          showToast(`${info.joinedName} joined the canvas`);
-        } else if (info?.leftName) {
-          showToast(`${info.leftName} left the room`);
+        if (!collabMuteAlertsRef.current) {
+          if (info?.joinedName) {
+            showToast(`${info.joinedName} joined the canvas`);
+          } else if (info?.leftName) {
+            showToast(`${info.leftName} left the room`);
+          }
+        }
+      },
+      onRoomSettings: (settings) => {
+        setCollabRoomLocked(settings.roomLocked);
+        if (settings.hostId) setCollabHostId(settings.hostId);
+        if (settings.updatedBy && !collabMuteAlertsRef.current) {
+          showToast(
+            settings.roomLocked
+              ? `${settings.updatedBy} locked the room`
+              : `${settings.updatedBy} unlocked the room`
+          );
+        }
+      },
+      onPing: (ping) => {
+        setCollabActivePing(ping);
+        if (collabPingTimerRef.current !== null) {
+          window.clearTimeout(collabPingTimerRef.current);
+        }
+        collabPingTimerRef.current = window.setTimeout(() => {
+          setCollabActivePing((cur) => (cur?.id === ping.id ? null : cur));
+        }, 3000);
+        if (!collabMuteAlertsRef.current && ping.clientId !== collabSelfIdRef.current) {
+          showToast(`${ping.name} pinged the canvas`);
         }
       },
       onCursor: (update) => {
         if (update.clientId === collabSelfIdRef.current) return;
-        setCollabPartnerCursor({
-          name: update.name,
-          color: update.color,
-          x: update.x,
-          y: update.y,
-          drawing: update.drawing,
-        });
+        setCollabPartnerCursors((prev) => ({
+          ...prev,
+          [update.clientId]: {
+            clientId: update.clientId,
+            name: update.name,
+            color: update.color,
+            x: update.x,
+            y: update.y,
+            drawing: update.drawing,
+          },
+        }));
       },
       onLiveStroke: (chunk: CollabLiveStrokeChunk) => {
         if (chunk.clientId === collabSelfIdRef.current) return;
+        if (!collabReceiveStrokesRef.current) return;
         const { width, height } = canvasSizeRef.current;
         if (!collabLiveCanvasRef.current || collabLiveCanvasRef.current.width !== width || collabLiveCanvasRef.current.height !== height) {
           const fresh = document.createElement('canvas');
@@ -431,6 +514,10 @@ export function useCollabSession({
         collabAppliedOpIdsRef.current.add(op.id);
         collabOpsRef.current.push(op);
 
+        if (!collabReceiveStrokesRef.current && op.authorId !== collabSelfIdRef.current) {
+          return;
+        }
+
         const sharedId = collabLayerIdRef.current;
         const targetCanvas = sharedId ? layerCanvasesRef.current.get(sharedId) : null;
         if (sharedId && targetCanvas) {
@@ -446,8 +533,10 @@ export function useCollabSession({
         if (!collabAppliedOpIdsRef.current.has(targetOpId)) return;
         collabAppliedOpIdsRef.current.delete(targetOpId);
         collabOpsRef.current = collabOpsRef.current.filter((o) => o.id !== targetOpId);
-        rebuildCollabLayerFromBaseAndOps();
-        if (authorId !== collabSelfIdRef.current) {
+        if (collabReceiveStrokesRef.current || authorId === collabSelfIdRef.current) {
+          rebuildCollabLayerFromBaseAndOps();
+        }
+        if (authorId !== collabSelfIdRef.current && !collabMuteAlertsRef.current) {
           showToast('Partner undid their stroke');
         }
       },
@@ -457,13 +546,15 @@ export function useCollabSession({
         setCollabMessages((prev) => [...prev.slice(-149), msg]);
         if (!collabOpenRef.current && msg.senderId !== collabSelfIdRef.current) {
           setCollabUnreadCount((c) => c + 1);
-          showToast(`${msg.senderName}: ${msg.text.slice(0, 44)}`);
+          if (!collabMuteAlertsRef.current) {
+            showToast(`${msg.senderName}: ${msg.text.slice(0, 44)}`);
+          }
         }
       },
       onError: (code, message) => {
         setCollabError(message);
         showToast(message);
-        if (code === 'ROOM_FULL') {
+        if (code === 'ROOM_FULL' || code === 'ROOM_LOCKED') {
           setCollabRoomCode(null);
           collabClientRef.current?.leave();
         }
@@ -542,6 +633,7 @@ export function useCollabSession({
     client.connectAndJoin({
       roomCode: code,
       name: collabDisplayNameRef.current.trim() || 'Artist',
+      color: collabSelfColorRef.current,
       clientId: collabSelfIdRef.current,
       canvasWidth: width,
       canvasHeight: height,
@@ -567,6 +659,7 @@ export function useCollabSession({
       client.connectAndJoin({
         roomCode: parsed,
         name: collabDisplayNameRef.current.trim() || 'Artist',
+        color: collabSelfColorRef.current,
         clientId: collabSelfIdRef.current,
         canvasWidth: width,
         canvasHeight: height,
@@ -608,9 +701,12 @@ export function useCollabSession({
     collabSeenMsgIdsRef.current.clear();
     setCollabRoomCode(null);
     setCollabParticipants([]);
-    setCollabPartnerCursor(null);
+    setCollabPartnerCursors({});
     setCollabMessages([]);
     setCollabUnreadCount(0);
+    setCollabRoomLocked(false);
+    setCollabHostId(null);
+    setCollabActivePing(null);
     setCollabError(null);
     scheduleComposite();
     showToast('Left shared canvas');
@@ -645,6 +741,19 @@ export function useCollabSession({
     }
   }, [showToast]);
 
+  const handleCopyCollabCode = useCallback(() => {
+    const code = collabRoomCodeRef.current;
+    if (!code) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(code).then(
+        () => showToast(`Room code ${code} copied`),
+        () => showToast(`Room code: ${code}`)
+      );
+    } else {
+      showToast(`Room code: ${code}`);
+    }
+  }, [showToast]);
+
   const handleChangeCollabName = useCallback((name: string) => {
     setCollabDisplayName(name);
     try {
@@ -652,7 +761,96 @@ export function useCollabSession({
     } catch {
       // ignore storage failure
     }
+    if (collabRoomCodeRef.current && collabClientRef.current) {
+      collabClientRef.current.send({
+        type: 'profile:update',
+        name: name.trim() || 'Artist',
+      });
+    }
   }, []);
+
+  const handleChangeCollabColor = useCallback((hex: string) => {
+    const normalized = hex.toUpperCase();
+    setCollabSelfColor(normalized);
+    try {
+      localStorage.setItem('atelier_collab_color', normalized);
+    } catch {
+      // ignore storage failure
+    }
+    if (collabRoomCodeRef.current && collabClientRef.current) {
+      collabClientRef.current.send({
+        type: 'profile:update',
+        color: normalized,
+      });
+    }
+  }, []);
+
+  const handleToggleCollabReceive = useCallback(
+    (next: boolean) => {
+      setCollabReceiveStrokes(next);
+      collabReceiveStrokesRef.current = next;
+      if (next) {
+        rebuildCollabLayerFromBaseAndOps();
+        showToast('Live partner sync resumed');
+      } else {
+        clearCollabLiveCanvas();
+        scheduleComposite();
+        showToast('Incoming partner strokes paused');
+      }
+    },
+    [clearCollabLiveCanvas, rebuildCollabLayerFromBaseAndOps, scheduleComposite, showToast]
+  );
+
+  const handleToggleRoomLock = useCallback(() => {
+    if (!collabRoomCodeRef.current || !collabClientRef.current) return;
+    const nextLocked = !collabRoomLockedRef.current;
+    setCollabRoomLocked(nextLocked);
+    collabClientRef.current.send({
+      type: 'room:lock',
+      locked: nextLocked,
+    });
+  }, []);
+
+  const handleSendCollabPing = useCallback(
+    (x?: number, y?: number) => {
+      if (!collabRoomCodeRef.current || !collabClientRef.current) return;
+      const { width, height } = canvasSizeRef.current;
+      const px = typeof x === 'number' && Number.isFinite(x) ? x : width * 0.5;
+      const py = typeof y === 'number' && Number.isFinite(y) ? y : height * 0.5;
+      collabClientRef.current.send({
+        type: 'cursor:ping',
+        x: px,
+        y: py,
+      });
+      const localPing: CollabPingEvent = {
+        id: createId('ping'),
+        clientId: collabSelfIdRef.current,
+        name: collabDisplayNameRef.current.trim() || 'Artist',
+        color: collabSelfColorRef.current,
+        x: px,
+        y: py,
+        ts: Date.now(),
+      };
+      setCollabActivePing(localPing);
+      if (collabPingTimerRef.current !== null) {
+        window.clearTimeout(collabPingTimerRef.current);
+      }
+      collabPingTimerRef.current = window.setTimeout(() => {
+        setCollabActivePing((cur) => (cur?.id === localPing.id ? null : cur));
+      }, 3000);
+      showToast('Pinged canvas for partners');
+    },
+    [canvasSizeRef, showToast]
+  );
+
+  const handleClearCollabMessages = useCallback(() => {
+    setCollabMessages([]);
+    setCollabUnreadCount(0);
+    showToast('Cleared chat history');
+  }, [showToast]);
+
+  const partnerCursorList = Object.values(collabPartnerCursors);
+  const collabPartnerCursor = partnerCursorList[0] ?? null;
 
   return {
     collabOpen,
@@ -665,11 +863,27 @@ export function useCollabSession({
     collabSelfIdRef,
     collabDisplayName,
     collabDisplayNameRef,
+    collabSelfColor,
     collabParticipants,
     collabPartnerCursor,
+    collabPartnerCursors: partnerCursorList,
     collabMessages,
     collabUnreadCount,
     collabError,
+    collabShowCursors,
+    setCollabShowCursors,
+    collabBroadcastStrokes,
+    collabBroadcastStrokesRef,
+    setCollabBroadcastStrokes,
+    collabReceiveStrokes,
+    collabReceiveStrokesRef,
+    setCollabReceiveStrokes: handleToggleCollabReceive,
+    collabMuteAlerts,
+    setCollabMuteAlerts,
+    collabRoomLocked,
+    collabHostId,
+    collabMaxParticipants,
+    collabActivePing,
     collabClientRef,
     collabLayerIdRef,
     collabBaseSnapshotCanvasRef,
@@ -690,6 +904,11 @@ export function useCollabSession({
     handleLeaveCollabRoom,
     handleSendCollabMessage,
     handleCopyCollabInvite,
+    handleCopyCollabCode,
     handleChangeCollabName,
+    handleChangeCollabColor,
+    handleToggleRoomLock,
+    handleSendCollabPing,
+    handleClearCollabMessages,
   };
 }

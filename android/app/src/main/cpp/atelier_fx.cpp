@@ -39,6 +39,46 @@ inline float valueNoise(float x, float y) noexcept {
     return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
 }
 
+inline float smoothstepf(float e0, float e1, float x) noexcept {
+    if (e1 <= e0) return x >= e1 ? 1.0f : 0.0f;
+    const float t = clampf((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Sub-pixel SDF anti-aliasing mask: signedDist <= 0 is inside shape, aa is half-transition width in local coords
+inline float aaMask(float signedDist, float aa) noexcept {
+    return 1.0f - smoothstepf(-aa, aa, signedDist);
+}
+
+// Smooth 2-octave bilinear FBM noise (eliminates harsh 1px digital white-noise static)
+inline float fbmNoise(float x, float y) noexcept {
+    return valueNoise(x, y) * 0.66f + valueNoise(x * 2.13f + 17.3f, y * 2.13f - 9.7f) * 0.34f;
+}
+
+// Exact signed distance to a rounded rectangle centered at origin with half-extents (bx, by) and corner radius r
+inline float sdRoundBox(float px, float py, float bx, float by, float r) noexcept {
+    const float qx = std::fabs(px) - bx + r;
+    const float qy = std::fabs(py) - by + r;
+    const float outD = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f));
+    const float inD = std::min(std::max(qx, qy), 0.0f);
+    return outD + inD - r;
+}
+
+// Exact distance from point (px, py) to line segment (ax, ay)-(bx, by)
+inline float sdSegment(float px, float py, float ax, float ay, float bx, float by) noexcept {
+    const float pax = px - ax, pay = py - ay;
+    const float bax = bx - ax, bay = by - ay;
+    const float denom = bax * bax + bay * bay;
+    const float h = denom > 1e-6f ? clampf((pax * bax + pay * bay) / denom, 0.0f, 1.0f) : 0.0f;
+    return std::hypot(pax - bax * h, pay - bay * h);
+}
+
+// Periodic distance to nearest grid line of period P (0 at line center, P*0.5 at midpoint)
+inline float periodicLineDist(float v, float period) noexcept {
+    const float m = std::fmod(std::fmod(v, period) + period, period);
+    return std::min(m, period - m);
+}
+
 inline void rgbToHsv(float r, float g, float b, float& h, float& s, float& v) noexcept {
     const float rf = r / 255.0f;
     const float gf = g / 255.0f;
@@ -471,272 +511,512 @@ float evalStampKernel(
     float hardness,
     float seed,
     int32_t px,
-    int32_t py
+    int32_t py,
+    float radiusPx
 ) noexcept {
     const float dist = std::hypot(lx, ly);
     if (dist > 1.0f) return 0.0f;
 
-    const float baseEdge = (dist <= hardness) ? 1.0f : (1.0f - (dist - hardness) / std::max(0.01f, 1.0f - hardness));
-    const float smooth = clampf(baseEdge, 0.0f, 1.0f);
+    // Exact pixel-scale half-width for smoothstep SDF anti-aliasing (~1.5px full AA transition at any size)
+    const float safeR = std::max(1.25f, radiusPx);
+    const float aa = clampf(0.82f / safeR, 0.012f, 0.34f);
+    const float effHard = std::min(clampf(hardness, 0.0f, 0.99f), std::max(0.0f, 1.0f - aa * 2.0f));
+    const float smooth = 1.0f - smoothstepf(effHard, 1.0f, dist);
+    const float fpx = static_cast<float>(px);
+    const float fpy = static_cast<float>(py);
 
     switch (kernel) {
         case StampKernel::TechnicalInk: {
-            const float edge = clampf((0.92f - dist) / 0.08f, 0.0f, 1.0f);
-            return edge * edge * (3.0f - 2.0f * edge);
+            // Razor-crisp technical fineliner with guaranteed sub-pixel anti-aliasing at 1px..500px
+            const float rimAA = std::max(aa, 0.032f);
+            return aaMask(dist - (1.0f - rimAA), rimAA);
         }
         case StampKernel::PencilGrain: {
-            // Porous graphite cluster with airy dust halo & multi-frequency paper-tooth catch (matches webapp fluffyGraphiteTip)
-            const float gCoarse = valueNoise(px * 0.24f + seed * 7.0f, py * 0.24f);
-            const float gFine = valueNoise(px * 0.56f, py * 0.56f + seed * 11.0f);
-            const float micro = hash21(px, py);
-            const float tooth = clampf((gCoarse * 0.52f + gFine * 0.34f + micro * 0.14f - 0.18f) * 1.55f, 0.0f, 1.0f);
-            const float core = std::pow(smooth, 1.15f);
-            const float halo = clampf((1.0f - dist) * 1.35f, 0.0f, 1.0f) * 0.28f;
-            return clampf((core * (0.34f + 0.66f * tooth) + halo * tooth) * 0.92f, 0.0f, 1.0f);
+            // Porous graphite core + airy dust halo & smooth multi-octave tooth (matches webapp fluffyGraphiteTip)
+            const float gCoarse = valueNoise(fpx * 0.20f + seed * 7.3f, fpy * 0.20f - seed * 3.1f);
+            const float gFine = valueNoise(fpx * 0.48f - seed * 5.7f, fpy * 0.48f + seed * 11.1f);
+            const float gMicro = valueNoise(fpx * 0.92f + 19.1f, fpy * 0.92f - 13.7f);
+            const float tooth = clampf((gCoarse * 0.46f + gFine * 0.36f + gMicro * 0.18f - 0.16f) * 1.48f, 0.0f, 1.0f);
+            const float core = std::pow(smooth, 1.08f);
+            const float halo = smoothstepf(1.0f, 0.22f, dist) * 0.26f;
+            return clampf((core * (0.38f + 0.62f * tooth) + halo * tooth) * 0.94f, 0.0f, 1.0f);
         }
         case StampKernel::CrayonRough: {
-            const float g = valueNoise(px * 0.22f, py * 0.22f + seed * 5.0f);
-            const float fine = valueNoise(px * 0.50f + seed * 3.0f, py * 0.50f);
-            const float wax = g * 0.68f + fine * 0.32f;
-            const float tooth = clampf((wax - 0.28f) * 2.1f, 0.08f, 1.0f);
-            return smooth * tooth * 0.92f;
+            // Waxy dry-crayon clumps catching paper peaks with smooth beveled falloff
+            const float g = valueNoise(fpx * 0.18f, fpy * 0.18f + seed * 5.3f);
+            const float fine = valueNoise(fpx * 0.44f + seed * 3.7f, fpy * 0.44f);
+            const float wax = g * 0.64f + fine * 0.36f;
+            const float tooth = smoothstepf(0.24f, 0.78f, wax);
+            return smooth * (0.14f + 0.86f * tooth) * 0.94f;
         }
         case StampKernel::CharcoalDust: {
-            // Faceted fractured charcoal chunk with powdery dust halo (matches webapp charcoalChunk)
+            // Faceted fractured vine charcoal chunk with velvety powdery dust halo (matches webapp charcoalChunk)
             const float ang = std::atan2(ly, lx);
-            const float facet = 0.10f * std::cos(ang * 3.0f + seed * 6.28f) + 0.07f * std::sin(ang * 5.0f - seed * 4.0f);
+            const float facet = 0.085f * std::cos(ang * 3.0f + seed * 6.283f) +
+                                0.055f * std::sin(ang * 5.0f - seed * 4.12f);
             const float dFacet = dist + facet;
-            const float core = clampf((0.88f - dFacet) / 0.22f, 0.0f, 1.0f);
-            const float cSmooth = core * core * (3.0f - 2.0f * core);
-            const float halo = clampf((1.0f - dFacet) / 0.36f, 0.0f, 1.0f) * 0.30f;
-            const float n = valueNoise(px * 0.26f + seed * 3.0f, py * 0.26f);
-            const float micro = hash21(px, py);
-            const float pores = clampf((n * 0.66f + micro * 0.34f - 0.20f) * 1.65f, 0.0f, 1.0f);
-            return clampf(cSmooth * (0.28f + 0.72f * pores) + halo * pores, 0.0f, 1.0f);
+            const float cSmooth = 1.0f - smoothstepf(0.56f, 0.92f + aa, dFacet);
+            const float halo = (1.0f - smoothstepf(0.42f, 1.0f, dFacet)) * 0.30f;
+            const float n = fbmNoise(fpx * 0.22f + seed * 3.3f, fpy * 0.22f - seed * 2.1f);
+            const float micro = valueNoise(fpx * 0.72f + 7.1f, fpy * 0.72f + 3.9f);
+            const float pores = smoothstepf(0.18f, 0.82f, n * 0.68f + micro * 0.32f);
+            return clampf(cSmooth * (0.30f + 0.70f * pores) + halo * pores, 0.0f, 1.0f);
         }
         case StampKernel::PastelWax: {
-            const float tooth = valueNoise(px * 0.18f + seed * 4.0f, py * 0.18f);
-            const float micro = valueNoise(px * 0.44f, py * 0.44f + seed * 7.0f);
-            const float chalk = clampf(0.36f + (tooth * 0.65f + micro * 0.35f) * 0.85f, 0.0f, 1.0f);
-            return std::pow(smooth, 0.90f) * chalk;
+            // Soft pillowed chalk/oil pastel with creamy organic tooth (matches webapp softPastelBlock)
+            const float tooth = valueNoise(fpx * 0.16f + seed * 4.3f, fpy * 0.16f);
+            const float micro = valueNoise(fpx * 0.40f, fpy * 0.40f + seed * 7.1f);
+            const float chalk = clampf(0.38f + (tooth * 0.62f + micro * 0.38f) * 0.76f, 0.0f, 1.0f);
+            return std::pow(smooth, 0.88f) * chalk;
         }
         case StampKernel::ChiselMarker: {
-            // Smooth beveled alcohol chisel felt slab (rotation & roundness applied by engine transform)
-            const float ax = std::fabs(lx + ly * 0.14f);
-            const float ay = std::fabs(ly);
-            const float qx = std::max(ax - 0.80f, 0.0f);
-            const float qy = std::max(ay - 0.76f, 0.0f);
-            const float sdf = std::hypot(qx, qy) - 0.10f + std::min(std::max(ax - 0.80f, ay - 0.76f), 0.0f);
-            const float edge = clampf((0.02f - sdf) / 0.075f, 0.0f, 1.0f);
-            const float mask = edge * edge * (3.0f - 2.0f * edge);
+            // Smooth beveled alcohol chisel felt slab with crisp AA & subtle capillary rim pooling
+            const float sx = lx + ly * 0.12f;
+            const float sdf = sdRoundBox(sx, ly, 0.84f, 0.78f, 0.14f);
+            const float mask = aaMask(sdf, std::max(aa, 0.036f));
             if (mask <= 0.001f) return 0.0f;
-            const float rimPool = 0.88f + 0.12f * clampf((sdf + 0.12f) / 0.12f, 0.0f, 1.0f);
+            const float rimPool = 0.88f + 0.12f * smoothstepf(-0.18f, 0.0f, sdf);
             return clampf(mask * rimPool, 0.0f, 1.0f);
         }
         case StampKernel::CalligraphyNib: {
-            // Crisp oblique calligraphy blade (angle & roundness applied by engine transform)
-            const float ax = std::fabs(lx - ly * 0.12f);
-            const float ay = std::fabs(ly);
-            const float qx = std::max(ax - 0.84f, 0.0f);
-            const float qy = std::max(ay - 0.78f, 0.0f);
-            const float sdf = std::hypot(qx, qy) - 0.06f + std::min(std::max(ax - 0.84f, ay - 0.78f), 0.0f);
-            const float edge = clampf((0.016f - sdf) / 0.055f, 0.0f, 1.0f);
-            return edge * edge * (3.0f - 2.0f * edge);
+            // Responsive italic / brush-pen nib: crisp beveled blade when flat, silky pointed sable oval when round
+            const float sx = lx - ly * 0.10f;
+            const float sdf = sdRoundBox(sx, ly, 0.84f, 0.78f, 0.24f);
+            const float bladeMask = aaMask(sdf, std::max(aa, 0.030f));
+            // Soft blend toward circular sable nib so both Pen Brush (round) and Calligraphy (chisel) feel buttery
+            const float roundMask = aaMask(dist - (1.0f - std::max(aa, 0.032f)), std::max(aa, 0.032f));
+            return clampf(bladeMask * 0.55f + roundMask * 0.45f, 0.0f, 1.0f);
         }
         case StampKernel::WatercolorWash: {
-            const float wobble = (valueNoise(lx * 3.5f + seed * 8.0f, ly * 3.5f) - 0.5f) * 0.18f;
+            // Organic wet bloom puddle with feathered cauliflower rim & soft mineral granulation
+            const float wobble = (fbmNoise(lx * 3.1f + seed * 8.3f, ly * 3.1f - seed * 4.7f) - 0.5f) * 0.16f;
             const float dW = dist + wobble;
             if (dW >= 1.0f) return 0.0f;
-            const float soft = clampf((1.0f - dW) / std::max(0.18f, 1.0f - hardness * 0.7f), 0.0f, 1.0f);
-            const float sEdge = soft * soft * (3.0f - 2.0f * soft);
-            const float ring = clampf((dW - 0.54f) / 0.36f, 0.0f, 1.0f) * (1.0f - clampf((dW - 0.88f) / 0.12f, 0.0f, 1.0f));
-            const float gran = valueNoise(px * 0.14f, py * 0.14f);
-            return clampf(sEdge * (0.56f + ring * 0.44f) * (0.76f + gran * 0.34f), 0.0f, 1.0f);
+            const float featherStart = std::min(effHard * 0.75f, 0.65f);
+            const float sEdge = 1.0f - smoothstepf(featherStart, 1.0f, dW);
+            const float ring = smoothstepf(0.54f, 0.82f, dW) * (1.0f - smoothstepf(0.84f, 0.99f, dW));
+            const float gran = fbmNoise(fpx * 0.12f, fpy * 0.12f);
+            return clampf(sEdge * (0.58f + ring * 0.42f) * (0.78f + gran * 0.28f), 0.0f, 1.0f);
         }
         case StampKernel::OilBristle:
         case StampKernel::AcrylicFlat:
         case StampKernel::GouacheMatte: {
-            // Multi-bundle hog-bristle clumps perpendicular to stroke (matches webapp flatBristle/filbertBristle)
-            const float fib1 = 0.5f + 0.5f * std::sin(ly * 22.0f + seed * 11.0f);
-            const float fib2 = 0.5f + 0.5f * std::sin(ly * 47.0f + lx * 3.0f + seed * 5.0f);
-            const float bristle = clampf(0.32f + fib1 * 0.48f + fib2 * 0.24f, 0.0f, 1.0f);
-            const float grain = (kernel == StampKernel::GouacheMatte) ? (0.84f + 0.16f * hash21(px, py)) : bristle;
-            if (kernel == StampKernel::AcrylicFlat) {
-                const float ax = std::fabs(lx);
-                const float ay = std::fabs(ly);
-                const float ex = clampf((0.92f - ax) / 0.08f, 0.0f, 1.0f);
-                const float ey = clampf((0.88f - ay) / 0.10f, 0.0f, 1.0f);
-                return ex * ey * grain;
+            // Smooth multi-bundle hog-bristle filaments (matches webapp filbertBristle / flatBristle, zero 1px static)
+            const float wobble = (valueNoise(lx * 3.0f + seed * 5.0f, ly * 6.0f) - 0.5f) * 0.22f;
+            const float fib1 = 0.5f + 0.5f * std::sin((ly + wobble) * 18.0f + seed * 11.0f);
+            const float fib2 = 0.5f + 0.5f * std::sin((ly - wobble * 0.6f) * 34.0f + lx * 2.5f + seed * 5.3f);
+            const float bristle = clampf(0.42f + fib1 * 0.40f + fib2 * 0.22f, 0.0f, 1.0f);
+            if (kernel == StampKernel::GouacheMatte) {
+                const float velvety = 0.84f + 0.16f * fbmNoise(fpx * 0.26f + seed * 2.3f, fpy * 0.26f);
+                return smooth * velvety;
             }
-            return smooth * grain;
+            if (kernel == StampKernel::AcrylicFlat) {
+                const float boxSdf = sdRoundBox(lx, ly, 0.86f, 0.80f, 0.12f);
+                const float boxMask = aaMask(boxSdf, std::max(aa, 0.045f));
+                return clampf(boxMask * bristle, 0.0f, 1.0f);
+            }
+            return clampf(smooth * bristle, 0.0f, 1.0f);
         }
         case StampKernel::PaletteKnife: {
-            const float ax = std::fabs(lx + ly * 0.10f);
-            const float ay = std::fabs(ly);
-            const float ex = clampf((0.94f - ax) / 0.06f, 0.0f, 1.0f);
-            const float ey = clampf((0.82f - ay) / 0.08f, 0.0f, 1.0f);
-            const float scrape = valueNoise(lx * 6.0f + seed * 4.0f, ly * 24.0f);
-            const float notch = scrape < 0.24f ? (0.52f + scrape * 2.0f) : 1.0f;
-            return ex * ey * notch;
+            // Beveled steel palette-knife slab with crisp AA & smooth organic impasto scrape channels
+            const float sx = lx + ly * 0.08f;
+            const float boxSdf = sdRoundBox(sx, ly, 0.90f, 0.78f, 0.08f);
+            const float boxMask = aaMask(boxSdf, std::max(aa, 0.032f));
+            const float scrape = valueNoise(lx * 5.0f + seed * 4.3f, ly * 18.0f);
+            const float notch = 0.62f + 0.38f * smoothstepf(0.16f, 0.42f, scrape);
+            return clampf(boxMask * notch, 0.0f, 1.0f);
         }
         case StampKernel::AirbrushMist: {
-            // Exact webapp softAirbrush Gaussian-like bell curve (zero hard halo)
-            const float d = dist / 0.96f;
+            // Silky Gaussian-like bell curve (matches webapp softAirbrush, zero hard halo)
+            const float d = dist / 0.97f;
             if (d >= 1.0f) return 0.0f;
-            return std::pow(1.0f - d * d, 2.2f);
+            const float q = 1.0f - d * d;
+            return q * q * std::pow(q, 0.2f);
         }
         case StampKernel::SplatterDrops: {
-            const float d = hash21(px / 2, py / 2);
-            return (d > 0.72f && dist < 0.96f) ? 1.0f : 0.0f;
+            // Organic multi-droplet ink/paint flick cluster SDF (matches webapp splatterFlick; replaces 2x2 pixel blocks)
+            const float rimAA = std::max(aa, 0.038f);
+            const float ang = std::atan2(ly, lx);
+            const float mainR = 0.34f + 0.10f * std::sin(ang * 3.0f + seed * 19.0f) +
+                                0.06f * std::cos(ang * 5.0f - seed * 11.0f);
+            float cov = aaMask(dist - mainR, rimAA);
+            // 5 deterministic radial satellite droplets around the central splash
+            for (int32_t k = 0; k < 5; ++k) {
+                const float hA = hash21(k * 31 + static_cast<int32_t>(seed * 997.0f), 17);
+                const float hD = hash21(k * 47 + 13, static_cast<int32_t>(seed * 881.0f));
+                const float hR = hash21(k * 73 + 29, static_cast<int32_t>(seed * 613.0f));
+                const float a = (static_cast<float>(k) * 1.2566f) + hA * 1.15f + seed * 6.283f;
+                const float rOff = 0.42f + hD * 0.42f;
+                const float dx = lx - std::cos(a) * rOff;
+                const float dy = ly - std::sin(a) * rOff;
+                const float dropR = 0.07f + hR * 0.13f;
+                cov = std::max(cov, aaMask(std::hypot(dx, dy) - dropR, rimAA));
+            }
+            return clampf(cov, 0.0f, 1.0f);
         }
         case StampKernel::GrassBlade: {
-            const float taper = 1.0f - clampf((ly + 1.0f) * 0.5f, 0.0f, 1.0f);
-            return (std::fabs(lx - std::sin(ly * 2.2f) * 0.12f) <= 0.08f + taper * 0.16f) ? 0.95f : 0.0f;
+            // Curved tapering organic grass blade SDF with smoothstep anti-aliasing
+            const float rimAA = std::max(aa, 0.035f);
+            const float u = clampf((ly + 1.0f) * 0.5f, 0.0f, 1.0f); // 0=tip, 1=root
+            const float curveX = std::sin(ly * 2.1f + seed * 2.0f) * 0.14f;
+            const float halfW = 0.04f + u * (1.0f - u * 0.35f) * 0.24f;
+            const float dBlade = std::fabs(lx - curveX) - halfW;
+            const float dEnds = std::fabs(ly) - 0.90f;
+            const float mask = aaMask(std::max(dBlade, dEnds), rimAA);
+            const float rootTipFade = smoothstepf(0.0f, 0.14f, u) * smoothstepf(1.0f, 0.88f, u);
+            return clampf(mask * (0.35f + 0.65f * rootTipFade) * 0.96f, 0.0f, 1.0f);
         }
         case StampKernel::LeafSprig: {
-            const float w = (1.0f - ly * ly) * 0.48f;
-            return (std::fabs(lx) <= w && std::fabs(ly) <= 0.92f) ? (std::fabs(lx) < 0.05f ? 0.45f : 0.95f) : 0.0f;
+            // Botanical pointed leaf SDF with smooth outline & soft recessed central midrib vein
+            const float rimAA = std::max(aa, 0.035f);
+            const float yNorm = clampf(std::fabs(ly) / 0.90f, 0.0f, 1.2f);
+            const float halfW = std::max(0.0f, (1.0f - yNorm * yNorm)) * 0.50f;
+            const float dLeaf = std::max(std::fabs(lx) - halfW, std::fabs(ly) - 0.90f);
+            const float mask = aaMask(dLeaf, rimAA);
+            if (mask <= 0.001f) return 0.0f;
+            const float vein = smoothstepf(0.0f, 0.08f, std::fabs(lx));
+            const float shade = 0.68f + 0.32f * vein;
+            return clampf(mask * shade * 0.95f, 0.0f, 1.0f);
         }
         case StampKernel::FlowerBlossom: {
+            // 5-petal wild blossom SDF with silky anti-aliased petals & soft stamen shading
+            const float rimAA = std::max(aa, 0.035f);
             const float ang = std::atan2(ly, lx);
-            const float petal = 0.52f + 0.36f * std::cos(ang * 5.0f + seed * 6.28f);
-            return dist <= petal ? 0.92f : 0.0f;
+            const float petalR = 0.54f + 0.34f * std::cos(ang * 5.0f + seed * 6.283f);
+            const float mask = aaMask(dist - petalR, rimAA);
+            if (mask <= 0.001f) return 0.0f;
+            const float centerDepth = 0.72f + 0.28f * smoothstepf(0.08f, 0.34f, dist);
+            return clampf(mask * centerDepth * 0.94f, 0.0f, 1.0f);
         }
         case StampKernel::CloudPuff: {
-            const float n = valueNoise(px * 0.06f + seed * 9.0f, py * 0.06f);
-            return std::pow(smooth, 1.4f) * clampf(n * 1.45f, 0.0f, 1.0f) * 0.55f;
+            // Billowy cumulus sky puff with layered soft FBM lobes
+            const float n = fbmNoise(lx * 2.2f + seed * 9.1f, ly * 2.2f - seed * 4.3f);
+            const float edge = 1.0f - smoothstepf(0.18f, 0.98f, dist - (n - 0.5f) * 0.28f);
+            return clampf(edge * (0.42f + 0.58f * n) * 0.62f, 0.0f, 1.0f);
         }
         case StampKernel::BarkGrain:
         case StampKernel::WoodGrain: {
-            const float rings = 0.5f + 0.5f * std::sin(lx * 14.0f + valueNoise(px * 0.05f, py * 0.02f) * 6.0f);
-            return smooth * clampf((rings - 0.25f) * 1.3f, 0.0f, 1.0f);
+            // Anisotropic organic wood & oak bark grain ridges with smooth edges
+            const float warp = fbmNoise(fpx * 0.045f, fpy * 0.018f) * 5.2f;
+            const float rings = 0.5f + 0.5f * std::sin(lx * 13.0f + warp);
+            const float ridge = smoothstepf(0.22f, 0.80f, rings);
+            const float fine = 0.82f + 0.18f * valueNoise(fpx * 0.35f, fpy * 0.08f);
+            return clampf(smooth * (0.20f + 0.80f * ridge) * fine, 0.0f, 1.0f);
         }
         case StampKernel::FoliageCluster: {
-            const float n = valueNoise(px * 0.18f + seed * 4.0f, py * 0.18f);
-            return (dist < 0.95f && n > 0.44f) ? 0.90f : 0.0f;
+            // Impressionist multi-leaf canopy cluster SDF (replaces harsh binary noise cutout)
+            const float rimAA = std::max(aa, 0.045f);
+            float cov = 0.0f;
+            for (int32_t k = 0; k < 5; ++k) {
+                const float a = static_cast<float>(k) * 1.2566f + seed * 6.283f;
+                const float cxL = std::cos(a) * 0.34f;
+                const float cyL = std::sin(a) * 0.34f;
+                const float dx = lx - cxL, dy = ly - cyL;
+                const float c = std::cos(a), s = std::sin(a);
+                const float rx = dx * c + dy * s;
+                const float ry = -dx * s + dy * c;
+                const float dLeaf = std::hypot(rx / 0.44f, ry / 0.24f) - 1.0f;
+                cov = std::max(cov, aaMask(dLeaf * 0.30f, rimAA));
+            }
+            const float tex = 0.72f + 0.28f * fbmNoise(fpx * 0.16f + seed * 4.0f, fpy * 0.16f);
+            return clampf(cov * tex * 0.94f, 0.0f, 1.0f);
         }
         case StampKernel::SandSpeck:
         case StampKernel::SkinPore: {
-            const float sp = hash21(px, py);
-            return (sp > (kernel == StampKernel::SkinPore ? 0.88f : 0.76f)) ? smooth * 0.85f : 0.0f;
+            // Smooth cellular mineral dune pebbles / ultra-soft portrait skin micro-pores (zero 1px noise static)
+            const float scale = (kernel == StampKernel::SkinPore) ? 0.26f : 0.34f;
+            const float gx = fpx * scale + seed * 5.0f;
+            const float gy = fpy * scale - seed * 3.0f;
+            const int32_t ix = static_cast<int32_t>(std::floor(gx));
+            const int32_t iy = static_cast<int32_t>(std::floor(gy));
+            const float fx = gx - static_cast<float>(ix);
+            const float fy = gy - static_cast<float>(iy);
+            const float jx = 0.20f + 0.60f * hash21(ix, iy);
+            const float jy = 0.20f + 0.60f * hash21(ix + 37, iy + 91);
+            const float dCell = std::hypot(fx - jx, fy - jy);
+            const float dotR = (kernel == StampKernel::SkinPore) ? 0.22f : (0.18f + 0.14f * hash21(ix + 11, iy + 53));
+            const float dotMask = 1.0f - smoothstepf(dotR * 0.45f, dotR + 0.14f, dCell);
+            const float prob = hash21(ix * 3 + 7, iy * 5 + 19);
+            const float keep = smoothstepf(kernel == StampKernel::SkinPore ? 0.45f : 0.30f, 0.75f, prob);
+            return clampf(smooth * dotMask * keep * 0.88f, 0.0f, 1.0f);
         }
-        case StampKernel::SnowCrystal:
+        case StampKernel::SnowCrystal: {
+            // Crisp 6-fold symmetric crystalline snowflake with dendritic side branches (anti-aliased SDF)
+            const float rimAA = std::max(aa, 0.032f);
+            const float a = std::atan2(ly, lx);
+            const float sector = kPi / 3.0f;
+            const float folded = std::fabs(std::fmod(std::fabs(a) + sector * 0.5f, sector) - sector * 0.5f);
+            const float rx = dist * std::cos(folded);
+            const float ry = dist * std::sin(folded);
+            const float dArm = sdSegment(rx, ry, 0.0f, 0.0f, 0.86f, 0.0f) - 0.052f;
+            const float dB1 = sdSegment(rx, ry, 0.36f, 0.0f, 0.58f, 0.22f) - 0.040f;
+            const float dB2 = sdSegment(rx, ry, 0.58f, 0.0f, 0.74f, 0.16f) - 0.035f;
+            const float dCore = dist - 0.14f;
+            const float dAll = std::min(std::min(dArm, dCore), std::min(dB1, dB2));
+            return clampf(aaMask(dAll, rimAA) * 0.96f, 0.0f, 1.0f);
+        }
         case StampKernel::SparkleStar: {
+            // Silky 4-point diamond star glint with crisp anti-aliased rays & soft radial glow
             const float ax = std::fabs(lx), ay = std::fabs(ly);
-            const float star = std::max(std::max(0.0f, 1.0f - (ax * 4.2f + ay * 0.7f)), std::max(0.0f, 1.0f - (ay * 4.2f + ax * 0.7f)));
-            return clampf(star + std::exp(-dist * dist * 16.0f) * 0.8f, 0.0f, 1.0f);
+            const float rayX = (1.0f - smoothstepf(0.0f, 0.94f, ax)) * (1.0f - smoothstepf(0.015f, 0.16f + aa, ay));
+            const float rayY = (1.0f - smoothstepf(0.0f, 0.94f, ay)) * (1.0f - smoothstepf(0.015f, 0.16f + aa, ax));
+            const float glow = std::exp(-dist * dist * 12.0f) * 0.82f;
+            return clampf(std::max(rayX, rayY) + glow, 0.0f, 1.0f);
         }
-        case StampKernel::RainStreak:
-            return (std::fabs(lx * 0.92f + ly * 0.39f) <= 0.06f && std::fabs(ly) <= 0.95f) ? 0.85f : 0.0f;
+        case StampKernel::RainStreak: {
+            // Smooth tapered diagonal raindrop streak with anti-aliased perpendicular & tip fade
+            const float rimAA = std::max(aa, 0.032f);
+            const float perp = std::fabs(lx * 0.92f + ly * 0.39f);
+            const float along = -lx * 0.39f + ly * 0.92f;
+            const float u = clampf((along + 0.92f) / 1.84f, 0.0f, 1.0f);
+            const float halfW = 0.025f + u * 0.055f;
+            const float mask = aaMask(perp - halfW, rimAA) * aaMask(std::fabs(along) - 0.92f, rimAA);
+            return clampf(mask * (0.25f + 0.75f * u) * 0.88f, 0.0f, 1.0f);
+        }
         case StampKernel::HairStrand:
         case StampKernel::FurTuft: {
-            const float strand = 0.5f + 0.5f * std::sin(ly * 28.0f + lx * 3.0f + seed * 9.0f);
-            return smooth * (strand > 0.55f ? 0.88f : 0.0f);
+            // Silky multi-strand flowing locks / tapered fur bristles (smooth continuous filaments, zero jagged stripes)
+            const float freq = (kernel == StampKernel::FurTuft) ? 20.0f : 26.0f;
+            const float s1 = 0.5f + 0.5f * std::sin(ly * freq + lx * 2.4f + seed * 9.3f);
+            const float s2 = 0.5f + 0.5f * std::sin(ly * (freq * 1.65f) - lx * 1.8f + seed * 4.7f);
+            const float strand = smoothstepf(0.28f, 0.76f, s1 * 0.65f + s2 * 0.35f);
+            const float endTaper = 1.0f - smoothstepf(0.30f, 0.98f, std::fabs(lx));
+            const float sideSoft = 1.0f - smoothstepf(0.45f, 0.98f, std::fabs(ly));
+            return clampf(endTaper * sideSoft * (0.22f + 0.78f * strand) * 0.94f, 0.0f, 1.0f);
         }
         case StampKernel::FishScale: {
-            const float ring = std::fabs(dist - 0.78f);
-            return (ly >= -0.1f && ring < 0.14f) ? 0.9f : (dist < 0.78f && ly >= 0.0f ? 0.25f : 0.0f);
+            // Smooth overlapping iridescent fish/dragon scale arc SDF
+            const float rimAA = std::max(aa, 0.036f);
+            const float ringMask = aaMask(std::fabs(dist - 0.76f) - 0.11f, rimAA);
+            const float bodyMask = aaMask(dist - 0.76f, rimAA);
+            const float halfCut = smoothstepf(-0.14f - rimAA, -0.02f + rimAA, ly);
+            const float shade = 0.24f + 0.30f * smoothstepf(0.10f, 0.78f, dist);
+            return clampf(halfCut * std::max(ringMask * 0.94f, bodyMask * shade), 0.0f, 1.0f);
         }
         case StampKernel::FeatherPlume: {
-            const float env = 1.0f - std::fabs(ly);
-            const float barb = 0.5f + 0.5f * std::sin((std::fabs(lx) + ly * 0.6f) * 26.0f);
-            return (std::fabs(lx) < env * 0.52f) ? (barb > 0.35f ? 0.9f : 0.3f) : 0.0f;
+            // Soft tapered avian plume with smooth central quill & anti-aliased diagonal barbs
+            const float rimAA = std::max(aa, 0.035f);
+            const float envW = std::max(0.0f, (1.0f - ly * ly)) * 0.52f;
+            const float plumeMask = aaMask(std::fabs(lx) - envW, rimAA) * aaMask(std::fabs(ly) - 0.94f, rimAA);
+            if (plumeMask <= 0.001f) return 0.0f;
+            const float quill = aaMask(std::fabs(lx) - 0.042f, rimAA);
+            const float barbWave = 0.5f + 0.5f * std::sin((std::fabs(lx) + ly * 0.55f) * 24.0f);
+            const float barb = 0.38f + 0.62f * smoothstepf(0.22f, 0.72f, barbWave);
+            return clampf(std::max(quill * 0.96f, plumeMask * barb * 0.90f), 0.0f, 1.0f);
         }
         case StampKernel::SpotsOrganic: {
-            const float n = valueNoise(px * 0.10f, py * 0.10f);
-            return (dist < 0.65f + (n - 0.5f) * 0.4f) ? 0.92f : 0.0f;
+            // Organic leopard rosette / wild coat marking with smooth AA perimeter & subtle center fade
+            const float rimAA = std::max(aa, 0.040f);
+            const float n = fbmNoise(lx * 2.6f + seed * 7.1f, ly * 2.6f - seed * 3.7f);
+            const float rEdge = 0.68f + (n - 0.5f) * 0.32f;
+            const float mask = aaMask(dist - rEdge, rimAA);
+            const float rosette = 0.72f + 0.28f * smoothstepf(0.18f, 0.58f, dist);
+            return clampf(mask * rosette * 0.94f, 0.0f, 1.0f);
         }
         case StampKernel::StoneNoise:
         case StampKernel::LeatherPebble: {
-            const float cell = valueNoise(px * 0.22f, py * 0.22f);
-            return smooth * clampf(0.35f + cell * 0.9f, 0.0f, 1.0f);
+            // Smooth granite facets / pebbled leather grain with soft crease depth
+            const float freq = (kernel == StampKernel::LeatherPebble) ? 0.19f : 0.24f;
+            const float c1 = valueNoise(fpx * freq, fpy * freq);
+            const float c2 = valueNoise(fpx * (freq * 2.1f) + 11.3f, fpy * (freq * 2.1f) - 7.1f);
+            const float grain = smoothstepf(0.18f, 0.86f, c1 * 0.68f + c2 * 0.32f);
+            return clampf(smooth * (0.32f + 0.68f * grain), 0.0f, 1.0f);
         }
         case StampKernel::FabricWeave: {
-            const int32_t gx = (px / 4) & 1, gy = (py / 4) & 1;
-            const float warp = 0.55f + 0.45f * std::sin(px * 1.1f);
-            const float weft = 0.55f + 0.45f * std::sin(py * 1.1f);
-            return smooth * ((gx ^ gy) ? warp : weft);
+            // Smooth interlocking linen warp & weft threads with anti-aliased over/under depth
+            const float wx = 0.5f + 0.5f * std::sin(fpx * 0.95f);
+            const float wy = 0.5f + 0.5f * std::sin(fpy * 0.95f);
+            const float chk = 0.5f + 0.5f * std::sin(fpx * 0.475f) * std::sin(fpy * 0.475f);
+            const float weave = (wx * chk + wy * (1.0f - chk));
+            return clampf(smooth * (0.34f + 0.66f * weave), 0.0f, 1.0f);
         }
         case StampKernel::BrickWall:
         case StampKernel::TileGrid: {
-            const int32_t row = py / 16;
-            const int32_t bx = (px + ((kernel == StampKernel::BrickWall && (row & 1)) ? 16 : 0)) % 32;
-            const int32_t by = py % 16;
-            return (bx > 2 && by > 2) ? smooth * 0.9f : 0.0f;
+            // Smooth anti-aliased masonry bricks / tile grid with soft 1.5px beveled mortar joints
+            const float rowH = 18.0f;
+            const float colW = (kernel == StampKernel::BrickWall) ? 34.0f : 18.0f;
+            const int32_t rowIdx = static_cast<int32_t>(std::floor(fpy / rowH));
+            const float xShift = (kernel == StampKernel::BrickWall && (rowIdx & 1)) ? (colW * 0.5f) : 0.0f;
+            const float dxMortar = periodicLineDist(fpx + xShift, colW);
+            const float dyMortar = periodicLineDist(fpy, rowH);
+            const float mx = smoothstepf(0.9f, 2.3f, dxMortar);
+            const float my = smoothstepf(0.9f, 2.3f, dyMortar);
+            const float stoneVar = 0.86f + 0.14f * valueNoise(fpx * 0.12f, fpy * 0.12f);
+            return clampf(smooth * mx * my * stoneVar * 0.94f, 0.0f, 1.0f);
         }
         case StampKernel::MetalBrush:
-            return smooth * (0.45f + 0.55f * valueNoise(px * 0.04f, py * 0.85f));
-        case StampKernel::MetalRivet:
-            return (dist < 0.85f && dist > 0.62f) ? 0.95f : (dist < 0.35f ? 0.65f : 0.0f);
+            return clampf(smooth * (0.46f + 0.54f * fbmNoise(fpx * 0.04f, fpy * 0.72f)), 0.0f, 1.0f);
+        case StampKernel::MetalRivet: {
+            // Smooth beveled steel rivet ring + metallic dome highlight (anti-aliased SDF)
+            const float rimAA = std::max(aa, 0.036f);
+            const float ring = aaMask(std::fabs(dist - 0.74f) - 0.12f, rimAA);
+            const float dome = aaMask(dist - 0.36f, rimAA) * (0.55f + 0.45f * smoothstepf(0.36f, 0.0f, std::hypot(lx + 0.10f, ly + 0.10f)));
+            return clampf(std::max(ring * 0.95f, dome * 0.78f), 0.0f, 1.0f);
+        }
         case StampKernel::QuiltDiamond: {
-            const float m = std::fmod(std::fabs(static_cast<float>(px + py)), 24.0f);
-            const float n = std::fmod(std::fabs(static_cast<float>(px - py)), 24.0f);
-            return (m < 2.5f || n < 2.5f) ? smooth * 0.95f : smooth * 0.16f;
+            // Smooth anti-aliased diamond quilting stitches + softly tufted cushion
+            const float d1 = periodicLineDist(fpx + fpy, 24.0f);
+            const float d2 = periodicLineDist(fpx - fpy, 24.0f);
+            const float stitch = std::max(1.0f - smoothstepf(0.8f, 2.2f, d1), 1.0f - smoothstepf(0.8f, 2.2f, d2));
+            return clampf(smooth * (0.18f + 0.78f * stitch), 0.0f, 1.0f);
         }
         case StampKernel::LightGlow:
-            return std::exp(-dist * dist * 5.2f) * 0.65f;
+            return std::exp(-dist * dist * 4.8f) * 0.68f;
         case StampKernel::BubbleRing:
-        case StampKernel::OutlineRing:
-            return (std::fabs(dist - 0.80f) < 0.12f) ? 0.90f : (kernel == StampKernel::BubbleRing ? 0.10f : 0.0f);
-        case StampKernel::BokehDisc:
-            return dist <= 0.88f ? (dist >= 0.72f ? 0.68f : 0.34f) : 0.0f;
-        case StampKernel::FivePointStar: {
-            const float a = std::atan2(ly, lx);
-            const float r = 0.42f + 0.52f * std::max(0.0f, std::cos(a * 5.0f - kPi * 0.5f));
-            return dist <= r ? 0.95f : 0.0f;
+        case StampKernel::OutlineRing: {
+            // Glossy soap bubble with smooth AA ring + crescent highlight / clean hollow ring
+            const float rimAA = std::max(aa, 0.034f);
+            const float ring = aaMask(std::fabs(dist - 0.80f) - 0.10f, rimAA);
+            if (kernel == StampKernel::OutlineRing) return clampf(ring * 0.94f, 0.0f, 1.0f);
+            const float film = aaMask(dist - 0.80f, rimAA) * 0.12f;
+            const float spec = aaMask(std::hypot(lx + 0.34f, ly + 0.34f) - 0.16f, rimAA * 1.4f) * 0.58f;
+            return clampf(std::max(ring * 0.90f, film + spec), 0.0f, 1.0f);
         }
-        case StampKernel::SmokeWisp:
-            return std::pow(smooth, 1.8f) * valueNoise(px * 0.09f + seed * 6.0f, py * 0.09f) * 0.55f;
+        case StampKernel::BokehDisc: {
+            // Creamy photographic bokeh orb with soft bright optical rim & translucent center
+            const float rimAA = std::max(aa, 0.048f);
+            const float body = aaMask(dist - 0.86f, rimAA);
+            const float rim = smoothstepf(0.64f, 0.82f, dist) * body;
+            return clampf(body * 0.32f + rim * 0.42f, 0.0f, 1.0f);
+        }
+        case StampKernel::FivePointStar: {
+            // Crisp sharp-pointed 5-point celestial star SDF with sub-pixel anti-aliasing
+            const float rimAA = std::max(aa, 0.032f);
+            const float sector = (2.0f * kPi) / 5.0f;
+            const float a = std::atan2(ly, lx) + kPi * 0.5f;
+            const float fa = std::fabs(std::fmod(std::fmod(a, sector) + sector, sector) - sector * 0.5f);
+            // Linear edge from outer tip (r=0.92, fa=0) to inner valley (r=0.38, fa=pi/5)
+            const float t = fa / (sector * 0.5f);
+            const float pxS = dist * std::cos(fa);
+            const float pyS = dist * std::sin(fa);
+            const float ax = 0.92f, ay = 0.0f;
+            const float bx = 0.38f * std::cos(sector * 0.5f), by = 0.38f * std::sin(sector * 0.5f);
+            const float ex = bx - ax, ey = by - ay;
+            const float edgeLen = std::hypot(ex, ey);
+            // Signed perpendicular distance to star edge (negative = inside)
+            const float signedD = ((pxS - ax) * ey - (pyS - ay) * ex) / std::max(1e-5f, edgeLen);
+            (void)t;
+            return clampf(aaMask(signedD, rimAA) * 0.96f, 0.0f, 1.0f);
+        }
+        case StampKernel::SmokeWisp: {
+            const float n = fbmNoise(fpx * 0.075f + seed * 6.3f, fpy * 0.075f - seed * 3.1f);
+            return clampf(std::pow(smooth, 1.65f) * smoothstepf(0.15f, 0.85f, n) * 0.62f, 0.0f, 1.0f);
+        }
         case StampKernel::FireFlame: {
-            const float env = clampf(1.0f - (std::fabs(lx) * 1.4f + std::max(0.0f, -ly) * 0.8f), 0.0f, 1.0f);
-            return env * (0.6f + 0.4f * valueNoise(px * 0.12f, py * 0.12f + seed * 8.0f));
+            // Smooth licking flame tongue with turbulent rising wisps
+            const float turb = (fbmNoise(lx * 3.0f + seed * 7.0f, ly * 2.5f) - 0.5f) * 0.22f;
+            const float u = clampf((1.0f - ly) * 0.5f, 0.0f, 1.0f); // 0=base, 1=tip
+            const float halfW = std::sin(u * kPi) * (0.64f - u * 0.26f);
+            const float dFlame = std::fabs(lx + turb * u) - halfW;
+            const float mask = aaMask(dFlame, std::max(aa * 2.2f, 0.08f));
+            return clampf(mask * (0.55f + 0.45f * (1.0f - u * 0.55f)), 0.0f, 1.0f);
         }
         case StampKernel::HeartShape: {
-            const float x = lx * 1.25f, y = -ly * 1.25f + 0.25f;
-            const float f = x * x + std::pow(y - std::sqrt(std::fabs(x)), 2.0f);
-            return f <= 0.78f ? 0.96f : 0.0f;
+            // Smooth gradient-normalized symmetric heart SDF with uniform AA edge
+            const float rimAA = std::max(aa, 0.036f);
+            const float x = lx * 1.24f;
+            const float y = -ly * 1.24f + 0.24f;
+            const float ax = std::fabs(x);
+            const float s = std::sqrt(ax + 0.004f);
+            const float dyH = y - s * 0.82f;
+            const float f = x * x + dyH * dyH - 0.72f;
+            const float grad = std::max(0.45f, 2.0f * std::hypot(x, dyH));
+            return clampf(aaMask(f / grad, rimAA) * 0.96f, 0.0f, 1.0f);
         }
         case StampKernel::ArrowShape: {
-            const bool shaft = std::fabs(ly) < 0.18f && lx < 0.3f && lx > -0.9f;
-            const bool head = lx >= 0.15f && std::fabs(ly) <= (0.95f - lx) * 1.15f;
-            return (shaft || head) ? 0.96f : 0.0f;
+            // Clean SDF union of rounded shaft + crisp arrowhead triangle with sub-pixel AA
+            const float rimAA = std::max(aa, 0.032f);
+            const float dShaft = sdRoundBox(lx + 0.30f, ly, 0.58f, 0.17f, 0.05f);
+            const float dHeadLeft = 0.12f - lx;
+            const float dHeadSlope = (std::fabs(ly) * 0.76f + (lx - 0.92f) * 0.65f);
+            const float dHead = std::max(dHeadLeft, dHeadSlope);
+            return clampf(aaMask(std::min(dShaft, dHead), rimAA) * 0.96f, 0.0f, 1.0f);
         }
-        case StampKernel::GeoPoly:
-            return (std::fabs(lx) + std::fabs(ly) <= 0.96f) ? 0.92f : 0.0f;
-        case StampKernel::RibbonStrip:
-            return (std::fabs(ly) < 0.32f) ? 0.92f : 0.0f;
+        case StampKernel::GeoPoly: {
+            // Crisp regular hexagon / diamond polygon SDF with smooth sub-pixel AA
+            const float rimAA = std::max(aa, 0.032f);
+            const float ax = std::fabs(lx), ay = std::fabs(ly);
+            const float dHex = std::max(ax * 0.866025f + ay * 0.5f, ay) - 0.82f;
+            return clampf(aaMask(dHex, rimAA) * 0.95f, 0.0f, 1.0f);
+        }
+        case StampKernel::RibbonStrip: {
+            // Flowing satin ribbon band with crisp AA edges & smooth cylindrical sheen
+            const float rimAA = std::max(aa, 0.036f);
+            const float mask = aaMask(std::fabs(ly) - 0.34f, rimAA) * aaMask(std::fabs(lx) - 0.92f, rimAA);
+            const float sheen = 0.76f + 0.24f * std::cos(ly * 4.5f);
+            return clampf(mask * sheen * 0.94f, 0.0f, 1.0f);
+        }
         case StampKernel::SpeechBubble: {
-            const bool oval = std::hypot(lx / 0.86f, (ly + 0.10f) / 0.66f) <= 1.0f;
-            const bool tail = ly >= 0.45f && ly <= 0.92f && lx >= -0.35f && lx <= -0.05f && (ly - 0.45f) > std::fabs(lx + 0.2f);
-            return (oval || tail) ? 0.92f : 0.0f;
+            // Crisp comic speech balloon SDF (oval body + tapered pointer tail) with smooth AA
+            const float rimAA = std::max(aa, 0.032f);
+            const float dOval = (std::hypot(lx / 0.86f, (ly + 0.12f) / 0.62f) - 1.0f) * 0.68f;
+            const float tU = clampf((ly - 0.42f) / 0.50f, 0.0f, 1.0f);
+            const float tailCx = -0.22f - tU * 0.18f;
+            const float tailHw = (1.0f - tU) * 0.18f;
+            const float dTail = std::max(std::fabs(lx - tailCx) - tailHw, std::max(0.40f - ly, ly - 0.92f));
+            return clampf(aaMask(std::min(dOval, dTail), rimAA) * 0.95f, 0.0f, 1.0f);
         }
         case StampKernel::HalftoneDot: {
-            const float cx = (std::fmod(std::fabs(static_cast<float>(px)), 12.0f) - 6.0f) / 6.0f;
-            const float cy = (std::fmod(std::fabs(static_cast<float>(py)), 12.0f) - 6.0f) / 6.0f;
-            return (std::hypot(cx, cy) < 0.58f) ? smooth * 0.95f : 0.0f;
+            // Authentic staggered comic halftone screen with smooth AA circular dots
+            const float cell = 11.0f;
+            const int32_t row = static_cast<int32_t>(std::floor(fpy / cell));
+            const float sx = fpx + ((row & 1) ? cell * 0.5f : 0.0f);
+            const float cx = (std::fmod(std::fmod(sx, cell) + cell, cell) - cell * 0.5f);
+            const float cy = (std::fmod(std::fmod(fpy, cell) + cell, cell) - cell * 0.5f);
+            const float dDot = std::hypot(cx, cy) - (cell * 0.30f);
+            const float dotMask = 1.0f - smoothstepf(-0.75f, 0.75f, dDot);
+            return clampf(smooth * dotMask * 0.95f, 0.0f, 1.0f);
         }
-        case StampKernel::StripeBand:
-            return ((py / 6) & 1) == 0 ? smooth * 0.92f : 0.0f;
-        case StampKernel::GridLines:
-            return ((px % 16) < 2 || (py % 16) < 2) ? smooth * 0.92f : 0.0f;
-        case StampKernel::CrossHatch:
-            return (std::fmod(std::fabs(static_cast<float>(px + py)), 10.0f) < 1.8f ||
-                    std::fmod(std::fabs(static_cast<float>(px - py)), 10.0f) < 1.8f) ? smooth * 0.88f : 0.0f;
-        case StampKernel::ChainLink:
-            return (std::fabs(std::hypot(lx / 0.86f, ly / 0.48f) - 0.82f) < 0.18f) ? 0.95f : 0.0f;
-        case StampKernel::FenceMesh:
-            return (std::fmod(std::fabs(static_cast<float>(px + py)), 14.0f) < 2.0f ||
-                    std::fmod(std::fabs(static_cast<float>(px - py)), 14.0f) < 2.0f) ? smooth * 0.92f : 0.0f;
-        case StampKernel::RopeTwist:
-            return (std::fabs(ly) < 0.42f && std::sin(lx * 10.0f + ly * 8.0f) > -0.25f) ? 0.92f : 0.0f;
+        case StampKernel::StripeBand: {
+            const float dStripe = periodicLineDist(fpy, 12.0f) - 3.0f;
+            const float stripeMask = 1.0f - smoothstepf(-0.75f, 0.75f, dStripe);
+            return clampf(smooth * stripeMask * 0.94f, 0.0f, 1.0f);
+        }
+        case StampKernel::GridLines: {
+            const float gx = 1.0f - smoothstepf(0.65f, 1.75f, periodicLineDist(fpx, 16.0f));
+            const float gy = 1.0f - smoothstepf(0.65f, 1.75f, periodicLineDist(fpy, 16.0f));
+            return clampf(smooth * std::max(gx, gy) * 0.94f, 0.0f, 1.0f);
+        }
+        case StampKernel::CrossHatch: {
+            const float d1 = 1.0f - smoothstepf(0.6f, 1.65f, periodicLineDist(fpx + fpy, 11.0f));
+            const float d2 = 1.0f - smoothstepf(0.6f, 1.65f, periodicLineDist(fpx - fpy, 11.0f));
+            return clampf(smooth * std::max(d1, d2) * 0.90f, 0.0f, 1.0f);
+        }
+        case StampKernel::ChainLink: {
+            // Smooth interlocking metallic stadium chain link SDF
+            const float rimAA = std::max(aa, 0.036f);
+            const float dOval = (std::hypot(lx / 0.84f, ly / 0.46f) - 0.82f) * 0.56f;
+            const float link = aaMask(std::fabs(dOval) - 0.11f, rimAA);
+            const float sheen = 0.78f + 0.22f * std::cos(ly * 4.0f);
+            return clampf(link * sheen * 0.96f, 0.0f, 1.0f);
+        }
+        case StampKernel::FenceMesh: {
+            const float d1 = 1.0f - smoothstepf(0.75f, 1.85f, periodicLineDist(fpx + fpy, 15.0f));
+            const float d2 = 1.0f - smoothstepf(0.75f, 1.85f, periodicLineDist(fpx - fpy, 15.0f));
+            return clampf(smooth * std::max(d1, d2) * 0.94f, 0.0f, 1.0f);
+        }
+        case StampKernel::RopeTwist: {
+            // Smooth helical twisted 3-strand cord with shaded ridges & crisp AA boundary
+            const float rimAA = std::max(aa, 0.038f);
+            const float cordMask = aaMask(std::fabs(ly) - 0.40f, rimAA) * aaMask(std::fabs(lx) - 0.94f, rimAA);
+            const float twist = 0.5f + 0.5f * std::sin(lx * 10.5f + ly * 7.5f);
+            const float strand = smoothstepf(0.18f, 0.72f, twist);
+            return clampf(cordMask * (0.28f + 0.72f * strand) * 0.94f, 0.0f, 1.0f);
+        }
         case StampKernel::LaceScallop: {
+            // Delicate scalloped decorative lace eyelet ring with smooth AA
+            const float rimAA = std::max(aa, 0.036f);
             const float ang = std::atan2(ly, lx);
-            const float sc = 0.65f + 0.25f * std::fabs(std::sin(ang * 4.0f));
-            return (dist <= sc && dist >= 0.42f) ? 0.88f : 0.0f;
+            const float outerR = 0.66f + 0.24f * std::fabs(std::sin(ang * 4.0f));
+            const float outerMask = aaMask(dist - outerR, rimAA);
+            const float innerHole = smoothstepf(0.36f - rimAA, 0.42f + rimAA, dist);
+            return clampf(outerMask * innerHole * 0.92f, 0.0f, 1.0f);
         }
         case StampKernel::WaterRipple: {
-            const float r = std::sin(dist * 18.0f);
-            return smooth * (r > 0.35f ? 0.72f : 0.14f);
+            // Smooth concentric shimmering caustic water ripple rings
+            const float wave = 0.5f + 0.5f * std::sin(dist * 17.5f);
+            const float crest = smoothstepf(0.32f, 0.84f, wave);
+            return clampf(smooth * (0.14f + 0.66f * crest), 0.0f, 1.0f);
         }
         case StampKernel::Round:
         default:

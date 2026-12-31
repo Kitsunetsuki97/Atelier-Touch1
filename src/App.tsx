@@ -3576,7 +3576,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     }
   }, [layersOpen, pageAssistEnabled, animationAssistEnabled]);
 
-  // Domain Hook: Real-Time 2-Person Collaborative Canvas Session
+  // Domain Hook: Real-Time Multi-Artist Collaborative Canvas Session
   const {
     collabOpen,
     setCollabOpen,
@@ -3587,11 +3587,25 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     collabSelfIdRef,
     collabDisplayName,
     collabDisplayNameRef,
+    collabSelfColor,
     collabParticipants,
-    collabPartnerCursor,
+    collabPartnerCursors,
     collabMessages,
     collabUnreadCount,
     collabError,
+    collabShowCursors,
+    setCollabShowCursors,
+    collabBroadcastStrokes,
+    collabBroadcastStrokesRef,
+    setCollabBroadcastStrokes,
+    collabReceiveStrokes,
+    setCollabReceiveStrokes,
+    collabMuteAlerts,
+    setCollabMuteAlerts,
+    collabRoomLocked,
+    collabHostId,
+    collabMaxParticipants,
+    collabActivePing,
     collabClientRef,
     collabLayerIdRef,
     collabOpsRef,
@@ -3608,7 +3622,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     handleLeaveCollabRoom,
     handleSendCollabMessage,
     handleCopyCollabInvite,
+    handleCopyCollabCode,
     handleChangeCollabName,
+    handleChangeCollabColor,
+    handleToggleRoomLock,
+    handleSendCollabPing,
+    handleClearCollabMessages,
   } = useCollabSession({
     isLoaded,
     canvasSizeRef,
@@ -5366,6 +5385,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         pushHistory(fillEntry);
         if (
           collabRoomCodeRef.current &&
+          collabBroadcastStrokesRef.current &&
           activeLayer.id === collabLayerIdRef.current &&
           collabClientRef.current
         ) {
@@ -6753,6 +6773,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           pushHistory(strokeEntry);
           if (
             collabRoomCodeRef.current &&
+            collabBroadcastStrokesRef.current &&
             activeId === collabLayerIdRef.current &&
             finalSession.recordedPoints.length > 0 &&
             collabClientRef.current
@@ -9061,6 +9082,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           });
         }
         if (
+          collabBroadcastStrokesRef.current &&
           activeLayerIdRef.current === collabLayerIdRef.current &&
           collabStrokeIdRef.current &&
           nowCollab - collabLastLiveSentMsRef.current >= 45 &&
@@ -10267,6 +10289,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       pushHistory(clearEntry);
       if (
         collabRoomCodeRef.current &&
+        collabBroadcastStrokesRef.current &&
         id === collabLayerIdRef.current &&
         collabClientRef.current
       ) {
@@ -12198,29 +12221,59 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             </div>
           )}
 
-        {/* Live Partner Cursor Overlay during 2-Person Co-Draw */}
-        {collabRoomCode && collabPartnerCursor && !transformState && (() => {
-          const cx = mirrorView
-            ? canvasSize.width - collabPartnerCursor.x
-            : collabPartnerCursor.x;
-          const pt = canvasToClientPoint(cx, collabPartnerCursor.y, stageRect, viewport);
+        {/* Live Partner Cursors Overlay during Multi-Artist Co-Draw */}
+        {collabRoomCode && collabShowCursors && !transformState &&
+          collabPartnerCursors.map((cursor) => {
+            const cx = mirrorView ? canvasSize.width - cursor.x : cursor.x;
+            const pt = canvasToClientPoint(cx, cursor.y, stageRect, viewport);
+            return (
+              <div
+                key={cursor.clientId}
+                className="pointer-events-none fixed z-30 -translate-x-1.5 -translate-y-1.5 flex items-center gap-1.5 transition-[left,top] duration-75 ease-out"
+                style={{ left: pt.x, top: pt.y }}
+              >
+                <span
+                  className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow-md ${
+                    cursor.drawing ? 'scale-125 ring-4 ring-white/50' : ''
+                  }`}
+                  style={{ backgroundColor: cursor.color }}
+                />
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold text-white shadow-md whitespace-nowrap"
+                  style={{ backgroundColor: cursor.color }}
+                >
+                  {cursor.name}
+                  {cursor.drawing ? ' · Drawing' : ''}
+                </span>
+              </div>
+            );
+          })}
+
+        {/* Canvas Attention Ping Ripple Beacon */}
+        {collabRoomCode && collabActivePing && !transformState && (() => {
+          const px = mirrorView ? canvasSize.width - collabActivePing.x : collabActivePing.x;
+          const pt = canvasToClientPoint(px, collabActivePing.y, stageRect, viewport);
           return (
             <div
-              className="pointer-events-none fixed z-30 -translate-x-1.5 -translate-y-1.5 flex items-center gap-1.5 transition-[left,top] duration-75 ease-out"
+              key={collabActivePing.id}
+              className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
               style={{ left: pt.x, top: pt.y }}
             >
+              <div className="relative flex items-center justify-center w-14 h-14">
+                <span
+                  className="absolute inset-0 rounded-full animate-ping opacity-55"
+                  style={{ backgroundColor: collabActivePing.color }}
+                />
+                <span
+                  className="relative w-5 h-5 rounded-full border-2 border-white shadow-lg"
+                  style={{ backgroundColor: collabActivePing.color }}
+                />
+              </div>
               <span
-                className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow-md ${
-                  collabPartnerCursor.drawing ? 'scale-125 ring-4 ring-white/50' : ''
-                }`}
-                style={{ backgroundColor: collabPartnerCursor.color }}
-              />
-              <span
-                className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold text-white shadow-md whitespace-nowrap"
-                style={{ backgroundColor: collabPartnerCursor.color }}
+                className="mt-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold text-white shadow-md whitespace-nowrap"
+                style={{ backgroundColor: collabActivePing.color }}
               >
-                {collabPartnerCursor.name}
-                {collabPartnerCursor.drawing ? ' · Drawing' : ''}
+                {collabActivePing.name} pinged here
               </span>
             </div>
           );
@@ -14593,8 +14646,18 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
               />
               <Users className="w-3.5 h-3.5 text-[#E85D3F]" />
               <span>
-                Room {collabRoomCode} ({collabParticipants.length}/2)
+                Room {collabRoomCode} ({collabParticipants.length}/{collabMaxParticipants})
               </span>
+              {!collabBroadcastStrokes && (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  View-Only
+                </span>
+              )}
+              {!collabReceiveStrokes && (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  Paused
+                </span>
+              )}
               <span className="h-3.5 w-px bg-black/12" />
               <span className="flex items-center gap-1 text-[#E85D3F]">
                 <MessageCircle className="w-3.5 h-3.5" />
@@ -14605,6 +14668,14 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                   </span>
                 )}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSendCollabPing()}
+              title="Ping partners on canvas"
+              className="min-h-[28px] px-2 rounded-full bg-[#E85D3F]/10 hover:bg-[#E85D3F]/20 text-[#B83B1F] text-[10.5px] font-semibold whitespace-nowrap transition"
+            >
+              Ping
             </button>
           </div>
         )}
@@ -14633,7 +14704,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           </button>
         )}
 
-      {/* 2-Person Shared Canvas & Real-Time Messaging Drawer */}
+      {/* Multi-Artist Shared Canvas & Real-Time Controls Drawer */}
       {collabOpen && (
         <Suspense fallback={null}>
           <CollabPopover
@@ -14642,9 +14713,29 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             status={collabStatus}
             roomCode={collabRoomCode}
             selfId={collabSelfId}
+            selfColor={collabSelfColor}
+            onChangeSelfColor={handleChangeCollabColor}
             displayName={collabDisplayName}
             onChangeDisplayName={handleChangeCollabName}
             participants={collabParticipants}
+            maxParticipants={collabMaxParticipants}
+            hostId={collabHostId}
+            roomLocked={collabRoomLocked}
+            showCursors={collabShowCursors}
+            broadcastStrokes={collabBroadcastStrokes}
+            receiveStrokes={collabReceiveStrokes}
+            muteAlerts={collabMuteAlerts}
+            onToggleShowCursors={() => setCollabShowCursors((v) => !v)}
+            onToggleBroadcastStrokes={() => {
+              const next = !collabBroadcastStrokes;
+              setCollabBroadcastStrokes(next);
+              showToast(next ? 'Broadcasting your strokes live' : 'View-Only mode · local strokes private');
+            }}
+            onToggleReceiveStrokes={() => setCollabReceiveStrokes(!collabReceiveStrokes)}
+            onToggleMuteAlerts={() => setCollabMuteAlerts((v) => !v)}
+            onToggleRoomLock={handleToggleRoomLock}
+            onSendPing={() => handleSendCollabPing()}
+            onClearMessages={handleClearCollabMessages}
             messages={collabMessages}
             errorMsg={collabError}
             onCreateRoom={handleCreateCollabRoom}
@@ -14652,6 +14743,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             onLeaveRoom={handleLeaveCollabRoom}
             onSendMessage={handleSendCollabMessage}
             onCopyInviteLink={handleCopyCollabInvite}
+            onCopyRoomCode={handleCopyCollabCode}
           />
         </Suspense>
       )}

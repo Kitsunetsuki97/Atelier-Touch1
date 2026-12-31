@@ -14,6 +14,7 @@
 import {
   BrushShaderParams,
   BrushStampStyle,
+  BrushTipShapeId,
   DEFAULT_BRUSH_SHADER_PARAMS,
   DirtyRect,
   SPenInputSample,
@@ -41,6 +42,7 @@ import {
   ActiveStrokeSession,
   BristleReservoir,
   CanvasPigmentSample,
+  CatmullRomNode,
   PredictedCanvasPoint,
   StrokeAssistOptions,
   StrokePoint,
@@ -103,6 +105,849 @@ export {
 } from './blendAndFillEngine';
 
 const tempPigmentSample: CanvasPigmentSample = { r: 0, g: 0, b: 0, wetness: 0 };
+
+/* ─── Custom Stamp Brush Shape Presets (Cached High-Res Procedural Masks) ─── */
+
+export type StampBrushShapePresetId = Exclude<BrushTipShapeId, 'default' | 'custom'>;
+export type StampShapeCategory = 'classic' | 'calligraphy' | 'organic' | 'decorative';
+
+export interface StampBrushShapePreset {
+  id: StampBrushShapePresetId;
+  label: string;
+  category: StampShapeCategory;
+  desc: string;
+  recommendedShader: Partial<BrushShaderParams>;
+  recommendedSettings?: Partial<ToolSettings>;
+}
+
+export const CUSTOM_STAMP_SHAPE_PRESETS: StampBrushShapePreset[] = [
+  {
+    id: 'round',
+    label: 'Round',
+    category: 'classic',
+    desc: 'Balanced studio round tip with smooth anti-aliased edge',
+    recommendedShader: { tipShape: 'round', roundness: 1, spacing: 0.08, hardness: 0.88, scatter: 0 },
+  },
+  {
+    id: 'chisel',
+    label: 'Chisel',
+    category: 'calligraphy',
+    desc: 'Beveled oblique chisel nib for bold architectural strokes',
+    recommendedShader: {
+      tipShape: 'chisel',
+      roundness: 0.34,
+      angle: -34,
+      followStrokeAngle: false,
+      nibAngleMode: 'fixedAngle',
+      spacing: 0.055,
+      hardness: 0.94,
+    },
+    recommendedSettings: { smoothing: 0.65, streamline: 0.58, taper: 0.52, thinness: 0.55 },
+  },
+  {
+    id: 'calligraphyNib',
+    label: 'Calligraphy Nib',
+    category: 'calligraphy',
+    desc: 'Pointed flexible sumi-e & copperplate nib with organic swells',
+    recommendedShader: {
+      tipShape: 'calligraphyNib',
+      roundness: 0.52,
+      angle: -28,
+      followStrokeAngle: false,
+      nibAngleMode: 'fixedAngle',
+      spacing: 0.05,
+      hardness: 0.95,
+      pressureSize: 0.86,
+      pressureOpacity: 0.1,
+    },
+    recommendedSettings: { smoothing: 0.72, streamline: 0.68, taper: 0.86, thinness: 0.74 },
+  },
+  {
+    id: 'flatBrush',
+    label: 'Flat Wash',
+    category: 'calligraphy',
+    desc: 'Wide painterly flat brush head with subtle fibrous tip edges',
+    recommendedShader: {
+      tipShape: 'flatBrush',
+      roundness: 0.42,
+      angle: 0,
+      followStrokeAngle: true,
+      nibAngleMode: 'followStroke',
+      spacing: 0.075,
+      hardness: 0.82,
+    },
+    recommendedSettings: { smoothing: 0.45, streamline: 0.3, taper: 0.45 },
+  },
+  {
+    id: 'charcoal',
+    label: 'Charcoal',
+    category: 'classic',
+    desc: 'Fractured willow charcoal chunk with dusty granular perimeter',
+    recommendedShader: {
+      tipShape: 'charcoal',
+      roundness: 0.78,
+      spacing: 0.11,
+      hardness: 0.74,
+      grainDepth: 0.52,
+      angleJitter: 0.25,
+    },
+  },
+  {
+    id: 'bristle',
+    label: 'Bristle',
+    category: 'classic',
+    desc: 'Split hog & sable bristle tufts for directional painterly texture',
+    recommendedShader: {
+      tipShape: 'bristle',
+      roundness: 0.74,
+      followStrokeAngle: true,
+      spacing: 0.09,
+      hardness: 0.76,
+    },
+  },
+  {
+    id: 'cloud',
+    label: 'Soft Cloud',
+    category: 'organic',
+    desc: 'Billowy multi-lobe cumulus puff for soft atmospheric shading',
+    recommendedShader: {
+      tipShape: 'cloud',
+      roundness: 0.92,
+      spacing: 0.22,
+      hardness: 0.18,
+      scatter: 0.14,
+      angleJitter: 0.75,
+      pressureOpacity: 0.68,
+    },
+  },
+  {
+    id: 'spatter',
+    label: 'Spatter',
+    category: 'organic',
+    desc: 'Expressive ink & gouache droplet spray with fine satellite mist',
+    recommendedShader: {
+      tipShape: 'spatter',
+      roundness: 0.92,
+      spacing: 0.32,
+      hardness: 0.82,
+      scatter: 0.38,
+      angleJitter: 0.9,
+      sizeJitter: 0.34,
+    },
+  },
+  {
+    id: 'leaf',
+    label: 'Botanical Leaf',
+    category: 'organic',
+    desc: 'Tapered organic leaf silhouette with subtle central vein cleft',
+    recommendedShader: {
+      tipShape: 'leaf',
+      roundness: 0.95,
+      followStrokeAngle: true,
+      spacing: 0.44,
+      hardness: 0.9,
+      scatter: 0.26,
+      angleJitter: 0.32,
+      sizeJitter: 0.28,
+    },
+  },
+  {
+    id: 'sakuraPetal',
+    label: 'Blossom Petal',
+    category: 'organic',
+    desc: 'Delicate notched floral petal with translucent soft gradient',
+    recommendedShader: {
+      tipShape: 'sakuraPetal',
+      roundness: 0.95,
+      followStrokeAngle: true,
+      spacing: 0.52,
+      hardness: 0.86,
+      scatter: 0.38,
+      angleJitter: 0.72,
+      sizeJitter: 0.3,
+      opacityJitter: 0.2,
+    },
+  },
+  {
+    id: 'foliageCluster',
+    label: 'Foliage Canopy',
+    category: 'organic',
+    desc: '5-leaf clustered canopy stamp for instant lush trees & bushes',
+    recommendedShader: {
+      tipShape: 'foliageCluster',
+      roundness: 0.96,
+      spacing: 0.34,
+      hardness: 0.88,
+      scatter: 0.28,
+      angleJitter: 0.85,
+      sizeJitter: 0.32,
+    },
+  },
+  {
+    id: 'diamond',
+    label: 'Diamond Lozenge',
+    category: 'decorative',
+    desc: 'Crisp geometric diamond nib for ornamental lettering & accents',
+    recommendedShader: {
+      tipShape: 'diamond',
+      roundness: 0.85,
+      angle: 0,
+      followStrokeAngle: true,
+      spacing: 0.28,
+      hardness: 0.96,
+    },
+  },
+  {
+    id: 'starburst',
+    label: 'Starburst Spark',
+    category: 'decorative',
+    desc: 'Luminous 4-point celestial sparkle with fine diagonal flare rays',
+    recommendedShader: {
+      tipShape: 'starburst',
+      roundness: 1,
+      spacing: 0.62,
+      hardness: 0.85,
+      scatter: 0.45,
+      angleJitter: 0.4,
+      sizeJitter: 0.48,
+      opacityJitter: 0.22,
+    },
+  },
+  {
+    id: 'crosshatch',
+    label: 'Etch Hatch',
+    category: 'decorative',
+    desc: 'Parallel copperplate engraving lines for instant vintage shading',
+    recommendedShader: {
+      tipShape: 'crosshatch',
+      roundness: 0.95,
+      angle: -35,
+      followStrokeAngle: false,
+      nibAngleMode: 'fixedAngle',
+      spacing: 0.24,
+      hardness: 0.92,
+      angleJitter: 0.04,
+    },
+  },
+  {
+    id: 'halftoneDot',
+    label: 'Halftone Rosette',
+    category: 'decorative',
+    desc: 'Staggered manga & printmaking halftone dot cluster stamp',
+    recommendedShader: {
+      tipShape: 'halftoneDot',
+      roundness: 1,
+      spacing: 0.38,
+      hardness: 0.96,
+      angleJitter: 0.12,
+    },
+  },
+];
+
+const STAMP_SHAPE_ID_SET = new Set<string>(CUSTOM_STAMP_SHAPE_PRESETS.map((p) => p.id));
+
+export function isCustomStampShapeId(shapeId?: BrushTipShapeId): shapeId is StampBrushShapePresetId {
+  return Boolean(shapeId && STAMP_SHAPE_ID_SET.has(shapeId));
+}
+
+const stampMaskCache = new Map<string, HTMLCanvasElement>();
+const stampTintedCache = new Map<string, HTMLCanvasElement>();
+const stampPreviewUrlCache = new Map<StampBrushShapePresetId, string>();
+
+function stampDetRand(seed: { v: number }): number {
+  let x = seed.v | 0;
+  x ^= x << 13;
+  x ^= x >>> 17;
+  x ^= x << 5;
+  seed.v = x;
+  return (x >>> 0) / 4294967296;
+}
+
+function buildStampShapeMask(
+  shapeId: StampBrushShapePresetId,
+  hardness: number,
+  size = 256
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const hBucket = Math.round(clamp(hardness, 0, 1) * 10);
+  const key = `mask:${shapeId}:${size}:${hBucket}`;
+  const existing = stampMaskCache.get(key);
+  if (existing) return existing;
+
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = get2dCtx(c, false);
+  if (!ctx) return null;
+
+  const half = size * 0.5;
+  const r = size * 0.44;
+  const h = hBucket / 10;
+  const rng = { v: 1337 + shapeId.charCodeAt(0) * 97 + shapeId.length * 409 };
+
+  ctx.save();
+  ctx.clearRect(0, 0, size, size);
+  ctx.translate(half, half);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#FFFFFF';
+
+  switch (shapeId) {
+    case 'round': {
+      drawRadialTip(ctx, r, h, { r: 255, g: 255, b: 255 });
+      break;
+    }
+
+    case 'chisel': {
+      const rw = r * 0.96;
+      const rh = r * 0.68;
+      const skew = r * 0.22;
+      const corner = Math.max(2, r * (0.08 + (1 - h) * 0.16));
+      ctx.beginPath();
+      ctx.moveTo(-rw + skew, -rh);
+      ctx.lineTo(rw + skew, -rh);
+      ctx.quadraticCurveTo(rw + skew + corner * 0.4, 0, rw - skew, rh);
+      ctx.lineTo(-rw - skew, rh);
+      ctx.quadraticCurveTo(-rw - skew - corner * 0.4, 0, -rw + skew, -rh);
+      ctx.closePath();
+      if (h < 0.85) {
+        ctx.shadowColor = 'rgba(255,255,255,0.92)';
+        ctx.shadowBlur = Math.max(1, (1 - h) * size * 0.08);
+      }
+      ctx.fill();
+      break;
+    }
+
+    case 'calligraphyNib': {
+      // Pointed flexible calligraphic diamond-ellipse nib with graceful tapered tips
+      const rx = r * 0.98;
+      const ry = r * 0.62;
+      ctx.beginPath();
+      ctx.moveTo(-rx, 0);
+      ctx.bezierCurveTo(-rx * 0.58, -ry * 1.06, rx * 0.52, -ry * 0.98, rx, 0);
+      ctx.bezierCurveTo(rx * 0.52, ry * 0.98, -rx * 0.58, ry * 1.06, -rx, 0);
+      ctx.closePath();
+      const grad = ctx.createRadialGradient(0, 0, r * (0.28 + h * 0.42), 0, 0, rx);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.84, `rgba(255,255,255,${(0.82 + h * 0.18).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0.08)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      break;
+    }
+
+    case 'flatBrush': {
+      const rw = r * 0.94;
+      const rh = r * 0.56;
+      const bands = 18;
+      for (let i = 0; i < bands; i++) {
+        const u = (i / (bands - 1)) * 2 - 1;
+        const bx = u * rw * 0.92;
+        const bw = (rw * 2.15) / bands;
+        const bh = rh * (0.84 + stampDetRand(rng) * 0.22);
+        const alpha = 0.72 + stampDetRand(rng) * 0.28;
+        ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(bx - bw * 0.5, -bh, bw, bh * 2, bw * 0.42);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'charcoal': {
+      // Crushed organic charcoal core + fractured granules around perimeter
+      const lobes = 26;
+      for (let i = 0; i < lobes; i++) {
+        const ang = (i / lobes) * Math.PI * 2 + (stampDetRand(rng) - 0.5) * 0.3;
+        const dist = Math.pow(stampDetRand(rng), 0.75) * r * 0.62;
+        const lr = r * (0.14 + stampDetRand(rng) * 0.24);
+        const lx = Math.cos(ang) * dist;
+        const ly = Math.sin(ang) * dist * 0.84;
+        const a = 0.28 + (1 - dist / (r * 0.72)) * 0.68;
+        ctx.fillStyle = `rgba(255,255,255,${clamp(a, 0.14, 0.96).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, lr, lr * (0.55 + stampDetRand(rng) * 0.55), stampDetRand(rng) * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Dusty charcoal micro-flecks
+      for (let i = 0; i < 42; i++) {
+        const ang = stampDetRand(rng) * Math.PI * 2;
+        const dist = (0.35 + stampDetRand(rng) * 0.65) * r;
+        const dr = r * (0.025 + stampDetRand(rng) * 0.055);
+        ctx.fillStyle = `rgba(255,255,255,${(0.2 + stampDetRand(rng) * 0.55).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist * 0.88, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'bristle': {
+      // Multi-tuft natural bristle cluster with individual fine hairs
+      const hairs = 34;
+      for (let i = 0; i < hairs; i++) {
+        const ang = stampDetRand(rng) * Math.PI * 2;
+        const rad = Math.sqrt(stampDetRand(rng)) * r * 0.82;
+        const hx = Math.cos(ang) * rad;
+        const hy = Math.sin(ang) * rad * 0.78;
+        const hr = r * (0.065 + (1 - rad / r) * 0.1 + stampDetRand(rng) * 0.055);
+        const alpha = clamp(0.45 + (1 - rad / r) * 0.52, 0.28, 0.98);
+        const g = ctx.createRadialGradient(hx, hy, hr * 0.15, hx, hy, hr);
+        g.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`);
+        g.addColorStop(0.75, `rgba(255,255,255,${(alpha * 0.65).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'cloud': {
+      // Billowy soft overlapping cumulus puffs
+      const puffs = [
+        { x: 0, y: 0.04, rad: 0.52, a: 0.82 },
+        { x: -0.34, y: 0.1, rad: 0.42, a: 0.72 },
+        { x: 0.34, y: 0.12, rad: 0.4, a: 0.7 },
+        { x: -0.16, y: -0.24, rad: 0.42, a: 0.76 },
+        { x: 0.2, y: -0.2, rad: 0.38, a: 0.72 },
+        { x: 0.02, y: 0.28, rad: 0.36, a: 0.6 },
+      ];
+      for (const p of puffs) {
+        const px = p.x * r;
+        const py = p.y * r;
+        const pr = p.rad * r;
+        const g = ctx.createRadialGradient(px, py, pr * 0.08, px, py, pr);
+        g.addColorStop(0, `rgba(255,255,255,${p.a})`);
+        g.addColorStop(0.55, `rgba(255,255,255,${(p.a * 0.48).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'spatter': {
+      // Primary irregular ink blot + radiating satellite droplets
+      for (let i = 0; i < 18; i++) {
+        const ang = stampDetRand(rng) * Math.PI * 2;
+        const dist = Math.pow(stampDetRand(rng), 1.3) * r * 0.96;
+        const isCore = i < 4;
+        const dr = isCore
+          ? r * (0.18 + stampDetRand(rng) * 0.16)
+          : r * (0.03 + stampDetRand(rng) * 0.11 * (1 - dist / (r * 1.15)));
+        const dx = Math.cos(ang) * (isCore ? dist * 0.28 : dist);
+        const dy = Math.sin(ang) * (isCore ? dist * 0.28 : dist);
+        const stretch = isCore ? 1.15 : 1 + stampDetRand(rng) * 0.55;
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.rotate(ang);
+        ctx.fillStyle = `rgba(255,255,255,${(isCore ? 0.95 : 0.65 + stampDetRand(rng) * 0.35).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, dr * stretch, dr, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'diamond': {
+      const rx = r * 0.95;
+      const ry = r * 0.68;
+      ctx.beginPath();
+      ctx.moveTo(0, -ry);
+      ctx.lineTo(rx, 0);
+      ctx.lineTo(0, ry);
+      ctx.lineTo(-rx, 0);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'starburst': {
+      // 4-point luminous star flare + subtle 45-deg cross-rays + soft center halo
+      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.52);
+      halo.addColorStop(0, 'rgba(255,255,255,0.95)');
+      halo.addColorStop(0.42, 'rgba(255,255,255,0.45)');
+      halo.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+      ctx.fill();
+
+      const drawSpike = (outer: number, inner: number, rot: number, alpha: number) => {
+        ctx.save();
+        ctx.rotate(rot);
+        ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          const rad = i % 2 === 0 ? outer : inner;
+          const px = Math.cos(a) * rad;
+          const py = Math.sin(a) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      drawSpike(r * 0.98, r * 0.14, 0, 1);
+      drawSpike(r * 0.56, r * 0.1, Math.PI / 4, 0.72);
+      break;
+    }
+
+    case 'leaf': {
+      // Pointed botanical leaf with subtle central vein groove
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.95, 0);
+      ctx.bezierCurveTo(-r * 0.42, -r * 0.74, r * 0.36, -r * 0.62, r * 0.96, 0);
+      ctx.bezierCurveTo(r * 0.36, r * 0.62, -r * 0.42, r * 0.74, -r * 0.95, 0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255,255,255,0.96)';
+      ctx.fill();
+
+      // Delicate translucent midrib cutout for botanical relief
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+      ctx.lineWidth = Math.max(1.8, size * 0.015);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.82, 0);
+      ctx.quadraticCurveTo(0, -r * 0.04, r * 0.76, 0);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'sakuraPetal': {
+      // Soft heart-notched cherry blossom petal with translucent inner gradient
+      const g = ctx.createLinearGradient(0, r * 0.85, 0, -r * 0.9);
+      g.addColorStop(0, 'rgba(255,255,255,0.58)');
+      g.addColorStop(0.55, 'rgba(255,255,255,0.95)');
+      g.addColorStop(1, 'rgba(255,255,255,0.88)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.86);
+      ctx.bezierCurveTo(-r * 0.78, r * 0.35, -r * 0.82, -r * 0.56, -r * 0.24, -r * 0.88);
+      ctx.quadraticCurveTo(-r * 0.07, -r * 0.9, 0, -r * 0.66);
+      ctx.quadraticCurveTo(r * 0.07, -r * 0.9, r * 0.24, -r * 0.88);
+      ctx.bezierCurveTo(r * 0.82, -r * 0.56, r * 0.78, r * 0.35, 0, r * 0.86);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'foliageCluster': {
+      // 5 overlapping organic leaves forming a lush botanical canopy cluster
+      const leaves = [
+        { x: -0.34, y: -0.22, a: -0.65, sx: 0.46, sy: 0.26, op: 0.86 },
+        { x: 0.32, y: -0.26, a: 0.55, sx: 0.44, sy: 0.25, op: 0.82 },
+        { x: -0.36, y: 0.26, a: -2.4, sx: 0.42, sy: 0.24, op: 0.78 },
+        { x: 0.34, y: 0.24, a: 2.3, sx: 0.45, sy: 0.25, op: 0.84 },
+        { x: 0.0, y: 0.0, a: -0.15, sx: 0.5, sy: 0.28, op: 0.96 },
+      ];
+      for (const lf of leaves) {
+        ctx.save();
+        ctx.translate(lf.x * r, lf.y * r);
+        ctx.rotate(lf.a);
+        ctx.fillStyle = `rgba(255,255,255,${lf.op})`;
+        ctx.beginPath();
+        const lx = lf.sx * r;
+        const ly = lf.sy * r;
+        ctx.moveTo(-lx, 0);
+        ctx.bezierCurveTo(-lx * 0.4, -ly * 1.15, lx * 0.4, -ly * 1.15, lx, 0);
+        ctx.bezierCurveTo(lx * 0.4, ly * 1.15, -lx * 0.4, ly * 1.15, -lx, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'crosshatch': {
+      // 6 parallel tapered copperplate engraving strokes
+      const lines = 6;
+      const span = r * 1.48;
+      for (let i = 0; i < lines; i++) {
+        const u = lines > 1 ? (i / (lines - 1)) * 2 - 1 : 0;
+        const yOff = u * span * 0.5;
+        const len = r * (0.94 - Math.abs(u) * 0.24);
+        const thick = r * (0.048 + (1 - Math.abs(u)) * 0.022);
+        ctx.fillStyle = `rgba(255,255,255,${(0.78 + (1 - Math.abs(u)) * 0.22).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(-len, yOff);
+        ctx.quadraticCurveTo(0, yOff - thick, len, yOff);
+        ctx.quadraticCurveTo(0, yOff + thick, -len, yOff);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'halftoneDot': {
+      // Staggered 7-dot screenprint rosette
+      const dotR = r * 0.23;
+      const ringDist = r * 0.58;
+      ctx.fillStyle = 'rgba(255,255,255,0.98)';
+      ctx.beginPath();
+      ctx.arc(0, 0, dotR * 1.08, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 + Math.PI / 6;
+        ctx.fillStyle = 'rgba(255,255,255,0.88)';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * ringDist, Math.sin(a) * ringDist, dotR * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+  }
+
+  ctx.restore();
+
+  if (stampMaskCache.size >= 96) {
+    const oldest = stampMaskCache.keys().next().value;
+    if (oldest !== undefined) stampMaskCache.delete(oldest);
+  }
+  stampMaskCache.set(key, c);
+  return c;
+}
+
+export function getStampBrushShapeCanvas(
+  shapeId: StampBrushShapePresetId,
+  hex: string,
+  hardness = 0.85
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const hBucket = Math.round(clamp(hardness, 0, 1) * 10);
+  const key = `st:${shapeId}:${hBucket}:${hex}`;
+  const cached = stampTintedCache.get(key);
+  if (cached) {
+    stampTintedCache.delete(key);
+    stampTintedCache.set(key, cached);
+    return cached;
+  }
+  const mask = buildStampShapeMask(shapeId, hardness, 256);
+  if (!mask) return null;
+  const c = document.createElement('canvas');
+  c.width = mask.width;
+  c.height = mask.height;
+  const ctx = get2dCtx(c, false);
+  if (!ctx) return null;
+  ctx.drawImage(mask, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = hex;
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.globalCompositeOperation = 'source-over';
+  if (stampTintedCache.size >= 128) {
+    const oldest = stampTintedCache.keys().next().value;
+    if (oldest !== undefined) stampTintedCache.delete(oldest);
+  }
+  stampTintedCache.set(key, c);
+  return c;
+}
+
+export function getMultiColorStampShapeCanvas(
+  shapeId: StampBrushShapePresetId,
+  colors: string[],
+  banded: boolean,
+  hardness = 0.85
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || colors.length < 2) return null;
+  const hBucket = Math.round(clamp(hardness, 0, 1) * 10);
+  const key = `st-mc:${shapeId}:${hBucket}:${banded ? 'b' : 'g'}:${colors.join(',')}`;
+  const cached = stampTintedCache.get(key);
+  if (cached) {
+    stampTintedCache.delete(key);
+    stampTintedCache.set(key, cached);
+    return cached;
+  }
+  const mask = buildStampShapeMask(shapeId, hardness, 256);
+  if (!mask) return null;
+  const c = document.createElement('canvas');
+  c.width = mask.width;
+  c.height = mask.height;
+  const ctx = get2dCtx(c, false);
+  if (!ctx) return null;
+  ctx.drawImage(mask, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+  const n = colors.length;
+  if (banded) {
+    for (let i = 0; i < n; i++) {
+      const s = i / n;
+      const e = (i + 1) / n;
+      const pad = Math.min(0.015, 0.25 / n);
+      grad.addColorStop(clamp(s + (i === 0 ? 0 : pad), 0, 1), colors[i]);
+      grad.addColorStop(clamp(e - (i === n - 1 ? 0 : pad), 0, 1), colors[i]);
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      grad.addColorStop(n === 1 ? 0 : i / (n - 1), colors[i]);
+    }
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.globalCompositeOperation = 'source-over';
+  if (stampTintedCache.size >= 128) {
+    const oldest = stampTintedCache.keys().next().value;
+    if (oldest !== undefined) stampTintedCache.delete(oldest);
+  }
+  stampTintedCache.set(key, c);
+  return c;
+}
+
+export function getStampBrushShapePreviewDataUrl(shapeId: StampBrushShapePresetId): string {
+  const cached = stampPreviewUrlCache.get(shapeId);
+  if (cached) return cached;
+  const mask = buildStampShapeMask(shapeId, 0.85, 96);
+  if (!mask) return '';
+  const url = mask.toDataURL('image/png');
+  stampPreviewUrlCache.set(shapeId, url);
+  return url;
+}
+
+/* ─── Calligraphic Tapering Physics & Centripetal Catmull-Rom Smoothing Helpers ─── */
+
+/**
+ * Organic calligraphic pressure transfer curve:
+ * honors brush pressureCurveGamma and session.thinness so light upstrokes stay hair-thin
+ * while moderate-to-firm downstrokes bloom smoothly without harsh steps.
+ */
+function applyCalligraphicPressureCurve(
+  pressure: number,
+  gamma: number,
+  thinness: number
+): number {
+  const baseP = clamp(Math.pow(clamp(pressure, 0.01, 1), clamp(gamma, 0.3, 3)), 0.01, 1);
+  if (thinness <= 0.02) return baseP;
+  // Blend toward an expressive concave-up calligraphic nib curve + smooth S-curve swell
+  const nibExp = 1 + clamp(thinness, 0, 1) * 0.82;
+  const shaped = Math.pow(baseP, nibExp);
+  const sSwell = shaped * shaped * (3 - 2 * shaped);
+  const blend = clamp(thinness * 0.65, 0, 0.65);
+  return clamp(baseP * (1 - blend) + (shaped * 0.65 + sSwell * 0.35) * blend, 0.01, 1);
+}
+
+/**
+ * Entry taper physics: ramps stroke width & seating opacity smoothly from a fine nib tip
+ * over a size-and-taper calibrated lead-in distance when entryDwell is inactive.
+ */
+function computeEntryTaperEnvelope(
+  session: ActiveStrokeSession,
+  distance: number
+): { radiusScale: number; alphaScale: number } {
+  const sp = session.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
+  if (session.taper <= 0.02 || (sp.entryDwell ?? 0) > 0.05) {
+    return { radiusScale: 1, alphaScale: 1 };
+  }
+  const entrySpan = clamp(session.size * (1.2 + session.taper * 2.65), 6, 96);
+  if (distance >= entrySpan) {
+    return { radiusScale: 1, alphaScale: 1 };
+  }
+  const u = clamp(distance / entrySpan, 0, 1);
+  // Organic cubic ease-out swell: brisk opening from hairline into rich stroke body
+  const ease = Math.pow(smoothstep01(u), 0.78);
+  const minTip = clamp(1 - session.taper * (0.76 + session.thinness * 0.16), 0.08, 1);
+  const radiusScale = minTip + (1 - minTip) * ease;
+  const alphaScale = 0.74 + 0.26 * smoothstep01(u * 2.1);
+  return { radiusScale, alphaScale };
+}
+
+/**
+ * Monotone cubic Hermite pressure interpolation between two stroke samples,
+ * preventing angular width kinks and avoiding pressure overshoot on sharp transitions.
+ */
+function interpolateCalligraphicPressure(
+  pPrev: number,
+  pStart: number,
+  pEnd: number,
+  t: number
+): number {
+  const d0 = pStart - pPrev;
+  const d1 = pEnd - pStart;
+  // Fritsch-Carlson monotonicity guard: zero slope at local extrema to prevent overshoot
+  const m0 = d0 * d1 > 0 ? (2 * d0 * d1) / (d0 + d1) : 0;
+  const m1 = d1;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = t3 - 2 * t2 + t;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = t3 - t2;
+  const lo = Math.min(pStart, pEnd);
+  const hi = Math.max(pStart, pEnd);
+  return clamp(h00 * pStart + h10 * m0 + h01 * pEnd + h11 * m1, lo, hi);
+}
+
+/**
+ * Centripetal Catmull-Rom cubic spline evaluator (alpha = 0.5) with analytical tangent.
+ * Mathematically guaranteed to never form loops or cusps on tight calligraphic flourishes.
+ */
+function evaluateCentripetalCatmullRom(
+  p0x: number,
+  p0y: number,
+  p1x: number,
+  p1y: number,
+  p2x: number,
+  p2y: number,
+  p3x: number,
+  p3y: number,
+  u: number
+): { x: number; y: number; tx: number; ty: number } {
+  const d01 = Math.max(1e-3, Math.sqrt(Math.hypot(p1x - p0x, p1y - p0y)));
+  const d12 = Math.max(1e-3, Math.sqrt(Math.hypot(p2x - p1x, p2y - p1y)));
+  const d23 = Math.max(1e-3, Math.sqrt(Math.hypot(p3x - p2x, p3y - p2y)));
+
+  const t0 = 0;
+  const t1 = t0 + d01;
+  const t2 = t1 + d12;
+  const t3 = t2 + d23;
+  const t = t1 + clamp(u, 0, 1) * d12;
+
+  const inv10 = 1 / Math.max(1e-4, t1 - t0);
+  const inv21 = 1 / Math.max(1e-4, t2 - t1);
+  const inv32 = 1 / Math.max(1e-4, t3 - t2);
+  const inv20 = 1 / Math.max(1e-4, t2 - t0);
+  const inv31 = 1 / Math.max(1e-4, t3 - t1);
+
+  const a1x = ((t1 - t) * p0x + (t - t0) * p1x) * inv10;
+  const a1y = ((t1 - t) * p0y + (t - t0) * p1y) * inv10;
+  const a2x = ((t2 - t) * p1x + (t - t1) * p2x) * inv21;
+  const a2y = ((t2 - t) * p1y + (t - t1) * p2y) * inv21;
+  const a3x = ((t3 - t) * p2x + (t - t2) * p3x) * inv32;
+  const a3y = ((t3 - t) * p2y + (t - t2) * p3y) * inv32;
+
+  const b1x = ((t2 - t) * a1x + (t - t0) * a2x) * inv20;
+  const b1y = ((t2 - t) * a1y + (t - t0) * a2y) * inv20;
+  const b2x = ((t3 - t) * a2x + (t - t1) * a3x) * inv31;
+  const b2y = ((t3 - t) * a2y + (t - t1) * a3y) * inv31;
+
+  const cx = ((t2 - t) * b1x + (t - t1) * b2x) * inv21;
+  const cy = ((t2 - t) * b1y + (t - t1) * b2y) * inv21;
+
+  // Analytical derivative dC/dt for silky tangent alignment
+  const da1x = (p1x - p0x) * inv10;
+  const da1y = (p1y - p0y) * inv10;
+  const da2x = (p2x - p1x) * inv21;
+  const da2y = (p2y - p1y) * inv21;
+  const da3x = (p3x - p2x) * inv32;
+  const da3y = (p3y - p2y) * inv32;
+
+  const db1x = ((a2x - a1x) + (t2 - t) * da1x + (t - t0) * da2x) * inv20;
+  const db1y = ((a2y - a1y) + (t2 - t) * da1y + (t - t0) * da2y) * inv20;
+  const db2x = ((a3x - a2x) + (t3 - t) * da2x + (t - t1) * da3x) * inv31;
+  const db2y = ((a3y - a2y) + (t3 - t) * da2y + (t - t1) * da3y) * inv31;
+
+  const tx = ((b2x - b1x) + (t2 - t) * db1x + (t - t1) * db2x) * inv21;
+  const ty = ((b2y - b1y) + (t2 - t) * db1y + (t - t1) * db2y) * inv21;
+
+  return { x: cx, y: cy, tx, ty };
+}
 
 function nextRand(session: ActiveStrokeSession): number {
   let x = session.rngState | 0;
@@ -409,13 +1254,14 @@ function isSmoothInkStroke(session: ActiveStrokeSession): boolean {
   if (sp.dualBrushEnabled && (sp.dualTipId || sp.dualTipImageDataUrl)) return false;
   if (sp.tipImageDataUrl) return false;
   if (sp.proceduralTipId && sp.proceduralTipId !== 'crispInkNib') return false;
+  if (sp.tipShape && sp.tipShape !== 'default' && sp.tipShape !== 'round') return false;
   if ((sp.grainDepth ?? 0) > 0.04) return false;
   if ((sp.impastoDepth ?? 0) > 0.04) return false;
   if (Math.max(sp.scatter ?? 0, session.scatterRandomness) > 0.005) return false;
   if (session.colorRandomness > 0.005) return false;
   if (session.mixSpeed > 0.04) return false;
   if ((sp.sizeJitter ?? 0) > 0.01 || (sp.opacityJitter ?? 0) > 0.01) return false;
-  if ((sp.dilutionFade ?? 0) > 0.01 || (sp.velocityToDryBreak ?? 0) > 0.01) return false;
+  if ((sp.dilutionFade ?? 0) > 0.01 || (sp.fadeRate ?? 0) > 0.01 || (sp.velocityToDryBreak ?? 0) > 0.01) return false;
   if ((sp.roundness ?? 1) < 0.92) return false;
   if ((sp.hardness ?? 0.85) < 0.84) return false;
   return true;
@@ -425,12 +1271,13 @@ function computeSmoothInkMetrics(
   session: ActiveStrokeSession,
   pressure: number,
   velocity: number,
-  dwellBoost = 1
+  dwellBoost = 1,
+  distance = session.totalDistance
 ): { r: number; a: number } {
   const sp = session.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
   const baseRadius = Math.max(0.35, session.size * 0.5);
   const gamma = clamp(sp.pressureCurveGamma ?? 1, 0.3, 3);
-  const safeP = clamp(Math.pow(clamp(pressure, 0.01, 1), gamma), 0.01, 1);
+  const safeP = applyCalligraphicPressureCurve(pressure, gamma, session.thinness);
   const tiltMag = session.sPenTiltEnabled
     ? clamp(session.smoothedTiltMag * session.sPenTiltStrength, 0, 1)
     : 0;
@@ -439,12 +1286,16 @@ function computeSmoothInkMetrics(
   const pSizeAmt = clamp(sp.pressureSize ?? 0.5, 0, 1);
   const sizeFromP = 1 - pSizeAmt + pSizeAmt * (minSizeFrac + (1 - minSizeFrac) * safeP);
   const velNorm = clamp(velocity / 2.2, 0, 1);
-  const velSizeAmt = clamp(sp.velocityToSize ?? 0, -1, 1);
-  const velSizeScale = clamp(1 - velSizeAmt * velNorm * 0.45, 0.2, 1.8);
+  const velSizeAmt = clamp(sp.velocityToSize ?? sp.velocitySize ?? 0, -1, 1);
+  const velSizeScale = clamp(1 - velSizeAmt * velNorm * 0.48, 0.18, 1.85);
   const tiltSizeScale = 1 + tiltMag * tiltSizeAmt * 0.9;
-  const r = Math.max(0.35, baseRadius * sizeFromP * velSizeScale * tiltSizeScale * dwellBoost);
+  const entryEnv = computeEntryTaperEnvelope(session, distance);
+  const r = Math.max(
+    0.28,
+    baseRadius * sizeFromP * velSizeScale * tiltSizeScale * dwellBoost * entryEnv.radiusScale
+  );
   const pAlphaAmt = clamp(sp.pressureOpacity ?? 0, 0, 1);
-  const a = clamp(1 - pAlphaAmt + pAlphaAmt * safeP, 0.02, 1);
+  const a = clamp((1 - pAlphaAmt + pAlphaAmt * safeP) * entryEnv.alphaScale, 0.02, 1);
   return { r, a };
 }
 
@@ -891,9 +1742,9 @@ function renderDab(
   const isEraser = session.tool === 'eraser';
   const baseRadius = Math.max(0.35, session.size * 0.5);
 
-  // Pressure curve
+  // Calligraphic pressure curve (honors pressureCurveGamma + session.thinness)
   const gamma = clamp(sp.pressureCurveGamma ?? 1, 0.3, 3);
-  const safeP = clamp(Math.pow(clamp(pressure, 0.01, 1), gamma), 0.01, 1);
+  const safeP = applyCalligraphicPressureCurve(pressure, gamma, session.thinness);
 
   // Tilt dynamics (graphite & charcoal naturally flatten and deepen tooth when tilted)
   const tiltMag = session.sPenTiltEnabled ? clamp(session.smoothedTiltMag * session.sPenTiltStrength, 0, 1) : 0;
@@ -902,24 +1753,28 @@ function renderDab(
     session.tool === 'pencil' || session.tool === 'pastel' || session.tool === 'charcoal';
   const tiltLeadBoost = isGraphiteMedium ? tiltMag * Math.max(0.45, tiltSizeAmt) : 0;
 
-  // Size calculation (strictly honors BrushShaderParams pressure/velocity/tilt/jitter)
+  // Size calculation (strictly honors BrushShaderParams pressure/velocity/tilt/jitter + entry taper)
   const minSizeFrac = clamp(sp.minSize ?? 0.25, 0.02, 1);
   const pSizeAmt = clamp(sp.pressureSize ?? 0.5, 0, 1);
   const sizeFromP = 1 - pSizeAmt + pSizeAmt * (minSizeFrac + (1 - minSizeFrac) * safeP);
   const velNorm = clamp(velocity / 2.2, 0, 1);
-  const velSizeAmt = clamp(sp.velocityToSize ?? 0, -1, 1);
-  const velSizeScale = clamp(1 - velSizeAmt * velNorm * 0.45, 0.2, 1.8);
+  const velSizeAmt = clamp(sp.velocityToSize ?? sp.velocitySize ?? 0, -1, 1);
+  const velSizeScale = clamp(1 - velSizeAmt * velNorm * 0.48, 0.18, 1.85);
   const tiltSizeScale = 1 + tiltMag * tiltSizeAmt * 0.9 + tiltLeadBoost * 0.45;
   const sizeJitterScale =
     sp.sizeJitter > 0.005 ? 1 + (nextRand(session) * 2 - 1) * sp.sizeJitter * 0.5 : 1;
-  const rawRadius = Math.max(0.35, baseRadius * sizeFromP * velSizeScale * tiltSizeScale * sizeJitterScale * dwellBoost);
+  const entryEnv = computeEntryTaperEnvelope(session, distance);
+  const rawRadius = Math.max(
+    0.3,
+    baseRadius * sizeFromP * velSizeScale * tiltSizeScale * sizeJitterScale * dwellBoost * entryEnv.radiusScale
+  );
   // Live Wet-on-Wet response: over pre-wetted paper, watercolor pigment naturally expands and softens;
   // over dry paper (Wet-on-Dry), the brushstroke keeps its exact crisp, controlled size.
   let paperWet = 0;
   if (session.tool === 'water' && !session.clearWaterMode && !session.waterLiftMode && session.samplePaperMoisture) {
     paperWet = clamp(session.samplePaperMoisture(x, y), 0, 1);
   }
-  const radius = paperWet > 0.08 ? Math.max(0.35, rawRadius * (1 + paperWet * 0.28)) : rawRadius;
+  const radius = paperWet > 0.08 ? Math.max(0.3, rawRadius * (1 + paperWet * 0.28)) : rawRadius;
 
   const isKneadedEraser = isEraser && session.eraserStyle === 'kneaded';
   const isTexturedEraser = isEraser && session.eraserStyle === 'textured';
@@ -938,14 +1793,14 @@ function renderDab(
       ? 0.45
       : 0.12
     : clamp(sp.pressureOpacity ?? 0, 0, 1);
-  const alphaFromP = 1 - pAlphaAmt + pAlphaAmt * safeP;
+  const alphaFromP = (1 - pAlphaAmt + pAlphaAmt * safeP) * entryEnv.alphaScale;
   const tiltAlphaScale = isGraphiteMedium ? 1 - tiltMag * 0.24 : 1;
   const opacityJitterScale =
     sp.opacityJitter > 0.005 ? clamp(1 + (nextRand(session) * 2 - 1) * sp.opacityJitter * 0.5, 0.14, 1) : 1;
-  const dilutionFade = clamp(sp.dilutionFade ?? 0, 0, 1);
+  const dilutionFade = clamp(Math.max(sp.dilutionFade ?? 0, sp.fadeRate ?? 0), 0, 1);
   const dilutionScale =
     dilutionFade > 0.01
-      ? clamp(Math.pow(Math.max(0, 1 - (distance / Math.max(120, session.size * 18)) * dilutionFade), 1.3), 0.08, 1)
+      ? clamp(Math.pow(Math.max(0, 1 - (distance / Math.max(120, session.size * 18)) * dilutionFade), 1.3), 0.06, 1)
       : 1;
   const velDryBreak = clamp(sp.velocityToDryBreak ?? 0, 0, 1);
   const drySkipAtten =
@@ -1094,6 +1949,14 @@ function renderDab(
     (session.multiColorMode === 'ribbon' || session.multiColorOrientation === 'vertical');
   const multiColorBanded = session.multiColorMode === 'ribbon' || session.multiColorMode === 'cycle';
 
+  const customStampShape =
+    !sp.tipImageDataUrl &&
+    !sp.proceduralTipId &&
+    isCustomStampShapeId(sp.tipShape) &&
+    sp.tipShape !== 'round'
+      ? sp.tipShape
+      : null;
+
   const tipMipTier = radius <= 5 ? 32 : radius <= 24 ? 96 : 0;
   const tipCanvas = isEraser
     ? isKneadedEraser
@@ -1106,11 +1969,15 @@ function renderDab(
       ? getMultiColorCustomTip(sp.tipImageDataUrl, session.multiColors, multiColorBanded)
       : sp.proceduralTipId
       ? getMultiColorProceduralTip(sp.proceduralTipId, session.multiColors, multiColorBanded)
+      : customStampShape
+      ? getMultiColorStampShapeCanvas(customStampShape, session.multiColors, multiColorBanded, hardness)
       : getMultiColorRadialTip(hardness, session.multiColors, multiColorBanded)
     : sp.tipImageDataUrl
     ? getTintedCustomTip(sp.tipImageDataUrl, activeHex)
     : sp.proceduralTipId
     ? getTintedProceduralTip(sp.proceduralTipId, activeHex, tipMipTier)
+    : customStampShape
+    ? getStampBrushShapeCanvas(customStampShape, activeHex, hardness)
     : null;
 
   const globalPaper = getGlobalCanvasPaperState();
@@ -1513,7 +2380,7 @@ export function stampInitialPoint(
   const sp = session.shaderParams ?? DEFAULT_BRUSH_SHADER_PARAMS;
   const dwellBoost = 1 + clamp(sp.entryDwell ?? 0, 0, 1) * 0.28;
   if (session.smoothInkActive) {
-    const { r, a } = computeSmoothInkMetrics(session, session.lastPoint.pressure, 0, dwellBoost);
+    const { r, a } = computeSmoothInkMetrics(session, session.lastPoint.pressure, 0, dwellBoost, 0);
     drawSmoothInkDot(ctx, session, session.lastPoint.x, session.lastPoint.y, r, a);
     session.smoothInkLast = { x: session.lastPoint.x, y: session.lastPoint.y, r, a };
     session.smoothInkMid = undefined;
@@ -1669,13 +2536,19 @@ export function renderStrokeSegment(
   const startX = session.lastPoint.x;
   const startY = session.lastPoint.y;
   const startDist = session.totalDistance;
+  const prevRingNode: CatmullRomNode | null =
+    session.catmullRing.length >= 2
+      ? session.catmullRing[session.catmullRing.length - 2]
+      : null;
+  const prevPrevP = prevRingNode ? prevRingNode.pressure : prevP;
 
   if (session.smoothInkActive) {
     const { r: nextR, a: nextA } = computeSmoothInkMetrics(
       session,
       nextP,
       session.smoothedVelocity,
-      1
+      1,
+      startDist + dist
     );
     const prev = session.smoothInkLast ?? {
       x: startX,
@@ -1683,11 +2556,19 @@ export function renderStrokeSegment(
       r: nextR,
       a: nextA,
     };
+    const midP = interpolateCalligraphicPressure(prevPrevP, prevP, nextP, 0.5);
+    const { r: midCurveR, a: midCurveA } = computeSmoothInkMetrics(
+      session,
+      midP,
+      session.smoothedVelocity,
+      1,
+      startDist + dist * 0.5
+    );
     const mid = {
       x: (prev.x + sx) * 0.5,
       y: (prev.y + sy) * 0.5,
-      r: (prev.r + nextR) * 0.5,
-      a: (prev.a + nextA) * 0.5,
+      r: (prev.r + nextR) * 0.35 + midCurveR * 0.65,
+      a: (prev.a + nextA) * 0.35 + midCurveA * 0.65,
     };
     if (!session.smoothInkMid) {
       drawSmoothInkSegment(ctx, session, prev, null, mid);
@@ -1702,6 +2583,14 @@ export function renderStrokeSegment(
     session.lastPoint = { x: sx, y: sy, pressure: nextP, timestamp };
     session.lastVelocity = { vx: dx / dt, vy: dy / dt };
     session.strokeStampCount += steps;
+    session.catmullRing.push({
+      x: sx,
+      y: sy,
+      pressure: nextP,
+      tiltMag: session.smoothedTiltMag,
+      velocity: session.smoothedVelocity,
+    });
+    if (session.catmullRing.length > 4) session.catmullRing.shift();
     session.recordedPoints.push({
       x: sx,
       y: sy,
@@ -1712,45 +2601,60 @@ export function renderStrokeSegment(
     return;
   }
 
-  // Tangent-continuous quadratic Bezier curve only for streamlined painting/inking brushes (>= 0.22);
-  // raw drawing brushes stay strictly linear 1:1 to preserve sharp corners and crisp cross-hatching.
-  let useCurve = false;
-  let ctrlX = startX + dx * 0.5;
-  let ctrlY = startY + dy * 0.5;
-  if (session.streamline >= 0.22 && session.strokeStampCount >= 2 && dist >= 1.5) {
+  // Centripetal Catmull-Rom cubic spline smoothing for calligraphic/streamlined brushes:
+  // keeps raw sketching (smoothing/streamline < 0.08) 1:1 linear while giving curved sweeps
+  // mathematically loop-free cubic geometry, analytical tangent rotation, and monotone Hermite pressure.
+  const splineDrive = Math.max(session.streamline, session.smoothing * 0.8);
+  let useCatmull = false;
+  let curveBlend = 0;
+  let p0x = startX;
+  let p0y = startY;
+  let p3x = sx + dx;
+  let p3y = sy + dy;
+
+  if (splineDrive >= 0.08 && prevRingNode && dist >= 1.0) {
     const curUx = dx / dist;
     const curUy = dy / dist;
-    const prevUx = Math.cos(session.lastAngle);
-    const prevUy = Math.sin(session.lastAngle);
-    const align = prevUx * curUx + prevUy * curUy;
-    if (align > 0.15) {
-      const curveWeight = clamp((session.streamline - 0.18) / 0.55, 0, 0.65) * align;
-      const pull = dist * 0.42 * curveWeight;
-      ctrlX = startX + prevUx * pull + (dx * 0.5 - prevUx * pull) * (1 - curveWeight);
-      ctrlY = startY + prevUy * pull + (dy * 0.5 - prevUy * pull) * (1 - curveWeight);
-      useCurve = true;
+    const prevDx = startX - prevRingNode.x;
+    const prevDy = startY - prevRingNode.y;
+    const prevLen = Math.hypot(prevDx, prevDy);
+    if (prevLen >= 0.5) {
+      const prevUx = prevDx / prevLen;
+      const prevUy = prevDy / prevLen;
+      const align = prevUx * curUx + prevUy * curUy;
+      if (align > 0.08) {
+        p0x = prevRingNode.x;
+        p0y = prevRingNode.y;
+        // Velocity-damped virtual lookahead endpoint for zero-lag C1 continuity
+        const lookScale = 0.72 + clamp(splineDrive, 0, 1) * 0.25;
+        p3x = sx + (dx * 0.82 + prevUx * dist * 0.18) * lookScale;
+        p3y = sy + (dy * 0.82 + prevUy * dist * 0.18) * lookScale;
+        curveBlend = clamp((splineDrive - 0.06) / 0.52, 0, 1) * smoothstepRange(0.08, 0.55, align);
+        useCatmull = curveBlend > 0.02;
+      }
     }
   }
 
+  let endAngle = segAngle;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    let px: number;
-    let py: number;
+    const linX = startX + dx * t;
+    const linY = startY + dy * t;
+    let px = linX;
+    let py = linY;
     let dabAngle = segAngle;
-    if (useCurve) {
-      const omt = 1 - t;
-      px = omt * omt * startX + 2 * omt * t * ctrlX + t * t * sx;
-      py = omt * omt * startY + 2 * omt * t * ctrlY + t * t * sy;
-      const dtx = 2 * omt * (ctrlX - startX) + 2 * t * (sx - ctrlX);
-      const dty = 2 * omt * (ctrlY - startY) + 2 * t * (sy - ctrlY);
-      if (dtx * dtx + dty * dty > 0.0001) {
-        dabAngle = Math.atan2(dty, dtx);
+    if (useCatmull) {
+      const cr = evaluateCentripetalCatmullRom(p0x, p0y, startX, startY, sx, sy, p3x, p3y, t);
+      px = linX + (cr.x - linX) * curveBlend;
+      py = linY + (cr.y - linY) * curveBlend;
+      const btx = dx * (1 - curveBlend) + cr.tx * curveBlend;
+      const bty = dy * (1 - curveBlend) + cr.ty * curveBlend;
+      if (btx * btx + bty * bty > 0.0001) {
+        dabAngle = Math.atan2(bty, btx);
       }
-    } else {
-      px = startX + dx * t;
-      py = startY + dy * t;
     }
-    const pp = prevP + (nextP - prevP) * t;
+    if (i === steps) endAngle = dabAngle;
+    const pp = interpolateCalligraphicPressure(prevPrevP, prevP, nextP, t);
     renderDab(
       ctx,
       session,
@@ -1765,11 +2669,19 @@ export function renderStrokeSegment(
     );
   }
 
-  session.lastAngle = segAngle;
+  session.lastAngle = endAngle;
   session.totalDistance += dist;
   session.lastPoint = { x: sx, y: sy, pressure: nextP, timestamp };
   session.lastVelocity = { vx: dx / dt, vy: dy / dt };
   session.strokeStampCount += steps;
+  session.catmullRing.push({
+    x: sx,
+    y: sy,
+    pressure: nextP,
+    tiltMag: session.smoothedTiltMag,
+    velocity: session.smoothedVelocity,
+  });
+  if (session.catmullRing.length > 4) session.catmullRing.shift();
   session.recordedPoints.push({
     x: sx,
     y: sy,
@@ -1792,7 +2704,13 @@ export function finishStrokeTaper(
     }
     if ((sp.exitDwell ?? 0) > 0.05) {
       const dwellBoost = 1 + clamp(sp.exitDwell ?? 0, 0, 1) * 0.28;
-      const { r, a } = computeSmoothInkMetrics(session, session.lastPoint.pressure, 0, dwellBoost);
+      const { r, a } = computeSmoothInkMetrics(
+        session,
+        session.lastPoint.pressure,
+        0,
+        dwellBoost,
+        session.totalDistance
+      );
       drawSmoothInkDot(ctx, session, session.lastPoint.x, session.lastPoint.y, r, a);
       return;
     }
@@ -1802,12 +2720,15 @@ export function finishStrokeTaper(
       const gapDist = Math.hypot(gapDx, gapDy);
       const maxClose = Math.min(28, Math.max(8, session.size * 1.25));
       if (gapDist >= 0.35 && gapDist <= maxClose) {
-        const endP = Math.max(session.lastPoint.pressure, 0.08);
+        const liftFactor =
+          session.taper > 0.04 ? clamp(1 - session.taper * 0.45, 0.35, 1) : 1;
+        const endP = Math.max(0.05, session.lastPoint.pressure * liftFactor);
         const { r: endR, a: endA } = computeSmoothInkMetrics(
           session,
           endP,
           session.smoothedVelocity,
-          1
+          1,
+          session.totalDistance + gapDist
         );
         const fromPt = session.smoothInkLast ?? {
           x: session.lastPoint.x,
@@ -1821,9 +2742,52 @@ export function finishStrokeTaper(
         session.smoothInkMid = toPt;
         session.lastPoint.x = session.lastRaw.x;
         session.lastPoint.y = session.lastRaw.y;
+        session.lastPoint.pressure = endP;
         session.lastAngle = Math.atan2(gapDy, gapDx);
         session.totalDistance += gapDist;
       }
+    }
+
+    // Organic calligraphic momentum exit taper ribbon for smooth ink strokes
+    if (
+      session.taper > 0.04 &&
+      session.strokeStampCount >= 2 &&
+      session.totalDistance > Math.max(2.5, session.size * 0.25)
+    ) {
+      const velFactor = clamp(session.smoothedVelocity / 2.2, 0, 1);
+      const rawTail =
+        session.size *
+        (0.32 + session.taper * 1.2 + session.thinness * 0.34) *
+        (0.55 + velFactor * 0.78);
+      const tailLen = clamp(rawTail, 2.2, Math.min(72, session.totalDistance * 0.46));
+      const fromPt = session.smoothInkLast ?? {
+        x: session.lastPoint.x,
+        y: session.lastPoint.y,
+        ...computeSmoothInkMetrics(session, session.lastPoint.pressure, session.smoothedVelocity, 1, session.totalDistance),
+      };
+      const cosA = Math.cos(session.lastAngle);
+      const sinA = Math.sin(session.lastAngle);
+      const minTipFrac = clamp(1 - session.taper * (0.86 + session.thinness * 0.1), 0.06, 0.7);
+      const tipR = Math.max(0.24, fromPt.r * minTipFrac);
+      const midR = Math.max(tipR, fromPt.r * (minTipFrac + (1 - minTipFrac) * 0.42));
+      const midPt = {
+        x: fromPt.x + cosA * tailLen * 0.52,
+        y: fromPt.y + sinA * tailLen * 0.52,
+        r: midR,
+        a: fromPt.a * 0.94,
+      };
+      const tipPt = {
+        x: fromPt.x + cosA * tailLen,
+        y: fromPt.y + sinA * tailLen,
+        r: tipR,
+        a: clamp(fromPt.a * 0.78, 0.05, 1),
+      };
+      drawSmoothInkSegment(ctx, session, fromPt, midPt, tipPt);
+      session.smoothInkLast = tipPt;
+      session.smoothInkMid = tipPt;
+      session.lastPoint.x = tipPt.x;
+      session.lastPoint.y = tipPt.y;
+      session.totalDistance += tailLen;
     }
     return;
   }
@@ -1844,8 +2808,7 @@ export function finishStrokeTaper(
     return;
   }
 
-  // Keep strokes 100% WYSIWYG on lift: close only any small smoothing-lag gap
-  // to the actual lift point without projecting an artificial pale tail or nub past it.
+  // 1. Close any small smoothing-lag gap cleanly to the lift point
   if (session.ropeRadius <= 0.5 && session.strokeStampCount >= 1) {
     const gapDx = session.lastRaw.x - session.lastPoint.x;
     const gapDy = session.lastRaw.y - session.lastPoint.y;
@@ -1858,14 +2821,15 @@ export function finishStrokeTaper(
       const startP = Math.max(session.lastPoint.pressure, 0.08);
       const liftTaperFactor =
         session.taper > 0.04
-          ? clamp(1 - session.taper * 0.72, 0.18, 1)
+          ? clamp(1 - session.taper * 0.48, 0.32, 1)
           : session.pointerType === 'pen' && session.smoothedVelocity > 0.65
           ? 0.62
           : 1;
       const endP = Math.max(0.05, startP * liftTaperFactor);
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
-        const stepP = startP + (endP - startP) * t;
+        const ease = smoothstep01(t);
+        const stepP = startP + (endP - startP) * ease;
         renderDab(
           ctx,
           session,
@@ -1880,9 +2844,56 @@ export function finishStrokeTaper(
       }
       session.lastPoint.x = session.lastRaw.x;
       session.lastPoint.y = session.lastRaw.y;
+      session.lastPoint.pressure = endP;
       session.lastAngle = gapAngle;
       session.totalDistance += gapDist;
     }
+  }
+
+  // 2. Organic calligraphic momentum exit taper tail for dab-rendered brushes
+  if (
+    session.taper > 0.04 &&
+    session.strokeStampCount >= 2 &&
+    session.totalDistance > Math.max(2.5, session.size * 0.25)
+  ) {
+    const velFactor = clamp(session.smoothedVelocity / 2.2, 0, 1);
+    const rawTail =
+      session.size *
+      (0.32 + session.taper * 1.18 + session.thinness * 0.32) *
+      (0.55 + velFactor * 0.78);
+    const tailLen = clamp(rawTail, 2.2, Math.min(68, session.totalDistance * 0.46));
+    const spacing = Math.min(getStepSpacing(session), Math.max(0.55, session.size * 0.16));
+    const steps = clamp(Math.ceil(tailLen / spacing), 2, 26);
+    const startX = session.lastPoint.x;
+    const startY = session.lastPoint.y;
+    const startP = Math.max(session.lastPoint.pressure, 0.06);
+    const cosA = Math.cos(session.lastAngle);
+    const sinA = Math.sin(session.lastAngle);
+    const minTipFrac = clamp(1 - session.taper * (0.86 + session.thinness * 0.1), 0.06, 0.72);
+    const endP = Math.max(0.02, startP * minTipFrac);
+
+    for (let i = 1; i <= steps; i++) {
+      const u = i / steps;
+      // Cubic calligraphic decay: glides gently then sharpens cleanly to a fine nib point
+      const decay = Math.pow(1 - u, 1.85);
+      const stepP = endP + (startP - endP) * decay;
+      const tipScale = minTipFrac + (1 - minTipFrac) * decay;
+      renderDab(
+        ctx,
+        session,
+        startX + cosA * tailLen * u,
+        startY + sinA * tailLen * u,
+        stepP,
+        session.lastAngle,
+        session.smoothedVelocity * (1 + u * 0.35),
+        session.totalDistance + tailLen * u,
+        tipScale
+      );
+    }
+    session.lastPoint.x = startX + cosA * tailLen;
+    session.lastPoint.y = startY + sinA * tailLen;
+    session.lastPoint.pressure = endP;
+    session.totalDistance += tailLen;
   }
 }
 

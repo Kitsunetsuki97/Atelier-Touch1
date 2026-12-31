@@ -45,39 +45,64 @@ inline float hash21(int32_t x, int32_t y) noexcept {
     return static_cast<float>(h) * (1.0f / 4294967295.0f);
 }
 
-// Fast procedural paper tooth (0..1) in canvas coordinates for grain-aware brushes
+// Smooth bilinear value noise (eliminates 2x2 / 4x4 / 8x8 blocky nearest-neighbor noise in paper tooth & stipple)
+inline float paperValueNoise(float x, float y) noexcept {
+    const int32_t ix = static_cast<int32_t>(std::floor(x));
+    const int32_t iy = static_cast<int32_t>(std::floor(y));
+    float fx = x - static_cast<float>(ix);
+    float fy = y - static_cast<float>(iy);
+    fx = fx * fx * (3.0f - 2.0f * fx);
+    fy = fy * fy * (3.0f - 2.0f * fy);
+    const float a = hash21(ix, iy);
+    const float b = hash21(ix + 1, iy);
+    const float c = hash21(ix, iy + 1);
+    const float d = hash21(ix + 1, iy + 1);
+    return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+
+// Smooth organic procedural paper tooth (0..1) in canvas coordinates for grain-aware brushes
 inline float samplePaperTooth(int32_t preset, int32_t px, int32_t py) noexcept {
+    const float fx = static_cast<float>(px);
+    const float fy = static_cast<float>(py);
     switch (static_cast<PaperPreset>(preset)) {
         case PaperPreset::Smooth:
-            return 0.92f + 0.08f * hash21(px, py);
+            return 0.94f + 0.06f * paperValueNoise(fx * 0.45f, fy * 0.45f);
         case PaperPreset::Sketch: {
-            const float fine = hash21(px >> 1, py >> 1);
-            const float rib = 0.5f + 0.5f * std::sin(static_cast<float>(py) * 0.65f);
-            return clampf(0.55f + 0.30f * fine + 0.15f * rib, 0.0f, 1.0f);
+            const float fine = paperValueNoise(fx * 0.34f, fy * 0.34f);
+            const float micro = paperValueNoise(fx * 0.72f + 13.1f, fy * 0.72f - 7.3f);
+            const float rib = 0.5f + 0.5f * std::sin(fy * 0.55f);
+            return clampf(0.46f + 0.30f * fine + 0.14f * micro + 0.10f * rib, 0.0f, 1.0f);
         }
         case PaperPreset::HotPress: {
-            const float n = hash21(px >> 1, py >> 1) * 0.6f + hash21(px, py) * 0.4f;
-            return clampf(0.52f + 0.48f * n, 0.0f, 1.0f);
+            const float n = paperValueNoise(fx * 0.28f, fy * 0.28f) * 0.62f +
+                            paperValueNoise(fx * 0.64f + 5.7f, fy * 0.64f + 11.3f) * 0.38f;
+            return clampf(0.50f + 0.50f * n, 0.0f, 1.0f);
         }
         case PaperPreset::ColdPress: {
-            const float c = hash21(px >> 2, py >> 2) * 0.55f + hash21(px >> 1, py >> 1) * 0.3f + hash21(px, py) * 0.15f;
-            return clampf(0.28f + 0.72f * c, 0.0f, 1.0f);
+            const float c = paperValueNoise(fx * 0.16f, fy * 0.16f) * 0.54f +
+                            paperValueNoise(fx * 0.38f + 9.2f, fy * 0.38f - 4.1f) * 0.32f +
+                            paperValueNoise(fx * 0.78f - 3.7f, fy * 0.78f + 8.5f) * 0.14f;
+            return clampf(0.26f + 0.74f * c, 0.0f, 1.0f);
         }
         case PaperPreset::RoughTorchon: {
-            const float c = hash21(px >> 3, py >> 3) * 0.5f + hash21(px >> 1, py >> 1) * 0.35f + hash21(px, py) * 0.15f;
+            const float c = paperValueNoise(fx * 0.11f, fy * 0.11f) * 0.52f +
+                            paperValueNoise(fx * 0.28f + 17.3f, fy * 0.28f - 11.9f) * 0.34f +
+                            paperValueNoise(fx * 0.62f - 5.1f, fy * 0.62f + 14.7f) * 0.14f;
             return clampf(c * c * (3.0f - 2.0f * c), 0.0f, 1.0f);
         }
         case PaperPreset::CanvasWeave: {
-            const float wx = std::sin(static_cast<float>(px & 7) * (kPi / 8.0f));
-            const float wy = std::sin(static_cast<float>(py & 7) * (kPi / 8.0f));
-            const bool chk = (((px >> 3) + (py >> 3)) & 1) == 0;
-            const float t = chk ? wx * 0.75f + wy * 0.25f : wy * 0.75f + wx * 0.25f;
-            return clampf(0.22f + 0.78f * t, 0.0f, 1.0f);
+            const float wx = 0.5f + 0.5f * std::sin(fx * 0.785398f);
+            const float wy = 0.5f + 0.5f * std::sin(fy * 0.785398f);
+            const float chk = 0.5f + 0.5f * std::sin(fx * 0.392699f) * std::sin(fy * 0.392699f);
+            const float t = wx * chk + wy * (1.0f - chk);
+            const float fiber = 0.85f + 0.15f * paperValueNoise(fx * 0.42f, fy * 0.42f);
+            return clampf((0.24f + 0.76f * t) * fiber, 0.0f, 1.0f);
         }
         case PaperPreset::LaidCharcoal: {
-            const float rib = 0.5f + 0.5f * std::sin(static_cast<float>(py) * 0.85f);
-            const float g = hash21(px >> 1, py >> 1);
-            return clampf(0.25f + 0.45f * rib + 0.30f * g, 0.0f, 1.0f);
+            const float rib = 0.5f + 0.5f * std::sin(fy * 0.75f);
+            const float g = paperValueNoise(fx * 0.30f, fy * 0.30f) * 0.68f +
+                            paperValueNoise(fx * 0.68f + 7.1f, fy * 0.68f) * 0.32f;
+            return clampf(0.24f + 0.42f * rib + 0.34f * g, 0.0f, 1.0f);
         }
     }
     return 1.0f;
@@ -566,36 +591,43 @@ void AtelierEngine::sampleRegionLocked(
     float& outB,
     float& outA
 ) const {
-    const float sampleR = std::max(1.0f, radius * 0.65f);
+    const float sampleR = std::max(1.0f, radius * 0.68f);
     const int32_t x0 = clampi(static_cast<int32_t>(std::floor(cx - sampleR)), 0, canvasWidth_ - 1);
     const int32_t y0 = clampi(static_cast<int32_t>(std::floor(cy - sampleR)), 0, canvasHeight_ - 1);
     const int32_t x1 = clampi(static_cast<int32_t>(std::ceil(cx + sampleR)), 0, canvasWidth_ - 1);
     const int32_t y1 = clampi(static_cast<int32_t>(std::ceil(cy + sampleR)), 0, canvasHeight_ - 1);
-    const int32_t stride = std::max(1, static_cast<int32_t>(sampleR * 0.45f));
+    const int32_t stride = std::max(1, static_cast<int32_t>(sampleR * 0.32f));
+    const float invR2 = 1.0f / std::max(1.0f, sampleR * sampleR);
 
     float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f, sumA = 0.0f;
-    int32_t count = 0;
+    float weightSum = 0.0f;
 
     for (int32_t py = y0; py <= y1; py += stride) {
+        const float dy = (static_cast<float>(py) + 0.5f) - cy;
+        const float dy2 = dy * dy;
         const int32_t ty = py / kTileSize;
         const int32_t ly = py - ty * kTileSize;
         for (int32_t px = x0; px <= x1; px += stride) {
+            const float dx = (static_cast<float>(px) + 0.5f) - cx;
+            const float r2 = (dx * dx + dy2) * invR2;
+            if (r2 > 1.0f) continue;
+            const float w = 1.0f - r2 * 0.72f;
             const int32_t tx = px / kTileSize;
             const int32_t lx = px - tx * kTileSize;
             auto it = layer.tiles.find(TileKey{tx, ty});
             if (it != layer.tiles.end()) {
                 const uint8_t* p = it->second.pixels.data() + (ly * kTileSize + lx) * 4;
-                sumR += srgbToLinear(static_cast<float>(p[0]) * (1.0f / 255.0f));
-                sumG += srgbToLinear(static_cast<float>(p[1]) * (1.0f / 255.0f));
-                sumB += srgbToLinear(static_cast<float>(p[2]) * (1.0f / 255.0f));
-                sumA += static_cast<float>(p[3]) * (1.0f / 255.0f);
+                sumR += srgbToLinear(static_cast<float>(p[0]) * (1.0f / 255.0f)) * w;
+                sumG += srgbToLinear(static_cast<float>(p[1]) * (1.0f / 255.0f)) * w;
+                sumB += srgbToLinear(static_cast<float>(p[2]) * (1.0f / 255.0f)) * w;
+                sumA += (static_cast<float>(p[3]) * (1.0f / 255.0f)) * w;
             }
-            ++count;
+            weightSum += w;
         }
     }
 
-    if (count > 0) {
-        const float inv = 1.0f / static_cast<float>(count);
+    if (weightSum > 0.0001f) {
+        const float inv = 1.0f / weightSum;
         outR = sumR * inv;
         outG = sumG * inv;
         outB = sumB * inv;
@@ -614,20 +646,27 @@ void AtelierEngine::sampleCompositeRegionLocked(
     float& outB,
     float& outA
 ) const {
-    const float sampleR = std::max(1.0f, radius * 0.65f);
+    const float sampleR = std::max(1.0f, radius * 0.68f);
     const int32_t x0 = clampi(static_cast<int32_t>(std::floor(cx - sampleR)), 0, canvasWidth_ - 1);
     const int32_t y0 = clampi(static_cast<int32_t>(std::floor(cy - sampleR)), 0, canvasHeight_ - 1);
     const int32_t x1 = clampi(static_cast<int32_t>(std::ceil(cx + sampleR)), 0, canvasWidth_ - 1);
     const int32_t y1 = clampi(static_cast<int32_t>(std::ceil(cy + sampleR)), 0, canvasHeight_ - 1);
-    const int32_t stride = std::max(2, static_cast<int32_t>(sampleR * 0.55f));
+    const int32_t stride = std::max(1, static_cast<int32_t>(sampleR * 0.40f));
+    const float invR2 = 1.0f / std::max(1.0f, sampleR * sampleR);
 
     float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f, sumA = 0.0f;
-    int32_t count = 0;
+    float weightSum = 0.0f;
 
     for (int32_t py = y0; py <= y1; py += stride) {
+        const float dy = (static_cast<float>(py) + 0.5f) - cy;
+        const float dy2 = dy * dy;
         const int32_t ty = py / kTileSize;
         const int32_t ly = py - ty * kTileSize;
         for (int32_t px = x0; px <= x1; px += stride) {
+            const float dx = (static_cast<float>(px) + 0.5f) - cx;
+            const float r2 = (dx * dx + dy2) * invR2;
+            if (r2 > 1.0f) continue;
+            const float w = 1.0f - r2 * 0.72f;
             const int32_t tx = px / kTileSize;
             const int32_t lx = px - tx * kTileSize;
             float compR = 0.0f, compG = 0.0f, compB = 0.0f, compA = 0.0f;
@@ -648,15 +687,15 @@ void AtelierEngine::sampleCompositeRegionLocked(
                 compB = b + compB * invA;
                 compA = a + compA * invA;
             }
-            sumR += compR;
-            sumG += compG;
-            sumB += compB;
-            sumA += compA;
-            ++count;
+            sumR += compR * w;
+            sumG += compG * w;
+            sumB += compB * w;
+            sumA += compA * w;
+            weightSum += w;
         }
     }
-    if (count > 0) {
-        const float inv = 1.0f / static_cast<float>(count);
+    if (weightSum > 0.0001f) {
+        const float inv = 1.0f / weightSum;
         outR = sumR * inv;
         outG = sumG * inv;
         outB = sumB * inv;
@@ -797,38 +836,50 @@ void AtelierEngine::stampDabLocked(
     }
 
     // Scatter modes & custom Brush Studio scatter offset individual stamps around the cursor
-    const float customScatter = (mode == BrushMode::Splatter) ? std::max(0.65f, brushParams_.scatter) : brushParams_.scatter;
+    const float customScatter = (mode == BrushMode::Splatter) ? std::max(0.55f, brushParams_.scatter) : brushParams_.scatter;
     if (customScatter > 0.01f) {
-        const float jitterR = radius * customScatter * (0.25f + nextRandLocked() * 1.9f);
+        const float jitterR = radius * customScatter * (0.20f + nextRandLocked() * 1.45f);
         const float jitterA = nextRandLocked() * (2.0f * kPi);
         cx += std::cos(jitterA) * jitterR;
         cy += std::sin(jitterA) * jitterR;
-        if (mode == BrushMode::Splatter) {
-            radius = std::max(0.8f, radius * (0.18f + nextRandLocked() * 0.45f));
+        // Organic flick droplet variation only for SplatterDrops (do not crush SnowCrystal / SandSpeck sizes!)
+        if (mode == BrushMode::Splatter && brushParams_.kernel == StampKernel::SplatterDrops) {
+            radius = std::max(2.0f, radius * (0.48f + nextRandLocked() * 0.72f));
         }
+    }
+
+    // Sub-pixel hairline coverage compensation so 1-2px technical liners stay silky without dropping pixels
+    if (radius < 0.90f) {
+        alpha = clampf(alpha * clampf(radius / 0.90f, 0.28f, 1.0f), 0.01f, 1.0f);
+        radius = 0.90f;
     }
 
     const bool hasCustomKernel = (brushParams_.kernel != StampKernel::Round && mode != BrushMode::Eraser && mode != BrushMode::Smudge);
     const float stampSeed = nextRandLocked();
     const bool isGraphiteMedium = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal || mode == BrushMode::Pastel);
-    const bool isFixedNib = (mode == BrushMode::Calligraphy || mode == BrushMode::Marker);
-    const float baseRoundness = clampf(brushParams_.roundness, 0.12f, 1.0f);
-    // Side-shading tilt flattens graphite/charcoal lead naturally (matches webapp brushEngine.ts)
-    const float nibRoundness = (isGraphiteMedium && tilt > 0.08f)
-        ? clampf(baseRoundness * (1.0f - tilt * 0.34f), 0.38f, 1.0f)
-        : baseRoundness;
+    const bool isWetOrBroadMedium = (mode == BrushMode::Watercolor || mode == BrushMode::Oil || mode == BrushMode::Acrylic);
+    // Only lock to a fixed oblique nib angle when angleDeg is explicitly non-zero (e.g., Calligraphy Nib -36° or Chisel Marker -34°);
+    // when the S Pen is tilted past the deadzone, gently respond to barrel azimuth so physical tilt shading feels authentic.
+    const bool isFixedNib = (std::fabs(brushParams_.angleDeg) > 0.5f);
+    const float baseRoundness = clampf(brushParams_.roundness, 0.14f, 1.0f);
+    // Side-shading tilt flattens graphite/charcoal/pastel lead organically into an elliptical shading edge
+    // and gently broadens wet/bristle bellies along the barrel axis (matches webapp brushEngine.ts)
+    float nibRoundness = baseRoundness;
+    if (isGraphiteMedium && tilt > 0.04f) {
+        nibRoundness = clampf(baseRoundness * (1.0f - tilt * 0.54f), 0.30f, 1.0f);
+    } else if (isWetOrBroadMedium && tilt > 0.08f) {
+        nibRoundness = clampf(baseRoundness * (1.0f - tilt * 0.22f), 0.42f, 1.0f);
+    }
     const float angleOffsetRad = brushParams_.angleDeg * (kPi / 180.0f) +
         (!isFixedNib && brushParams_.angleJitter > 0.005f
             ? (nextRandLocked() * 2.0f - 1.0f) * kPi * brushParams_.angleJitter
             : 0.0f);
     const float nibAngle = isFixedNib
-        ? ((std::fabs(brushParams_.angleDeg) > 0.5f ? angleOffsetRad : -0.56f))
+        ? (tilt > 0.15f ? (angleOffsetRad + (dirAngle - angleOffsetRad) * clampf((tilt - 0.15f) * 0.85f, 0.0f, 0.72f)) : angleOffsetRad)
         : (dirAngle + angleOffsetRad);
     const float cosA = std::cos(-nibAngle);
     const float sinA = std::sin(-nibAngle);
-    const float aspectY = (mode == BrushMode::Calligraphy)
-        ? std::min(0.42f, nibRoundness)
-        : (mode == BrushMode::Marker ? std::min(0.48f, nibRoundness) : nibRoundness);
+    const float aspectY = nibRoundness;
     const bool isAnisotropic = (aspectY < 0.985f);
 
     const float pad = radius + 1.5f;
@@ -852,11 +903,14 @@ void AtelierEngine::stampDabLocked(
         else if (brushParams_.eraserStyle == 2) effectiveHardness = 0.25f;
         else if (brushParams_.eraserStyle == 3) effectiveHardness = 0.45f;
     }
-    const float innerEdge = clampf(
-        mode == BrushMode::Airbrush ? 0.0f : (mode == BrushMode::Rotring ? 0.92f : effectiveHardness),
+    // Guarantee >= ~1.45px anti-aliased smoothstep rim on ALL brushes & sizes so small hard brushes NEVER pixelate
+    const float maxAaInnerEdge = 1.0f - clampf(1.45f / std::max(1.45f, radius), 0.025f, 0.48f);
+    const float rawInnerEdge = clampf(
+        mode == BrushMode::Airbrush ? 0.0f : (mode == BrushMode::Rotring ? 0.94f : effectiveHardness),
         0.0f,
         0.99f
     );
+    const float innerEdge = std::min(rawInnerEdge, maxAaInnerEdge);
     const bool useGrain = brushParams_.usePaperAsGrain || (
         mode == BrushMode::Pencil ||
         mode == BrushMode::Charcoal ||
@@ -952,13 +1006,19 @@ void AtelierEngine::stampDabLocked(
     if (mode == BrushMode::Eraser) {
         watercolorSim_.eraseDab(cx, cy, radius * 1.02f, alpha);
     }
-    // 3. Watercolor brush: inject live fluid pigment into WatercolorFluidSim for real-time capillary blooming
+    // 3. Watercolor brush: inject live fluid pigment into WatercolorFluidSim for real-time pooling & capillary blooms
     if (mode == BrushMode::Watercolor) {
         const float localWater = watercolorSim_.sampleWaterAtDoc(cx, cy);
-        const float wetness = clampf(std::max(brushParams_.wetMix, localWater > 0.045f ? 0.85f : 0.48f), 0.25f, 1.0f);
-        watercolorSim_.injectPigmentDab(cx, cy, radius * 1.02f, srcR, srcG, srcB, alpha * clampf(brushParams_.flow, 0.15f, 1.0f), wetness);
-        // When painting wet-on-wet over damp paper, let the live physics engine own the flowing wash completely
-        if (localWater > 0.045f || brushParams_.wetMix >= 0.35f) {
+        if (localWater > 0.045f || brushParams_.wetMix >= 0.25f) {
+            const float wetness = localWater > 0.045f
+                ? clampf(std::max(brushParams_.wetMix, 0.78f), 0.45f, 1.0f)
+                : clampf(0.28f + brushParams_.wetMix * 0.68f, 0.22f, 0.96f);
+            watercolorSim_.injectPigmentDab(
+                cx, cy, radius * 1.02f,
+                srcR, srcG, srcB,
+                alpha * clampf(brushParams_.flow, 0.15f, 1.0f),
+                wetness
+            );
             ++totalDabsStamped_;
             ++stroke_.dabCount;
             return;
@@ -1130,7 +1190,7 @@ void AtelierEngine::stampDabLocked(
                             falloff = (a00 * (1.0f - fx) + a10 * fx) * (1.0f - fy) + (a01 * (1.0f - fx) + a11 * fx) * fy;
                         }
                     } else if (hasCustomKernel) {
-                        falloff = evalStampKernel(brushParams_.kernel, lxLocal, lyLocal, innerEdge, stampSeed, px, py);
+                        falloff = evalStampKernel(brushParams_.kernel, lxLocal, lyLocal, innerEdge, stampSeed, px, py, radius);
                     } else {
                         falloff = 1.0f - smoothstep(innerEdge, 1.0f, normDist);
                     }
@@ -1167,12 +1227,14 @@ void AtelierEngine::stampDabLocked(
                     } else if (useGrain || brushParams_.grainAmount > 0.05f) {
                         const float tooth = samplePaperTooth(paperPreset_, px, py);
                         const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.52f;
+                        // Tilting dry media lifts graphite/charcoal/pastel onto the paper's upper tooth ridges
+                        const float tiltToothShift = tilt * 0.22f;
                         const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
-                            ? clampf(0.24f + 0.36f * pressLift, 0.10f, 0.62f)
-                            : (mode == BrushMode::Pencil ? clampf(0.18f + 0.30f * pressLift + tilt * 0.18f, 0.08f, 0.62f) : 0.0f);
+                            ? clampf(0.24f + 0.34f * pressLift + tiltToothShift, 0.10f, 0.72f)
+                            : (mode == BrushMode::Pencil ? clampf(0.18f + 0.30f * pressLift + tiltToothShift, 0.08f, 0.70f) : 0.0f);
                         const float gMask = mode == BrushMode::Watercolor
                             ? (0.74f + 0.34f * tooth)
-                            : clampf((tooth - threshold) / std::max(0.10f, 1.0f - threshold), 0.10f, 1.0f);
+                            : clampf((tooth - threshold) / std::max(0.10f, 1.0f - threshold), 0.06f, 1.0f);
                         const float gMix = clampf(brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : (useGrain ? 0.65f : 0.0f), 0.0f, 1.0f);
                         falloff *= (1.0f - gMix) + gMask * gMix;
                     }
@@ -1267,11 +1329,11 @@ void AtelierEngine::stampDabLocked(
                             // Grain Rub: tooth-modulated pastel/charcoal smudge
                             blend = a * (0.28f + 0.56f * samplePaperTooth(paperPreset_, px, py));
                         } else if (brushParams_.blendSubMode == 4) {
-                            // Stipple blend: fine hash noise modulation
-                            const uint32_t h = (static_cast<uint32_t>(px) * 73856093u) ^ (static_cast<uint32_t>(py) * 19349663u);
-                            const float stip = static_cast<float>(h & 0xFFu) * (1.0f / 255.0f);
-                            if (stip < 0.36f) continue;
-                            blend = a * 0.58f;
+                            // Stipple blend: smooth organic bilinear stipple texture (no harsh 1px pixel noise)
+                            const float stip = paperValueNoise(static_cast<float>(px) * 0.42f, static_cast<float>(py) * 0.42f);
+                            const float stipMask = smoothstep(0.32f, 0.72f, stip);
+                            if (stipMask <= 0.02f) continue;
+                            blend = a * 0.62f * stipMask;
                         }
                         const float invBlend = 1.0f - blend;
                         const bool keepAlpha = layer.alphaLock || (brushParams_.blendSubMode == 2);
@@ -1427,12 +1489,17 @@ bool AtelierEngine::beginStrokeEx(
         case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * p; opP = 0.50f + 0.50f * p; break;
         default: break;
     }
-    const float tiltBoost = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
-        ? (1.0f + stroke_.lastTilt * 1.15f)
-        : (1.0f + stroke_.lastTilt * 0.30f);
+    const bool isDryShading = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal || mode == BrushMode::Pastel);
+    const bool isWetShading = (mode == BrushMode::Watercolor || mode == BrushMode::Oil || mode == BrushMode::Acrylic);
+    const float tiltBoost = isDryShading
+        ? (1.0f + stroke_.lastTilt * 1.45f)
+        : (isWetShading ? (1.0f + stroke_.lastTilt * 0.45f) : (1.0f + stroke_.lastTilt * 0.32f));
+    const float tiltOpScale = isDryShading
+        ? (1.0f - stroke_.lastTilt * 0.36f)
+        : (isWetShading ? (1.0f - stroke_.lastTilt * 0.14f) : 1.0f);
     const float startTaper = 1.0f - clampf(brushParams_.taper * 0.42f, 0.0f, 0.42f);
     const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * startTaper);
-    const float dabOpacity = clampf(stroke_.baseOpacity * opP, 0.015f, 1.0f);
+    const float dabOpacity = clampf(stroke_.baseOpacity * opP * tiltOpScale, 0.015f, 1.0f);
     stampWithSymmetryLocked(*layer, x, y, radius, dabOpacity, stroke_.hardness, srcR, srcG, srcB, azimuth, stroke_.lastTilt, mode);
     return true;
 }
@@ -1494,7 +1561,12 @@ int32_t AtelierEngine::moveStroke(
     const float pTarget = std::pow(rawP, pressureGamma_);
     const float pLerp = clampf(1.0f - std::exp(-dt / 10.0f), 0.15f, 0.92f);
     const float nextP = stroke_.smoothedPressure + (pTarget - stroke_.smoothedPressure) * pLerp;
-    const float nextTilt = clampf(tilt, 0.0f, 1.0f);
+    // Smooth S Pen tilt & azimuth via short exponential filter to eliminate 1-frame EMR sensor jitter
+    const float rawTilt = clampf(tilt, 0.0f, 1.0f);
+    const float tLerp = clampf(1.0f - std::exp(-dt / 14.0f), 0.18f, 0.90f);
+    const float nextTilt = stroke_.lastTilt + (rawTilt - stroke_.lastTilt) * tLerp;
+    const float azDiff = std::atan2(std::sin(azimuth - stroke_.lastAzimuth), std::cos(azimuth - stroke_.lastAzimuth));
+    const float nextAzimuth = stroke_.lastAzimuth + azDiff * tLerp;
 
     // Push into 4-point Catmull-Rom control ring
     if (stroke_.histCount < 4) {
@@ -1516,11 +1588,16 @@ int32_t AtelierEngine::moveStroke(
         stroke_.histT[3] = nextTilt;
     }
 
-    const float baseStep = std::max(0.5f, stroke_.baseSize * stroke_.spacing);
-    const float maxContinuousGap = (stroke_.mode == BrushMode::Splatter)
-        ? std::max(6.0f, stroke_.baseSize * 0.45f)
-        : std::max(0.65f, stroke_.baseSize * 0.25f);
-    const float stepDist = std::min(baseStep, maxContinuousGap);
+    // Honor configured spacing for discrete stamp/scatter brushes (spacing >= 0.26) so Flowers/Stars/Hearts/Chains/Scales
+    // stamp crisply instead of smearing into overlapping blobs, while continuous drawing brushes compensate for anisotropic nibs!
+    const bool isStampSpacing = (stroke_.spacing >= 0.26f) || (stroke_.mode == BrushMode::Splatter);
+    const float aspectStepScale = (!isStampSpacing && brushParams_.roundness < 0.85f)
+        ? clampf(brushParams_.roundness, 0.35f, 1.0f)
+        : 1.0f;
+    const float baseStep = std::max(0.45f, stroke_.baseSize * stroke_.spacing * aspectStepScale);
+    const float stepDist = isStampSpacing
+        ? std::max(2.0f, stroke_.baseSize * stroke_.spacing)
+        : std::min(baseStep, std::max(0.55f, stroke_.baseSize * 0.16f * aspectStepScale));
 
     // Exact physical distance-remainder accumulator: prevents 120Hz/240Hz slow S-Pen strokes from over-stamping!
     const float availDist = stroke_.spacingResidual + dist;
@@ -1534,6 +1611,8 @@ int32_t AtelierEngine::moveStroke(
     const float startY = stroke_.lastY;
     const float startP = stroke_.smoothedPressure;
     const float startTilt = stroke_.lastTilt;
+    const float startAzimuth = stroke_.lastAzimuth;
+    const float azSpan = std::atan2(std::sin(nextAzimuth - startAzimuth), std::cos(nextAzimuth - startAzimuth));
 
     // Velocity-driven taper: fast sweeps thin cleanly when velocityTaper > 0
     const float velNorm = clampf(stroke_.smoothedVel * 0.35f, 0.0f, 1.0f);
@@ -1560,6 +1639,9 @@ int32_t AtelierEngine::moveStroke(
         : 0.0f;
     const float minEntryScale = 1.0f - clampf(brushParams_.taper * 0.58f, 0.0f, 0.58f);
 
+    const bool isDryShading = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal || stroke_.mode == BrushMode::Pastel);
+    const bool isWetShading = (stroke_.mode == BrushMode::Watercolor || stroke_.mode == BrushMode::Oil || stroke_.mode == BrushMode::Acrylic);
+
     const float invDist = 1.0f / std::max(0.0001f, dist);
     for (int32_t i = 1; i <= steps; ++i) {
         const float sampleAlong = static_cast<float>(i) * stepDist - stroke_.spacingResidual;
@@ -1577,6 +1659,7 @@ int32_t AtelierEngine::moveStroke(
         }
         const float pp = startP + (nextP - startP) * t;
         const float tt = startTilt + (nextTilt - startTilt) * t;
+        const float aa = startAzimuth + azSpan * t;
         float sizeP = 0.30f + 0.70f * pp;
         float opP = 0.65f + 0.35f * pp;
         switch (stroke_.mode) {
@@ -1593,9 +1676,21 @@ int32_t AtelierEngine::moveStroke(
             case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * pp; opP = 0.50f + 0.50f * pp; break;
             default: break;
         }
-        const float tiltBoost = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal || stroke_.mode == BrushMode::Pastel)
-            ? (1.0f + tt * 1.15f)
-            : (1.0f + tt * 0.30f);
+        const float tiltBoost = isDryShading
+            ? (1.0f + tt * 1.45f)
+            : (isWetShading ? (1.0f + tt * 0.45f) : (1.0f + tt * 0.32f));
+        const float tiltOpScale = isDryShading
+            ? (1.0f - tt * 0.36f)
+            : (isWetShading ? (1.0f - tt * 0.14f) : 1.0f);
+        // Align side-of-lead shading footprint & tilted nibs with physical S Pen barrel azimuth
+        float dabAngle = dirAngle;
+        if (tt > 0.05f && (isDryShading || isWetShading || stroke_.mode == BrushMode::Calligraphy || stroke_.mode == BrushMode::Marker)) {
+            const float azWeight = isDryShading
+                ? clampf((tt - 0.04f) * 3.4f, 0.0f, 1.0f)
+                : clampf((tt - 0.12f) * 2.2f, 0.0f, 0.88f);
+            const float dAng = std::atan2(std::sin(aa - dirAngle), std::cos(aa - dirAngle));
+            dabAngle = dirAngle + dAng * azWeight;
+        }
         stroke_.strokeDist += stepDist;
         float entryScale = 1.0f;
         if (entryTaperLen > 0.0f && stroke_.strokeDist < entryTaperLen) {
@@ -1604,8 +1699,8 @@ int32_t AtelierEngine::moveStroke(
             entryScale = minEntryScale + (1.0f - minEntryScale) * smoothU;
         }
         const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * velScale * entryScale);
-        const float dabOpacity = clampf(stroke_.baseOpacity * opP, 0.015f, 1.0f);
-        stampWithSymmetryLocked(*layer, px, py, radius, dabOpacity, stroke_.hardness, srcR, srcG, srcB, dirAngle, tt, stroke_.mode);
+        const float dabOpacity = clampf(stroke_.baseOpacity * opP * tiltOpScale, 0.015f, 1.0f);
+        stampWithSymmetryLocked(*layer, px, py, radius, dabOpacity, stroke_.hardness, srcR, srcG, srcB, dabAngle, tt, stroke_.mode);
     }
 
     stroke_.spacingResidual = clampf(availDist - static_cast<float>(steps) * stepDist, 0.0f, stepDist);
@@ -1616,7 +1711,7 @@ int32_t AtelierEngine::moveStroke(
     stroke_.lastPressure = pTarget;
     stroke_.smoothedPressure = nextP;
     stroke_.lastTilt = nextTilt;
-    stroke_.lastAzimuth = azimuth;
+    stroke_.lastAzimuth = nextAzimuth;
     stroke_.lastTimestampMs = timestampMs;
     return steps;
 }
@@ -1625,11 +1720,13 @@ void AtelierEngine::endStroke() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!stroke_.active && pendingStrokeDeltas_.empty()) return;
     if (Layer* layer = findLayerLocked(stroke_.layerId)) {
-        // Finish-stroke graceful exit taper along exit tangent (guarded so single-tap dots stay clean dots)
+        // Finish-stroke graceful exit taper along exit tangent (guarded for single-tap dots & discrete stamp brushes)
         const float speed = std::hypot(stroke_.lastVelX, stroke_.lastVelY);
         if (stroke_.active && stroke_.dabCount >= 2 && brushParams_.taper > 0.08f && speed > 0.16f &&
+            stroke_.spacing < 0.26f &&
             stroke_.mode != BrushMode::Eraser && stroke_.mode != BrushMode::Smudge &&
-            stroke_.mode != BrushMode::ClearWater && stroke_.mode != BrushMode::WaterLift) {
+            stroke_.mode != BrushMode::ClearWater && stroke_.mode != BrushMode::WaterLift &&
+            stroke_.mode != BrushMode::Splatter) {
             const float nx = stroke_.lastVelX / speed;
             const float ny = stroke_.lastVelY / speed;
             const float tailLen = clampf(speed * 15.0f * brushParams_.taper, 2.0f, stroke_.baseSize * 2.4f);
@@ -1641,15 +1738,24 @@ void AtelierEngine::endStroke() {
             const float sizeP = (stroke_.mode == BrushMode::Rotring) ? (0.84f + 0.16f * pp)
                 : (stroke_.mode == BrushMode::Calligraphy ? (0.14f + 0.86f * pp)
                 : (stroke_.mode == BrushMode::Marker ? (0.86f + 0.14f * pp) : (0.34f + 0.66f * pp)));
-            const float baseR = std::max(0.45f, stroke_.baseSize * 0.5f * sizeP);
+            const bool isDryTail = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal || stroke_.mode == BrushMode::Pastel);
+            const bool isWetTail = (stroke_.mode == BrushMode::Watercolor || stroke_.mode == BrushMode::Oil || stroke_.mode == BrushMode::Acrylic);
+            const float tailTiltBoost = isDryTail
+                ? (1.0f + stroke_.lastTilt * 1.45f)
+                : (isWetTail ? (1.0f + stroke_.lastTilt * 0.45f) : (1.0f + stroke_.lastTilt * 0.32f));
+            const float tailTiltOp = isDryTail
+                ? (1.0f - stroke_.lastTilt * 0.36f)
+                : (isWetTail ? (1.0f - stroke_.lastTilt * 0.14f) : 1.0f);
+            const float tailAngle = (isDryTail && stroke_.lastTilt > 0.12f) ? stroke_.lastAzimuth : stroke_.lastDirAngle;
+            const float baseR = std::max(0.45f, stroke_.baseSize * 0.5f * sizeP * tailTiltBoost);
             for (int32_t i = 1; i <= tailSteps; ++i) {
                 const float frac = static_cast<float>(i) / static_cast<float>(tailSteps);
                 const float fade = (1.0f - frac) * (1.0f - frac);
                 const float px = stroke_.lastX + nx * (tailLen * frac);
                 const float py = stroke_.lastY + ny * (tailLen * frac);
                 const float r = std::max(0.30f, baseR * (0.08f + 0.92f * fade));
-                const float op = stroke_.baseOpacity * (0.12f + 0.88f * fade);
-                stampWithSymmetryLocked(*layer, px, py, r, op, stroke_.hardness, srcR, srcG, srcB, stroke_.lastDirAngle, stroke_.lastTilt, stroke_.mode);
+                const float op = stroke_.baseOpacity * tailTiltOp * (0.12f + 0.88f * fade);
+                stampWithSymmetryLocked(*layer, px, py, r, op, stroke_.hardness, srcR, srcG, srcB, tailAngle, stroke_.lastTilt, stroke_.mode);
             }
         }
         finishPendingDeltasLocked(*layer);
@@ -1865,6 +1971,295 @@ bool AtelierEngine::fillAtEx(
 
     finishPendingDeltasLocked(*layer);
     return maxFX >= minFX;
+}
+
+void AtelierEngine::restoreColorDropTilesLocked(Layer& layer) {
+    for (const auto& kv : pendingStrokeDeltas_) {
+        const TileKey& key = kv.first;
+        const TileDelta& delta = kv.second;
+        if (delta.hadBefore) {
+            auto& tile = layer.tiles[key];
+            tile.pixels = delta.beforePixels;
+            layer.clearedTiles.erase(key);
+            layer.dirtyTiles.insert(key);
+        } else {
+            layer.tiles.erase(key);
+            layer.dirtyTiles.erase(key);
+            layer.clearedTiles.insert(key);
+        }
+    }
+}
+
+bool AtelierEngine::applyColorDropAtToleranceLocked(Layer& layer, float tolerance) {
+    restoreColorDropTilesLocked(layer);
+
+    const int32_t w = canvasWidth_;
+    const int32_t h = canvasHeight_;
+    const int32_t seedX = colorDrop_.seedX;
+    const int32_t seedY = colorDrop_.seedY;
+    if (seedX < 0 || seedY < 0 || seedX >= w || seedY >= h) {
+        colorDrop_.lastFilledAny = false;
+        return false;
+    }
+
+    const bool sampleAll = colorDrop_.sampleAllLayers &&
+        colorDrop_.refComposite.size() >= static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u;
+
+    const auto readPixel = [&](int32_t x, int32_t y, uint8_t out[4]) {
+        if (sampleAll) {
+            std::memcpy(out, colorDrop_.refComposite.data() + (static_cast<std::size_t>(y) * w + x) * 4u, 4);
+            return;
+        }
+        const TileKey key{x / kTileSize, y / kTileSize};
+        auto it = layer.tiles.find(key);
+        if (it == layer.tiles.end()) {
+            out[0] = out[1] = out[2] = out[3] = 0;
+            return;
+        }
+        const int32_t lx = x - key.tx * kTileSize;
+        const int32_t ly = y - key.ty * kTileSize;
+        std::memcpy(out, it->second.pixels.data() + (ly * kTileSize + lx) * 4, 4);
+    };
+
+    uint8_t target[4] = {0, 0, 0, 0};
+    readPixel(seedX, seedY, target);
+    const int32_t tol = clampi(static_cast<int32_t>(clampf(tolerance, 0.0f, 1.0f) * 255.0f), 1, 252);
+
+    const float fillA = clampf(colorDrop_.opacity, 0.02f, 1.0f);
+    const uint32_t argb = colorDrop_.argb;
+    const uint8_t sR = floatToByte((static_cast<float>((argb >> 16) & 0xFFu) / 255.0f) * fillA);
+    const uint8_t sG = floatToByte((static_cast<float>((argb >> 8) & 0xFFu) / 255.0f) * fillA);
+    const uint8_t sB = floatToByte((static_cast<float>(argb & 0xFFu) / 255.0f) * fillA);
+    const uint8_t sA = floatToByte(fillA);
+
+    if (!sampleAll &&
+        std::abs(target[0] - sR) <= 2 && std::abs(target[1] - sG) <= 2 &&
+        std::abs(target[2] - sB) <= 2 && std::abs(target[3] - sA) <= 2) {
+        colorDrop_.lastFilledAny = false;
+        return false;
+    }
+
+    const auto matches = [&](int32_t x, int32_t y) {
+        if (selection_.mode != 0 && !isPixelSelectedLocked(x, y)) return false;
+        uint8_t p[4];
+        readPixel(x, y, p);
+        return std::abs(p[0] - target[0]) <= tol &&
+               std::abs(p[1] - target[1]) <= tol &&
+               std::abs(p[2] - target[2]) <= tol &&
+               std::abs(p[3] - target[3]) <= tol;
+    };
+
+    const std::size_t totalPx = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+    if (colorDrop_.visitedBuf.size() != totalPx) {
+        colorDrop_.visitedBuf.assign(totalPx, 0u);
+    } else {
+        std::memset(colorDrop_.visitedBuf.data(), 0, totalPx);
+    }
+    auto& visited = colorDrop_.visitedBuf;
+    auto& q = colorDrop_.queueBuf;
+    q.clear();
+    std::size_t qHead = 0;
+
+    int32_t minFX = w, minFY = h, maxFX = -1, maxFY = -1;
+
+    const auto pushSeed = [&](int32_t x, int32_t y) {
+        if (x < 0 || x >= w || y < 0 || y >= h) return;
+        const std::size_t idx = static_cast<std::size_t>(y) * w + x;
+        if (visited[idx]) return;
+        if (!matches(x, y)) return;
+        visited[idx] = 1;
+        q.push_back((y << 16) | (x & 0xFFFF));
+    };
+
+    const auto writeFilledPixel = [&](int32_t x, int32_t y, float cov) {
+        const TileKey key{x / kTileSize, y / kTileSize};
+        auto it = layer.tiles.find(key);
+        if (it == layer.tiles.end()) {
+            if (layer.alphaLock) return;
+            captureTileBeforeStrokeLocked(layer, key);
+            it = layer.tiles.emplace(key, TileData{}).first;
+            layer.clearedTiles.erase(key);
+        } else {
+            captureTileBeforeStrokeLocked(layer, key);
+        }
+        const int32_t localX = x - key.tx * kTileSize;
+        const int32_t localY = y - key.ty * kTileSize;
+        uint8_t* p = it->second.pixels.data() + (localY * kTileSize + localX) * 4;
+        if (layer.alphaLock && p[3] == 0) return;
+
+        if (cov >= 0.999f) {
+            p[0] = sR;
+            p[1] = sG;
+            p[2] = sB;
+            p[3] = layer.alphaLock ? p[3] : sA;
+        } else {
+            const float effA = fillA * cov;
+            const float invA = 1.0f - effA;
+            const float sr = (static_cast<float>((argb >> 16) & 0xFFu) / 255.0f) * effA;
+            const float sg = (static_cast<float>((argb >> 8) & 0xFFu) / 255.0f) * effA;
+            const float sb = (static_cast<float>(argb & 0xFFu) / 255.0f) * effA;
+            const float dR = static_cast<float>(p[0]) * (1.0f / 255.0f);
+            const float dG = static_cast<float>(p[1]) * (1.0f / 255.0f);
+            const float dB = static_cast<float>(p[2]) * (1.0f / 255.0f);
+            const float dA = static_cast<float>(p[3]) * (1.0f / 255.0f);
+            p[0] = floatToByte(sr + dR * invA);
+            p[1] = floatToByte(sg + dG * invA);
+            p[2] = floatToByte(sb + dB * invA);
+            p[3] = layer.alphaLock ? p[3] : floatToByte(effA + dA * invA);
+        }
+        layer.dirtyTiles.insert(key);
+    };
+
+    pushSeed(seedX, seedY);
+    while (qHead < q.size()) {
+        const int32_t packed = q[qHead++];
+        const int32_t sy = packed >> 16;
+        const int32_t sx = packed & 0xFFFF;
+
+        int32_t lx = sx;
+        while (lx > 0 && !visited[static_cast<std::size_t>(sy) * w + (lx - 1)] && matches(lx - 1, sy)) {
+            --lx;
+            visited[static_cast<std::size_t>(sy) * w + lx] = 1;
+        }
+        int32_t rx = sx;
+        while (rx + 1 < w && !visited[static_cast<std::size_t>(sy) * w + (rx + 1)] && matches(rx + 1, sy)) {
+            ++rx;
+            visited[static_cast<std::size_t>(sy) * w + rx] = 1;
+        }
+
+        if (lx < minFX) minFX = lx;
+        if (rx > maxFX) maxFX = rx;
+        if (sy < minFY) minFY = sy;
+        if (sy > maxFY) maxFY = sy;
+
+        for (int32_t x = lx; x <= rx; ++x) {
+            writeFilledPixel(x, sy, 1.0f);
+            if (sy > 0) pushSeed(x, sy - 1);
+            if (sy + 1 < h) pushSeed(x, sy + 1);
+        }
+    }
+
+    const int32_t dilateSteps = clampi(colorDrop_.expandPx, 0, 2);
+    if (dilateSteps > 0 && maxFX >= minFX) {
+        const int32_t bx0 = std::max(0, minFX - dilateSteps);
+        const int32_t bx1 = std::min(w - 1, maxFX + dilateSteps);
+        const int32_t by0 = std::max(0, minFY - dilateSteps);
+        const int32_t by1 = std::min(h - 1, maxFY + dilateSteps);
+        for (int32_t y = by0; y <= by1; ++y) {
+            for (int32_t x = bx0; x <= bx1; ++x) {
+                const std::size_t idx = static_cast<std::size_t>(y) * w + x;
+                if (visited[idx]) continue;
+                if (selection_.mode != 0 && !isPixelSelectedLocked(x, y)) continue;
+                int32_t nbrCount = 0;
+                if (x > 0 && visited[idx - 1]) ++nbrCount;
+                if (x + 1 < w && visited[idx + 1]) ++nbrCount;
+                if (y > 0 && visited[idx - w]) ++nbrCount;
+                if (y + 1 < h && visited[idx + w]) ++nbrCount;
+                if (nbrCount > 0) {
+                    writeFilledPixel(x, y, nbrCount >= 2 ? 0.92f : 0.68f);
+                }
+            }
+        }
+    }
+
+    colorDrop_.lastFilledAny = (maxFX >= minFX);
+    return colorDrop_.lastFilledAny;
+}
+
+bool AtelierEngine::beginColorDropPreview(
+    int32_t layerId,
+    int32_t seedX,
+    int32_t seedY,
+    uint32_t argb,
+    float tolerance,
+    float opacity,
+    bool sampleAllLayers,
+    int32_t expandPx
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (colorDrop_.active) {
+        if (Layer* prevLayer = findLayerLocked(colorDrop_.layerId)) {
+            restoreColorDropTilesLocked(*prevLayer);
+        }
+        pendingStrokeDeltas_.clear();
+        colorDrop_ = ColorDropSession{};
+    }
+
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer || !layer->visible) return false;
+    if (seedX < 0 || seedY < 0 || seedX >= canvasWidth_ || seedY >= canvasHeight_) return false;
+
+    pendingStrokeDeltas_.clear();
+    colorDrop_.active = true;
+    colorDrop_.layerId = layerId;
+    colorDrop_.seedX = seedX;
+    colorDrop_.seedY = seedY;
+    colorDrop_.argb = argb;
+    colorDrop_.opacity = opacity;
+    colorDrop_.sampleAllLayers = sampleAllLayers;
+    colorDrop_.expandPx = expandPx;
+    colorDrop_.refComposite.clear();
+
+    if (sampleAllLayers) {
+        const int32_t w = canvasWidth_;
+        const int32_t h = canvasHeight_;
+        colorDrop_.refComposite.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0u);
+        for (int32_t id : layerOrder_) {
+            const Layer* srcLayer = findLayerLocked(id);
+            if (!srcLayer || !srcLayer->visible || srcLayer->kind != 0 || srcLayer->opacity <= 0.001f) continue;
+            for (const auto& kv : srcLayer->tiles) {
+                const int32_t ox = kv.first.tx * kTileSize;
+                const int32_t oy = kv.first.ty * kTileSize;
+                const int32_t rw = std::min(kTileSize, w - ox);
+                const int32_t rh = std::min(kTileSize, h - oy);
+                if (rw <= 0 || rh <= 0) continue;
+                for (int32_t ly = 0; ly < rh; ++ly) {
+                    const uint8_t* spRow = kv.second.pixels.data() + static_cast<std::size_t>(ly) * kTileSize * 4u;
+                    uint8_t* dpRow = colorDrop_.refComposite.data() + (static_cast<std::size_t>(oy + ly) * w + ox) * 4u;
+                    for (int32_t lx = 0; lx < rw; ++lx) {
+                        const uint8_t* sp = spRow + lx * 4;
+                        if (sp[3] == 0) continue;
+                        compositePixel(srcLayer->blendMode, srcLayer->opacity, sp, dpRow + lx * 4);
+                    }
+                }
+            }
+        }
+    }
+
+    return applyColorDropAtToleranceLocked(*layer, tolerance);
+}
+
+bool AtelierEngine::updateColorDropThreshold(float tolerance) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!colorDrop_.active) return false;
+    Layer* layer = findLayerLocked(colorDrop_.layerId);
+    if (!layer || !layer->visible) return false;
+    return applyColorDropAtToleranceLocked(*layer, tolerance);
+}
+
+bool AtelierEngine::commitColorDropPreview() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!colorDrop_.active) return false;
+    Layer* layer = findLayerLocked(colorDrop_.layerId);
+    const bool didFill = colorDrop_.lastFilledAny && (layer != nullptr);
+    if (layer && colorDrop_.lastFilledAny) {
+        finishPendingDeltasLocked(*layer);
+    } else {
+        if (layer) restoreColorDropTilesLocked(*layer);
+        pendingStrokeDeltas_.clear();
+    }
+    colorDrop_ = ColorDropSession{};
+    return didFill;
+}
+
+void AtelierEngine::cancelColorDropPreview() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!colorDrop_.active) return;
+    if (Layer* layer = findLayerLocked(colorDrop_.layerId)) {
+        restoreColorDropTilesLocked(*layer);
+    }
+    pendingStrokeDeltas_.clear();
+    colorDrop_ = ColorDropSession{};
 }
 
 bool AtelierEngine::drawShape(
@@ -3109,6 +3504,191 @@ bool AtelierEngine::applyCurvesPreset(int32_t layerId, int32_t presetId, float o
     applyCurvesLutRgba(buf, canvasWidth_, canvasHeight_, lut, lut, lut, opacity);
     writeLayerBufferLocked(*layer, buf, true);
     return true;
+}
+
+void AtelierEngine::restoreAdjustmentTilesLocked(Layer& layer) {
+    // Erase any tiles created during preview that did not exist before
+    std::vector<TileKey> toErase;
+    for (const auto& kv : layer.tiles) {
+        if (adjust_.originalTiles.find(kv.first) == adjust_.originalTiles.end()) {
+            toErase.push_back(kv.first);
+        }
+    }
+    for (const TileKey& key : toErase) {
+        layer.tiles.erase(key);
+        layer.dirtyTiles.erase(key);
+        layer.clearedTiles.insert(key);
+    }
+    // Restore original tiles that changed during preview
+    for (const auto& kv : adjust_.originalTiles) {
+        auto it = layer.tiles.find(kv.first);
+        if (it == layer.tiles.end() || it->second.pixels != kv.second.pixels) {
+            layer.tiles[kv.first] = kv.second;
+            layer.clearedTiles.erase(kv.first);
+            layer.dirtyTiles.insert(kv.first);
+        }
+    }
+}
+
+bool AtelierEngine::beginAdjustmentPreview(int32_t layerId) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (adjust_.active) {
+        if (Layer* prev = findLayerLocked(adjust_.layerId)) {
+            restoreAdjustmentTilesLocked(*prev);
+        }
+        adjust_ = AdjustmentPreviewSession{};
+    }
+    Layer* layer = findLayerLocked(layerId);
+    if (!layer || !layer->visible || layer->kind != 0) return false;
+
+    adjust_.active = true;
+    adjust_.layerId = layerId;
+    adjust_.hasPreviewApplied = false;
+    adjust_.comparingOriginal = false;
+    adjust_.originalTiles = layer->tiles;
+    extractLayerBufferLocked(*layer, adjust_.originalBuf);
+    adjust_.workBuf.resize(adjust_.originalBuf.size());
+    adjust_.lastPreviewBuf = adjust_.originalBuf;
+    return true;
+}
+
+bool AtelierEngine::previewHsb(float hueDeg, float satDelta, float lightDelta, float opacity) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!adjust_.active) return false;
+    Layer* layer = findLayerLocked(adjust_.layerId);
+    if (!layer) return false;
+
+    std::memcpy(adjust_.workBuf.data(), adjust_.originalBuf.data(), adjust_.originalBuf.size());
+    applyHslAdjustRgba(adjust_.workBuf, canvasWidth_, canvasHeight_, hueDeg, satDelta, lightDelta, opacity);
+    adjust_.lastPreviewBuf = adjust_.workBuf;
+    adjust_.hasPreviewApplied = true;
+    if (!adjust_.comparingOriginal) {
+        writeLayerBufferLocked(*layer, adjust_.workBuf, false);
+    }
+    return true;
+}
+
+bool AtelierEngine::previewCurves(float shadowY, float midY, float highlightY, float opacity) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!adjust_.active) return false;
+    Layer* layer = findLayerLocked(adjust_.layerId);
+    if (!layer) return false;
+
+    const std::vector<CurvePoint> pts = {
+        {0.0f, 0.0f},
+        {0.25f, clampf(shadowY, 0.0f, 1.0f)},
+        {0.50f, clampf(midY, 0.0f, 1.0f)},
+        {0.75f, clampf(highlightY, 0.0f, 1.0f)},
+        {1.0f, 1.0f},
+    };
+    uint8_t lut[256];
+    buildMonotonicCurveLut(pts, lut);
+    std::memcpy(adjust_.workBuf.data(), adjust_.originalBuf.data(), adjust_.originalBuf.size());
+    applyCurvesLutRgba(adjust_.workBuf, canvasWidth_, canvasHeight_, lut, lut, lut, opacity);
+    adjust_.lastPreviewBuf = adjust_.workBuf;
+    adjust_.hasPreviewApplied = true;
+    if (!adjust_.comparingOriginal) {
+        writeLayerBufferLocked(*layer, adjust_.workBuf, false);
+    }
+    return true;
+}
+
+bool AtelierEngine::previewEffect(
+    EffectKind kind,
+    float p0,
+    float p1,
+    float p2,
+    float p3,
+    int32_t presetId
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!adjust_.active) return false;
+    Layer* layer = findLayerLocked(adjust_.layerId);
+    if (!layer) return false;
+
+    std::memcpy(adjust_.workBuf.data(), adjust_.originalBuf.data(), adjust_.originalBuf.size());
+    applyEffectToRgbaBuffer(adjust_.workBuf, canvasWidth_, canvasHeight_, kind, p0, p1, p2, p3, presetId);
+    adjust_.lastPreviewBuf = adjust_.workBuf;
+    adjust_.hasPreviewApplied = true;
+    if (!adjust_.comparingOriginal) {
+        writeLayerBufferLocked(*layer, adjust_.workBuf, false);
+    }
+    return true;
+}
+
+bool AtelierEngine::setAdjustmentCompareOriginal(bool showOriginal) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!adjust_.active) return false;
+    Layer* layer = findLayerLocked(adjust_.layerId);
+    if (!layer) return false;
+    adjust_.comparingOriginal = showOriginal;
+    if (showOriginal) {
+        restoreAdjustmentTilesLocked(*layer);
+    } else if (adjust_.hasPreviewApplied) {
+        writeLayerBufferLocked(*layer, adjust_.lastPreviewBuf, false);
+    }
+    return true;
+}
+
+bool AtelierEngine::commitAdjustmentPreview() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!adjust_.active) return false;
+    Layer* layer = findLayerLocked(adjust_.layerId);
+    if (!layer || !adjust_.hasPreviewApplied) {
+        if (layer) restoreAdjustmentTilesLocked(*layer);
+        adjust_ = AdjustmentPreviewSession{};
+        return false;
+    }
+    if (adjust_.comparingOriginal) {
+        writeLayerBufferLocked(*layer, adjust_.lastPreviewBuf, false);
+    }
+
+    // Build a single atomic UndoEntry diffing untouched originalTiles against final previewed tiles
+    UndoEntry entry;
+    for (const auto& kv : adjust_.originalTiles) {
+        const TileKey& key = kv.first;
+        auto curIt = layer->tiles.find(key);
+        if (curIt != layer->tiles.end() && curIt->second.pixels == kv.second.pixels) continue;
+        TileDelta d;
+        d.layerId = layer->id;
+        d.key = key;
+        d.hadBefore = true;
+        d.beforePixels = kv.second.pixels;
+        entry.byteSize += d.beforePixels.size();
+        if (curIt != layer->tiles.end()) {
+            d.hadAfter = true;
+            d.afterPixels = curIt->second.pixels;
+            entry.byteSize += d.afterPixels.size();
+        }
+        entry.deltas.push_back(std::move(d));
+    }
+    for (const auto& kv : layer->tiles) {
+        if (adjust_.originalTiles.find(kv.first) != adjust_.originalTiles.end()) continue;
+        TileDelta d;
+        d.layerId = layer->id;
+        d.key = kv.first;
+        d.hadBefore = false;
+        d.hadAfter = true;
+        d.afterPixels = kv.second.pixels;
+        entry.byteSize += d.afterPixels.size();
+        entry.deltas.push_back(std::move(d));
+    }
+
+    const bool changed = !entry.deltas.empty();
+    if (changed) {
+        commitUndoEntryLocked(std::move(entry));
+    }
+    adjust_ = AdjustmentPreviewSession{};
+    return changed;
+}
+
+void AtelierEngine::cancelAdjustmentPreview() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!adjust_.active) return;
+    if (Layer* layer = findLayerLocked(adjust_.layerId)) {
+        restoreAdjustmentTilesLocked(*layer);
+    }
+    adjust_ = AdjustmentPreviewSession{};
 }
 
 void AtelierEngine::wetPaperSpot(float x, float y, float radius, float amount) {

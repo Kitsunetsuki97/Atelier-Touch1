@@ -153,6 +153,43 @@ class NativeEngineBridge {
         sampleAllLayers: Boolean, expandPx: Int = 1,
     ): Boolean = isAvailable && nativeFillAtEx(handle, layerId, x, y, argb, tolerance, opacity, sampleAllLayers, expandPx)
 
+    fun beginColorDropPreview(
+        layerId: Int, x: Int, y: Int, argb: Int, tolerance: Float, opacity: Float,
+        sampleAllLayers: Boolean, expandPx: Int = 1,
+    ): Boolean = isAvailable && nativeBeginColorDropPreview(handle, layerId, x, y, argb, tolerance, opacity, sampleAllLayers, expandPx)
+
+    fun updateColorDropThreshold(tolerance: Float): Boolean =
+        isAvailable && nativeUpdateColorDropThreshold(handle, tolerance)
+
+    fun commitColorDropPreview(): Boolean =
+        isAvailable && nativeCommitColorDropPreview(handle)
+
+    fun cancelColorDropPreview() {
+        if (isAvailable) nativeCancelColorDropPreview(handle)
+    }
+
+    fun beginAdjustmentPreview(layerId: Int): Boolean =
+        isAvailable && nativeBeginAdjustmentPreview(handle, layerId)
+
+    fun previewHsb(hueDeg: Float, satDelta: Float, lightDelta: Float, opacity: Float = 1f): Boolean =
+        isAvailable && nativePreviewHsb(handle, hueDeg, satDelta, lightDelta, opacity)
+
+    fun previewCurves(shadowY: Float, midY: Float, highlightY: Float, opacity: Float = 1f): Boolean =
+        isAvailable && nativePreviewCurves(handle, shadowY, midY, highlightY, opacity)
+
+    fun previewEffect(kind: Int, p0: Float, p1: Float, p2: Float, p3: Float, presetId: Int): Boolean =
+        isAvailable && nativePreviewEffect(handle, kind, p0, p1, p2, p3, presetId)
+
+    fun setAdjustmentCompareOriginal(showOriginal: Boolean): Boolean =
+        isAvailable && nativeSetAdjustmentCompareOriginal(handle, showOriginal)
+
+    fun commitAdjustmentPreview(): Boolean =
+        isAvailable && nativeCommitAdjustmentPreview(handle)
+
+    fun cancelAdjustmentPreview() {
+        if (isAvailable) nativeCancelAdjustmentPreview(handle)
+    }
+
     fun drawShape(
         layerId: Int, shapeKind: Int, argb: Int, size: Float, opacity: Float,
         hardness: Float, x0: Float, y0: Float, x1: Float, y1: Float,
@@ -755,6 +792,20 @@ class NativeEngineBridge {
             handle: Long, layerId: Int, x: Int, y: Int, argb: Int,
             tolerance: Float, opacity: Float, sampleAllLayers: Boolean, expandPx: Int,
         ): Boolean
+        @JvmStatic external fun nativeBeginColorDropPreview(
+            handle: Long, layerId: Int, x: Int, y: Int, argb: Int,
+            tolerance: Float, opacity: Float, sampleAllLayers: Boolean, expandPx: Int,
+        ): Boolean
+        @JvmStatic external fun nativeUpdateColorDropThreshold(handle: Long, tolerance: Float): Boolean
+        @JvmStatic external fun nativeCommitColorDropPreview(handle: Long): Boolean
+        @JvmStatic external fun nativeCancelColorDropPreview(handle: Long)
+        @JvmStatic external fun nativeBeginAdjustmentPreview(handle: Long, layerId: Int): Boolean
+        @JvmStatic external fun nativePreviewHsb(handle: Long, hueDeg: Float, satDelta: Float, lightDelta: Float, opacity: Float): Boolean
+        @JvmStatic external fun nativePreviewCurves(handle: Long, shadowY: Float, midY: Float, highlightY: Float, opacity: Float): Boolean
+        @JvmStatic external fun nativePreviewEffect(handle: Long, kind: Int, p0: Float, p1: Float, p2: Float, p3: Float, presetId: Int): Boolean
+        @JvmStatic external fun nativeSetAdjustmentCompareOriginal(handle: Long, showOriginal: Boolean): Boolean
+        @JvmStatic external fun nativeCommitAdjustmentPreview(handle: Long): Boolean
+        @JvmStatic external fun nativeCancelAdjustmentPreview(handle: Long)
         @JvmStatic external fun nativeDecodeAbrAndApplyTip(handle: Long, abrBytes: ByteArray, tipIndex: Int): String
         @JvmStatic external fun nativeSetMultiColorBrush(handle: Long, enabled: Boolean, mode: Int, colorsArgb: IntArray)
     }

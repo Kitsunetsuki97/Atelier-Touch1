@@ -405,6 +405,20 @@ public:
         int32_t expandPx
     );
 
+    bool beginColorDropPreview(
+        int32_t layerId,
+        int32_t seedX,
+        int32_t seedY,
+        uint32_t argb,
+        float tolerance,
+        float opacity,
+        bool sampleAllLayers,
+        int32_t expandPx
+    );
+    bool updateColorDropThreshold(float tolerance);
+    bool commitColorDropPreview();
+    void cancelColorDropPreview();
+
     bool drawShape(
         int32_t layerId,
         ShapeKind kind,
@@ -485,6 +499,15 @@ public:
     bool applyHslAdjust(int32_t layerId, float hueDeg, float satDelta, float lightDelta, float opacity);
     bool applyColorBalanceAdjust(int32_t layerId, float cyanRed, float magentaGreen, float yellowBlue, float opacity);
     bool applyCurvesPreset(int32_t layerId, int32_t presetId, float opacity);
+
+    // Non-destructive live on-canvas adjustment preview engine (HSB, interactive Curves, Gaussian Blur & all filters)
+    bool beginAdjustmentPreview(int32_t layerId);
+    bool previewHsb(float hueDeg, float satDelta, float lightDelta, float opacity);
+    bool previewCurves(float shadowY, float midY, float highlightY, float opacity);
+    bool previewEffect(EffectKind kind, float p0, float p1, float p2, float p3, int32_t presetId);
+    bool setAdjustmentCompareOriginal(bool showOriginal);
+    bool commitAdjustmentPreview();
+    void cancelAdjustmentPreview();
 
     // Real-time anisotropic wet-on-wet watercolor physics engine
     void wetPaperSpot(float x, float y, float radius, float amount);
@@ -628,6 +651,40 @@ private:
     WatercolorFluidSim watercolorSim_;
     std::vector<VectorInkStroke> vectorStrokes_;
     int32_t nextVectorId_ = 1;
+
+    struct ColorDropSession {
+        bool active = false;
+        int32_t layerId = -1;
+        int32_t seedX = 0;
+        int32_t seedY = 0;
+        uint32_t argb = 0;
+        float opacity = 1.0f;
+        bool sampleAllLayers = false;
+        int32_t expandPx = 1;
+        bool lastFilledAny = false;
+        std::vector<uint8_t> refComposite;
+        std::vector<uint8_t> visitedBuf;
+        std::vector<int32_t> queueBuf;
+    };
+
+    void restoreColorDropTilesLocked(Layer& layer);
+    bool applyColorDropAtToleranceLocked(Layer& layer, float tolerance);
+
+    ColorDropSession colorDrop_;
+
+    struct AdjustmentPreviewSession {
+        bool active = false;
+        int32_t layerId = -1;
+        bool hasPreviewApplied = false;
+        bool comparingOriginal = false;
+        std::vector<uint8_t> originalBuf;
+        std::vector<uint8_t> workBuf;
+        std::vector<uint8_t> lastPreviewBuf;
+        std::unordered_map<TileKey, TileData, TileKeyHash> originalTiles;
+    };
+
+    void restoreAdjustmentTilesLocked(Layer& layer);
+    AdjustmentPreviewSession adjust_;
 
     std::vector<uint8_t> customTipAlpha_;
     int32_t customTipW_ = 0;

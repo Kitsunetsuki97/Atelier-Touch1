@@ -2043,6 +2043,56 @@ JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativ
     return (host && host->engine.applyCurvesPreset(layerId, presetId, op)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeBeginAdjustmentPreview(
+    JNIEnv*, jclass, jlong handle, jint layerId
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.beginAdjustmentPreview(layerId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativePreviewHsb(
+    JNIEnv*, jclass, jlong handle, jfloat hueDeg, jfloat satDelta, jfloat lightDelta, jfloat opacity
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.previewHsb(hueDeg, satDelta, lightDelta, opacity)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativePreviewCurves(
+    JNIEnv*, jclass, jlong handle, jfloat shadowY, jfloat midY, jfloat highlightY, jfloat opacity
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.previewCurves(shadowY, midY, highlightY, opacity)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativePreviewEffect(
+    JNIEnv*, jclass, jlong handle, jint kind, jfloat p0, jfloat p1, jfloat p2, jfloat p3, jint presetId
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.previewEffect(static_cast<atelier::EffectKind>(kind), p0, p1, p2, p3, presetId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetAdjustmentCompareOriginal(
+    JNIEnv*, jclass, jlong handle, jboolean showOriginal
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.setAdjustmentCompareOriginal(showOriginal == JNI_TRUE)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCommitAdjustmentPreview(
+    JNIEnv*, jclass, jlong handle
+) {
+    auto* host = fromHandle(handle);
+    return (host && host->engine.commitAdjustmentPreview()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCancelAdjustmentPreview(
+    JNIEnv*, jclass, jlong handle
+) {
+    if (auto* host = fromHandle(handle)) {
+        host->engine.cancelAdjustmentPreview();
+    }
+}
+
 JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeWetPaperSpot(
     JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jfloat radius, jfloat amount
 ) {
@@ -2348,6 +2398,44 @@ JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativ
         layerId, x, y, static_cast<uint32_t>(argb),
         tolerance, opacity, sampleAllLayers == JNI_TRUE, expandPx
     ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeBeginColorDropPreview(
+    JNIEnv*, jclass, jlong handle,
+    jint layerId, jint x, jint y, jint argb,
+    jfloat tolerance, jfloat opacity,
+    jboolean sampleAllLayers, jint expandPx
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    return host->engine.beginColorDropPreview(
+        layerId, x, y, static_cast<uint32_t>(argb),
+        tolerance, opacity, sampleAllLayers == JNI_TRUE, expandPx
+    ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeUpdateColorDropThreshold(
+    JNIEnv*, jclass, jlong handle, jfloat tolerance
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    return host->engine.updateColorDropThreshold(tolerance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCommitColorDropPreview(
+    JNIEnv*, jclass, jlong handle
+) {
+    auto* host = fromHandle(handle);
+    if (!host) return JNI_FALSE;
+    return host->engine.commitColorDropPreview() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeCancelColorDropPreview(
+    JNIEnv*, jclass, jlong handle
+) {
+    if (auto* host = fromHandle(handle)) {
+        host->engine.cancelColorDropPreview();
+    }
 }
 
 JNIEXPORT jstring JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeDecodeAbrAndApplyTip(

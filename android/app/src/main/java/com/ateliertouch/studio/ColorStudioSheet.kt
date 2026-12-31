@@ -1940,6 +1940,7 @@ private fun PorcelainMixingDishContent(
                     Text("7-band Kubelka-Munk • Saved automatically", fontSize = 9.5.sp, color = Color(0xFF8E8271))
                 }
             } else {
+                val mixedHex = remember(mixedPreviewArgb) { String.format("#%06X", mixedPreviewArgb and 0x00FFFFFF) }
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1950,16 +1951,28 @@ private fun PorcelainMixingDishContent(
                 ) {
                     Text(
                         text = when (mode) {
-                            "paint" -> selectedWellName
-                            "swirl" -> "Swirl to blend"
-                            else -> "Tap to sample"
+                            "paint" -> if (waterDilute) "$selectedWellName · Wet" else selectedWellName
+                            "swirl" -> if (waterDilute) "Wet swirl blend" else "Swirl to blend"
+                            else -> "Drag to sample"
                         },
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF423A30),
                         maxLines = 1,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xDDFBF8F2))
+                            .border(1.dp, Color(0x28000000), RoundedCornerShape(9.dp))
+                            .clickable {
+                                onUpdateDish(mixedPreviewArgb)
+                                onPickColor(mixedPreviewArgb)
+                            }
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(11.dp)
@@ -1968,33 +1981,61 @@ private fun PorcelainMixingDishContent(
                                 .border(1.dp, Color(0x33000000), CircleShape),
                         )
                         Text(
-                            text = mixedInfo.name,
-                            fontSize = 10.5.sp,
+                            text = "${mixedInfo.name} · $mixedHex",
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF423A30),
+                            color = Color(0xFF3A332A),
                             maxLines = 1,
                         )
                     }
                 }
             }
 
+            // Dual-Ring Comparison Loupe on Porcelain Dish (Top = Live Mixed Pigment, Bottom = Previous Brush Color)
             loupeNorm?.let { (nx, ny) ->
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val lx = (nx.coerceIn(0.12f, 0.88f)) * size.width
-                    val ly = ((ny - 0.24f).coerceIn(0.16f, 0.80f)) * size.height
-                    drawCircle(Color(0x44000000), 15.dp.toPx(), Offset(lx, ly + 2.dp.toPx()))
-                    drawCircle(Color(mixedPreviewArgb), 13.dp.toPx(), Offset(lx, ly))
-                    drawCircle(Color.White, 13.dp.toPx(), Offset(lx, ly), style = Stroke(2.2.dp.toPx()))
+                    val lx = (nx.coerceIn(0.14f, 0.86f)) * size.width
+                    val ly = ((ny - 0.28f).coerceIn(0.20f, 0.78f)) * size.height
+                    val outerR = 17.dp.toPx()
+                    val ringW = 6.dp.toPx()
+                    val arcInset = outerR - ringW * 0.5f - 1.5.dp.toPx()
+                    val arcSize = Size(arcInset * 2f, arcInset * 2f)
+                    val arcTopLeft = Offset(lx - arcInset, ly - arcInset)
+
+                    drawCircle(Color(0x40000000), outerR + 1.5.dp.toPx(), Offset(lx, ly + 2.dp.toPx()))
+                    drawCircle(Color.White, outerR, Offset(lx, ly))
+                    // Top half: live mixed/sampled dish pigment
+                    drawArc(
+                        color = Color(mixedPreviewArgb),
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(width = ringW),
+                    )
+                    // Bottom half: current active brush color for instant value/hue comparison
+                    drawArc(
+                        color = Color(activeArgb),
+                        startAngle = 0f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(width = ringW),
+                    )
+                    drawCircle(Color(mixedPreviewArgb), (outerR - ringW - 2.dp.toPx()).coerceAtLeast(4.dp.toPx()), Offset(lx, ly))
+                    drawCircle(Color.White, outerR, Offset(lx, ly), style = Stroke(1.8.dp.toPx()))
                 }
             }
         }
 
-        // Single Crisp Bottom Bar: [ Paint | Swirl | Pick ]  [+]  [↺] (matches 121910 verbatim!)
+        // Single Crisp Bottom Bar: [ Paint | Swirl | Pick ]  [💧]  [+]  [↺]
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.5f)))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -2016,7 +2057,7 @@ private fun PorcelainMixingDishContent(
                             .background(if (sel) palette.accent else Color.Transparent)
                             .clickable { mode = key },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                     ) {
                         Text(
                             text = when (key) {
@@ -2029,13 +2070,32 @@ private fun PorcelainMixingDishContent(
                         )
                         Text(
                             text = title,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (sel) Color.White else palette.textPrimary,
                             maxLines = 1,
                         )
                     }
                 }
+            }
+            // Water Glaze / Wet Dilute Toggle (💧)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (waterDilute) Color(0xFF0EA5E9).copy(alpha = 0.18f) else palette.panelStrong)
+                    .border(
+                        width = if (waterDilute) 1.4.dp else 1.dp,
+                        color = if (waterDilute) Color(0xFF0EA5E9) else palette.border,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    .clickable { waterDilute = !waterDilute },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "💧",
+                    fontSize = 14.sp,
+                )
             }
             // Save mixed swatch (+)
             Box(

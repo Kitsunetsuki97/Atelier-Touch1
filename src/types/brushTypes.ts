@@ -309,6 +309,15 @@ export type BrushTipShapeId =
   | 'bristle'
   | 'cloud'
   | 'spatter'
+  | 'calligraphyNib'
+  | 'flatBrush'
+  | 'diamond'
+  | 'starburst'
+  | 'leaf'
+  | 'sakuraPetal'
+  | 'foliageCluster'
+  | 'crosshatch'
+  | 'halftoneDot'
   | 'custom';
 
 export type GrainMode = 'texturized' | 'moving';

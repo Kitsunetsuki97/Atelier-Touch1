@@ -1,5 +1,11 @@
 package com.ateliertouch.studio
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +29,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -112,7 +120,8 @@ fun snapPointToPrecisionTool(
 }
 
 /**
- * Interactive on-canvas Transform & Free Distort (4-corner perspective warp) overlay.
+ * Interactive on-canvas Transform & Free Distort (4-corner perspective warp) overlay
+ * with live metrics HUD, Uniform/Free scaling, 4 edge-midpoint handles, and 15° magnetic rotation snap.
  */
 @Composable
 fun InteractiveTransformOverlay(
@@ -125,6 +134,15 @@ fun InteractiveTransformOverlay(
     onCancel: () -> Unit,
 ) {
     val latestDraft by rememberUpdatedState(draft)
+    var uniformScale by remember { mutableStateOf(true) }
+    var rawRotDeg by remember { mutableStateOf(draft.rotationDeg) }
+    var rotSnapped by remember { mutableStateOf(false) }
+
+    LaunchedEffect(draft.active, draft.perspectiveMode) {
+        rawRotDeg = draft.rotationDeg
+        rotSnapped = false
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -146,7 +164,11 @@ fun InteractiveTransformOverlay(
         val tr = rotCorner(boxW / 2f, -boxH / 2f, draft.cornerTrX, draft.cornerTrY)
         val br = rotCorner(boxW / 2f, boxH / 2f, draft.cornerBrX, draft.cornerBrY)
         val bl = rotCorner(-boxW / 2f, boxH / 2f, draft.cornerBlX, draft.cornerBlY)
-        val rotHandle = rotCorner(0f, -boxH / 2f - 46f, 0f, 0f)
+        val topMid = Offset((tl.x + tr.x) * 0.5f, (tl.y + tr.y) * 0.5f)
+        val botMid = Offset((bl.x + br.x) * 0.5f, (bl.y + br.y) * 0.5f)
+        val leftMid = Offset((tl.x + bl.x) * 0.5f, (tl.y + bl.y) * 0.5f)
+        val rightMid = Offset((tr.x + br.x) * 0.5f, (tr.y + br.y) * 0.5f)
+        val rotHandle = rotCorner(0f, -boxH / 2f - 54f, 0f, 0f)
 
         // Full-canvas drag area for translation
         Box(
@@ -160,6 +182,7 @@ fun InteractiveTransformOverlay(
                         val scaleYRatio = canvasH.coerceAtLeast(1).toFloat() / hPx
                         onChange(
                             d.copy(
+                                active = true,
                                 tx = d.tx + dragAmount.x * scaleXRatio,
                                 ty = d.ty + dragAmount.y * scaleYRatio,
                             ),
@@ -168,7 +191,7 @@ fun InteractiveTransformOverlay(
                 },
         )
 
-        // Bounding quad + grid + rotation stem
+        // Bounding quad + dual-contrast frame + rule-of-thirds + center pivot + rotation stem
         Canvas(modifier = Modifier.fillMaxSize()) {
             val quad = Path().apply {
                 moveTo(tl.x, tl.y)
@@ -177,31 +200,133 @@ fun InteractiveTransformOverlay(
                 lineTo(bl.x, bl.y)
                 close()
             }
-            drawPath(quad, color = palette.accent.copy(alpha = 0.09f))
+            drawPath(quad, color = palette.accent.copy(alpha = 0.08f))
+            // White halo + crisp accent dashed frame so handles read on light or dark artwork
             drawPath(
                 quad,
-                color = palette.accent,
-                style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+                color = Color.White.copy(alpha = 0.85f),
+                style = Stroke(width = 3.2.dp.toPx(), join = StrokeJoin.Round),
+            )
+            drawPath(
+                quad,
+                color = if (draft.perspectiveMode) Color(0xFF0EA5E9) else palette.accent,
+                style = Stroke(
+                    width = 1.8.dp.toPx(),
+                    join = StrokeJoin.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f)),
+                ),
             )
             // Rule of thirds interior guide inside transform quad
-            val topMid = Offset((tl.x + tr.x) * 0.5f, (tl.y + tr.y) * 0.5f)
-            val botMid = Offset((bl.x + br.x) * 0.5f, (bl.y + br.y) * 0.5f)
-            val leftMid = Offset((tl.x + bl.x) * 0.5f, (tl.y + bl.y) * 0.5f)
-            val rightMid = Offset((tr.x + br.x) * 0.5f, (tr.y + br.y) * 0.5f)
-            drawLine(palette.accent.copy(alpha = 0.35f), topMid, botMid, strokeWidth = 1.dp.toPx())
-            drawLine(palette.accent.copy(alpha = 0.35f), leftMid, rightMid, strokeWidth = 1.dp.toPx())
+            drawLine(palette.accent.copy(alpha = 0.30f), topMid, botMid, strokeWidth = 1.dp.toPx())
+            drawLine(palette.accent.copy(alpha = 0.30f), leftMid, rightMid, strokeWidth = 1.dp.toPx())
+            // Center pivot crosshair
+            val pc = Offset(centerX, centerY)
+            drawCircle(Color.White.copy(alpha = 0.9f), radius = 5.dp.toPx(), center = pc, style = Stroke(width = 2.dp.toPx()))
+            drawCircle(palette.accent, radius = 3.dp.toPx(), center = pc)
             if (!draft.perspectiveMode) {
-                drawLine(palette.accent, topMid, rotHandle, strokeWidth = 2.dp.toPx())
+                drawLine(Color.White.copy(alpha = 0.85f), topMid, rotHandle, strokeWidth = 3.dp.toPx())
+                drawLine(
+                    if (rotSnapped) Color(0xFF10B981) else palette.accent,
+                    topMid,
+                    rotHandle,
+                    strokeWidth = 1.8.dp.toPx(),
+                )
+            }
+        }
+
+        // Live Transform Readout Metrics Pill (top center)
+        val sxPct = (draft.scaleX * 100f).roundToInt()
+        val syPct = (draft.scaleY * 100f).roundToInt()
+        val rotLabel = "${draft.rotationDeg.roundToInt()}°"
+        val metricsText = if (draft.perspectiveMode) {
+            "Distort · Δ${draft.tx.roundToInt()}, ${draft.ty.roundToInt()}px"
+        } else if (sxPct == syPct) {
+            "Δ${draft.tx.roundToInt()}, ${draft.ty.roundToInt()}px · ${sxPct}% · $rotLabel"
+        } else {
+            "Δ${draft.tx.roundToInt()}, ${draft.ty.roundToInt()}px · ${sxPct}×${syPct}% · $rotLabel"
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .statusBarsPadding()
+                .padding(top = 58.dp)
+                .shadow(8.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.panelStrong.copy(alpha = 0.94f))
+                .border(1.dp, if (rotSnapped) Color(0xFF10B981) else palette.border, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (rotSnapped) Color(0xFF10B981) else if (draft.perspectiveMode) Color(0xFF0EA5E9) else palette.accent),
+            )
+            Text(
+                text = metricsText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+            )
+        }
+
+        // 4 Draggable Edge-Midpoint Handles (Affine mode: independent Horizontal / Vertical scaling)
+        if (!draft.perspectiveMode) {
+            val edges = listOf(
+                Triple(0, topMid, true),    // top (Y-)
+                Triple(1, rightMid, false), // right (X+)
+                Triple(2, botMid, true),    // bottom (Y+)
+                Triple(3, leftMid, false),  // left (X-)
+            )
+            edges.forEach { (edgeIdx, pos, isVerticalAxis) ->
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((pos.x - 16.dp.toPx()).roundToInt(), (pos.y - 16.dp.toPx()).roundToInt()) }
+                        .size(32.dp)
+                        .pointerInput(edgeIdx) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                val d = latestDraft
+                                val r = d.rotationDeg * PI.toFloat() / 180f
+                                val c = cos(r)
+                                val s = sin(r)
+                                // Project drag into the rotated box's local X/Y axes
+                                val localDx = drag.x * c + drag.y * s
+                                val localDy = -drag.x * s + drag.y * c
+                                when (edgeIdx) {
+                                    0 -> onChange(d.copy(active = true, scaleY = (d.scaleY - localDy / (hPx * 0.24f)).coerceIn(0.2f, 3.0f)))
+                                    1 -> onChange(d.copy(active = true, scaleX = (d.scaleX + localDx / (wPx * 0.31f)).coerceIn(0.2f, 3.0f)))
+                                    2 -> onChange(d.copy(active = true, scaleY = (d.scaleY + localDy / (hPx * 0.24f)).coerceIn(0.2f, 3.0f)))
+                                    else -> onChange(d.copy(active = true, scaleX = (d.scaleX - localDx / (wPx * 0.31f)).coerceIn(0.2f, 3.0f)))
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer(rotationZ = draft.rotationDeg)
+                            .size(width = if (isVerticalAxis) 18.dp else 8.dp, height = if (isVerticalAxis) 8.dp else 18.dp)
+                            .shadow(3.dp, RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White)
+                            .border(2.dp, palette.accent, RoundedCornerShape(4.dp)),
+                    )
+                }
             }
         }
 
         // 4 Draggable Corner Handles
+        val latestUniform by rememberUpdatedState(uniformScale)
         val corners = listOf(0 to tl, 1 to tr, 2 to br, 3 to bl)
         corners.forEach { (idx, pos) ->
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((pos.x - 18.dp.toPx()).roundToInt(), (pos.y - 18.dp.toPx()).roundToInt()) }
-                    .size(36.dp)
+                    .offset { IntOffset((pos.x - 19.dp.toPx()).roundToInt(), (pos.y - 19.dp.toPx()).roundToInt()) }
+                    .size(38.dp)
                     .pointerInput(idx) {
                         detectDragGestures { change, drag ->
                             change.consume()
@@ -209,23 +334,37 @@ fun InteractiveTransformOverlay(
                             if (d.perspectiveMode) {
                                 onChange(
                                     when (idx) {
-                                        0 -> d.copy(cornerTlX = d.cornerTlX + drag.x, cornerTlY = d.cornerTlY + drag.y)
-                                        1 -> d.copy(cornerTrX = d.cornerTrX + drag.x, cornerTrY = d.cornerTrY + drag.y)
-                                        2 -> d.copy(cornerBrX = d.cornerBrX + drag.x, cornerBrY = d.cornerBrY + drag.y)
-                                        else -> d.copy(cornerBlX = d.cornerBlX + drag.x, cornerBlY = d.cornerBlY + drag.y)
+                                        0 -> d.copy(active = true, cornerTlX = d.cornerTlX + drag.x, cornerTlY = d.cornerTlY + drag.y)
+                                        1 -> d.copy(active = true, cornerTrX = d.cornerTrX + drag.x, cornerTrY = d.cornerTrY + drag.y)
+                                        2 -> d.copy(active = true, cornerBrX = d.cornerBrX + drag.x, cornerBrY = d.cornerBrY + drag.y)
+                                        else -> d.copy(active = true, cornerBlX = d.cornerBlX + drag.x, cornerBlY = d.cornerBlY + drag.y)
                                     },
                                 )
                             } else {
+                                val r = d.rotationDeg * PI.toFloat() / 180f
+                                val c = cos(r)
+                                val s = sin(r)
+                                val localDx = drag.x * c + drag.y * s
+                                val localDy = -drag.x * s + drag.y * c
                                 val sxSign = if (idx == 1 || idx == 2) 1f else -1f
                                 val sySign = if (idx == 2 || idx == 3) 1f else -1f
-                                val dsx = (drag.x * sxSign) / (wPx * 0.35f)
-                                val dsy = (drag.y * sySign) / (hPx * 0.28f)
-                                onChange(
-                                    d.copy(
-                                        scaleX = (d.scaleX + dsx).coerceIn(0.2f, 3.0f),
-                                        scaleY = (d.scaleY + dsy).coerceIn(0.2f, 3.0f),
-                                    ),
-                                )
+                                val dsx = (localDx * sxSign) / (wPx * 0.31f)
+                                val dsy = (localDy * sySign) / (hPx * 0.24f)
+                                if (latestUniform) {
+                                    val delta = (dsx + dsy) * 0.5f
+                                    val ratio = (d.scaleY / d.scaleX.coerceAtLeast(0.05f)).coerceIn(0.25f, 4f)
+                                    val nextX = (d.scaleX + delta).coerceIn(0.2f, 3.0f)
+                                    val nextY = (nextX * ratio).coerceIn(0.2f, 3.0f)
+                                    onChange(d.copy(active = true, scaleX = nextX, scaleY = nextY))
+                                } else {
+                                    onChange(
+                                        d.copy(
+                                            active = true,
+                                            scaleX = (d.scaleX + dsx).coerceIn(0.2f, 3.0f),
+                                            scaleY = (d.scaleY + dsy).coerceIn(0.2f, 3.0f),
+                                        ),
+                                    )
+                                }
                             }
                         }
                     },
@@ -233,36 +372,56 @@ fun InteractiveTransformOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(17.dp)
                         .shadow(4.dp, CircleShape)
                         .clip(CircleShape)
                         .background(if (draft.perspectiveMode) Color(0xFF0EA5E9) else Color.White)
-                        .border(2.5.dp, palette.accent, CircleShape),
+                        .border(2.5.dp, if (draft.perspectiveMode) Color.White else palette.accent, CircleShape),
                 )
             }
         }
 
-        // Rotation Knob (when in Affine mode)
+        // Rotation Knob (Affine mode — true radial angle tracking + magnetic 15° snap)
         if (!draft.perspectiveMode) {
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((rotHandle.x - 18.dp.toPx()).roundToInt(), (rotHandle.y - 18.dp.toPx()).roundToInt()) }
-                    .size(36.dp)
+                    .offset { IntOffset((rotHandle.x - 19.dp.toPx()).roundToInt(), (rotHandle.y - 19.dp.toPx()).roundToInt()) }
+                    .size(38.dp)
                     .pointerInput(Unit) {
-                        detectDragGestures { change, drag ->
+                        detectDragGestures(
+                            onDragStart = { rawRotDeg = latestDraft.rotationDeg },
+                            onDragEnd = { rotSnapped = false },
+                            onDragCancel = { rotSnapped = false },
+                        ) { change, drag ->
                             change.consume()
                             val d = latestDraft
-                            onChange(d.copy(rotationDeg = ((d.rotationDeg + drag.x * 0.45f) % 360f)))
+                            // Approximate angular delta around box center using tangential projection
+                            val rx = rotHandle.x - centerX
+                            val ry = rotHandle.y - centerY
+                            val dist = hypot(rx, ry).coerceAtLeast(40f)
+                            val tangentX = -ry / dist
+                            val tangentY = rx / dist
+                            val tangentStep = drag.x * tangentX + drag.y * tangentY
+                            val deltaDeg = (tangentStep / dist) * (180f / PI.toFloat())
+                            var nextRaw = (rawRotDeg + deltaDeg) % 360f
+                            if (nextRaw > 180f) nextRaw -= 360f
+                            if (nextRaw < -180f) nextRaw += 360f
+                            rawRotDeg = nextRaw
+                            val nearest15 = (nextRaw / 15f).roundToInt() * 15f
+                            val snapped = abs(nextRaw - nearest15) <= 3.5f
+                            rotSnapped = snapped
+                            val applied = if (snapped) nearest15 else nextRaw
+                            onChange(d.copy(active = true, rotationDeg = applied))
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(18.dp)
-                        .shadow(4.dp, CircleShape)
+                        .size(20.dp)
+                        .shadow(5.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(palette.accent)
+                        .background(if (rotSnapped) Color(0xFF10B981) else palette.accent)
                         .border(2.dp, Color.White, CircleShape),
                 )
             }
@@ -277,27 +436,36 @@ fun InteractiveTransformOverlay(
                 .clip(RoundedCornerShape(18.dp))
                 .background(palette.panelStrong)
                 .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StudioChip(
-                label = "Affine",
+                label = if (uniformScale) "Uniform" else "Free",
                 selected = !draft.perspectiveMode,
                 palette = palette,
-                onClick = { onChange(draft.copy(perspectiveMode = false)) },
+                onClick = {
+                    if (draft.perspectiveMode) {
+                        onChange(draft.copy(active = true, perspectiveMode = false))
+                    } else {
+                        uniformScale = !uniformScale
+                    }
+                },
             )
             StudioChip(
                 label = "Distort",
                 selected = draft.perspectiveMode,
                 palette = palette,
-                onClick = { onChange(draft.copy(perspectiveMode = true)) },
+                onClick = { onChange(draft.copy(active = true, perspectiveMode = true)) },
             )
             StudioChip(
                 label = "Reset",
                 selected = false,
                 palette = palette,
                 onClick = {
+                    rawRotDeg = 0f
+                    rotSnapped = false
                     onChange(TransformDraftState(active = true, perspectiveMode = draft.perspectiveMode))
                 },
             )
@@ -313,6 +481,154 @@ fun InteractiveTransformOverlay(
                 palette = palette,
                 onClick = onApply,
             )
+        }
+    }
+}
+
+/**
+ * Animated Selection Marching Ants & Live Lasso Path Overlay.
+ * Projects canvas-space selection coordinates into live viewport coordinates so
+ * Rect, Ellipse, and Lasso selections stay pinned accurately across pan, zoom, flip, and rotation.
+ */
+@Composable
+fun SelectionMarchingAntsOverlay(
+    kind: Int,
+    canvasPts: List<Float>,
+    inverted: Boolean,
+    isDragging: Boolean,
+    canvasW: Int,
+    canvasH: Int,
+    viewportW: Int,
+    viewportH: Int,
+    viewZoom: Float,
+    viewPanX: Float,
+    viewPanY: Float,
+    canvasRotationDeg: Float,
+    viewFlipX: Boolean,
+    palette: StudioPalette,
+) {
+    if (kind == 0 || canvasPts.size < 4) return
+
+    val infiniteTransition = rememberInfiniteTransition(label = "selectionMarchingAnts")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 720, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "antsPhase",
+    )
+
+    val halfCw = canvasW.coerceAtLeast(1) * 0.5f
+    val halfCh = canvasH.coerceAtLeast(1) * 0.5f
+    val halfVw = viewportW.coerceAtLeast(1) * 0.5f
+    val halfVh = viewportH.coerceAtLeast(1) * 0.5f
+    val rad = canvasRotationDeg * PI.toFloat() / 180f
+    val cosR = cos(rad)
+    val sinR = sin(rad)
+
+    fun canvasToScreen(cx: Float, cy: Float): Offset {
+        val ux0 = cx - halfCw
+        val ux = if (viewFlipX) -ux0 else ux0
+        val uy = cy - halfCh
+        val rx = ux * cosR - uy * sinR
+        val ry = ux * sinR + uy * cosR
+        return Offset(
+            rx * viewZoom + halfVw + viewPanX,
+            ry * viewZoom + halfVh + viewPanY,
+        )
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val path = Path()
+        when (kind) {
+            1 -> { // Rect: [x0, y0, x1, y1]
+                val x0 = canvasPts[0]
+                val y0 = canvasPts[1]
+                val x1 = canvasPts[2]
+                val y1 = canvasPts[3]
+                val p0 = canvasToScreen(x0, y0)
+                val p1 = canvasToScreen(x1, y0)
+                val p2 = canvasToScreen(x1, y1)
+                val p3 = canvasToScreen(x0, y1)
+                path.moveTo(p0.x, p0.y)
+                path.lineTo(p1.x, p1.y)
+                path.lineTo(p2.x, p2.y)
+                path.lineTo(p3.x, p3.y)
+                path.close()
+            }
+            2 -> { // Ellipse: [x0, y0, x1, y1] sampled in canvas space so rotated/flipped viewports stay exact
+                val x0 = canvasPts[0]
+                val y0 = canvasPts[1]
+                val x1 = canvasPts[2]
+                val y1 = canvasPts[3]
+                val ecx = (x0 + x1) * 0.5f
+                val ecy = (y0 + y1) * 0.5f
+                val erx = abs(x1 - x0) * 0.5f
+                val ery = abs(y1 - y0) * 0.5f
+                val steps = 48
+                for (i in 0..steps) {
+                    val a = (i.toFloat() / steps) * (2f * PI.toFloat())
+                    val pt = canvasToScreen(ecx + cos(a) * erx, ecy + sin(a) * ery)
+                    if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                }
+                path.close()
+            }
+            3 -> { // Lasso polyline: [x0, y0, x1, y1, ...]
+                val start = canvasToScreen(canvasPts[0], canvasPts[1])
+                path.moveTo(start.x, start.y)
+                var i = 2
+                while (i + 1 < canvasPts.size) {
+                    val pt = canvasToScreen(canvasPts[i], canvasPts[i + 1])
+                    path.lineTo(pt.x, pt.y)
+                    i += 2
+                }
+                if (!isDragging) {
+                    path.close()
+                }
+            }
+        }
+
+        // Subtle translucent interior highlight while dragging or inverted cue
+        if (isDragging || inverted) {
+            drawPath(
+                path = path,
+                color = if (inverted) Color(0x22EF4444) else palette.accent.copy(alpha = 0.08f),
+            )
+        }
+
+        // Dual-contrast animated marching ants (crisp white base + dark/accent animated dash)
+        val strokeW = 2.dp.toPx()
+        drawPath(
+            path = path,
+            color = Color.White.copy(alpha = 0.92f),
+            style = Stroke(width = strokeW + 1.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round),
+        )
+        drawPath(
+            path = path,
+            color = if (isDragging) palette.accent else Color(0xFF141418),
+            style = Stroke(
+                width = strokeW,
+                join = StrokeJoin.Round,
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), phase),
+            ),
+        )
+
+        // While actively dragging a Lasso path, show start anchor dot & dotted closing chord
+        if (kind == 3 && isDragging && canvasPts.size >= 4) {
+            val startPt = canvasToScreen(canvasPts[0], canvasPts[1])
+            val endPt = canvasToScreen(canvasPts[canvasPts.size - 2], canvasPts[canvasPts.size - 1])
+            drawLine(
+                color = palette.accent.copy(alpha = 0.65f),
+                start = endPt,
+                end = startPt,
+                strokeWidth = 1.4.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), phase),
+            )
+            drawCircle(Color.White, radius = 5.dp.toPx(), center = startPt)
+            drawCircle(palette.accent, radius = 3.2.dp.toPx(), center = startPt)
         }
     }
 }
@@ -783,7 +1099,8 @@ fun InteractiveTextOverlay(
 }
 
 /**
- * Samsung S Pen live hover cursor reticle + barrel button badge.
+ * Dynamic Samsung S Pen live hover reticle showing nib roundness, fixed nib angle + S Pen azimuth,
+ * tilt side-shading elongation, active tool mode cues, and barrel button badge.
  */
 @Composable
 fun HoverCursorOverlay(
@@ -795,15 +1112,120 @@ fun HoverCursorOverlay(
     barrelHeld: Boolean,
     barrelAction: SPenBarrelAction,
     palette: StudioPalette,
+    tilt: Float = 0f,
+    azimuthRad: Float = 0f,
+    roundness: Float = 1f,
+    nibAngleDeg: Float = 0f,
+    brushId: String = "pencil",
+    toolMode: ToolMode = ToolMode.BRUSH,
 ) {
     if (!active) return
+    val isEraser = brushId == "eraser" || (barrelHeld && barrelAction == SPenBarrelAction.ERASE)
+    val isSmudge = brushId == "blend" || brushId == "smudge"
+    val isDryShading = brushId == "pencil" || brushId == "charcoal" || brushId == "pastel" || brushId == "crayon"
+    val isTiltReactive = isDryShading || brushId == "calligraphy" || brushId == "ink" || brushId == "marker" || brushId == "water" || brushId == "oil"
+    // Match 28°..72° tilt shading ramp so upright writing stays true-to-size and tilt shading previews accurately
+    val tiltDeg = tilt * (180f / PI.toFloat())
+    val normTilt = ((tiltDeg - 28f) / 44f).coerceIn(0f, 1f)
+    // Android AXIS_ORIENTATION = 0 points straight UP (-Y screen axis), which is -90° in screen atan2 space
+    val barrelRad = azimuthRad - PI.toFloat() * 0.5f
+    val barrelDeg = barrelRad * 180f / PI.toFloat()
+
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val r = (brushSizePx * 0.5f * zoom).coerceIn(6f, 220f)
-        val strokeColor = if (barrelHeld) Color(0xFFEF4444) else palette.textPrimary.copy(alpha = 0.78f)
-        drawCircle(Color.White.copy(alpha = 0.75f), radius = r + 1.dp.toPx(), center = Offset(x, y), style = Stroke(width = 2.dp.toPx()))
-        drawCircle(strokeColor, radius = r, center = Offset(x, y), style = Stroke(width = 1.4.dp.toPx()))
-        drawLine(strokeColor, Offset(x - 5f, y), Offset(x + 5f, y), strokeWidth = 1.2f)
-        drawLine(strokeColor, Offset(x, y - 5f), Offset(x, y + 5f), strokeWidth = 1.2f)
+        val baseR = (brushSizePx * 0.5f * zoom).coerceIn(5.5f, 220f)
+        // Tilt stretches dry/broad media along the physical S Pen barrel vector matching C++ tiltBoost & nibRoundness
+        val tiltStretch = when {
+            isDryShading && normTilt > 0.04f -> 1f + normTilt * 1.35f
+            isTiltReactive && normTilt > 0.08f -> 1f + normTilt * 0.42f
+            else -> 1f
+        }
+        val tiltFlatten = when {
+            isDryShading && normTilt > 0.04f -> (1f - normTilt * 0.48f).coerceIn(0.32f, 1f)
+            isTiltReactive && normTilt > 0.08f -> (1f - normTilt * 0.20f).coerceIn(0.45f, 1f)
+            else -> 1f
+        }
+        val rx = (baseR * tiltStretch).coerceIn(5.5f, 240f)
+        val ry = (baseR * roundness.coerceIn(0.16f, 1.0f) * tiltFlatten).coerceIn(3.5f, 220f)
+        val effectiveAngleDeg = if (normTilt > 0.05f && isTiltReactive) {
+            if (isDryShading) barrelDeg else nibAngleDeg + (barrelDeg - nibAngleDeg) * (normTilt * 0.72f).coerceIn(0f, 0.72f)
+        } else {
+            nibAngleDeg
+        }
+
+        val strokeColor = when {
+            barrelHeld -> Color(0xFFEF4444)
+            toolMode == ToolMode.EYEDROPPER -> Color(0xFF0EA5E9)
+            isEraser -> Color(0xFFE85D3F)
+            isSmudge -> Color(0xFF06B6D4)
+            else -> palette.textPrimary.copy(alpha = 0.85f)
+        }
+        val dashEffect = when {
+            isEraser -> PathEffect.dashPathEffect(floatArrayOf(9f, 5f))
+            isSmudge -> PathEffect.dashPathEffect(floatArrayOf(4f, 5f))
+            else -> null
+        }
+
+        withTransform({
+            translate(left = x, top = y)
+            rotate(degrees = effectiveAngleDeg, pivot = Offset.Zero)
+        }) {
+            val ovalTopLeft = Offset(-rx, -ry)
+            val ovalSize = Size(rx * 2f, ry * 2f)
+            val haloExpand = 1.1.dp.toPx()
+            drawOval(
+                color = Color.White.copy(alpha = 0.80f),
+                topLeft = Offset(-rx - haloExpand, -ry - haloExpand),
+                size = Size((rx + haloExpand) * 2f, (ry + haloExpand) * 2f),
+                style = Stroke(width = 2.2.dp.toPx()),
+            )
+            drawOval(
+                color = strokeColor,
+                topLeft = ovalTopLeft,
+                size = ovalSize,
+                style = Stroke(width = 1.5.dp.toPx(), pathEffect = dashEffect),
+            )
+            // Orientation nib tick when non-round or tilted so artist reads chisel/shading angle immediately
+            if (roundness < 0.92f || normTilt > 0.08f) {
+                val tickLen = (6.dp.toPx()).coerceAtMost(rx * 0.55f + 4.dp.toPx())
+                drawLine(
+                    color = Color.White.copy(alpha = 0.85f),
+                    start = Offset(rx - 2.dp.toPx(), 0f),
+                    end = Offset(rx + tickLen, 0f),
+                    strokeWidth = 2.6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = strokeColor,
+                    start = Offset(rx - 2.dp.toPx(), 0f),
+                    end = Offset(rx + tickLen, 0f),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        // Precision center dot/crosshair
+        val cross = 4.dp.toPx()
+        drawLine(Color.White.copy(alpha = 0.75f), Offset(x - cross, y), Offset(x + cross, y), strokeWidth = 2.2f)
+        drawLine(Color.White.copy(alpha = 0.75f), Offset(x, y - cross), Offset(x, y + cross), strokeWidth = 2.2f)
+        drawLine(strokeColor, Offset(x - cross, y), Offset(x + cross, y), strokeWidth = 1.2f)
+        drawLine(strokeColor, Offset(x, y - cross), Offset(x, y + cross), strokeWidth = 1.2f)
+
+        // Subtle tilt inclination indicator dot along the physical S Pen barrel direction when shading
+        if (normTilt > 0.10f && toolMode == ToolMode.BRUSH) {
+            val dirLen = (rx + 12.dp.toPx() * normTilt).coerceAtMost(rx + 18.dp.toPx())
+            val tipEnd = Offset(x + cos(barrelRad) * dirLen, y + sin(barrelRad) * dirLen)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.85f),
+                radius = 3.2.dp.toPx(),
+                center = tipEnd,
+            )
+            drawCircle(
+                color = strokeColor.copy(alpha = 0.90f),
+                radius = 2.1.dp.toPx(),
+                center = tipEnd,
+            )
+        }
     }
     if (barrelHeld) {
         Box(
@@ -1092,7 +1514,7 @@ private fun CompanionLabelTile(
 
 
 /**
- * Live Multiplayer Collaborator Cursors Overlay.
+ * Live Multiplayer Collaborator Cursors & Attention Ping Beacon Overlay.
  */
 @Composable
 fun CollabPeerCursorsOverlay(
@@ -1101,40 +1523,174 @@ fun CollabPeerCursorsOverlay(
     canvasH: Int,
     viewportW: Int,
     viewportH: Int,
+    showCursors: Boolean = true,
+    activePing: CollabPingPulse? = null,
 ) {
-    if (participants.isEmpty()) return
+    val hasPeers = showCursors && participants.any { it.active && it.cursorX >= 0f && it.cursorY >= 0f }
+    if (!hasPeers && activePing == null) return
     val cw = canvasW.coerceAtLeast(1).toFloat()
     val ch = canvasH.coerceAtLeast(1).toFloat()
     val vw = viewportW.coerceAtLeast(1).toFloat()
     val vh = viewportH.coerceAtLeast(1).toFloat()
     Box(modifier = Modifier.fillMaxSize()) {
-        participants.filter { it.active && it.cursorX >= 0f && it.cursorY >= 0f }.forEach { peer ->
-            val sx = (peer.cursorX / cw) * vw
-            val sy = (peer.cursorY / ch) * vh
-            val peerColor = Color(peer.colorArgb)
-            Row(
-                modifier = Modifier
-                    .offset { IntOffset(sx.roundToInt(), sy.roundToInt()) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
+        if (hasPeers) {
+            participants.filter { it.active && it.cursorX >= 0f && it.cursorY >= 0f }.forEach { peer ->
+                val sx = (peer.cursorX / cw) * vw
+                val sy = (peer.cursorY / ch) * vh
+                val peerColor = Color(peer.colorArgb)
+                Row(
                     modifier = Modifier
-                        .size(12.dp)
-                        .shadow(3.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(peerColor)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(peerColor)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .offset { IntOffset(sx.roundToInt(), sy.roundToInt()) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(peer.name.take(14), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Box(
+                        modifier = Modifier
+                            .size(if (peer.drawing) 15.dp else 12.dp)
+                            .shadow(3.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(peerColor)
+                            .border(2.dp, Color.White, CircleShape),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(peerColor)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            if (peer.drawing) "${peer.name.take(12)} · Drawing" else peer.name.take(14),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }
+
+        // Animated Canvas Attention Ping Beacon
+        if (activePing != null) {
+            val infinite = rememberInfiniteTransition(label = "collabPingPulse")
+            val pulse by infinite.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 900, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "pingRadius",
+            )
+            val px = if (activePing.x in 0f..1f) activePing.x * vw else (activePing.x / cw) * vw
+            val py = if (activePing.y in 0f..1f) activePing.y * vh else (activePing.y / ch) * vh
+            val pingColor = Color(activePing.colorArgb)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r1 = 16.dp.toPx() + pulse * 52.dp.toPx()
+                val r2 = 10.dp.toPx() + ((pulse + 0.5f) % 1f) * 44.dp.toPx()
+                drawCircle(
+                    color = pingColor.copy(alpha = (1f - pulse).coerceIn(0f, 0.85f)),
+                    radius = r1,
+                    center = Offset(px, py),
+                    style = Stroke(width = 3.dp.toPx()),
+                )
+                drawCircle(
+                    color = pingColor.copy(alpha = (1f - ((pulse + 0.5f) % 1f)).coerceIn(0f, 0.7f)),
+                    radius = r2,
+                    center = Offset(px, py),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+                drawCircle(color = Color.White, radius = 6.dp.toPx(), center = Offset(px, py))
+                drawCircle(color = pingColor, radius = 4.dp.toPx(), center = Offset(px, py))
+            }
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((px + 10.dp.toPx()).roundToInt(), (py - 26.dp.toPx()).roundToInt()) }
+                    .shadow(4.dp, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(pingColor)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    "${activePing.sender.take(12)} pinged",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact Live Co-Drawing HUD Pill shown on canvas while connected to a Draw Together room.
+ */
+@Composable
+fun CollabLiveHudPill(
+    state: CollabRoomState,
+    palette: StudioPalette,
+    onOpenRoom: () -> Unit,
+    onToggleBroadcast: () -> Unit,
+    onPingCanvas: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!state.connected) return
+    Row(
+        modifier = modifier
+            .shadow(10.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.panelStrong.copy(alpha = 0.94f))
+            .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenRoom)
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF10B981)),
+            )
+            Text(
+                "${state.roomCode} (${state.participants.size + 1}/${state.maxSeats})",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+            )
+            if (state.unreadCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        if (state.unreadCount > 9) "9+" else "${state.unreadCount}",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+        StudioChip(
+            label = if (state.broadcastMyStrokes) "Live" else "View",
+            selected = state.broadcastMyStrokes,
+            palette = palette,
+            onClick = onToggleBroadcast,
+        )
+        StudioChip(
+            label = "Ping",
+            selected = false,
+            palette = palette,
+            onClick = onPingCanvas,
+        )
     }
 }

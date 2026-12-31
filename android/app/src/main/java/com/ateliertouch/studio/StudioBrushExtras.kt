@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -30,7 +31,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,12 +49,26 @@ private data class TestPadDab(
     val x: Float,
     val y: Float,
     val radius: Float,
+    val roundness: Float,
+    val angleDeg: Float,
+    val hardness: Float,
     val alpha: Float,
     val color: Color,
 )
 
+private fun shiftColorHue(argb: Int, hueDeltaDeg: Float): Color {
+    if (abs(hueDeltaDeg) < 0.5f) return Color(argb)
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(argb, hsv)
+    hsv[0] = ((hsv[0] + hueDeltaDeg) % 360f + 360f) % 360f
+    val shifted = android.graphics.Color.HSVToColor(255, hsv)
+    return Color(shifted)
+}
+
 /**
  * Live Pressure-Sensitive Brush Test Pad embedded inside BrushStudioModal.
+ * Renders real nib roundness, nib angle + jitter, soft hardness falloff, spacing, scatter,
+ * size/opacity/hue jitter, entry taper, and dash style directly as sliders are adjusted.
  */
 @Composable
 fun BrushStudioTestPad(
@@ -62,6 +79,7 @@ fun BrushStudioTestPad(
     val dabs = remember { mutableStateListOf<TestPadDab>() }
     val latestTuning by rememberUpdatedState(tuning)
     val latestColor by rememberUpdatedState(colorArgb)
+    val isEraser = tuning.brushId == "eraser"
 
     Column(
         modifier = Modifier
@@ -77,14 +95,25 @@ fun BrushStudioTestPad(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "LIVE PRESSURE TEST PAD",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.textSecondary,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    "LIVE BRUSH PAD",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textSecondary,
+                )
+                Text(
+                    "${tuning.size.roundToInt()}px · ${(tuning.opacity * 100f).roundToInt()}%",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.accent,
+                )
+            }
             StudioChip(
-                label = "Clear Pad",
+                label = "Clear",
                 selected = false,
                 palette = palette,
                 onClick = { dabs.clear() },
@@ -93,7 +122,7 @@ fun BrushStudioTestPad(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp)
+                .height(114.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (palette.isDark) Color(0xFF1D202A) else Color.White)
                 .border(1.dp, palette.border, RoundedCornerShape(10.dp))
@@ -101,7 +130,10 @@ fun BrushStudioTestPad(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var prev = down.position
-                        var rng = 0x5EED1234
+                        var strokeDist = 0f
+                        var dashAccum = 0f
+                        var rng = (System.nanoTime().toInt() xor 0x5EED1234)
+                        if (rng == 0) rng = 0x5EED1234
                         fun nextRand(): Float {
                             rng = rng xor (rng shl 13)
                             rng = rng xor (rng ushr 17)
@@ -110,28 +142,61 @@ fun BrushStudioTestPad(
                         }
                         fun stampLine(a: Offset, b: Offset, pressure: Float) {
                             val t = latestTuning
-                            val p = if (pressure > 0.02f) pressure.coerceIn(0.08f, 1.0f) else 0.72f
-                            val baseR = (t.size * 0.28f * (0.35f + 0.65f * p)).coerceIn(2f, 28f)
-                            val step = (baseR * t.spacing.coerceIn(0.08f, 0.9f)).coerceAtLeast(1.8f)
-                            val dist = hypot(b.x - a.x, b.y - a.y)
+                            val p = if (pressure > 0.02f) pressure.coerceIn(0.08f, 1.0f) else 0.78f
+                            val segDx = b.x - a.x
+                            val segDy = b.y - a.y
+                            val dist = hypot(segDx, segDy)
+                            val strokeAngleDeg = if (dist > 0.5f) (atan2(segDy, segDx) * 180f / PI.toFloat()) else 0f
+                            val baseR = (t.size * 0.30f * (0.32f + 0.68f * p)).coerceIn(2.0f, 30f)
+                            val step = (baseR * 2f * t.spacing.coerceIn(0.05f, 1.1f)).coerceAtLeast(1.6f)
                             val count = max(1, (dist / step).toInt())
-                            val c = Color(latestColor)
+                            val baseArgb = if (t.brushId == "eraser") {
+                                if (palette.isDark) 0xFF1D202A.toInt() else 0xFFFFFFFF.toInt()
+                            } else {
+                                latestColor
+                            }
                             for (i in 0..count) {
                                 val u = i.toFloat() / count
-                                val jx = (nextRand() - 0.5f) * t.scatter * baseR * 2.2f
-                                val jy = (nextRand() - 0.5f) * t.scatter * baseR * 2.2f
-                                val grainMod = 1f - t.grainAmount * 0.45f * nextRand()
-                                val alpha = (t.opacity * t.flow * (0.35f + 0.65f * p) * grainMod).coerceIn(0.05f, 1f)
+                                strokeDist += if (count > 0) dist / count else 0f
+                                dashAccum += if (count > 0) dist / count else 0f
+                                // Respect dashed / dotted stroke styles
+                                if (t.dashStyle == 1) {
+                                    val cycle = (baseR * 5.0f).coerceAtLeast(16f)
+                                    if ((dashAccum % cycle) > cycle * 0.58f) continue
+                                } else if (t.dashStyle == 2) {
+                                    val cycle = (baseR * 3.0f).coerceAtLeast(10f)
+                                    if ((dashAccum % cycle) > cycle * 0.30f) continue
+                                }
+                                // Smooth entry taper
+                                val taperDist = (t.taper * 46f).coerceAtLeast(1f)
+                                val taperMul = if (t.taper > 0.02f) {
+                                    val x = (strokeDist / taperDist).coerceIn(0.18f, 1f)
+                                    x * x * (3f - 2f * x)
+                                } else 1f
+                                val sizeJit = 1f - t.sizeJitter * 0.72f * nextRand()
+                                val dabR = (baseR * taperMul * sizeJit).coerceIn(1.2f, 32f)
+                                val jx = (nextRand() - 0.5f) * t.scatter * baseR * 2.4f
+                                val jy = (nextRand() - 0.5f) * t.scatter * baseR * 2.4f
+                                val grainMod = 1f - t.grainAmount * 0.42f * nextRand()
+                                val opJit = 1f - t.opacityJitter * 0.70f * nextRand()
+                                val alpha = (t.opacity * t.flow * (0.35f + 0.65f * p) * grainMod * opJit).coerceIn(0.05f, 1f)
+                                val angJit = (nextRand() - 0.5f) * t.angleJitter * 360f
+                                val dabAngle = t.angleDeg + angJit + if (t.roundness < 0.75f) strokeAngleDeg * 0.25f else 0f
+                                val hueDelta = (nextRand() - 0.5f) * t.hueJitter * 180f
+                                val dabColor = if (t.brushId == "eraser") Color(baseArgb) else shiftColorHue(baseArgb, hueDelta)
                                 dabs.add(
                                     TestPadDab(
-                                        x = a.x + (b.x - a.x) * u + jx,
-                                        y = a.y + (b.y - a.y) * u + jy,
-                                        radius = baseR,
+                                        x = a.x + segDx * u + jx,
+                                        y = a.y + segDy * u + jy,
+                                        radius = dabR,
+                                        roundness = t.roundness.coerceIn(0.15f, 1f),
+                                        angleDeg = dabAngle,
+                                        hardness = t.hardness.coerceIn(0.05f, 1f),
                                         alpha = alpha,
-                                        color = c,
+                                        color = dabColor,
                                     ),
                                 )
-                                if (dabs.size > 1600) dabs.removeAt(0)
+                                if (dabs.size > 1800) dabs.removeAt(0)
                             }
                         }
                         stampLine(prev, prev, down.pressure)
@@ -147,26 +212,52 @@ fun BrushStudioTestPad(
                 },
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // Subtle baseline guide
+                // Subtle sketchbook dot grid + baseline guide
+                val dotColor = palette.border.copy(alpha = 0.65f)
+                val gridStep = 18.dp.toPx()
+                var gx = gridStep
+                while (gx < size.width) {
+                    var gy = gridStep
+                    while (gy < size.height) {
+                        drawCircle(dotColor, radius = 1f, center = Offset(gx, gy))
+                        gy += gridStep
+                    }
+                    gx += gridStep
+                }
                 drawLine(
-                    color = palette.border,
+                    color = palette.border.copy(alpha = 0.75f),
                     start = Offset(12f, size.height * 0.5f),
                     end = Offset(size.width - 12f, size.height * 0.5f),
                     strokeWidth = 1f,
                 )
                 dabs.forEach { d ->
-                    drawCircle(
-                        color = d.color.copy(alpha = d.alpha * (0.45f + 0.55f * tuning.hardness)),
-                        radius = d.radius,
-                        center = Offset(d.x, d.y),
-                    )
+                    val rx = d.radius
+                    val ry = (d.radius * d.roundness).coerceAtLeast(1f)
+                    androidx.compose.ui.graphics.drawscope.withTransform({
+                        translate(left = d.x, top = d.y)
+                        rotate(degrees = d.angleDeg, pivot = Offset.Zero)
+                        scale(scaleX = 1f, scaleY = ry / rx.coerceAtLeast(0.5f), pivot = Offset.Zero)
+                    }) {
+                        if (d.hardness < 0.85f) {
+                            val softBrush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                0.0f to d.color.copy(alpha = d.alpha),
+                                d.hardness.coerceIn(0.08f, 0.84f) to d.color.copy(alpha = d.alpha * 0.82f),
+                                1.0f to d.color.copy(alpha = 0f),
+                                center = Offset.Zero,
+                                radius = rx.coerceAtLeast(1.5f),
+                            )
+                            drawCircle(brush = softBrush, radius = rx, center = Offset.Zero)
+                        } else {
+                            drawCircle(color = d.color.copy(alpha = d.alpha), radius = rx, center = Offset.Zero)
+                        }
+                    }
                 }
             }
             if (dabs.isEmpty()) {
                 Text(
-                    "Draw here with S Pen or finger to test dynamics",
+                    if (isEraser) "Draw here to test eraser tip & hardness" else "Sketch here with S Pen or finger to test live edits",
                     fontSize = 11.sp,
-                    color = palette.textSecondary.copy(alpha = 0.7f),
+                    color = palette.textSecondary.copy(alpha = 0.72f),
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
@@ -673,7 +764,29 @@ private val CURATED_ONLINE_PACKS = listOf(
 )
 
 /**
- * Online Community Brush Browser Modal.
+ * Applies a smooth circular feather to an extracted 96x96 alpha mask so arbitrary online
+ * textures paint organically without square borders.
+ */
+private fun featherTipMask96(raw: ByteArray, size: Int = 96): ByteArray {
+    if (raw.size != size * size) return raw
+    val out = ByteArray(raw.size)
+    val half = size * 0.5f
+    for (y in 0 until size) {
+        val ny = (y + 0.5f - half) / half
+        for (x in 0 until size) {
+            val nx = (x + 0.5f - half) / half
+            val r = hypot(nx, ny)
+            val edge = ((1f - r) / 0.28f).coerceIn(0f, 1f)
+            val smooth = edge * edge * (3f - 2f * edge)
+            val a = (raw[y * size + x].toInt() and 0xFF)
+            out[y * size + x] = (a * smooth).roundToInt().coerceIn(0, 255).toByte()
+        }
+    }
+    return out
+}
+
+/**
+ * Online Community Brush Browser Modal (Curated Packs + Live Online Brush Tip Search).
  */
 @Composable
 fun OnlineBrushBrowserModal(
@@ -682,15 +795,57 @@ fun OnlineBrushBrowserModal(
     onInstallAndUse: (String, BrushTuningState, ByteArray, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var modeTab by remember { mutableStateOf("curated") } // "curated" | "online"
     var filterTag by remember { mutableStateOf("All") }
     val tags = listOf("All", "Sketch", "Ink", "Paint", "Nature", "FX", "Gesture")
     val filtered = CURATED_ONLINE_PACKS.filter { filterTag == "All" || it.tag == filterTag }
+
+    val onlinePresets = listOf(
+        "Ink Splatter" to "ink splatter silhouette brush texture",
+        "Foliage" to "leaf silhouette texture botanical",
+        "Watercolor" to "watercolor wash splash texture paper",
+        "Chalk / Charcoal" to "charcoal smudge grunge texture",
+        "Clouds" to "cloud silhouette soft sky texture",
+        "Bristles" to "paint brush stroke bristle texture",
+    )
+    var onlineQuery by remember { mutableStateOf("ink splatter brush texture") }
+    var onlinePresetLabel by remember { mutableStateOf("Ink Splatter") }
+    var onlineResults by remember { mutableStateOf<List<OnlineReferenceItem>>(emptyList()) }
+    var onlineLoading by remember { mutableStateOf(false) }
+    var onlineStatus by remember { mutableStateOf<String?>(null) }
+    var installingItemId by remember { mutableStateOf<String?>(null) }
+    val thumbBitmaps = remember { mutableStateMapOf<String, Bitmap?>() }
+
+    fun triggerOnlineSearch(q: String) {
+        val clean = q.trim().ifBlank { "ink splatter brush texture" }
+        onlineLoading = true
+        onlineStatus = null
+        OnlineReferenceFetcher.searchAsync("commons", "All", clean, 1) { items, err ->
+            if (items.isNotEmpty()) {
+                onlineResults = items
+                onlineLoading = false
+                onlineStatus = null
+            } else {
+                OnlineReferenceFetcher.searchAsync("openverse", "All", clean, 1) { ovItems, ovErr ->
+                    onlineResults = ovItems
+                    onlineLoading = false
+                    onlineStatus = if (ovItems.isEmpty()) (ovErr ?: err ?: "No brush textures found") else null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(modeTab) {
+        if (modeTab == "online" && onlineResults.isEmpty() && !onlineLoading) {
+            triggerOnlineSearch(onlineQuery)
+        }
+    }
 
     StudioModalBackdrop(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .widthIn(min = 320.dp, max = 460.dp)
-                .heightIn(max = 560.dp)
+                .heightIn(max = 600.dp)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
@@ -700,61 +855,248 @@ fun OnlineBrushBrowserModal(
         ) {
             StudioModalHeader(
                 title = "Community Brush Browser",
-                subtitle = "1-tap install into your native C++ brush engine",
+                subtitle = if (modeTab == "curated") {
+                    "1-tap install into your native C++ brush engine"
+                } else {
+                    "Search Wikimedia & Openverse textures as 96×96 stamp tips"
+                },
                 palette = palette,
                 onClose = onDismiss,
             )
+
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                tags.forEach { t ->
-                    StudioChip(label = t, selected = filterTag == t, palette = palette, onClick = { filterTag = t })
-                }
+                StudioChip(
+                    label = "Curated Packs",
+                    selected = modeTab == "curated",
+                    palette = palette,
+                    onClick = { modeTab = "curated" },
+                    modifier = Modifier.weight(1f),
+                )
+                StudioChip(
+                    label = "Online Stamp Tips",
+                    selected = modeTab == "online",
+                    palette = palette,
+                    onClick = { modeTab = "online" },
+                    modifier = Modifier.weight(1f),
+                )
             }
-            Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                filtered.forEach { pack ->
-                    val installed = installedIds.contains(pack.id)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.surfaceMuted)
-                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(pack.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                            Text("by ${pack.author} • ${pack.tag}", fontSize = 10.sp, color = palette.accent, fontWeight = FontWeight.Medium)
-                            Text(pack.description, fontSize = 11.sp, color = palette.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+            if (modeTab == "curated") {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.forEach { t ->
+                        StudioChip(label = t, selected = filterTag == t, palette = palette, onClick = { filterTag = t })
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    filtered.forEach { pack ->
+                        val installed = installedIds.contains(pack.id)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(pack.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text("by ${pack.author} • ${pack.tag}", fontSize = 10.sp, color = palette.accent, fontWeight = FontWeight.Medium)
+                                Text(pack.description, fontSize = 11.sp, color = palette.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            StudioChip(
+                                label = if (installed) "Use" else "Install",
+                                selected = !installed,
+                                palette = palette,
+                                onClick = {
+                                    val tuning = BrushTuningState(
+                                        brushId = pack.baseBrushId,
+                                        size = pack.size,
+                                        opacity = pack.opacity,
+                                        flow = 0.90f,
+                                        hardness = pack.hardness,
+                                        spacing = pack.spacing,
+                                        scatter = pack.scatter,
+                                        taper = 0.55f,
+                                        grainAmount = pack.grain,
+                                        wetMix = pack.wetMix,
+                                        kmMix = pack.wetMix > 0.1f,
+                                    )
+                                    val tip = ProceduralTipGrainFactory.generateTipAlpha(pack.tipPresetIndex)
+                                    onInstallAndUse(pack.id, tuning, tip, pack.title)
+                                },
+                            )
                         }
+                    }
+                }
+            } else {
+                // Online Stamp Tip Search
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicTextField(
+                        value = onlineQuery,
+                        onValueChange = { onlineQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioChip(
+                        label = if (onlineLoading) "..." else "Search",
+                        selected = true,
+                        palette = palette,
+                        onClick = {
+                            onlinePresetLabel = ""
+                            triggerOnlineSearch(onlineQuery)
+                        },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    onlinePresets.forEach { (label, query) ->
                         StudioChip(
-                            label = if (installed) "Use" else "Install",
-                            selected = !installed,
+                            label = label,
+                            selected = onlinePresetLabel == label,
                             palette = palette,
                             onClick = {
-                                val tuning = BrushTuningState(
-                                    brushId = pack.baseBrushId,
-                                    size = pack.size,
-                                    opacity = pack.opacity,
-                                    flow = 0.90f,
-                                    hardness = pack.hardness,
-                                    spacing = pack.spacing,
-                                    scatter = pack.scatter,
-                                    taper = 0.55f,
-                                    grainAmount = pack.grain,
-                                    wetMix = pack.wetMix,
-                                    kmMix = pack.wetMix > 0.1f,
-                                )
-                                val tip = ProceduralTipGrainFactory.generateTipAlpha(pack.tipPresetIndex)
-                                onInstallAndUse(pack.id, tuning, tip, pack.title)
+                                onlinePresetLabel = label
+                                onlineQuery = query
+                                triggerOnlineSearch(query)
                             },
                         )
+                    }
+                }
+
+                if (onlineStatus != null) {
+                    Text(onlineStatus ?: "", fontSize = 11.sp, color = palette.textSecondary)
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onlineLoading && onlineResults.isEmpty()) {
+                        Text(
+                            "Searching open-licensed brush textures...",
+                            fontSize = 11.sp,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(vertical = 18.dp),
+                        )
+                    }
+                    onlineResults.forEach { item ->
+                        val bmp = thumbBitmaps[item.id]
+                        LaunchedEffect(item.id) {
+                            if (item.thumbUrl.isNotBlank() && !thumbBitmaps.containsKey(item.id)) {
+                                OnlineReferenceFetcher.loadThumbAsync(item.thumbUrl) { loaded ->
+                                    thumbBitmaps[item.id] = loaded
+                                }
+                            }
+                        }
+                        val isInstalling = installingItemId == item.id
+                        val isInstalled = installedIds.contains(item.id)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.panelStrong)
+                                    .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (bmp != null && !bmp.isRecycled) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text("...", fontSize = 10.sp, color = palette.textSecondary)
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    item.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${item.sourceLabel} · ${item.license}",
+                                    fontSize = 10.sp,
+                                    color = palette.accent,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            StudioChip(
+                                label = when {
+                                    isInstalling -> "Loading..."
+                                    isInstalled -> "Use Tip"
+                                    else -> "Use as Tip"
+                                },
+                                selected = !isInstalled,
+                                palette = palette,
+                                onClick = {
+                                    if (isInstalling) return@StudioChip
+                                    installingItemId = item.id
+                                    OnlineReferenceFetcher.loadFullAsync(item) { fullBmp ->
+                                        installingItemId = null
+                                        if (fullBmp != null && !fullBmp.isRecycled) {
+                                            val rawMask = ProceduralTipGrainFactory.extractAlphaFromBitmap(fullBmp, 96)
+                                            fullBmp.recycle()
+                                            val feathered = featherTipMask96(rawMask, 96)
+                                            val tuning = BrushTuningState(
+                                                brushId = "acrylic",
+                                                size = 44f,
+                                                opacity = 0.88f,
+                                                flow = 0.85f,
+                                                hardness = 0.55f,
+                                                spacing = 0.28f,
+                                                scatter = 0.22f,
+                                                taper = 0.35f,
+                                                grainAmount = 0.32f,
+                                                wetMix = 0.12f,
+                                                kmMix = false,
+                                                angleJitter = 0.45f,
+                                                sizeJitter = 0.18f,
+                                            )
+                                            onInstallAndUse(item.id, tuning, feathered, item.title.take(24))
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

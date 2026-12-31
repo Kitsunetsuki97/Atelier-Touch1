@@ -140,6 +140,7 @@ void applyEffectToRgbaBuffer(
 
 /**
  * Evaluates procedural coverage (0..1) for a stamp kernel at normalized local coords (lx, ly in [-1, 1]).
+ * radiusPx provides exact pixel-scale anti-aliasing width so kernels stay crisp and smooth at any brush size.
  */
 float evalStampKernel(
     StampKernel kernel,
@@ -148,7 +149,8 @@ float evalStampKernel(
     float hardness,
     float jitterSeed,
     int32_t px,
-    int32_t py
+    int32_t py,
+    float radiusPx = 16.0f
 ) noexcept;
 
 } // namespace atelier

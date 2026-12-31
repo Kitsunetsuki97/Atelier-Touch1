@@ -1,10 +1,16 @@
 package com.ateliertouch.studio
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.Executors
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
@@ -355,7 +363,8 @@ fun CloudSyncModal(
 
 /**
  * Pure Kotlin RFC 6455 WebSocket Client for Live Multiplayer Co-Drawing Rooms.
- * Speaks the exact JSON protocol used by src/utils/collabClient.ts.
+ * Uses a single dedicated ordered write executor (zero per-packet thread spawning)
+ * and supports live strokes, cursors, attention pings, artist badge updates, and chat.
  */
 class NativeCollabSocketClient(
     private val onConnected: (String) -> Unit,
@@ -363,16 +372,23 @@ class NativeCollabSocketClient(
     private val onPeerUpdate: (CollabParticipant) -> Unit,
     private val onRemoteStroke: (Int, Float, Float, Float, Float, Float, Float) -> Unit,
     private val onChat: (CollabChatMessage) -> Unit,
+    private val onPeerLeft: (String) -> Unit = {},
+    private val onPing: (CollabPingPulse) -> Unit = {},
+    private val onRoomLockChanged: (Boolean) -> Unit = {},
 ) {
     @Volatile private var socket: Socket? = null
     @Volatile private var outStream: OutputStream? = null
     @Volatile private var running = false
     private val writeLock = Any()
+    private val writeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AtelierCollabWrite").apply { isDaemon = true }
+    }
+    private val maskRng = SecureRandom()
 
     val isConnected: Boolean get() = running && socket?.isConnected == true
 
     fun connect(wsUrl: String, roomCode: String, displayName: String, colorArgb: Int) {
-        disconnect()
+        disconnectSocketOnly()
         running = true
         thread(name = "AtelierCollabWS", isDaemon = true) {
             try {
@@ -387,6 +403,7 @@ class NativeCollabSocketClient(
                 } else {
                     Socket(host, port)
                 }
+                sock.tcpNoDelay = true
                 sock.soTimeout = 0
                 socket = sock
                 val os = sock.getOutputStream()
@@ -394,7 +411,7 @@ class NativeCollabSocketClient(
                 val ins = BufferedInputStream(sock.getInputStream())
 
                 // RFC 6455 Upgrade Handshake
-                val keyBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                val keyBytes = ByteArray(16).also { maskRng.nextBytes(it) }
                 val secKey = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
                 val req = buildString {
                     append("GET $path HTTP/1.1\r\n")
@@ -422,15 +439,16 @@ class NativeCollabSocketClient(
 
                 // Send join message
                 val hexColor = String.format("#%06X", colorArgb and 0xFFFFFF)
+                val normalizedRoom = roomCode.trim().uppercase(Locale.US)
                 sendJson(
                     JSONObject().apply {
                         put("type", "join")
-                        put("roomId", roomCode.trim().uppercase(Locale.US))
+                        put("roomId", normalizedRoom)
                         put("name", displayName.ifBlank { "Artist" })
                         put("color", hexColor)
                     },
                 )
-                onConnected("Connected to room ${roomCode.trim().uppercase(Locale.US)}")
+                onConnected("Connected to room $normalizedRoom")
 
                 // Frame read loop
                 while (running) {
@@ -452,12 +470,13 @@ class NativeCollabSocketClient(
         }
     }
 
-    fun sendCursor(x: Float, y: Float) {
+    fun sendCursor(x: Float, y: Float, drawing: Boolean = false) {
         if (!isConnected) return
         sendJson(JSONObject().apply {
             put("type", "cursor")
             put("x", x)
             put("y", y)
+            put("drawing", drawing)
         })
     }
 
@@ -472,38 +491,76 @@ class NativeCollabSocketClient(
         })
     }
 
-    fun sendChat(sender: String, text: String) {
+    fun sendChat(sender: String, text: String, colorArgb: Int = 0xFFE85D3F.toInt()) {
         if (!isConnected || text.isBlank()) return
         sendJson(JSONObject().apply {
             put("type", "chat")
             put("sender", sender)
+            put("color", String.format("#%06X", colorArgb and 0xFFFFFF))
             put("text", text.trim())
         })
     }
 
-    fun disconnect() {
+    fun sendPing(sender: String, colorArgb: Int, x: Float, y: Float) {
+        if (!isConnected) return
+        sendJson(JSONObject().apply {
+            put("type", "ping")
+            put("sender", sender)
+            put("color", String.format("#%06X", colorArgb and 0xFFFFFF))
+            put("x", x)
+            put("y", y)
+        })
+    }
+
+    fun sendProfileUpdate(displayName: String, colorArgb: Int) {
+        if (!isConnected) return
+        sendJson(JSONObject().apply {
+            put("type", "profile")
+            put("name", displayName.ifBlank { "Artist" })
+            put("color", String.format("#%06X", colorArgb and 0xFFFFFF))
+        })
+    }
+
+    fun sendRoomLock(locked: Boolean) {
+        if (!isConnected) return
+        sendJson(JSONObject().apply {
+            put("type", "room_lock")
+            put("locked", locked)
+        })
+    }
+
+    private fun disconnectSocketOnly() {
         running = false
         try { socket?.close() } catch (_: Throwable) {}
         socket = null
         outStream = null
     }
 
+    fun disconnect() {
+        if (isConnected) {
+            sendJson(JSONObject().apply { put("type", "leave") })
+        }
+        disconnectSocketOnly()
+    }
+
     private fun sendJson(obj: JSONObject) {
         val payload = obj.toString().toByteArray(Charsets.UTF_8)
-        thread(isDaemon = true) {
-            synchronized(writeLock) {
-                val os = outStream ?: return@synchronized
-                try {
-                    writeMaskedFrame(os, 0x1, payload)
-                } catch (_: Throwable) {
-                    running = false
+        try {
+            writeExecutor.execute {
+                synchronized(writeLock) {
+                    val os = outStream ?: return@synchronized
+                    try {
+                        writeMaskedFrame(os, 0x1, payload)
+                    } catch (_: Throwable) {
+                        running = false
+                    }
                 }
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun writeMaskedFrame(os: OutputStream, opcode: Int, payload: ByteArray) {
-        val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+        val mask = ByteArray(4).also { maskRng.nextBytes(it) }
         val baos = ByteArrayOutputStream(payload.size + 14)
         baos.write(0x80 or (opcode and 0x0F))
         val len = payload.size
@@ -577,8 +634,8 @@ class NativeCollabSocketClient(
         try {
             val obj = JSONObject(raw)
             when (obj.optString("type")) {
-                "cursor" -> {
-                    val peerId = obj.optString("peerId", obj.optString("sender", "peer"))
+                "cursor", "cursor:update" -> {
+                    val peerId = obj.optString("peerId", obj.optString("clientId", obj.optString("sender", "peer")))
                     val name = obj.optString("name", "Peer")
                     val color = parseHexColor(obj.optString("color", "#E85D3F"))
                     onPeerUpdate(
@@ -589,6 +646,7 @@ class NativeCollabSocketClient(
                             cursorX = obj.optDouble("x", -1.0).toFloat(),
                             cursorY = obj.optDouble("y", -1.0).toFloat(),
                             active = true,
+                            drawing = obj.optBoolean("drawing", false),
                         ),
                     )
                 }
@@ -608,11 +666,32 @@ class NativeCollabSocketClient(
                             sender = obj.optString("sender", "Peer"),
                             text = obj.optString("text", ""),
                             timestampMs = System.currentTimeMillis(),
+                            colorArgb = parseHexColor(obj.optString("color", "#2563EB")),
+                            isSelf = false,
                         ),
                     )
                 }
-                "peer_joined", "join" -> {
-                    val peerId = obj.optString("peerId", obj.optString("name", "peer"))
+                "ping", "cursor:ping" -> {
+                    onPing(
+                        CollabPingPulse(
+                            id = System.currentTimeMillis(),
+                            sender = obj.optString("sender", obj.optString("name", "Partner")),
+                            colorArgb = parseHexColor(obj.optString("color", "#E85D3F")),
+                            x = obj.optDouble("x", 0.5).toFloat(),
+                            y = obj.optDouble("y", 0.5).toFloat(),
+                            createdAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                "room_lock", "room:lock" -> {
+                    onRoomLockChanged(obj.optBoolean("locked", false))
+                }
+                "peer_left", "leave" -> {
+                    val peerId = obj.optString("peerId", obj.optString("clientId", ""))
+                    if (peerId.isNotBlank()) onPeerLeft(peerId)
+                }
+                "peer_joined", "join", "profile" -> {
+                    val peerId = obj.optString("peerId", obj.optString("clientId", obj.optString("name", "peer")))
                     val name = obj.optString("name", "Artist")
                     val color = parseHexColor(obj.optString("color", "#0EA5E9"))
                     onPeerUpdate(CollabParticipant(peerId = peerId, name = name, colorArgb = color, active = true))
@@ -632,8 +711,27 @@ class NativeCollabSocketClient(
     }
 }
 
+private val COLLAB_BADGE_SWATCHES = listOf(
+    0xFFE85D3F.toInt(),
+    0xFF2563EB.toInt(),
+    0xFF10B981.toInt(),
+    0xFF8B5CF6.toInt(),
+    0xFFF59E0B.toInt(),
+    0xFFEC4899.toInt(),
+)
+
+private val COLLAB_QUICK_CHATS = listOf(
+    "Nice line!",
+    "Look here",
+    "Switching brush",
+    "Ready!",
+    "Undo that?",
+)
+
 /**
- * Live Multiplayer Co-Drawing Room Modal.
+ * Live Multiplayer Co-Drawing ("Draw Together") Modal — Artist badge color,
+ * Copy/Share Room Code, Cursor/Broadcast/Receive/Lock/Mute controls, Canvas Ping,
+ * Quick Chat reactions, and collapsible Advanced Relay URL.
  */
 @Composable
 fun CollabRoomModal(
@@ -644,31 +742,65 @@ fun CollabRoomModal(
     onDisconnect: () -> Unit,
     onSendChat: (String) -> Unit,
     onDismiss: () -> Unit,
+    onUpdateOptions: ((CollabRoomState) -> Unit)? = null,
+    onSendPing: (() -> Unit)? = null,
+    onClearChat: (() -> Unit)? = null,
 ) {
-    var serverUrl by remember { mutableStateOf(state.serverUrl) }
-    var roomCode by remember { mutableStateOf(state.roomCode) }
-    var displayName by remember { mutableStateOf(state.selfName) }
+    val context = LocalContext.current
+    var serverUrl by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
+    var roomCode by remember(state.roomCode) { mutableStateOf(state.roomCode) }
+    var displayName by remember(state.selfName) { mutableStateOf(state.selfName) }
     var chatDraft by remember { mutableStateOf("") }
+    var showAdvancedUrl by remember { mutableStateOf(false) }
+    var copiedBadge by remember { mutableStateOf(false) }
+
+    fun copyRoomCode() {
+        val code = roomCode.trim().uppercase(Locale.US)
+        if (code.isBlank()) return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Atelier Room Code", code))
+        copiedBadge = true
+    }
+
+    fun shareRoomInvite() {
+        val code = roomCode.trim().uppercase(Locale.US)
+        if (code.isBlank()) return
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Draw Together in Atelier Touch")
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Join my Atelier Touch live canvas! Room Code: $code",
+                )
+            }
+            context.startActivity(Intent.createChooser(intent, "Invite Artist"))
+        } catch (_: Throwable) {}
+    }
 
     StudioModalBackdrop(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
-                .widthIn(min = 320.dp, max = 460.dp)
-                .heightIn(max = 580.dp)
+                .widthIn(min = 324.dp, max = 480.dp)
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.84f)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
                 .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             StudioModalHeader(
-                title = "Live Co-Drawing Room",
-                subtitle = state.statusNote,
+                title = "Draw Together",
+                subtitle = if (state.connected) {
+                    "Live · Room ${state.roomCode} · ${state.participants.size + 1}/${state.maxSeats} artists"
+                } else state.statusNote,
                 palette = palette,
                 onClose = onDismiss,
             )
 
+            // Room Code + Artist Name
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("ROOM CODE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
@@ -682,7 +814,10 @@ fun CollabRoomModal(
                     ) {
                         BasicTextField(
                             value = roomCode,
-                            onValueChange = { roomCode = it.uppercase(Locale.US); onUpdateConfig(serverUrl, roomCode, displayName) },
+                            onValueChange = {
+                                roomCode = it.uppercase(Locale.US).replace(Regex("[^A-Z0-9\\-]"), "").take(14)
+                                onUpdateConfig(serverUrl, roomCode, displayName)
+                            },
                             singleLine = true,
                             textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold),
                             modifier = Modifier.fillMaxWidth(),
@@ -701,7 +836,10 @@ fun CollabRoomModal(
                     ) {
                         BasicTextField(
                             value = displayName,
-                            onValueChange = { displayName = it; onUpdateConfig(serverUrl, roomCode, displayName) },
+                            onValueChange = {
+                                displayName = it.take(24)
+                                onUpdateConfig(serverUrl, roomCode, displayName)
+                            },
                             singleLine = true,
                             textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
                             modifier = Modifier.fillMaxWidth(),
@@ -710,71 +848,239 @@ fun CollabRoomModal(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("WEBSOCKET RELAY URL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.surfaceMuted)
-                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    BasicTextField(
-                        value = serverUrl,
-                        onValueChange = { serverUrl = it; onUpdateConfig(serverUrl, roomCode, displayName) },
-                        singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                        modifier = Modifier.fillMaxWidth(),
+            // Artist Color Badge Row + Copy / Share / Advanced URL toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("BADGE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
+                    COLLAB_BADGE_SWATCHES.forEach { argb ->
+                        val selected = state.selfColorArgb == argb
+                        Box(
+                            modifier = Modifier
+                                .size(if (selected) 22.dp else 18.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) palette.textPrimary else Color.White.copy(alpha = 0.7f),
+                                    shape = CircleShape,
+                                )
+                                .clickable {
+                                    onUpdateOptions?.invoke(state.copy(selfColorArgb = argb))
+                                },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    StudioChip(
+                        label = if (copiedBadge) "Copied" else "Copy",
+                        selected = copiedBadge,
+                        palette = palette,
+                        onClick = { copyRoomCode() },
+                    )
+                    StudioChip(
+                        label = "Share",
+                        selected = false,
+                        palette = palette,
+                        onClick = { shareRoomInvite() },
+                    )
+                    StudioChip(
+                        label = "Relay",
+                        selected = showAdvancedUrl,
+                        palette = palette,
+                        onClick = { showAdvancedUrl = !showAdvancedUrl },
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Collapsible Advanced Relay Server URL
+            if (showAdvancedUrl) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("WEBSOCKET RELAY URL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        BasicTextField(
+                            value = serverUrl,
+                            onValueChange = { serverUrl = it; onUpdateConfig(serverUrl, roomCode, displayName) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            // Primary Room Connection Action Row
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 if (!state.connected) {
                     StudioChip(
-                        label = if (state.connecting) "Connecting..." else "Join Live Room",
+                        label = if (state.connecting) "Connecting..." else "Join / Create Room",
                         selected = true,
                         palette = palette,
                         onClick = { onConnect(serverUrl, roomCode, displayName) },
                         modifier = Modifier.weight(1f),
                     )
                     StudioChip(
-                        label = "Random Room",
+                        label = "New Code",
                         selected = false,
                         palette = palette,
                         onClick = {
                             roomCode = "ART-${(1000..9999).random()}"
+                            copiedBadge = false
                             onUpdateConfig(serverUrl, roomCode, displayName)
                         },
                     )
                 } else {
+                    if (onSendPing != null) {
+                        StudioChip(
+                            label = "Ping Canvas",
+                            selected = true,
+                            palette = palette,
+                            onClick = onSendPing,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     StudioChip(
-                        label = "Leave Room",
+                        label = "Reconnect",
+                        selected = false,
+                        palette = palette,
+                        onClick = { onConnect(serverUrl, roomCode, displayName) },
+                    )
+                    StudioChip(
+                        label = "Leave",
                         selected = false,
                         palette = palette,
                         onClick = onDisconnect,
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
 
-            if (state.participants.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("ONLINE:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
-                    state.participants.take(6).forEach { p ->
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.surfaceMuted)
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(p.colorArgb)))
-                            Text(p.name.take(10), fontSize = 10.sp, color = palette.textPrimary)
-                        }
+            // Live Session Sync & Permission Controls
+            if (onUpdateOptions != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("LIVE SESSION CONTROLS", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        StudioChip(
+                            label = if (state.showRemoteCursors) "Cursors: ON" else "Cursors: OFF",
+                            selected = state.showRemoteCursors,
+                            palette = palette,
+                            onClick = { onUpdateOptions(state.copy(showRemoteCursors = !state.showRemoteCursors)) },
+                        )
+                        StudioChip(
+                            label = if (state.broadcastMyStrokes) "Send: LIVE" else "View-Only",
+                            selected = state.broadcastMyStrokes,
+                            palette = palette,
+                            onClick = { onUpdateOptions(state.copy(broadcastMyStrokes = !state.broadcastMyStrokes)) },
+                        )
+                        StudioChip(
+                            label = if (state.receiveRemoteStrokes) "Sync: ON" else "Paused",
+                            selected = state.receiveRemoteStrokes,
+                            palette = palette,
+                            onClick = { onUpdateOptions(state.copy(receiveRemoteStrokes = !state.receiveRemoteStrokes)) },
+                        )
+                        StudioChip(
+                            label = if (state.roomLocked) "Locked" else "Open",
+                            selected = state.roomLocked,
+                            palette = palette,
+                            onClick = { onUpdateOptions(state.copy(roomLocked = !state.roomLocked)) },
+                        )
+                        StudioChip(
+                            label = if (state.muteChatToasts) "Alerts: Muted" else "Alerts: ON",
+                            selected = !state.muteChatToasts,
+                            palette = palette,
+                            onClick = { onUpdateOptions(state.copy(muteChatToasts = !state.muteChatToasts)) },
+                        )
                     }
+                }
+            }
+
+            // Online Artists Presence Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accentSoft)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(state.selfColorArgb)))
+                    Text(
+                        "${displayName.ifBlank { "Artist" }.take(12)} (You)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                }
+                state.participants.take(6).forEach { p ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(p.colorArgb)))
+                        Text(
+                            if (p.drawing) "${p.name.take(10)} · Drawing" else p.name.take(12),
+                            fontSize = 10.sp,
+                            color = palette.textPrimary,
+                        )
+                    }
+                }
+                if (state.connected && state.participants.isEmpty()) {
+                    Text("Waiting for partner to join...", fontSize = 10.sp, color = palette.textSecondary)
+                }
+            }
+
+            // Quick Studio Reaction Chips
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                COLLAB_QUICK_CHATS.forEach { preset ->
+                    StudioChip(
+                        label = preset,
+                        selected = false,
+                        palette = palette,
+                        onClick = { if (state.connected) onSendChat(preset) },
+                    )
+                }
+                if (onClearChat != null && state.messages.isNotEmpty()) {
+                    StudioChip(
+                        label = "Clear",
+                        selected = false,
+                        palette = palette,
+                        onClick = onClearChat,
+                    )
                 }
             }
 
@@ -794,11 +1100,30 @@ fun CollabRoomModal(
                     Text("Room chat & live stroke sync feed.", fontSize = 11.sp, color = palette.textSecondary)
                 }
                 state.messages.forEach { msg ->
-                    Text(
-                        "${msg.sender}: ${msg.text}",
-                        fontSize = 12.sp,
-                        color = palette.textPrimary,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (msg.isSelf) Arrangement.End else Arrangement.Start,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 280.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (msg.isSelf) palette.accent else palette.panelStrong)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                msg.sender,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (msg.isSelf) Color.White.copy(alpha = 0.85f) else Color(msg.colorArgb),
+                            )
+                            Text(
+                                msg.text,
+                                fontSize = 12.sp,
+                                color = if (msg.isSelf) Color.White else palette.textPrimary,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -814,6 +1139,9 @@ fun CollabRoomModal(
                         .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
+                    if (chatDraft.isEmpty()) {
+                        Text("Write a room message...", fontSize = 11.sp, color = palette.textSecondary)
+                    }
                     BasicTextField(
                         value = chatDraft,
                         onValueChange = { chatDraft = it },

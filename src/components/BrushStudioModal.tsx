@@ -10,18 +10,20 @@ import {
   Eraser,
   History,
   ImagePlus,
+  Pin,
   RotateCcw,
   Save,
   Sliders,
   Sparkles,
+  Star,
   Undo2,
   Upload,
   Waves,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BrushShaderParams,
-  BrushTipShapeId,
   BrushToolType,
   CustomBrushPreset,
   DEFAULT_BRUSH_SHADER_PARAMS,
@@ -33,8 +35,13 @@ import {
 } from '../types/studio';
 import {
   ActiveStrokeSession,
+  CUSTOM_STAMP_SHAPE_PRESETS,
+  StampBrushShapePreset,
+  StampShapeCategory,
   createStrokeSession,
   finishStrokeTaper,
+  getStampBrushShapePreviewDataUrl,
+  isCustomStampShapeId,
   preloadCustomBrushTip,
   renderStrokeSegment,
   stampInitialPoint,
@@ -51,8 +58,12 @@ import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { PhoneSheetHandle, usePhoneSheet } from './PhoneSheetHandle';
 import {
   BrushStudioRecipe,
+  MAX_QUICK_BRUSH_FAVORITES,
+  QuickBrushFavorite,
   STUDIO_BRUSH_RECIPES,
+  loadQuickBrushFavorites,
   mergeShaderParams,
+  saveQuickBrushFavorites,
 } from '../utils/brushDynamicsPresets';
 
 interface BrushStudioModalProps {
@@ -70,13 +81,12 @@ interface BrushStudioModalProps {
 
 type StudioTab = 'stroke' | 'shape' | 'dual' | 'grain' | 'dynamics';
 
-const TIP_SHAPE_OPTIONS: { id: BrushTipShapeId; label: string }[] = [
-  { id: 'round', label: 'Round' },
-  { id: 'chisel', label: 'Chisel' },
-  { id: 'charcoal', label: 'Charcoal' },
-  { id: 'bristle', label: 'Bristle' },
-  { id: 'cloud', label: 'Soft Cloud' },
-  { id: 'spatter', label: 'Spatter' },
+const STAMP_CATEGORY_TABS: { id: 'all' | StampShapeCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'classic', label: 'Classic' },
+  { id: 'calligraphy', label: 'Calligraphy' },
+  { id: 'organic', label: 'Organic' },
+  { id: 'decorative', label: 'FX' },
 ];
 
 const PAD_SWATCHES = ['#F4F4F6', '#E85D3F', '#38BDF8', '#FACC15', '#22C55E', '#141418'];
@@ -169,6 +179,10 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   const [compareOriginal, setCompareOriginal] = useState<boolean>(false);
   const [activeRecipeId, setActiveRecipeId] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState<boolean>(false);
+  const [quickFavorites, setQuickFavorites] = useState<QuickBrushFavorite[]>(() =>
+    loadQuickBrushFavorites()
+  );
+  const [stampCategory, setStampCategory] = useState<'all' | StampShapeCategory>('all');
   const phoneSheet = usePhoneSheet(open, onClose);
 
   const initialSnapshotRef = useRef<ToolSettings | null>(null);
@@ -258,9 +272,83 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   const handleApplyRecipe = (recipe: BrushStudioRecipe) => {
     setCompareOriginal(false);
     setActiveRecipeId(recipe.id);
+    setHasUserDrawn(false);
     onUpdateSettings({
       ...recipe.settingsPatch,
       shaderParams: mergeShaderParams(settings.shaderParams, recipe.shaderPatch),
+    });
+  };
+
+  const handlePinQuickFavorite = () => {
+    const cleanLabel = (
+      presetName.trim() ||
+      customBrush?.name ||
+      TOOL_DESCRIPTIONS[brushTool]?.label ||
+      'Favorite'
+    ).slice(0, 22);
+    const fav: QuickBrushFavorite = {
+      id: `qfav-${Date.now()}`,
+      label: cleanLabel,
+      createdAt: Date.now(),
+      settingsPatch: {
+        size: settings.size,
+        opacity: settings.opacity,
+        smoothing: settings.smoothing,
+        streamline: settings.streamline,
+        taper: settings.taper,
+        thinness: settings.thinness,
+        wetness: settings.wetness,
+        mixSpeed: settings.mixSpeed,
+        mixDryPaint: settings.mixDryPaint,
+        pigmentMixing: settings.pigmentMixing,
+        bristleSpread: settings.bristleSpread,
+        colorRandomness: settings.colorRandomness,
+      },
+      shaderPatch: {
+        ...shader,
+        enabled: true,
+      },
+    };
+    const next = [fav, ...quickFavorites.filter((f) => f.label !== cleanLabel)].slice(
+      0,
+      MAX_QUICK_BRUSH_FAVORITES
+    );
+    setQuickFavorites(next);
+    saveQuickBrushFavorites(next);
+    setActiveRecipeId(fav.id);
+    onShowToast?.(`Pinned "${cleanLabel}" to Quick Presets`);
+  };
+
+  const handleApplyQuickFavorite = (fav: QuickBrushFavorite) => {
+    setCompareOriginal(false);
+    setActiveRecipeId(fav.id);
+    setHasUserDrawn(false);
+    onUpdateSettings({
+      ...fav.settingsPatch,
+      shaderParams: mergeShaderParams(settings.shaderParams, fav.shaderPatch),
+    });
+  };
+
+  const handleRemoveQuickFavorite = (favId: string) => {
+    const next = quickFavorites.filter((f) => f.id !== favId);
+    setQuickFavorites(next);
+    saveQuickBrushFavorites(next);
+    if (activeRecipeId === favId) setActiveRecipeId(null);
+  };
+
+  const handleApplyStampPreset = (preset: StampBrushShapePreset) => {
+    setCompareOriginal(false);
+    setActiveRecipeId(null);
+    setHasUserDrawn(false);
+    onUpdateSettings({
+      ...(preset.recommendedSettings ?? {}),
+      shaderParams: mergeShaderParams(settings.shaderParams, {
+        ...preset.recommendedShader,
+        tipShape: preset.id,
+        proceduralTipId: undefined,
+        tipImageDataUrl: undefined,
+        tipSourceName: preset.label,
+      }),
     });
   };
 
@@ -1215,9 +1303,59 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
           {/* Bottom (mobile) / Right (desktop): Categorized Shader Parameter Controls */}
           <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
-            {/* 1-Tap Quick Brush Recipes Strip */}
-            <div className="px-2.5 pt-2 pb-1.5 border-b border-black/8 shrink-0">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {/* Quick-Action Preset Buttons (Pinned Favorites + Studio Configurations) */}
+            <div className="px-2.5 pt-2 pb-2 border-b border-black/8 shrink-0 space-y-1.5 bg-[#FAFAFC]/80">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wide text-[#52525E]">
+                  <Zap className="w-3 h-3 text-[#E85D3F]" />
+                  <span>Quick Presets</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePinQuickFavorite}
+                  title="Pin current brush configuration as a 1-tap quick-action button"
+                  className="h-[24px] px-2 rounded-md bg-[#E85D3F]/10 hover:bg-[#E85D3F]/18 border border-[#E85D3F]/35 text-[#E85D3F] text-[10.5px] font-semibold flex items-center gap-1 transition whitespace-nowrap"
+                >
+                  <Pin className="w-2.5 h-2.5" />
+                  <span>Pin Favorite</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {quickFavorites.map((fav) => {
+                  const active = activeRecipeId === fav.id;
+                  return (
+                    <div
+                      key={fav.id}
+                      className={`inline-flex items-center rounded-lg border shrink-0 transition ${
+                        active
+                          ? 'bg-[#FEF3C7] border-[#D97706] text-[#141418]'
+                          : 'bg-[#FFFBEB] border-[#F59E0B]/40 text-[#92400E] hover:border-[#D97706]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        title={`Apply pinned favorite "${fav.label}"`}
+                        onClick={() => handleApplyQuickFavorite(fav)}
+                        className="min-h-[28px] pl-2 pr-1.5 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Star className="w-3 h-3 fill-[#F59E0B] text-[#D97706] shrink-0" />
+                        <span>{fav.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove pinned favorite ${fav.label}`}
+                        title="Remove pinned favorite"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveQuickFavorite(fav.id);
+                        }}
+                        className="min-h-[28px] px-1.5 text-[#92400E]/70 hover:text-[#141418] flex items-center justify-center"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  );
+                })}
                 {STUDIO_BRUSH_RECIPES.map((recipe) => {
                   const active = activeRecipeId === recipe.id;
                   return (
@@ -1226,13 +1364,24 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                       type="button"
                       title={recipe.desc}
                       onClick={() => handleApplyRecipe(recipe)}
-                      className={`min-h-[28px] px-2.5 rounded-lg border text-[11px] font-semibold shrink-0 whitespace-nowrap transition ${
+                      className={`min-h-[28px] px-2.5 rounded-lg border text-[11px] font-semibold shrink-0 whitespace-nowrap flex items-center gap-1.5 transition ${
                         active
-                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
-                          : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                          ? 'bg-[#E85D3F]/14 border-[#E85D3F]/75 text-[#141418]'
+                          : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418] hover:border-black/20'
                       }`}
                     >
-                      {recipe.label}
+                      <span>{recipe.label}</span>
+                      {recipe.badge && (
+                        <span
+                          className={`text-[9px] font-bold uppercase px-1 py-0.25 rounded ${
+                            active
+                              ? 'bg-[#E85D3F] text-white'
+                              : 'bg-black/[0.06] text-[#646472]'
+                          }`}
+                        >
+                          {recipe.badge}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1300,6 +1449,16 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     onChange={(v) => updateShader({ spacing: v })}
                   />
                   <ShaderSliderRow
+                    label="Curve Smoothing"
+                    valueLabel={`${Math.round((settings.smoothing ?? 0.25) * 100)}%`}
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={settings.smoothing ?? 0.25}
+                    defaultValue={0.35}
+                    onChange={(v) => updateSettingsLive({ smoothing: v })}
+                  />
+                  <ShaderSliderRow
                     label="StreamLine Stabilization"
                     valueLabel={`${Math.round(settings.streamline * 100)}%`}
                     min={0}
@@ -1310,7 +1469,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     onChange={(v) => updateSettingsLive({ streamline: v })}
                   />
                   <ShaderSliderRow
-                    label="Tip Taper"
+                    label="Calligraphic Tip Taper"
                     valueLabel={`${Math.round(settings.taper * 100)}%`}
                     min={0}
                     max={1}
@@ -1318,6 +1477,16 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     value={settings.taper}
                     defaultValue={0.5}
                     onChange={(v) => updateSettingsLive({ taper: v })}
+                  />
+                  <ShaderSliderRow
+                    label="Nib Pressure Contrast"
+                    valueLabel={`${Math.round((settings.thinness ?? 0.35) * 100)}%`}
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={settings.thinness ?? 0.35}
+                    defaultValue={0.35}
+                    onChange={(v) => updateSettingsLive({ thinness: v })}
                   />
                   <ShaderSliderRow
                     label="Scatter Dispersal"
@@ -1335,28 +1504,70 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
               {activeTab === 'shape' && (
                 <>
                   <div className="space-y-2">
-                    <div className="text-[12px] font-medium text-[#141418]">Tip Geometry</div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {TIP_SHAPE_OPTIONS.map((opt) => {
-                        const active = shader.enabled && shader.tipShape === opt.id;
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[12px] font-semibold text-[#141418]">
+                        Stamp Shape Presets
+                      </div>
+                      <span className="text-[10px] text-[#646472] font-medium">
+                        {CUSTOM_STAMP_SHAPE_PRESETS.length} shapes
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                      {STAMP_CATEGORY_TABS.map((cat) => {
+                        const active = stampCategory === cat.id;
                         return (
                           <button
-                            key={opt.id}
+                            key={cat.id}
                             type="button"
-                            onClick={() =>
-                              updateShader({
-                                tipShape: opt.id,
-                                tipImageDataUrl: undefined,
-                                tipSourceName: undefined,
-                              })
-                            }
-                            className={`min-h-[38px] rounded-xl text-[11.5px] font-medium border transition ${
+                            onClick={() => setStampCategory(cat.id)}
+                            className={`h-[26px] px-2 rounded-md text-[10.5px] font-semibold border transition whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'bg-[#141418] border-[#141418] text-white'
+                                : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:text-[#141418]'
+                            }`}
+                          >
+                            {cat.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 max-h-[196px] overflow-y-auto pr-0.5">
+                      {CUSTOM_STAMP_SHAPE_PRESETS.filter(
+                        (p) => stampCategory === 'all' || p.category === stampCategory
+                      ).map((preset) => {
+                        const active =
+                          shader.enabled &&
+                          !shader.tipImageDataUrl &&
+                          !shader.proceduralTipId &&
+                          shader.tipShape === preset.id;
+                        const previewUrl = getStampBrushShapePreviewDataUrl(preset.id);
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            title={preset.desc}
+                            onClick={() => handleApplyStampPreset(preset)}
+                            className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 transition ${
                               active
                                 ? 'bg-[#E85D3F]/14 border-[#E85D3F] text-[#141418]'
                                 : 'bg-[#F3F4F6] border-black/10 text-[#52525E] hover:bg-[#ECEEF2]'
                             }`}
                           >
-                            {opt.label}
+                            <div className="w-9 h-9 rounded-lg bg-[#1A1A20] flex items-center justify-center overflow-hidden">
+                              {previewUrl ? (
+                                <img
+                                  src={previewUrl}
+                                  alt={preset.label}
+                                  className="w-7 h-7 object-contain"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <Sparkles className="w-4 h-4 text-white/70" />
+                              )}
+                            </div>
+                            <span className="text-[10px] font-medium leading-[1.15] text-center line-clamp-2 break-words w-full">
+                              {preset.label}
+                            </span>
                           </button>
                         );
                       })}
@@ -1439,19 +1650,30 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                             alt="Active procedural tip"
                             className="w-10 h-10 object-contain"
                           />
+                        ) : isCustomStampShapeId(shader.tipShape) ? (
+                          <img
+                            src={getStampBrushShapePreviewDataUrl(shader.tipShape)}
+                            alt="Active stamp shape"
+                            className="w-9 h-9 object-contain"
+                          />
                         ) : (
                           <Sparkles className="w-4 h-4 text-[#9898A6]" />
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-[12px] font-medium text-[#141418] truncate">
-                          {shader.tipSourceName ?? 'Custom Tip Image'}
+                          {shader.tipSourceName ??
+                            (isCustomStampShapeId(shader.tipShape)
+                              ? CUSTOM_STAMP_SHAPE_PRESETS.find((p) => p.id === shader.tipShape)?.label ?? 'Stamp Shape'
+                              : 'Custom Tip Image')}
                         </div>
                         <div className="text-[10.5px] text-[#52525E]">
                           {shader.tipImageDataUrl
                             ? 'Sampled bitmap active'
                             : shader.proceduralTipId
                             ? 'Procedural 512px tip active'
+                            : isCustomStampShapeId(shader.tipShape)
+                            ? 'Custom stamp shape preset active'
                             : 'Load PNG or photo mask'}
                         </div>
                       </div>

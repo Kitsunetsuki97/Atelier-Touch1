@@ -67,6 +67,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -195,12 +198,29 @@ data class StudioExtendedCallbacks(
     val onSampleColorAtScreen: (Float, Float) -> Unit = { _, _ -> },
     val onCommitSampleColorAtScreen: (Float, Float) -> Unit = { _, _ -> },
     val onColorDropAtScreen: (Float, Float) -> Unit = { _, _ -> },
+    val onBeginColorDropPreview: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    val onUpdateColorDropThreshold: (Float) -> Unit = {},
+    val onCommitColorDropPreview: (Float) -> Unit = {},
+    val onCancelColorDropPreview: () -> Unit = {},
+    val onBeginAdjustmentPreview: () -> Unit = {},
+    val onPreviewHsb: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    val onPreviewCurves: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    val onPreviewEffect: (Int, Float, Float, Float, Float, Int) -> Unit = { _, _, _, _, _, _ -> },
+    val onSetAdjustmentCompareOriginal: (Boolean) -> Unit = {},
+    val onCommitAdjustmentPreview: (String) -> Unit = {},
+    val onCancelAdjustmentPreview: () -> Unit = {},
     val onToggleAltBrushSize: (Int) -> Unit = {},
     val onClearActiveLayerConfirmed: () -> Unit = {},
     val onToggleFadeWhileDrawing: () -> Unit = {},
     val onToggleBrushOutline: () -> Unit = {},
     val onSetSideExtrasAction: (SideExtrasAction) -> Unit = {},
     val onSetPaperDisplayTint: (PaperDisplayTint) -> Unit = {},
+    // Online Reference Trace & Draw Together Upgrades
+    val onSendPoseToTrace: (android.graphics.Bitmap, Boolean, Boolean, Int, String, String) -> Unit = { _, _, _, _, _, _ -> },
+    val onStampReferenceToLayer: (android.graphics.Bitmap, String) -> Unit = { _, _ -> },
+    val onCollabUpdateOptions: (CollabRoomState) -> Unit = {},
+    val onCollabSendPing: () -> Unit = {},
+    val onCollabClearChat: () -> Unit = {},
 )
 
 
@@ -378,7 +398,11 @@ fun StudioOverlay(
         )
     }
 
+    val overlayScope = rememberCoroutineScope()
     var colorDropDragScreenPos by remember { mutableStateOf<Offset?>(null) }
+    var colorDropSeedScreenPos by remember { mutableStateOf<Offset?>(null) }
+    var colorDropThresholdActive by remember { mutableStateOf(false) }
+    var colorDropLiveThreshold by remember { mutableStateOf(state.fillTolerance) }
     val chromeFadeAlpha by animateFloatAsState(
         targetValue = if (
             state.fadeWhileDrawing &&
@@ -414,6 +438,14 @@ fun StudioOverlay(
                 onToggleGrayscale = { onUpdateReference(state.reference.copy(grayscale = !state.reference.grayscale)) },
                 onToggleTrace = { onUpdateReference(state.reference.copy(traceMode = !state.reference.traceMode)) },
                 onClose = { onUpdateReference(state.reference.copy(visible = false)) },
+                onUpdateRef = onUpdateReference,
+                onOpenOnline = { onSetModal(ActiveModal.ONLINE_POSES) },
+                onStampToLayer = {
+                    val bmp = state.reference.bitmap
+                    if (bmp != null && !bmp.isRecycled) {
+                        ext.onStampReferenceToLayer(bmp, state.reference.title)
+                    }
+                },
             )
         }
 
@@ -463,6 +495,26 @@ fun StudioOverlay(
             )
         }
 
+        // Animated Selection Marching Ants & Live Lasso Path Overlay
+        if ((state.hasSelection || state.selectionDragging) && state.selectionOutlineKind != 0) {
+            SelectionMarchingAntsOverlay(
+                kind = state.selectionOutlineKind,
+                canvasPts = state.selectionOutlineCanvasPts,
+                inverted = state.selectionInverted,
+                isDragging = state.selectionDragging,
+                canvasW = state.snapshot.canvasWidth,
+                canvasH = state.snapshot.canvasHeight,
+                viewportW = state.viewportW,
+                viewportH = state.viewportH,
+                viewZoom = state.viewZoom,
+                viewPanX = state.viewPanX,
+                viewPanY = state.viewPanY,
+                canvasRotationDeg = state.canvasRotationDeg,
+                viewFlipX = state.viewFlipX,
+                palette = palette,
+            )
+        }
+
         // Interactive On-Canvas Live Text Overlay
         InteractiveTextOverlay(
             draft = state.textDraft,
@@ -483,7 +535,7 @@ fun StudioOverlay(
             palette = palette,
         )
 
-        // S Pen Hover Cursor Reticle & Barrel Action Badge
+        // Dynamic S Pen Hover Reticle (nib roundness, angle, azimuth, tilt elongation & barrel badge)
         HoverCursorOverlay(
             active = state.hoverActive && state.brushOutlineEnabled,
             x = state.hoverX,
@@ -493,7 +545,49 @@ fun StudioOverlay(
             barrelHeld = state.sPenBarrelHeld,
             barrelAction = state.sPenBarrelAction,
             palette = palette,
+            tilt = state.hoverTilt,
+            azimuthRad = state.hoverAzimuth,
+            roundness = state.activeBrush.roundness,
+            nibAngleDeg = state.activeBrush.angleDeg,
+            brushId = state.activeBrush.brushId,
+            toolMode = state.toolMode,
         )
+
+        // Hold-at-End QuickShape Snapped Indicator Pill
+        AnimatedVisibility(
+            visible = state.quickShapeSnappedBadge != null,
+            enter = fadeIn(tween(150)) + scaleIn(tween(170), initialScale = 0.88f),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .statusBarsPadding()
+                .padding(top = 60.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .shadow(10.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.panelStrong.copy(alpha = 0.94f))
+                    .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent),
+                )
+                Text(
+                    text = state.quickShapeSnappedBadge ?: "",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                )
+            }
+        }
 
         // Finger Offset Crosshair Reticle
         FingerOffsetOverlay(
@@ -504,14 +598,36 @@ fun StudioOverlay(
             palette = palette,
         )
 
-        // Live Multiplayer Peer Cursors
+        // Live Multiplayer Peer Cursors & Attention Ping Beacon
         CollabPeerCursorsOverlay(
             participants = state.collabRoom.participants,
             canvasW = state.snapshot.canvasWidth,
             canvasH = state.snapshot.canvasHeight,
             viewportW = state.viewportW,
             viewportH = state.viewportH,
+            showCursors = state.collabRoom.showRemoteCursors,
+            activePing = state.collabRoom.activePing,
         )
+
+        // Compact Floating Live Collab HUD Pill when connected
+        if (state.collabRoom.connected && !state.fullscreenUiHidden && !state.cleanMode && state.activeModal == ActiveModal.NONE) {
+            CollabLiveHudPill(
+                state = state.collabRoom,
+                palette = palette,
+                onOpenRoom = { onSetModal(ActiveModal.COLLAB_ROOM) },
+                onToggleBroadcast = {
+                    ext.onCollabUpdateOptions(
+                        state.collabRoom.copy(broadcastMyStrokes = !state.collabRoom.broadcastMyStrokes),
+                    )
+                },
+                onPingCanvas = ext.onCollabSendPing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .padding(top = if (state.reference.visible && state.reference.traceMode) 118.dp else 60.dp),
+            )
+        }
 
         // Floating Video Inspiration Window
         VideoInspirationWindow(
@@ -1141,6 +1257,14 @@ fun StudioOverlay(
                 onToggleGrayscale = { onUpdateReference(state.reference.copy(grayscale = !state.reference.grayscale)) },
                 onToggleTrace = { onUpdateReference(state.reference.copy(traceMode = !state.reference.traceMode)) },
                 onClose = { onUpdateReference(state.reference.copy(visible = false)) },
+                onUpdateRef = onUpdateReference,
+                onOpenOnline = { onSetModal(ActiveModal.ONLINE_POSES) },
+                onStampToLayer = {
+                    val bmp = state.reference.bitmap
+                    if (bmp != null && !bmp.isRecycled) {
+                        ext.onStampReferenceToLayer(bmp, state.reference.title)
+                    }
+                },
             )
         }
 
@@ -1417,36 +1541,105 @@ fun StudioOverlay(
                                         onLongPress = { ext.onToggleValueRamp() },
                                     )
                                 }
-                                .pointerInput(Unit) {
+                                .pointerInput(state.fillTolerance, ext) {
                                     var totalDrag = Offset.Zero
                                     var lastRootPos = Offset.Zero
+                                    var holdAnchorPos = Offset.Zero
                                     var activeDrop = false
+                                    var thresholdMode = false
+                                    var thresholdAnchorX = 0f
+                                    var thresholdStartVal = state.fillTolerance.coerceIn(0.02f, 0.96f)
+                                    var currentThreshold = thresholdStartVal
+                                    var lastDispatchedThreshold = thresholdStartVal
+                                    var lastDispatchMs = 0L
+                                    var holdJob: Job? = null
+
+                                    fun scheduleHoldLock() {
+                                        holdJob?.cancel()
+                                        val lockedPos = lastRootPos
+                                        holdAnchorPos = lockedPos
+                                        holdJob = overlayScope.launch {
+                                            delay(360L)
+                                            if (activeDrop && !thresholdMode) {
+                                                thresholdMode = true
+                                                thresholdAnchorX = lockedPos.x
+                                                thresholdStartVal = state.fillTolerance.coerceIn(0.02f, 0.96f)
+                                                currentThreshold = thresholdStartVal
+                                                lastDispatchedThreshold = thresholdStartVal
+                                                colorDropThresholdActive = true
+                                                colorDropLiveThreshold = thresholdStartVal
+                                                colorDropSeedScreenPos = lockedPos
+                                                ext.onBeginColorDropPreview(lockedPos.x, lockedPos.y, thresholdStartVal)
+                                            }
+                                        }
+                                    }
+
                                     detectDragGestures(
                                         onDragStart = { startLocal ->
+                                            holdJob?.cancel()
                                             totalDrag = Offset.Zero
                                             activeDrop = false
+                                            thresholdMode = false
                                             lastRootPos = swatchRootOrigin + startLocal
+                                            holdAnchorPos = lastRootPos
+                                            thresholdStartVal = state.fillTolerance.coerceIn(0.02f, 0.96f)
+                                            currentThreshold = thresholdStartVal
                                         },
                                         onDragEnd = {
-                                            if (activeDrop) {
+                                            holdJob?.cancel()
+                                            if (thresholdMode) {
+                                                ext.onCommitColorDropPreview(currentThreshold)
+                                            } else if (activeDrop) {
                                                 ext.onColorDropAtScreen(lastRootPos.x, lastRootPos.y)
                                             }
                                             colorDropDragScreenPos = null
+                                            colorDropSeedScreenPos = null
+                                            colorDropThresholdActive = false
                                             activeDrop = false
+                                            thresholdMode = false
                                         },
                                         onDragCancel = {
+                                            holdJob?.cancel()
+                                            if (thresholdMode) {
+                                                ext.onCancelColorDropPreview()
+                                            }
                                             colorDropDragScreenPos = null
+                                            colorDropSeedScreenPos = null
+                                            colorDropThresholdActive = false
                                             activeDrop = false
+                                            thresholdMode = false
                                         },
                                     ) { change, drag ->
                                         change.consume()
                                         totalDrag += drag
                                         lastRootPos = swatchRootOrigin + change.position
-                                        if (!activeDrop && kotlin.math.hypot(totalDrag.x, totalDrag.y) > 28.dp.toPx()) {
+                                        if (!activeDrop && kotlin.math.hypot(totalDrag.x, totalDrag.y) > 18.dp.toPx()) {
                                             activeDrop = true
+                                            scheduleHoldLock()
                                         }
                                         if (activeDrop) {
                                             colorDropDragScreenPos = lastRootPos
+                                            if (!thresholdMode) {
+                                                val moveFromHold = kotlin.math.hypot(
+                                                    lastRootPos.x - holdAnchorPos.x,
+                                                    lastRootPos.y - holdAnchorPos.y,
+                                                )
+                                                if (moveFromHold > 12.dp.toPx()) {
+                                                    scheduleHoldLock()
+                                                }
+                                            } else {
+                                                val spanPx = 240.dp.toPx().coerceAtLeast(140f)
+                                                val nextTol = (thresholdStartVal + (lastRootPos.x - thresholdAnchorX) / spanPx)
+                                                    .coerceIn(0.02f, 0.96f)
+                                                currentThreshold = nextTol
+                                                colorDropLiveThreshold = nextTol
+                                                val now = System.currentTimeMillis()
+                                                if (kotlin.math.abs(nextTol - lastDispatchedThreshold) >= 0.01f && now - lastDispatchMs >= 24L) {
+                                                    lastDispatchedThreshold = nextTol
+                                                    lastDispatchMs = now
+                                                    ext.onUpdateColorDropThreshold(nextTol)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1687,20 +1880,167 @@ fun StudioOverlay(
         }
         } // end !state.fullscreenUiHidden (bottom dock)
 
-        // --- LIVE FLOATING COLORDROP DROPLET BADGE WHEN DRAGGING COLOR SWATCH ONTO CANVAS ---
-        colorDropDragScreenPos?.let { pos ->
+        // --- LIVE FLOATING COLORDROP TARGET CROSSHAIR + PROCREATE HOLD-AND-SLIDE THRESHOLD HUD ---
+        if (colorDropThresholdActive) {
+            // Subtle pin marker at the locked flood-fill seed point
+            colorDropSeedScreenPos?.let { seed ->
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.92f),
+                        radius = 8.dp.toPx(),
+                        center = seed,
+                        style = Stroke(width = 2.6.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = palette.accent,
+                        radius = 8.dp.toPx(),
+                        center = seed,
+                        style = Stroke(width = 1.4.dp.toPx()),
+                    )
+                    drawCircle(Color.White, radius = 2.8.dp.toPx(), center = seed)
+                    drawCircle(Color(state.colorArgb), radius = 1.8.dp.toPx(), center = seed)
+                }
+            }
+            // Procreate-style Top ColorDrop Threshold HUD Bar
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((pos.x - 24.dp.toPx()).roundToInt(), (pos.y - 68.dp.toPx()).roundToInt()) }
-                    .shadow(12.dp, CircleShape)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(2.dp, palette.accent, CircleShape)
-                    .padding(4.dp)
-                    .clip(CircleShape)
-                    .background(Color(state.colorArgb)),
-            )
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .padding(top = 12.dp, start = 20.dp, end = 20.dp)
+                    .widthIn(min = 230.dp, max = 330.dp)
+                    .shadow(14.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.panelStrong.copy(alpha = 0.96f))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(state.colorArgb))
+                                    .border(1.5.dp, Color.White, CircleShape),
+                            )
+                            Text(
+                                if (state.sampleAllLayers) "ColorDrop Threshold · All" else "ColorDrop Threshold",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                            )
+                        }
+                        Text(
+                            "${(colorDropLiveThreshold * 100f).roundToInt()}%",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accent,
+                        )
+                    }
+                    // Smooth horizontal progress gauge with crisp thumb indicator
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.sliderTrack.copy(alpha = 0.72f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(colorDropLiveThreshold.coerceIn(0.02f, 1f))
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(palette.accent.copy(alpha = 0.78f), palette.accent),
+                                    ),
+                                ),
+                        )
+                    }
+                    Text(
+                        "Slide left / right to refine fill · Lift to apply",
+                        fontSize = 9.5.sp,
+                        color = palette.textSecondary,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                }
+            }
+        } else {
+            colorDropDragScreenPos?.let { pos ->
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val tipOffsetY = 64.dp.toPx()
+                    val ringCenter = Offset(pos.x, pos.y - tipOffsetY)
+                    // Tether line from floating swatch down to exact fill target point
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.85f),
+                        start = Offset(ringCenter.x, ringCenter.y + 22.dp.toPx()),
+                        end = Offset(pos.x, pos.y - 7.dp.toPx()),
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color(state.colorArgb),
+                        start = Offset(ringCenter.x, ringCenter.y + 22.dp.toPx()),
+                        end = Offset(pos.x, pos.y - 7.dp.toPx()),
+                        strokeWidth = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    // Exact drop target ring + crosshair
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.92f),
+                        radius = 9.dp.toPx(),
+                        center = pos,
+                        style = Stroke(width = 3.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = Color(state.colorArgb),
+                        radius = 9.dp.toPx(),
+                        center = pos,
+                        style = Stroke(width = 1.6.dp.toPx()),
+                    )
+                    drawCircle(Color.White, radius = 3.dp.toPx(), center = pos)
+                    drawCircle(Color(0xFF141418), radius = 1.6.dp.toPx(), center = pos)
+                }
+                Column(
+                    modifier = Modifier
+                        .offset { IntOffset((pos.x - 62.dp.toPx()).roundToInt(), (pos.y - 102.dp.toPx()).roundToInt()) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .shadow(12.dp, CircleShape)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(2.dp, palette.accent, CircleShape)
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(Color(state.colorArgb)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .shadow(6.dp, RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.panelStrong.copy(alpha = 0.94f))
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        val tolPct = (state.fillTolerance * 100f).roundToInt()
+                        val label = if (state.sampleAllLayers) "Drop · ${tolPct}% · All · Hold" else "Drop · ${tolPct}% · Hold"
+                        Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    }
+                }
+            }
         }
 
         // --- v0.6 5-TAB COLOR STUDIO BOTTOM SHEET + TAP-OUTSIDE SCRIM ---
@@ -1888,29 +2228,229 @@ fun StudioOverlay(
             )
         }
 
-        // --- TEARDROP EYEDROPPER LOUPE (⊕ reticle floating clear of finger) ---
+        // --- PROCREATE-STYLE DUAL-RING COMPARISON EYEDROPPER LOUPE ---
         state.loupeColorArgb?.let { sampled ->
-            val lx = (state.loupeScreenX - 30f).roundToInt()
-            val ly = (state.loupeScreenY - 110f).coerceAtLeast(36f).roundToInt()
+            val sampledInfo = remember(sampled) { StudioColorNaming.describe(sampled) }
+            val hexLabel = remember(sampled) { String.format("#%06X", sampled and 0x00FFFFFF) }
+            val loupeRadiusDp = 42.dp
+            val loupePx = with(LocalDensity.current) { loupeRadiusDp.toPx() }
+            val screenWPx = with(LocalDensity.current) { cfg.screenWidthDp.dp.toPx() }
+            val clampedX = state.loupeScreenX.coerceIn(loupePx + 16f, (screenWPx - loupePx - 16f).coerceAtLeast(loupePx + 16f))
+            val clampedY = (state.loupeScreenY - loupePx * 2.25f).coerceAtLeast(48f)
+
+            // Exact sampling target pinpoint crosshair at touch/stylus location
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val p = Offset(state.loupeScreenX, state.loupeScreenY)
+                drawCircle(Color.White.copy(alpha = 0.92f), 7.dp.toPx(), p, style = Stroke(2.4.dp.toPx()))
+                drawCircle(Color(0xFF141418).copy(alpha = 0.85f), 7.dp.toPx(), p, style = Stroke(1.2.dp.toPx()))
+                drawCircle(Color.White, 2.2.dp.toPx(), p)
+                drawCircle(Color(sampled), 1.4.dp.toPx(), p)
+            }
+
             Column(
-                modifier = Modifier.offset { IntOffset(lx, ly) },
+                modifier = Modifier.offset {
+                    IntOffset((clampedX - 70.dp.toPx()).roundToInt(), (clampedY - 26.dp.toPx()).coerceAtLeast(16f).roundToInt())
+                }.width(140.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                // Studio Color Name + Hex chip
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .shadow(14.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color(sampled))
-                        .border(3.5.dp, Color.White, CircleShape),
+                        .shadow(8.dp, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.panelStrong.copy(alpha = 0.95f))
+                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        "${sampledInfo.name} · $hexLabel",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Dual-Ring Split Comparison Loupe (Top Arc = New Sampled Color, Bottom Arc = Current Active Color)
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .shadow(16.dp, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(modifier = Modifier.size(14.dp)) {
-                        val c = if (android.graphics.Color.luminance(sampled) > 0.5f) Color.Black else Color.White
-                        drawLine(c, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), strokeWidth = 1.5.dp.toPx())
-                        drawLine(c, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 1.5.dp.toPx())
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val ringW = 14.dp.toPx()
+                        val ringInset = ringW * 0.5f + 2.dp.toPx()
+                        val arcSize = Size(size.width - ringInset * 2f, size.height - ringInset * 2f)
+                        val arcTopLeft = Offset(ringInset, ringInset)
+
+                        // Crisp white outer rim
+                        drawCircle(Color.White, size.minDimension * 0.5f, center)
+                        // Subtle neutral translucent center aperture so artwork peeks cleanly
+                        drawCircle(
+                            color = Color(sampled).copy(alpha = 0.16f),
+                            radius = size.minDimension * 0.5f - ringW - 1.dp.toPx(),
+                            center = center,
+                        )
+                        // Top semicircle = New Sampled Color
+                        drawArc(
+                            color = Color(sampled),
+                            startAngle = 180f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = Stroke(width = ringW),
+                        )
+                        // Bottom semicircle = Current Active Brush Color (instant comparison!)
+                        drawArc(
+                            color = Color(state.colorArgb),
+                            startAngle = 0f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = Stroke(width = ringW),
+                        )
+                        // Crisp horizontal split hairline between New (top) & Current (bottom)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.92f),
+                            start = Offset(2.dp.toPx(), center.y),
+                            end = Offset(ringW + 3.dp.toPx(), center.y),
+                            strokeWidth = 1.6.dp.toPx(),
+                        )
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.92f),
+                            start = Offset(size.width - ringW - 3.dp.toPx(), center.y),
+                            end = Offset(size.width - 2.dp.toPx(), center.y),
+                            strokeWidth = 1.6.dp.toPx(),
+                        )
+                        // Inner glass ring + precision center reticle
+                        val innerR = size.minDimension * 0.5f - ringW - 2.dp.toPx()
+                        drawCircle(Color.White.copy(alpha = 0.9f), innerR, center, style = Stroke(1.6.dp.toPx()))
+                        drawCircle(Color(0x33000000), size.minDimension * 0.5f - 0.8.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+
+                        val cross = 7.dp.toPx()
+                        val reticleC = if (android.graphics.Color.luminance(sampled) > 0.55f) Color(0xFF141418) else Color.White
+                        drawLine(reticleC.copy(alpha = 0.85f), Offset(center.x - cross, center.y), Offset(center.x + cross, center.y), 1.5.dp.toPx())
+                        drawLine(reticleC.copy(alpha = 0.85f), Offset(center.x, center.y - cross), Offset(center.x, center.y + cross), 1.5.dp.toPx())
+                        drawCircle(Color(sampled), 2.5.dp.toPx(), center)
                     }
                 }
+            }
+        }
+
+        // --- COMPACT FLOATING GRAYSCALE LAYER MASK EDITING BAR ---
+        val activeMaskLayer = state.layers.firstOrNull { it.id == state.snapshot.activeLayerId }
+        if (activeMaskLayer != null && activeMaskLayer.maskEnabled && activeMaskLayer.maskEditing && state.activeModal == ActiveModal.NONE) {
+            val isPaintingBlack = android.graphics.Color.luminance(state.colorArgb) < 0.35f
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 14.dp, end = 14.dp)
+                    .shadow(12.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.panelStrong.copy(alpha = 0.96f))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    "Mask",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.accent,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                // Black = Hide paint
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isPaintingBlack) palette.accent else palette.surfaceMuted)
+                        .border(1.dp, if (isPaintingBlack) palette.accent else palette.border, RoundedCornerShape(10.dp))
+                        .clickable { onPickColor(0xFF000000.toInt()) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black)
+                            .border(1.dp, Color.White, CircleShape),
+                    )
+                    Text(
+                        "Hide",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isPaintingBlack) Color.White else palette.textPrimary,
+                    )
+                }
+                // White = Reveal paint
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (!isPaintingBlack) palette.accent else palette.surfaceMuted)
+                        .border(1.dp, if (!isPaintingBlack) palette.accent else palette.border, RoundedCornerShape(10.dp))
+                        .clickable { onPickColor(0xFFFFFFFF.toInt()) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.dp, Color(0x66000000), CircleShape),
+                    )
+                    Text(
+                        "Reveal",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (!isPaintingBlack) Color.White else palette.textPrimary,
+                    )
+                }
+                Text(
+                    "Invert",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceMuted)
+                        .clickable { ext.onClearOrInvertLayerMask(activeMaskLayer.id, true) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                )
+                Text(
+                    "Clear",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceMuted)
+                        .clickable { ext.onClearOrInvertLayerMask(activeMaskLayer.id, false) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                )
+                Text(
+                    "Done",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accent)
+                        .clickable { ext.onSetLayerMaskMode(activeMaskLayer.id, true, false) }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                )
             }
         }
 
@@ -1997,6 +2537,7 @@ fun StudioOverlay(
                 onOpenTipGrain = { onSetModal(ActiveModal.TIP_GRAIN) },
                 onOpenSmoothingCurve = { onSetModal(ActiveModal.SMOOTHING_CURVE) },
                 onOpenBrushFamily = { onSetModal(ActiveModal.BRUSH_FAMILY) },
+                onSaveCustomPreset = ext.onSaveCustomBrushPreset,
             )
             ActiveModal.EFFECTS -> EffectsSheet(
                 palette = palette,
@@ -2005,6 +2546,16 @@ fun StudioOverlay(
                     onSetModal(ActiveModal.NONE)
                 },
                 onClose = { onSetModal(ActiveModal.NONE) },
+                onBeginLivePreview = ext.onBeginAdjustmentPreview,
+                onPreviewHsb = ext.onPreviewHsb,
+                onPreviewCurves = ext.onPreviewCurves,
+                onPreviewEffect = ext.onPreviewEffect,
+                onSetCompareOriginal = ext.onSetAdjustmentCompareOriginal,
+                onCommitLivePreview = { label ->
+                    ext.onCommitAdjustmentPreview(label)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onCancelLivePreview = ext.onCancelAdjustmentPreview,
             )
             ActiveModal.GUIDES -> GuidesModal(
                 state = state, palette = palette,
@@ -2341,6 +2892,14 @@ fun StudioOverlay(
                     onSetModal(ActiveModal.NONE)
                 },
                 onDismiss = { onSetModal(ActiveModal.NONE) },
+                onSendToTrace = { bmp, gray, flip, timerSec, title, src ->
+                    ext.onSendPoseToTrace(bmp, gray, flip, timerSec, title, src)
+                    onSetModal(ActiveModal.NONE)
+                },
+                onStampToLayer = { bmp, title ->
+                    ext.onStampReferenceToLayer(bmp, title)
+                    onSetModal(ActiveModal.NONE)
+                },
             )
             ActiveModal.CLOUD_SYNC -> CloudSyncModal(
                 state = state.cloudSync,
@@ -2365,6 +2924,9 @@ fun StudioOverlay(
                 onDisconnect = ext.onCollabDisconnect,
                 onSendChat = ext.onCollabSendChat,
                 onDismiss = { onSetModal(ActiveModal.NONE) },
+                onUpdateOptions = ext.onCollabUpdateOptions,
+                onSendPing = ext.onCollabSendPing,
+                onClearChat = ext.onCollabClearChat,
             )
             ActiveModal.NONE -> Unit
         }

@@ -175,6 +175,14 @@ data class ReferenceState(
     val offsetX: Float = 24f,
     val offsetY: Float = 110f,
     val scale: Float = 1.0f,
+    val rotationDeg: Float = 0f,
+    val traceLocked: Boolean = true,
+    val traceOffsetX: Float = 0f,
+    val traceOffsetY: Float = 0f,
+    val traceScale: Float = 1.0f,
+    val windowExpanded: Boolean = false,
+    val title: String = "Reference",
+    val sourceLabel: String = "",
 )
 
 data class PrecisionShapeState(
@@ -337,12 +345,24 @@ data class CollabParticipant(
     val cursorX: Float = -1f,
     val cursorY: Float = -1f,
     val active: Boolean = false,
+    val drawing: Boolean = false,
 )
 
 data class CollabChatMessage(
     val sender: String,
     val text: String,
     val timestampMs: Long,
+    val colorArgb: Int = 0xFFE85D3F.toInt(),
+    val isSelf: Boolean = false,
+)
+
+data class CollabPingPulse(
+    val id: Long,
+    val sender: String,
+    val colorArgb: Int,
+    val x: Float,
+    val y: Float,
+    val createdAtMs: Long,
 )
 
 data class CollabRoomState(
@@ -351,6 +371,16 @@ data class CollabRoomState(
     val serverUrl: String = "wss://ateliertouch-collab.onrender.com/ws",
     val roomCode: String = "ATELIER-101",
     val selfName: String = "Artist",
+    val selfColorArgb: Int = 0xFFE85D3F.toInt(),
+    val showRemoteCursors: Boolean = true,
+    val broadcastMyStrokes: Boolean = true,
+    val receiveRemoteStrokes: Boolean = true,
+    val muteChatToasts: Boolean = false,
+    val roomLocked: Boolean = false,
+    val maxSeats: Int = 4,
+    val unreadCount: Int = 0,
+    val latencyMs: Int = -1,
+    val activePing: CollabPingPulse? = null,
     val participants: List<CollabParticipant> = emptyList(),
     val messages: List<CollabChatMessage> = emptyList(),
     val statusNote: String = "Create or join a room to draw live together",
@@ -428,11 +458,11 @@ data class StudioUiState(
     val proportionGrid: ProportionGridMode = ProportionGridMode.OFF,
     val hapticsEnabled: Boolean = true,
     val canvasRotationDeg: Float = 0f,
-    val sPenCurveP1X: Float = 0.25f,
-    val sPenCurveP1Y: Float = 0.25f,
-    val sPenCurveP2X: Float = 0.75f,
-    val sPenCurveP2Y: Float = 0.75f,
-    val sPenCurvePreset: String = "Linear",
+    val sPenCurveP1X: Float = 0.36f,
+    val sPenCurveP1Y: Float = 0.18f,
+    val sPenCurveP2X: Float = 0.64f,
+    val sPenCurveP2Y: Float = 0.82f,
+    val sPenCurvePreset: String = "Natural",
     val poseTimerActive: Boolean = false,
     val poseTimerPaused: Boolean = false,
     val poseTimerTotalSec: Int = 60,
@@ -468,6 +498,11 @@ data class StudioUiState(
     val hoverX: Float = 0f,
     val hoverY: Float = 0f,
     val hoverTilt: Float = 0f,
+    val hoverAzimuth: Float = 0f,
+    val selectionOutlineKind: Int = 0, // 0=none, 1=rect, 2=ellipse, 3=lasso
+    val selectionOutlineCanvasPts: List<Float> = emptyList(),
+    val selectionDragging: Boolean = false,
+    val quickShapeSnappedBadge: String? = null,
     val fingerOffset: FingerOffsetState = FingerOffsetState(),
     val fingerTouchActive: Boolean = false,
     val fingerTouchX: Float = 0f,

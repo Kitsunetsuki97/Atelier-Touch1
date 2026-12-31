@@ -1587,6 +1587,8 @@ async function createServer() {
 
   interface CollabRoom {
     roomCode: string;
+    hostId: string;
+    locked: boolean;
     canvasWidth: number;
     canvasHeight: number;
     bgMode: string;
@@ -1599,14 +1601,14 @@ async function createServer() {
     emptySince: number | null;
   }
 
-  const MAX_ROOM_PARTICIPANTS = 2;
+  const MAX_ROOM_PARTICIPANTS = 4;
   const MAX_COLLAB_ROOMS = 50;
   const EMPTY_ROOM_TTL_MS = 2 * 60 * 1000;
   const MAX_OP_SETTINGS_BYTES = 16 * 1024;
   const JOIN_WINDOW_MS = 60 * 1000;
   const MAX_JOINS_PER_WINDOW = 10;
   const SOCKET_JOIN_COOLDOWN_MS = 1000;
-  const PARTNER_COLORS = ['#E85D3F', '#2563EB'];
+  const PARTNER_COLORS = ['#E85D3F', '#2563EB', '#059669', '#9333EA', '#D97706', '#E11D48'];
   const collabRooms = new Map<string, CollabRoom>();
   const joinRateByIp = new Map<string, number[]>();
 
@@ -1749,6 +1751,12 @@ async function createServer() {
     return cleaned || 'Artist';
   }
 
+  function sanitizeHexColor(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    return /^#[0-9A-Fa-f]{6}$/.test(trimmed) ? trimmed.toUpperCase() : null;
+  }
+
   function isValidCanvasSnapshot(raw: unknown): raw is string {
     if (typeof raw !== 'string') return false;
     if (raw.length > 2_500_000) return false;
@@ -1826,6 +1834,17 @@ async function createServer() {
         if (room.participants.size === 0) {
           room.emptySince = Date.now();
         } else {
+          if (room.hostId === activeClientId) {
+            const nextHost = room.participants.keys().next().value;
+            if (nextHost) {
+              room.hostId = nextHost;
+              broadcastToRoom(room, {
+                type: 'room:settings',
+                roomLocked: room.locked,
+                hostId: room.hostId,
+              });
+            }
+          }
           broadcastToRoom(room, {
             type: 'room:presence',
             participants: serializeParticipants(room),
@@ -1915,6 +1934,8 @@ async function createServer() {
             typeof msg.bgMode === 'string' && msg.bgMode.length <= 24 ? msg.bgMode : '#FFFFFF';
           room = {
             roomCode,
+            hostId: requestedClientId,
+            locked: false,
             canvasWidth,
             canvasHeight,
             bgMode,
@@ -1932,11 +1953,19 @@ async function createServer() {
         }
 
         const existingSlot = room.participants.get(requestedClientId);
+        if (!existingSlot && room.locked) {
+          sendWsJson(ws, {
+            type: 'room:error',
+            code: 'ROOM_LOCKED',
+            message: 'This shared canvas room is currently locked.',
+          });
+          return;
+        }
         if (!existingSlot && room.participants.size >= MAX_ROOM_PARTICIPANTS) {
           sendWsJson(ws, {
             type: 'room:error',
             code: 'ROOM_FULL',
-            message: 'This shared canvas room already has 2 artists connected.',
+            message: `This shared canvas room already has ${MAX_ROOM_PARTICIPANTS} artists connected.`,
           });
           return;
         }
@@ -1950,7 +1979,9 @@ async function createServer() {
             .filter((p) => p.clientId !== requestedClientId)
             .map((p) => p.color)
         );
+        const requestedColor = sanitizeHexColor(msg.color);
         const assignedColor =
+          requestedColor ||
           existingSlot?.color ||
           PARTNER_COLORS.find((c) => !usedColors.has(c)) ||
           PARTNER_COLORS[room.participants.size % PARTNER_COLORS.length];
@@ -1973,6 +2004,9 @@ async function createServer() {
           roomCode: room.roomCode,
           selfId: requestedClientId,
           selfColor: assignedColor,
+          hostId: room.hostId,
+          roomLocked: room.locked,
+          maxParticipants: MAX_ROOM_PARTICIPANTS,
           canvasWidth: room.canvasWidth,
           canvasHeight: room.canvasHeight,
           bgMode: room.bgMode,
@@ -2002,6 +2036,63 @@ async function createServer() {
 
       if (msg.type === 'room:leave') {
         leaveCurrentRoom();
+        return;
+      }
+
+      if (msg.type === 'room:lock') {
+        room.locked = Boolean(msg.locked);
+        broadcastToRoom(room, {
+          type: 'room:settings',
+          roomLocked: room.locked,
+          hostId: room.hostId,
+          updatedBy: sender.name,
+        });
+        return;
+      }
+
+      if (msg.type === 'profile:update') {
+        let changed = false;
+        if (typeof msg.name === 'string') {
+          const nextName = sanitizeDisplayName(msg.name);
+          if (nextName !== sender.name) {
+            sender.name = nextName;
+            changed = true;
+          }
+        }
+        const nextColor = sanitizeHexColor(msg.color);
+        if (nextColor && nextColor !== sender.color) {
+          sender.color = nextColor;
+          changed = true;
+        }
+        if (changed) {
+          broadcastToRoom(room, {
+            type: 'room:presence',
+            participants: serializeParticipants(room),
+          });
+        }
+        return;
+      }
+
+      if (msg.type === 'cursor:ping') {
+        const x = Number(msg.x);
+        const y = Number(msg.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        const clampedX = Math.max(0, Math.min(room.canvasWidth, x));
+        const clampedY = Math.max(0, Math.min(room.canvasHeight, y));
+        broadcastToRoom(
+          room,
+          {
+            type: 'cursor:ping',
+            id: `ping_${crypto.randomBytes(4).toString('hex')}`,
+            clientId: sender.clientId,
+            name: sender.name,
+            color: sender.color,
+            x: clampedX,
+            y: clampedY,
+            ts: Date.now(),
+          },
+          sender.clientId
+        );
         return;
       }
 

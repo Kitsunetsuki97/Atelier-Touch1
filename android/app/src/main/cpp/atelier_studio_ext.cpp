@@ -1074,7 +1074,7 @@ void WatercolorField::applyBloomToLayerRgba(
 
     const int32_t r = clampi(static_cast<int32_t>(std::round(2.0f + wet * 4.0f)), 1, 6);
     std::vector<uint8_t> tmp = rgba;
-    // Separable capillary blur strictly confined inside wet paper cells + subtle edge darkening rim
+    // Separable capillary spread strictly confined inside wet paper cells
     for (int32_t y = 0; y < height; ++y) {
         for (int32_t x = 0; x < width; ++x) {
             const float m = sample(x, y);
@@ -1091,16 +1091,17 @@ void WatercolorField::applyBloomToLayerRgba(
             if (wt > 0.001f) {
                 const std::size_t di = (static_cast<std::size_t>(y) * width + x) * 4;
                 const float blend = m * wet * 0.55f;
-                const float edgeRim = (m > 0.12f && m < 0.35f) ? 0.90f : 1.0f;
-                rgba[di + 0] = static_cast<uint8_t>(clampf((rgba[di + 0] * (1.0f - blend) + (sr / wt) * blend) * edgeRim, 0.0f, 255.0f));
-                rgba[di + 1] = static_cast<uint8_t>(clampf((rgba[di + 1] * (1.0f - blend) + (sg / wt) * blend) * edgeRim, 0.0f, 255.0f));
-                rgba[di + 2] = static_cast<uint8_t>(clampf((rgba[di + 2] * (1.0f - blend) + (sb / wt) * blend) * edgeRim, 0.0f, 255.0f));
+                rgba[di + 0] = static_cast<uint8_t>(clampf(rgba[di + 0] * (1.0f - blend) + (sr / wt) * blend, 0.0f, 255.0f));
+                rgba[di + 1] = static_cast<uint8_t>(clampf(rgba[di + 1] * (1.0f - blend) + (sg / wt) * blend, 0.0f, 255.0f));
+                rgba[di + 2] = static_cast<uint8_t>(clampf(rgba[di + 2] * (1.0f - blend) + (sb / wt) * blend, 0.0f, 255.0f));
                 rgba[di + 3] = static_cast<uint8_t>(clampf(rgba[di + 3] * (1.0f - blend) + (sa / wt) * blend, 0.0f, 255.0f));
             }
         }
     }
     tmp = rgba;
     for (int32_t y = 0; y < height; ++y) {
+        const int32_t ym = std::max(0, y - 1);
+        const int32_t yp = std::min(height - 1, y + 1);
         for (int32_t x = 0; x < width; ++x) {
             const float m = sample(x, y);
             if (m < 0.08f) continue;
@@ -1116,10 +1117,57 @@ void WatercolorField::applyBloomToLayerRgba(
             if (wt > 0.001f) {
                 const std::size_t di = (static_cast<std::size_t>(y) * width + x) * 4;
                 const float blend = m * wet * 0.55f;
-                rgba[di + 0] = static_cast<uint8_t>(clampf(rgba[di + 0] * (1.0f - blend) + (sr / wt) * blend, 0.0f, 255.0f));
-                rgba[di + 1] = static_cast<uint8_t>(clampf(rgba[di + 1] * (1.0f - blend) + (sg / wt) * blend, 0.0f, 255.0f));
-                rgba[di + 2] = static_cast<uint8_t>(clampf(rgba[di + 2] * (1.0f - blend) + (sb / wt) * blend, 0.0f, 255.0f));
-                rgba[di + 3] = static_cast<uint8_t>(clampf(rgba[di + 3] * (1.0f - blend) + (sa / wt) * blend, 0.0f, 255.0f));
+                float pr = rgba[di + 0] * (1.0f - blend) + (sr / wt) * blend;
+                float pg = rgba[di + 1] * (1.0f - blend) + (sg / wt) * blend;
+                float pb = rgba[di + 2] * (1.0f - blend) + (sb / wt) * blend;
+                float pa = rgba[di + 3] * (1.0f - blend) + (sa / wt) * blend;
+
+                if (pa > 3.0f) {
+                    const float aNorm = clampf(pa * (1.0f / 255.0f), 0.0f, 1.0f);
+                    const float invA = 1.0f / std::max(0.01f, aNorm);
+                    float cr = clampf((pr * (1.0f / 255.0f)) * invA, 0.0f, 1.0f);
+                    float cg = clampf((pg * (1.0f / 255.0f)) * invA, 0.0f, 1.0f);
+                    float cb = clampf((pb * (1.0f / 255.0f)) * invA, 0.0f, 1.0f);
+
+                    // Detect pigment or moisture edge for Beer-Lambert coffee-ring rim & subtle granulation
+                    const int32_t xm = std::max(0, x - 1);
+                    const int32_t xp = std::min(width - 1, x + 1);
+                    const float minNbrA = static_cast<float>(std::min(
+                        std::min(tmp[(static_cast<std::size_t>(y) * width + xm) * 4 + 3],
+                                 tmp[(static_cast<std::size_t>(y) * width + xp) * 4 + 3]),
+                        std::min(tmp[(static_cast<std::size_t>(ym) * width + x) * 4 + 3],
+                                 tmp[(static_cast<std::size_t>(yp) * width + x) * 4 + 3])
+                    )) * (1.0f / 255.0f);
+                    float rim = 0.0f;
+                    if (minNbrA < aNorm * 0.52f) {
+                        rim = clampf((aNorm - minNbrA) * 0.85f * wet, 0.0f, 0.42f);
+                    }
+                    if (m > 0.08f && m < 0.34f) {
+                        rim = std::max(rim, clampf((0.34f - m) * 1.15f * wet, 0.0f, 0.36f));
+                    }
+                    // Lightweight procedural cotton-valley tooth modulation
+                    uint32_t h = static_cast<uint32_t>(x >> 1) * 374761393u + static_cast<uint32_t>(y >> 1) * 668265263u;
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    const float grain = static_cast<float>((h ^ (h >> 16)) & 0xFFFFu) * (1.0f / 65535.0f);
+                    const float pool = clampf((0.48f - grain) * 0.28f * wet, 0.0f, 0.20f);
+                    const float shift = clampf(rim * 0.46f + pool * 0.32f, 0.0f, 0.38f);
+                    if (shift > 0.005f) {
+                        const float rimDark = 1.0f - rim * 0.14f;
+                        cr = clampf(cr * (1.0f - shift * (1.0f - cr)) * rimDark, 0.0f, 1.0f);
+                        cg = clampf(cg * (1.0f - shift * (1.0f - cg)) * rimDark, 0.0f, 1.0f);
+                        cb = clampf(cb * (1.0f - shift * (1.0f - cb)) * rimDark, 0.0f, 1.0f);
+                    }
+                    const float outA = clampf(aNorm * (1.0f + rim * 0.48f + (0.5f - grain) * 0.10f * wet), 0.0f, 1.0f);
+                    pr = cr * outA * 255.0f;
+                    pg = cg * outA * 255.0f;
+                    pb = cb * outA * 255.0f;
+                    pa = outA * 255.0f;
+                }
+
+                rgba[di + 0] = static_cast<uint8_t>(clampf(pr, 0.0f, 255.0f));
+                rgba[di + 1] = static_cast<uint8_t>(clampf(pg, 0.0f, 255.0f));
+                rgba[di + 2] = static_cast<uint8_t>(clampf(pb, 0.0f, 255.0f));
+                rgba[di + 3] = static_cast<uint8_t>(clampf(pa, 0.0f, 255.0f));
             }
         }
     }

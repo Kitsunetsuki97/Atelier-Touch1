@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -69,6 +70,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -1537,9 +1539,12 @@ fun BrushStudioModal(
     onOpenTipGrain: () -> Unit = {},
     onOpenSmoothingCurve: () -> Unit = {},
     onOpenBrushFamily: () -> Unit = {},
+    onSaveCustomPreset: (String, BrushTuningState) -> Unit = { _, _ -> },
 ) {
     val b = state.activeBrush
     val meta = StudioCatalog.getBrush(b.brushId)
+    var showPinInput by remember { mutableStateOf(false) }
+    var pinName by remember(b.brushId) { mutableStateOf("${meta.label} ${b.size.roundToInt()}px") }
 
     StudioModalBackdrop(onDismiss = onClose) {
         Column(
@@ -1593,6 +1598,83 @@ fun BrushStudioModal(
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                // Quick-Action Favorite Presets (1-tap Pin & Recall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Quick Favorites (${state.customBrushPresets.size})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                    StudioChip(
+                        label = if (showPinInput) "Cancel" else "+ Pin Current",
+                        selected = showPinInput,
+                        palette = palette,
+                        onClick = {
+                            if (!showPinInput) {
+                                pinName = "${meta.label} ${b.size.roundToInt()}px"
+                            }
+                            showPinInput = !showPinInput
+                        },
+                    )
+                }
+                if (showPinInput) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.surfaceMuted)
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = pinName,
+                            onValueChange = { pinName = it.take(28) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        StudioChip(
+                            label = "Save",
+                            selected = true,
+                            palette = palette,
+                            onClick = {
+                                val clean = pinName.trim().ifBlank { "${meta.label} ${b.size.roundToInt()}px" }
+                                onSaveCustomPreset(clean, b)
+                                showPinInput = false
+                            },
+                        )
+                    }
+                }
+                if (state.customBrushPresets.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        state.customBrushPresets.forEach { (presetLabel, presetTuning) ->
+                            val isMatch = presetTuning.brushId == b.brushId &&
+                                kotlin.math.abs(presetTuning.size - b.size) < 1f &&
+                                kotlin.math.abs(presetTuning.opacity - b.opacity) < 0.02f
+                            StudioChip(
+                                label = "★ $presetLabel",
+                                selected = isMatch,
+                                palette = palette,
+                                onClick = { onUpdateBrush(presetTuning) },
+                            )
+                        }
+                    }
+                }
+
                 // v0.6 Quick Brush Sizes (4, 12, 28, 64 px)
                 Text("Quick Size", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                 Row(
@@ -1788,13 +1870,40 @@ fun BrushStudioModal(
     }
 }
 
-// ---------- 3. Effects Sheet (12 v1.0.35 pixel filters) ----------
+// ---------- 3. Compact Floating Live On-Canvas Adjustments Bar (HSB, Interactive Curves, Gaussian Blur, All Filters) ----------
 @Composable
 fun EffectsSheet(
     palette: StudioPalette,
     onApplyEffect: (kind: Int, p0: Float, p1: Float, p2: Float, p3: Float, presetId: Int) -> Unit,
     onClose: () -> Unit,
+    onBeginLivePreview: () -> Unit = {},
+    onPreviewHsb: (hueDeg: Float, satDelta: Float, lightDelta: Float) -> Unit = { _, _, _ -> },
+    onPreviewCurves: (shadowY: Float, midY: Float, highlightY: Float) -> Unit = { _, _, _ -> },
+    onPreviewEffect: (kind: Int, p0: Float, p1: Float, p2: Float, p3: Float, presetId: Int) -> Unit = { _, _, _, _, _, _ -> },
+    onSetCompareOriginal: (Boolean) -> Unit = {},
+    onCommitLivePreview: (String) -> Unit = {},
+    onCancelLivePreview: () -> Unit = {},
 ) {
+    // Mode tabs: "hsb" | "curves" | "blur" | "filters"
+    var activeMode by remember { mutableStateOf("hsb") }
+    var compareOriginal by remember { mutableStateOf(false) }
+    var committed by remember { mutableStateOf(false) }
+
+    // Live HSB state
+    var hueDeg by remember { mutableFloatStateOf(0f) }
+    var satDelta by remember { mutableFloatStateOf(0f) }
+    var lightDelta by remember { mutableFloatStateOf(0f) }
+
+    // Live Interactive 3-Node Curves state (x = 0.25, 0.50, 0.75)
+    var curveShadowY by remember { mutableFloatStateOf(0.25f) }
+    var curveMidY by remember { mutableFloatStateOf(0.50f) }
+    var curveHighY by remember { mutableFloatStateOf(0.75f) }
+    var activeCurveNode by remember { mutableStateOf<Int?>(null) }
+
+    // Live Gaussian Blur radius state
+    var blurRadius by remember { mutableFloatStateOf(0f) }
+
+    // Native filter catalog state (for "filters" tab)
     var selectedEffect by remember { mutableStateOf(StudioCatalog.EFFECTS.first()) }
     var p0 by remember(selectedEffect.kind) { mutableFloatStateOf(selectedEffect.p0Default) }
     var p1 by remember(selectedEffect.kind) { mutableFloatStateOf(selectedEffect.p1Default) }
@@ -1802,122 +1911,479 @@ fun EffectsSheet(
     var p3 by remember(selectedEffect.kind) { mutableFloatStateOf(selectedEffect.p3Default) }
     var presetId by remember { mutableIntStateOf(0) }
 
-    StudioModalBackdrop(onDismiss = onClose) {
+    // Start non-destructive C++20 live preview session on mount; restore untouched tiles on cancel/dispose
+    DisposableEffect(Unit) {
+        onBeginLivePreview()
+        onDispose {
+            if (!committed) {
+                onCancelLivePreview()
+            }
+        }
+    }
+
+    fun dispatchCurrentPreview() {
+        if (compareOriginal) {
+            compareOriginal = false
+            onSetCompareOriginal(false)
+        }
+        when (activeMode) {
+            "hsb" -> onPreviewHsb(hueDeg, satDelta, lightDelta)
+            "curves" -> onPreviewCurves(curveShadowY, curveMidY, curveHighY)
+            "blur" -> onPreviewEffect(NativeEngineBridge.EFFECT_GAUSSIAN_BLUR, blurRadius, 0f, 0f, 0f, 0)
+            else -> onPreviewEffect(selectedEffect.kind, p0, p1, p2, p3, presetId)
+        }
+    }
+
+    fun resetCurrentMode() {
+        compareOriginal = false
+        onSetCompareOriginal(false)
+        when (activeMode) {
+            "hsb" -> {
+                hueDeg = 0f; satDelta = 0f; lightDelta = 0f
+                onPreviewHsb(0f, 0f, 0f)
+            }
+            "curves" -> {
+                curveShadowY = 0.25f; curveMidY = 0.50f; curveHighY = 0.75f
+                onPreviewCurves(0.25f, 0.50f, 0.75f)
+            }
+            "blur" -> {
+                blurRadius = 0f
+                onPreviewEffect(NativeEngineBridge.EFFECT_GAUSSIAN_BLUR, 0f, 0f, 0f, 0f, 0)
+            }
+            else -> {
+                p0 = selectedEffect.p0Default
+                p1 = selectedEffect.p1Default
+                p2 = selectedEffect.p2Default
+                p3 = selectedEffect.p3Default
+                presetId = 0
+                onPreviewEffect(selectedEffect.kind, p0, p1, p2, p3, presetId)
+            }
+        }
+    }
+
+    // Trigger immediate live preview when switching to a filter in Filters tab
+    LaunchedEffect(activeMode, selectedEffect.kind, presetId) {
+        if (activeMode == "filters") {
+            onPreviewEffect(selectedEffect.kind, p0, p1, p2, p3, presetId)
+        }
+    }
+
+    val activeTitle = when (activeMode) {
+        "hsb" -> "HSB"
+        "curves" -> "Tone Curves"
+        "blur" -> "Gaussian Blur"
+        else -> selectedEffect.label
+    }
+
+    // Non-blocking bottom-floating translucent studio bar — keeps the entire canvas crystal clear!
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 440.dp)
-                .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.68f)
-                .shadow(20.dp, RoundedCornerShape(22.dp))
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .shadow(18.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
-                .background(palette.panelStrong)
+                .background(palette.panelStrong.copy(alpha = 0.94f))
                 .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StudioModalHeader(
-                title = "Layer Effects",
-                subtitle = "12 native C++20 filters applied to active layer",
-                palette = palette,
-                onClose = onClose,
-            )
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(bottom = 10.dp),
+            // Compact Top Header: Title + Before/After Compare + Reset + Cancel + Apply
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(StudioCatalog.EFFECTS, key = { it.kind }) { fx ->
-                    val sel = fx.kind == selectedEffect.kind
-                    Box(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        activeTitle,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                    )
+                    // Instant Before / After Compare Toggle
+                    Text(
+                        if (compareOriginal) "Original" else "Before",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (compareOriginal) Color.White else palette.textSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (compareOriginal) Color(0xFF0EA5E9) else palette.surfaceMuted)
+                            .border(1.dp, if (compareOriginal) Color(0xFF0EA5E9) else palette.border, RoundedCornerShape(8.dp))
+                            .clickable {
+                                compareOriginal = !compareOriginal
+                                onSetCompareOriginal(compareOriginal)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        "Reset",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.surfaceMuted)
+                            .clickable { resetCurrentMode() }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Cancel",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) palette.accentSoft else palette.surfaceMuted)
-                            .border(1.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(10.dp))
-                            .clickable { selectedEffect = fx }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                            .background(palette.surfaceMuted)
+                            .clickable {
+                                committed = false
+                                onCancelLivePreview()
+                                onClose()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    )
+                    Text(
+                        "Apply",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accent)
+                            .clickable {
+                                committed = true
+                                dispatchCurrentPreview()
+                                onCommitLivePreview(activeTitle)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            // Mode Tabs: HSB | Curves | Blur | Filters
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surfaceMuted)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                listOf(
+                    "hsb" to "HSB",
+                    "curves" to "Curves",
+                    "blur" to "Gaussian Blur",
+                    "filters" to "Filters",
+                ).forEach { (key, title) ->
+                    val sel = activeMode == key
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) palette.accent else Color.Transparent)
+                            .clickable {
+                                activeMode = key
+                                if (compareOriginal) {
+                                    compareOriginal = false
+                                    onSetCompareOriginal(false)
+                                }
+                                if (key == "hsb") onPreviewHsb(hueDeg, satDelta, lightDelta)
+                                else if (key == "curves") onPreviewCurves(curveShadowY, curveMidY, curveHighY)
+                                else if (key == "blur") onPreviewEffect(NativeEngineBridge.EFFECT_GAUSSIAN_BLUR, blurRadius, 0f, 0f, 0f, 0)
+                                else onPreviewEffect(selectedEffect.kind, p0, p1, p2, p3, presetId)
+                            }
+                            .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = fx.label,
+                            title,
                             fontSize = 11.sp,
                             fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (sel) palette.accent else palette.textPrimary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            color = if (sel) Color.White else palette.textPrimary,
+                            maxLines = 1,
                         )
                     }
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surfaceMuted)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(selectedEffect.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                Text(selectedEffect.description, fontSize = 11.sp, color = palette.textSecondary)
+            // Active Adjustment Controls (compact height so canvas remains wide open!)
+            when (activeMode) {
+                "hsb" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        LabeledSlider(
+                            label = "Hue",
+                            valueText = "${hueDeg.roundToInt()}°",
+                            value = hueDeg,
+                            range = -180f..180f,
+                            palette = palette,
+                            onChange = { v ->
+                                hueDeg = v
+                                dispatchCurrentPreview()
+                            },
+                        )
+                        LabeledSlider(
+                            label = "Saturation",
+                            valueText = "${(satDelta * 100f).roundToInt()}%",
+                            value = satDelta,
+                            range = -1f..1f,
+                            palette = palette,
+                            onChange = { v ->
+                                satDelta = v
+                                dispatchCurrentPreview()
+                            },
+                        )
+                        LabeledSlider(
+                            label = "Brightness",
+                            valueText = "${(lightDelta * 100f).roundToInt()}%",
+                            value = lightDelta,
+                            range = -1f..1f,
+                            palette = palette,
+                            onChange = { v ->
+                                lightDelta = v
+                                dispatchCurrentPreview()
+                            },
+                        )
+                    }
+                }
 
-                if (selectedEffect.usesGradientPreset) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        StudioCatalog.GRADIENT_PRESETS.forEach { gp ->
-                            val sel = gp.id == presetId
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.5.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(10.dp))
-                                    .clickable { presetId = gp.id }
-                                    .padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    gp.stops.forEach { c ->
-                                        Box(Modifier.size(width = 14.dp, height = 10.dp).background(Color(c)))
+                "curves" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Interactive 3-Node Draggable Tone Curve Graph
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(116.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (palette.isDark) Color(0xFF14151B) else Color(0xFFF6F6F9))
+                                .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                .pointerInput(curveShadowY, curveMidY, curveHighY) {
+                                    detectDragGestures(
+                                        onDragStart = { pos ->
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val dS = hypot(pos.x - 0.25f * w, pos.y - (1f - curveShadowY) * h)
+                                            val dM = hypot(pos.x - 0.50f * w, pos.y - (1f - curveMidY) * h)
+                                            val dH = hypot(pos.x - 0.75f * w, pos.y - (1f - curveHighY) * h)
+                                            activeCurveNode = when {
+                                                dS <= dM && dS <= dH -> 0
+                                                dM <= dH -> 1
+                                                else -> 2
+                                            }
+                                        },
+                                        onDragEnd = { activeCurveNode = null },
+                                        onDragCancel = { activeCurveNode = null },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val ny = (1f - change.position.y / h).coerceIn(0.02f, 0.98f)
+                                            when (activeCurveNode) {
+                                                0 -> curveShadowY = ny
+                                                1 -> curveMidY = ny
+                                                2 -> curveHighY = ny
+                                            }
+                                            dispatchCurrentPreview()
+                                        },
+                                    )
+                                },
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                                val w = size.width
+                                val h = size.height
+                                for (i in 1..3) {
+                                    val f = i / 4f
+                                    drawLine(palette.border.copy(alpha = 0.6f), Offset(w * f, 0f), Offset(w * f, h), 1.dp.toPx())
+                                    drawLine(palette.border.copy(alpha = 0.6f), Offset(0f, h * f), Offset(w, h * f), 1.dp.toPx())
+                                }
+                                drawLine(
+                                    color = palette.sliderTrack,
+                                    start = Offset(0f, h),
+                                    end = Offset(w, 0f),
+                                    strokeWidth = 1.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)),
+                                )
+                                val pts = listOf(
+                                    Offset(0f, h),
+                                    Offset(0.25f * w, (1f - curveShadowY) * h),
+                                    Offset(0.50f * w, (1f - curveMidY) * h),
+                                    Offset(0.75f * w, (1f - curveHighY) * h),
+                                    Offset(w, 0f),
+                                )
+                                val path = Path().apply {
+                                    moveTo(pts[0].x, pts[0].y)
+                                    for (i in 0 until pts.lastIndex) {
+                                        val pPrev = pts[(i - 1).coerceAtLeast(0)]
+                                        val pCurr = pts[i]
+                                        val pNext = pts[i + 1]
+                                        val pNext2 = pts[(i + 2).coerceAtMost(pts.lastIndex)]
+                                        val cp1x = pCurr.x + (pNext.x - pPrev.x) / 6f
+                                        val cp1y = (pCurr.y + (pNext.y - pPrev.y) / 6f).coerceIn(0f, h)
+                                        val cp2x = pNext.x - (pNext2.x - pCurr.x) / 6f
+                                        val cp2y = (pNext.y - (pNext2.y - pCurr.y) / 6f).coerceIn(0f, h)
+                                        cubicTo(cp1x, cp1y, cp2x, cp2y, pNext.x, pNext.y)
                                     }
                                 }
-                                Text(gp.label, fontSize = 9.sp, color = palette.textPrimary, modifier = Modifier.padding(top = 3.dp))
+                                drawPath(path, palette.accent, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+                                listOf(pts[1], pts[2], pts[3]).forEachIndexed { idx, pt ->
+                                    if (activeCurveNode == idx) {
+                                        drawCircle(palette.accent.copy(alpha = 0.24f), 13.dp.toPx(), pt)
+                                    }
+                                    drawCircle(Color.White, 7.5.dp.toPx(), pt)
+                                    drawCircle(palette.accent, 4.8.dp.toPx(), pt)
+                                }
+                            }
+                            Text(
+                                "Shadows · Midtones · Highlights",
+                                fontSize = 9.sp,
+                                color = palette.textSecondary.copy(alpha = 0.78f),
+                                modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
+                            )
+                        }
+                        // 1-Tap Tone Curve Presets
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            listOf(
+                                Triple("Linear", floatArrayOf(0.25f, 0.50f, 0.75f), 0),
+                                Triple("S-Curve", floatArrayOf(0.16f, 0.50f, 0.84f), 1),
+                                Triple("Lift", floatArrayOf(0.38f, 0.62f, 0.85f), 2),
+                                Triple("Matte", floatArrayOf(0.29f, 0.50f, 0.70f), 3),
+                                Triple("Punch", floatArrayOf(0.14f, 0.44f, 0.78f), 4),
+                            ).forEach { (name, vals, _) ->
+                                StudioChip(
+                                    label = name,
+                                    selected = kotlin.math.abs(curveShadowY - vals[0]) < 0.02f &&
+                                        kotlin.math.abs(curveMidY - vals[1]) < 0.02f &&
+                                        kotlin.math.abs(curveHighY - vals[2]) < 0.02f,
+                                    palette = palette,
+                                    onClick = {
+                                        curveShadowY = vals[0]
+                                        curveMidY = vals[1]
+                                        curveHighY = vals[2]
+                                        dispatchCurrentPreview()
+                                    },
+                                )
                             }
                         }
                     }
                 }
 
-                if (selectedEffect.hasP0) {
-                    LabeledSlider(selectedEffect.p0Label, String.format("%.2f", p0), p0, selectedEffect.p0Min..selectedEffect.p0Max, palette, { p0 = it })
+                "blur" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LabeledSlider(
+                            label = "Blur Radius",
+                            valueText = "${String.format("%.1f", blurRadius)} px",
+                            value = blurRadius,
+                            range = 0f..28f,
+                            palette = palette,
+                            onChange = { v ->
+                                blurRadius = v
+                                dispatchCurrentPreview()
+                            },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(0f to "Off", 3f to "Soft 3px", 8f to "Dream 8px", 16f to "Bokeh 16px").forEach { (rad, lbl) ->
+                                StudioChip(
+                                    label = lbl,
+                                    selected = kotlin.math.abs(blurRadius - rad) < 0.5f,
+                                    palette = palette,
+                                    onClick = {
+                                        blurRadius = rad
+                                        dispatchCurrentPreview()
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
-                if (selectedEffect.hasP1) {
-                    LabeledSlider(selectedEffect.p1Label, String.format("%.2f", p1), p1, selectedEffect.p1Min..selectedEffect.p1Max, palette, { p1 = it })
-                }
-                if (selectedEffect.hasP2) {
-                    LabeledSlider(selectedEffect.p2Label, String.format("%.2f", p2), p2, selectedEffect.p2Min..selectedEffect.p2Max, palette, { p2 = it })
-                }
-                if (selectedEffect.hasP3) {
-                    LabeledSlider(selectedEffect.p3Label, String.format("%.0f°", p3), p3, selectedEffect.p3Min..selectedEffect.p3Max, palette, { p3 = it })
-                }
-            }
 
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StudioChip(label = "Cancel", selected = false, palette = palette, onClick = onClose, modifier = Modifier.weight(1f))
-                StudioChip(
-                    label = "Apply ${selectedEffect.label}",
-                    selected = true,
-                    palette = palette,
-                    onClick = { onApplyEffect(selectedEffect.kind, p0, p1, p2, p3, presetId) },
-                    modifier = Modifier.weight(1.4f),
-                )
+                else -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            StudioCatalog.EFFECTS.forEach { fx ->
+                                val sel = fx.kind == selectedEffect.kind
+                                StudioChip(
+                                    label = fx.label,
+                                    selected = sel,
+                                    palette = palette,
+                                    onClick = { selectedEffect = fx },
+                                )
+                            }
+                        }
+
+                        if (selectedEffect.usesGradientPreset) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                StudioCatalog.GRADIENT_PRESETS.forEach { gp ->
+                                    val sel = gp.id == presetId
+                                    Column(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(1.5.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                presetId = gp.id
+                                                dispatchCurrentPreview()
+                                            }
+                                            .padding(5.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            gp.stops.forEach { c ->
+                                                Box(Modifier.size(width = 12.dp, height = 9.dp).background(Color(c)))
+                                            }
+                                        }
+                                        Text(gp.label, fontSize = 9.sp, color = palette.textPrimary, modifier = Modifier.padding(top = 2.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedEffect.hasP0) {
+                            LabeledSlider(selectedEffect.p0Label, String.format("%.2f", p0), p0, selectedEffect.p0Min..selectedEffect.p0Max, palette) {
+                                p0 = it; dispatchCurrentPreview()
+                            }
+                        }
+                        if (selectedEffect.hasP1) {
+                            LabeledSlider(selectedEffect.p1Label, String.format("%.2f", p1), p1, selectedEffect.p1Min..selectedEffect.p1Max, palette) {
+                                p1 = it; dispatchCurrentPreview()
+                            }
+                        }
+                        if (selectedEffect.hasP2) {
+                            LabeledSlider(selectedEffect.p2Label, String.format("%.2f", p2), p2, selectedEffect.p2Min..selectedEffect.p2Max, palette) {
+                                p2 = it; dispatchCurrentPreview()
+                            }
+                        }
+                        if (selectedEffect.hasP3) {
+                            LabeledSlider(selectedEffect.p3Label, String.format("%.0f°", p3), p3, selectedEffect.p3Min..selectedEffect.p3Max, palette) {
+                                p3 = it; dispatchCurrentPreview()
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -4614,28 +5080,180 @@ fun ReferenceWindowOverlay(
     onToggleGrayscale: () -> Unit,
     onToggleTrace: () -> Unit,
     onClose: () -> Unit,
+    onUpdateRef: ((ReferenceState) -> Unit)? = null,
+    onOpenOnline: (() -> Unit)? = null,
+    onStampToLayer: (() -> Unit)? = null,
 ) {
     val bmp = ref.bitmap ?: return
-    val colorFilter = if (ref.grayscale) {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-    } else null
+    if (bmp.isRecycled) return
+    val colorFilter = remember(ref.grayscale) {
+        if (ref.grayscale) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        } else null
+    }
+    val latestRef by rememberUpdatedState(ref)
 
     if (ref.traceMode) {
-        Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = "Reference Trace",
-            contentScale = ContentScale.Fit,
-            colorFilter = colorFilter,
-            modifier = Modifier
+        Box(modifier = Modifier.fillMaxSize()) {
+            val imageModifier = Modifier
                 .fillMaxSize()
-                .alpha(ref.opacity.coerceIn(0.1f, 0.7f))
-                .graphicsLayer { scaleX = if (ref.flipX) -1f else 1f },
-        )
+                .alpha(ref.opacity.coerceIn(0.08f, 0.88f))
+                .graphicsLayer {
+                    translationX = ref.traceOffsetX
+                    translationY = ref.traceOffsetY
+                    scaleX = (if (ref.flipX) -1f else 1f) * ref.traceScale.coerceIn(0.25f, 3.0f)
+                    scaleY = ref.traceScale.coerceIn(0.25f, 3.0f)
+                    rotationZ = ref.rotationDeg
+                }
+                .let { base ->
+                    if (!ref.traceLocked && onUpdateRef != null) {
+                        base.pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                val r = latestRef
+                                onUpdateRef(
+                                    r.copy(
+                                        traceOffsetX = r.traceOffsetX + drag.x,
+                                        traceOffsetY = r.traceOffsetY + drag.y,
+                                    ),
+                                )
+                            }
+                        }
+                    } else base
+                }
+
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Reference Trace",
+                contentScale = ContentScale.Fit,
+                colorFilter = colorFilter,
+                modifier = imageModifier,
+            )
+
+            // Compact Floating Trace HUD Bar (top-center, clear of canvas center)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 62.dp, start = 12.dp, end = 12.dp)
+                    .widthIn(max = 460.dp)
+                    .shadow(12.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.panelStrong.copy(alpha = 0.94f))
+                    .border(
+                        1.dp,
+                        if (!ref.traceLocked) palette.accent else palette.border,
+                        RoundedCornerShape(16.dp),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onUpdateRef != null) {
+                        StudioChip(
+                            label = if (ref.traceLocked) "Locked" else "Move",
+                            selected = !ref.traceLocked,
+                            palette = palette,
+                            onClick = { onUpdateRef(ref.copy(traceLocked = !ref.traceLocked)) },
+                        )
+                    }
+                    StudioChip(
+                        label = "${(ref.opacity * 100f).roundToInt()}%",
+                        selected = false,
+                        palette = palette,
+                        onClick = {
+                            val next = when {
+                                ref.opacity > 0.65f -> 0.45f
+                                ref.opacity > 0.35f -> 0.22f
+                                else -> 0.72f
+                            }
+                            onUpdateOpacity(next)
+                        },
+                    )
+                    StudioChip(label = "Flip", selected = ref.flipX, palette = palette, onClick = onToggleFlip)
+                    StudioChip(label = "B&W", selected = ref.grayscale, palette = palette, onClick = onToggleGrayscale)
+                    StudioChip(label = "Card", selected = false, palette = palette, onClick = onToggleTrace)
+                    if (onStampToLayer != null) {
+                        StudioChip(label = "To Layer", selected = false, palette = palette, onClick = onStampToLayer)
+                    }
+                    if (onOpenOnline != null) {
+                        StudioChip(label = "Online", selected = false, palette = palette, onClick = onOpenOnline)
+                    }
+                    StudioChip(label = "×", selected = false, palette = palette, onClick = onClose)
+                }
+
+                // Expanded alignment sliders when Move/Align is active
+                if (!ref.traceLocked && onUpdateRef != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Opac", fontSize = 10.sp, color = palette.textSecondary)
+                        Slider(
+                            value = ref.opacity.coerceIn(0.08f, 0.88f),
+                            onValueChange = onUpdateOpacity,
+                            valueRange = 0.08f..0.88f,
+                            colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                            modifier = Modifier.weight(1f).height(20.dp),
+                        )
+                        Text("Scale", fontSize = 10.sp, color = palette.textSecondary)
+                        Slider(
+                            value = ref.traceScale.coerceIn(0.25f, 3.0f),
+                            onValueChange = { onUpdateRef(ref.copy(traceScale = it)) },
+                            valueRange = 0.25f..3.0f,
+                            colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                            modifier = Modifier.weight(1f).height(20.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Rot ${ref.rotationDeg.roundToInt()}°", fontSize = 10.sp, color = palette.textSecondary)
+                        Slider(
+                            value = ref.rotationDeg.coerceIn(-180f, 180f),
+                            onValueChange = { onUpdateRef(ref.copy(rotationDeg = it)) },
+                            valueRange = -180f..180f,
+                            colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                            modifier = Modifier.weight(1f).height(20.dp),
+                        )
+                        StudioChip(
+                            label = "Fit",
+                            selected = false,
+                            palette = palette,
+                            onClick = {
+                                onUpdateRef(
+                                    ref.copy(
+                                        traceOffsetX = 0f,
+                                        traceOffsetY = 0f,
+                                        traceScale = 1.0f,
+                                        rotationDeg = 0f,
+                                    ),
+                                )
+                            },
+                        )
+                        StudioChip(
+                            label = "Lock & Draw",
+                            selected = true,
+                            palette = palette,
+                            onClick = { onUpdateRef(ref.copy(traceLocked = true)) },
+                        )
+                    }
+                }
+            }
+        }
     } else {
+        val cardWidth = if (ref.windowExpanded) 268.dp else 198.dp
+        val imgHeight = if (ref.windowExpanded) 216.dp else 144.dp
         Column(
             modifier = Modifier
                 .offset { IntOffset(ref.offsetX.roundToInt(), ref.offsetY.roundToInt()) }
-                .width(190.dp)
+                .width(cardWidth)
                 .shadow(14.dp, RoundedCornerShape(14.dp))
                 .clip(RoundedCornerShape(14.dp))
                 .background(palette.panelBg)
@@ -4646,19 +5264,52 @@ fun ReferenceWindowOverlay(
                         onMove(drag.x, drag.y)
                     }
                 }
-                .padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Reference", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("F", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (ref.flipX) palette.accent else palette.textSecondary, modifier = Modifier.clickable(onClick = onToggleFlip))
-                    Text("BW", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (ref.grayscale) palette.accent else palette.textSecondary, modifier = Modifier.clickable(onClick = onToggleGrayscale))
-                    Text("Tr", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary, modifier = Modifier.clickable(onClick = onToggleTrace))
+                Text(
+                    ref.title.ifBlank { "Reference" }.take(14),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "F",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (ref.flipX) palette.accent else palette.textSecondary,
+                        modifier = Modifier.clickable(onClick = onToggleFlip),
+                    )
+                    Text(
+                        "BW",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (ref.grayscale) palette.accent else palette.textSecondary,
+                        modifier = Modifier.clickable(onClick = onToggleGrayscale),
+                    )
+                    Text(
+                        "Trace",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accent,
+                        modifier = Modifier.clickable(onClick = onToggleTrace),
+                    )
+                    if (onUpdateRef != null) {
+                        Text(
+                            if (ref.windowExpanded) "−" else "+",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textSecondary,
+                            modifier = Modifier.clickable { onUpdateRef(ref.copy(windowExpanded = !ref.windowExpanded)) },
+                        )
+                    }
                     CloseGlyph(palette.textPrimary, Modifier.size(12.dp).clickable(onClick = onClose))
                 }
             }
@@ -4669,18 +5320,37 @@ fun ReferenceWindowOverlay(
                 colorFilter = colorFilter,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
+                    .height(imgHeight)
                     .clip(RoundedCornerShape(10.dp))
                     .alpha(ref.opacity)
                     .graphicsLayer { scaleX = if (ref.flipX) -1f else 1f },
             )
-            Slider(
-                value = ref.opacity,
-                onValueChange = onUpdateOpacity,
-                valueRange = 0.15f..1f,
-                colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
-                modifier = Modifier.height(20.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Slider(
+                    value = ref.opacity,
+                    onValueChange = onUpdateOpacity,
+                    valueRange = 0.15f..1f,
+                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                    modifier = Modifier.weight(1f).height(20.dp),
+                )
+                if (onOpenOnline != null) {
+                    Text(
+                        "Online",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(palette.accentSoft)
+                            .clickable(onClick = onOpenOnline)
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.ateliertouch.studio
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -12,6 +13,8 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +25,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -31,11 +35,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,9 +55,15 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -434,94 +449,749 @@ private fun renderPoseMannequinBitmap(pose: PoseFigureSpec, w: Int = 360, h: Int
     return bmp
 }
 
+data class OnlineReferenceItem(
+    val id: String,
+    val title: String,
+    val sourceId: String,
+    val sourceLabel: String,
+    val thumbUrl: String,
+    val imageUrl: String,
+    val credit: String,
+    val license: String,
+    val offlinePose: PoseFigureSpec? = null,
+)
+
 /**
- * Online / Offline Gesture Pose Browser Modal — 1-tap Send to Reference & Start Pose Timer.
+ * Pure Native Android Online Reference & Pose Search Engine.
+ * Fetches Creative Commons / CC0 reference photography from Wikimedia Commons,
+ * Cleveland Museum of Art Open Access, and Openverse with bounded downsampling
+ * to prevent OOM on high-resolution museum scans.
+ */
+object OnlineReferenceFetcher {
+    private val ioPool = Executors.newFixedThreadPool(4)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val thumbCache = object : LinkedHashMap<String, Bitmap>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 48
+    }
+
+    fun getCachedThumb(url: String): Bitmap? = synchronized(thumbCache) { thumbCache[url] }
+
+    private fun httpGetText(urlStr: String, timeoutMs: Int = 8500): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "AtelierTouchStudio/2.0 (Android)")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun downloadBitmapSafe(urlStr: String, maxDimPx: Int = 1440, timeoutMs: Int = 11000): Bitmap? {
+        if (!urlStr.startsWith("https://")) return null
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "AtelierTouchStudio/2.0 (Android)")
+                setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val bytes = ByteArrayOutputStream().use { out ->
+                val buf = ByteArray(16384)
+                var total = 0
+                conn.inputStream.use { inp ->
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > 12 * 1024 * 1024) return null // 12 MB safety cap
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 0 || rawH <= 0) return null
+            var sample = 1
+            while ((rawW / sample) > maxDimPx * 2 || (rawH / sample) > maxDimPx * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            val longest = max(decoded.width, decoded.height)
+            if (longest > maxDimPx) {
+                val scale = maxDimPx.toFloat() / longest.toFloat()
+                val nw = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+                val nh = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true)
+                if (scaled != decoded) decoded.recycle()
+                scaled
+            } else decoded
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun loadThumbAsync(url: String, onReady: (Bitmap?) -> Unit) {
+        val cached = getCachedThumb(url)
+        if (cached != null && !cached.isRecycled) {
+            onReady(cached)
+            return
+        }
+        ioPool.execute {
+            val bmp = downloadBitmapSafe(url, maxDimPx = 360, timeoutMs = 8000)
+            if (bmp != null) {
+                synchronized(thumbCache) { thumbCache[url] = bmp }
+            }
+            mainHandler.post { onReady(bmp) }
+        }
+    }
+
+    fun loadFullAsync(item: OnlineReferenceItem, onResult: (Bitmap?) -> Unit) {
+        val offline = item.offlinePose
+        if (offline != null) {
+            onResult(renderPoseMannequinBitmap(offline, 720, 960))
+            return
+        }
+        ioPool.execute {
+            val bmp = downloadBitmapSafe(item.imageUrl, maxDimPx = 1440)
+                ?: if (item.thumbUrl != item.imageUrl) downloadBitmapSafe(item.thumbUrl, maxDimPx = 1200) else null
+            mainHandler.post { onResult(bmp) }
+        }
+    }
+
+    fun loadUrlAsync(httpsUrl: String, onResult: (Bitmap?) -> Unit) {
+        ioPool.execute {
+            val bmp = downloadBitmapSafe(httpsUrl.trim(), maxDimPx = 1440)
+            mainHandler.post { onResult(bmp) }
+        }
+    }
+
+    private fun buildSubjectQuery(subject: String, customQuery: String): String {
+        val q = customQuery.trim()
+        if (q.isNotEmpty()) return q
+        return when (subject) {
+            "Action" -> "contemporary dance leap figure"
+            "Portrait" -> "studio portrait face lighting"
+            "Hands" -> "human hand gesture studio"
+            "Seated" -> "seated figure portrait studio"
+            "Animals" -> "horse running wildlife photography"
+            "Still Life" -> "still life ceramic fruit drapery"
+            "Architecture" -> "classical architecture perspective street"
+            else -> "ballet dancer full body pose"
+        }
+    }
+
+    private fun fetchWikimedia(subject: String, customQuery: String, page: Int): List<OnlineReferenceItem> {
+        val term = buildSubjectQuery(subject, customQuery)
+        val enc = URLEncoder.encode(term, "UTF-8")
+        val offset = ((page - 1).coerceAtLeast(0)) * 12
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=$enc&gsrlimit=12&gsroffset=$offset&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=760&format=json"
+        val body = httpGetText(url) ?: return emptyList()
+        val out = mutableListOf<OnlineReferenceItem>()
+        try {
+            val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
+            val keys = pages.keys()
+            while (keys.hasNext()) {
+                val p = pages.optJSONObject(keys.next()) ?: continue
+                val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+                val mime = info.optString("mime", "")
+                if (!mime.startsWith("image/") || mime == "image/svg+xml" || mime == "image/gif") continue
+                val thumb = info.optString("thumburl", "").ifBlank { info.optString("url", "") }
+                if (!thumb.startsWith("https://")) continue
+                val rawTitle = p.optString("title", "Commons Reference")
+                    .removePrefix("File:")
+                    .replace(Regex("\\.[A-Za-z0-9]+$"), "")
+                    .replace('_', ' ')
+                    .take(64)
+                out.add(
+                    OnlineReferenceItem(
+                        id = "wm_${p.optInt("pageid", out.size)}",
+                        title = rawTitle.ifBlank { "Commons Study" },
+                        sourceId = "commons",
+                        sourceLabel = "Wikimedia",
+                        thumbUrl = thumb,
+                        imageUrl = thumb,
+                        credit = "Wikimedia Commons",
+                        license = "CC / PD",
+                    ),
+                )
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun fetchMuseum(subject: String, customQuery: String, page: Int): List<OnlineReferenceItem> {
+        val q = customQuery.trim().ifBlank {
+            when (subject) {
+                "Action" -> "dancing figure sculpture"
+                "Portrait" -> "marble bust portrait sculpture"
+                "Hands" -> "sculpture hand anatomy"
+                "Seated" -> "seated figure sculpture"
+                "Animals" -> "horse bronze sculpture"
+                "Still Life" -> "still life flowers bowl painting"
+                "Architecture" -> "architectural landscape temple drawing"
+                else -> "bronze figure sculpture"
+            }
+        }
+        val enc = URLEncoder.encode(q, "UTF-8")
+        val skip = ((page - 1).coerceAtLeast(0)) * 12
+        val url = "https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q=$enc&limit=12&skip=$skip"
+        val body = httpGetText(url) ?: return emptyList()
+        val out = mutableListOf<OnlineReferenceItem>()
+        try {
+            val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
+            for (i in 0 until data.length()) {
+                val obj = data.optJSONObject(i) ?: continue
+                val imgUrl = obj.optJSONObject("images")?.optJSONObject("web")?.optString("url", "") ?: ""
+                if (!imgUrl.startsWith("https://")) continue
+                val creator = obj.optJSONArray("creators")?.optJSONObject(0)?.optString("description", "")
+                    ?.ifBlank { "Cleveland Museum of Art" } ?: "Cleveland Museum of Art"
+                out.add(
+                    OnlineReferenceItem(
+                        id = "cma_${obj.optInt("id", i)}",
+                        title = obj.optString("title", "Classical Study").take(64),
+                        sourceId = "museum",
+                        sourceLabel = "Museum CC0",
+                        thumbUrl = imgUrl,
+                        imageUrl = imgUrl,
+                        credit = creator.take(40),
+                        license = "CC0",
+                    ),
+                )
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun fetchOpenverse(subject: String, customQuery: String, page: Int): List<OnlineReferenceItem> {
+        val term = buildSubjectQuery(subject, customQuery)
+        val enc = URLEncoder.encode(term, "UTF-8")
+        val url = "https://api.openverse.org/v1/images/?q=$enc&mature=false&page=$page&page_size=12"
+        val body = httpGetText(url) ?: return emptyList()
+        val out = mutableListOf<OnlineReferenceItem>()
+        try {
+            val results = JSONObject(body).optJSONArray("results") ?: return emptyList()
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                val thumb = obj.optString("thumbnail", "")
+                val full = obj.optString("url", "")
+                if (id.isBlank() || !thumb.startsWith("https://") || !full.startsWith("https://")) continue
+                out.add(
+                    OnlineReferenceItem(
+                        id = "ov_$id",
+                        title = obj.optString("title", "Openverse Study").ifBlank { "Openverse Study" }.take(64),
+                        sourceId = "openverse",
+                        sourceLabel = "Openverse",
+                        thumbUrl = thumb,
+                        imageUrl = full,
+                        credit = obj.optString("creator", "CC Artist").ifBlank { "CC Artist" }.take(40),
+                        license = obj.optString("license", "CC").uppercase(),
+                    ),
+                )
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    fun searchAsync(
+        source: String,
+        subject: String,
+        query: String,
+        page: Int,
+        onResult: (List<OnlineReferenceItem>, String?) -> Unit,
+    ) {
+        if (source == "offline") {
+            val list = CURATED_POSES
+                .filter { subject == "All" || subject == "Full Body" || it.category.equals(subject, ignoreCase = true) }
+                .map { pose ->
+                    OnlineReferenceItem(
+                        id = pose.id,
+                        title = pose.title,
+                        sourceId = "offline",
+                        sourceLabel = "Offline Mannequin",
+                        thumbUrl = "",
+                        imageUrl = "",
+                        credit = "Built-in Figure",
+                        license = "Offline",
+                        offlinePose = pose,
+                    )
+                }
+            onResult(list, null)
+            return
+        }
+
+        ioPool.execute {
+            val lists = mutableListOf<List<OnlineReferenceItem>>()
+            when (source) {
+                "commons" -> lists.add(fetchWikimedia(subject, query, page))
+                "museum" -> lists.add(fetchMuseum(subject, query, page))
+                "openverse" -> lists.add(fetchOpenverse(subject, query, page))
+                else -> {
+                    lists.add(fetchWikimedia(subject, query, page))
+                    lists.add(fetchMuseum(subject, query, page))
+                    lists.add(fetchOpenverse(subject, query, page))
+                }
+            }
+            val merged = mutableListOf<OnlineReferenceItem>()
+            val seen = HashSet<String>()
+            val maxLen = lists.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until maxLen) {
+                for (l in lists) {
+                    val item = l.getOrNull(i) ?: continue
+                    if (seen.add(item.imageUrl)) merged.add(item)
+                }
+            }
+            val err = if (merged.isEmpty()) "No online images found. Check internet or try Offline Mannequins." else null
+            mainHandler.post { onResult(merged, err) }
+        }
+    }
+}
+
+/**
+ * Online Reference & Trace Studio Modal — live Wikimedia Commons, Cleveland Museum CC0,
+ * Openverse search + HTTPS URL paste + Offline Mannequins + direct Trace / Ref Window / Import Layer.
  */
 @Composable
 fun OnlinePoseBrowserModal(
     palette: StudioPalette,
     onSendToReference: (Bitmap, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    onSendToTrace: ((Bitmap, Boolean, Boolean, Int, String, String) -> Unit)? = null,
+    onStampToLayer: ((Bitmap, String) -> Unit)? = null,
 ) {
-    var category by remember { mutableStateOf("All") }
-    val cats = listOf("All", "Action", "Standing", "Seated", "Portrait")
-    val list = CURATED_POSES.filter { category == "All" || it.category == category }
-    val previews = remember { CURATED_POSES.associate { it.id to renderPoseMannequinBitmap(it, 240, 320) } }
+    val context = LocalContext.current
+    var source by remember { mutableStateOf("all") } // all, commons, museum, openverse, offline
+    var subject by remember { mutableStateOf("Full Body") }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeQuery by remember { mutableStateOf("") }
+    var page by remember { mutableIntStateOf(1) }
+    var customUrl by remember { mutableStateOf("") }
+    var showUrlImport by remember { mutableStateOf(false) }
+    var grayscale by remember { mutableStateOf(false) }
+    var flipX by remember { mutableStateOf(false) }
+    var timerSec by remember { mutableIntStateOf(0) } // 0, 30, 60, 120, 300
+
+    var items by remember { mutableStateOf<List<OnlineReferenceItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var loadingItemId by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val requestGen = remember { AtomicInteger(0) }
+
+    val offlinePreviews = remember { CURATED_POSES.associate { it.id to renderPoseMannequinBitmap(it, 240, 320) } }
+    val previewColorFilter = remember(grayscale) {
+        if (grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+    }
+
+    LaunchedEffect(source, subject, activeQuery, page) {
+        val gen = requestGen.incrementAndGet()
+        loading = true
+        errorMsg = null
+        OnlineReferenceFetcher.searchAsync(source, subject, activeQuery, page) { res, err ->
+            if (requestGen.get() == gen) {
+                items = res
+                errorMsg = err
+                loading = false
+            }
+        }
+    }
+
+    val sources = listOf(
+        "all" to "All Online",
+        "commons" to "Wikimedia",
+        "museum" to "Museum CC0",
+        "openverse" to "Openverse",
+        "offline" to "Offline",
+    )
+    val subjects = listOf("Full Body", "Action", "Portrait", "Hands", "Seated", "Animals", "Still Life", "Architecture")
+    val timers = listOf(0 to "No Timer", 30 to "30s", 60 to "60s", 120 to "2m", 300 to "5m")
+
+    fun dispatchBitmap(bmp: Bitmap, asTrace: Boolean, asLayer: Boolean, title: String, sourceLbl: String) {
+        if (asLayer && onStampToLayer != null) {
+            onStampToLayer(bmp, title)
+        } else if (asTrace && onSendToTrace != null) {
+            onSendToTrace(bmp, grayscale, flipX, timerSec, title, sourceLbl)
+        } else {
+            onSendToReference(bmp, timerSec > 0)
+        }
+    }
 
     StudioModalBackdrop(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
-                .widthIn(min = 320.dp, max = 470.dp)
-                .heightIn(max = 580.dp)
+                .widthIn(min = 324.dp, max = 500.dp)
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.84f)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
                 .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             StudioModalHeader(
-                title = "Gesture Pose Studio",
-                subtitle = "Send anatomical figure studies straight to your Reference Window",
+                title = "Online References & Trace",
+                subtitle = "Search live photo archives or paste any HTTPS URL to trace on canvas",
                 palette = palette,
                 onClose = onDismiss,
             )
+
+            // Search bar + Paste URL toggle
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                cats.forEach { c ->
-                    StudioChip(label = c, selected = category == c, palette = palette, onClick = { category = c })
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text("Search poses, portraits, hands, buildings...", fontSize = 11.sp, color = palette.textSecondary)
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                StudioChip(
+                    label = "Search",
+                    selected = true,
+                    palette = palette,
+                    onClick = {
+                        page = 1
+                        activeQuery = searchQuery.trim()
+                    },
+                )
+                StudioChip(
+                    label = "URL",
+                    selected = showUrlImport,
+                    palette = palette,
+                    onClick = { showUrlImport = !showUrlImport },
+                )
+            }
+
+            // Collapsible HTTPS URL Import Strip
+            if (showUrlImport) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surfaceMuted)
+                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                        .padding(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(palette.panelStrong)
+                                .border(1.dp, palette.border, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                        ) {
+                            if (customUrl.isEmpty()) {
+                                Text("https://... image URL", fontSize = 11.sp, color = palette.textSecondary)
+                            }
+                            BasicTextField(
+                                value = customUrl,
+                                onValueChange = { customUrl = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        StudioChip(
+                            label = "Paste",
+                            selected = false,
+                            palette = palette,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                if (!clip.isNullOrBlank()) customUrl = clip
+                            },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        StudioChip(
+                            label = if (loadingItemId == "custom_url") "Loading..." else "Trace URL",
+                            selected = true,
+                            palette = palette,
+                            onClick = {
+                                val u = customUrl.trim()
+                                if (u.startsWith("https://") && loadingItemId == null) {
+                                    loadingItemId = "custom_url"
+                                    errorMsg = null
+                                    OnlineReferenceFetcher.loadUrlAsync(u) { bmp ->
+                                        loadingItemId = null
+                                        if (bmp != null) dispatchBitmap(bmp, asTrace = true, asLayer = false, title = "Web Trace", sourceLbl = "URL")
+                                        else errorMsg = "Could not load image from that HTTPS URL."
+                                    }
+                                } else {
+                                    errorMsg = "Enter a valid https:// image URL."
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        StudioChip(
+                            label = "Ref Window",
+                            selected = false,
+                            palette = palette,
+                            onClick = {
+                                val u = customUrl.trim()
+                                if (u.startsWith("https://") && loadingItemId == null) {
+                                    loadingItemId = "custom_url"
+                                    errorMsg = null
+                                    OnlineReferenceFetcher.loadUrlAsync(u) { bmp ->
+                                        loadingItemId = null
+                                        if (bmp != null) dispatchBitmap(bmp, asTrace = false, asLayer = false, title = "Web Reference", sourceLbl = "URL")
+                                        else errorMsg = "Could not load image from that HTTPS URL."
+                                    }
+                                } else {
+                                    errorMsg = "Enter a valid https:// image URL."
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
-            Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+
+            // Source tabs
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                list.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { pose ->
-                            val bmp = previews[pose.id]
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(palette.surfaceMuted)
-                                    .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = pose.title,
-                                        contentScale = ContentScale.Crop,
+                sources.forEach { (id, label) ->
+                    StudioChip(
+                        label = label,
+                        selected = source == id,
+                        palette = palette,
+                        onClick = {
+                            source = id
+                            page = 1
+                        },
+                    )
+                }
+            }
+
+            // Subject tabs
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                subjects.forEach { s ->
+                    StudioChip(
+                        label = s,
+                        selected = subject == s,
+                        palette = palette,
+                        onClick = {
+                            subject = s
+                            activeQuery = ""
+                            searchQuery = ""
+                            page = 1
+                        },
+                    )
+                }
+            }
+
+            // Study Options Row (Grayscale, Flip H, Timer, Next Page)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StudioChip(label = if (grayscale) "B&W: ON" else "B&W", selected = grayscale, palette = palette, onClick = { grayscale = !grayscale })
+                StudioChip(label = if (flipX) "Flip: ON" else "Flip H", selected = flipX, palette = palette, onClick = { flipX = !flipX })
+                timers.forEach { (sec, lbl) ->
+                    StudioChip(label = lbl, selected = timerSec == sec, palette = palette, onClick = { timerSec = sec })
+                }
+                if (source != "offline") {
+                    StudioChip(label = "Page ${page + 1} →", selected = false, palette = palette, onClick = { page = if (page >= 6) 1 else page + 1 })
+                }
+            }
+
+            if (errorMsg != null) {
+                Text(errorMsg ?: "", fontSize = 11.sp, color = palette.danger)
+            }
+
+            // Results Grid
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                if (loading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Searching online reference archives...", fontSize = 12.sp, color = palette.textSecondary)
+                    }
+                } else {
+                    items.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            pair.forEach { item ->
+                                val offlineBmp = item.offlinePose?.let { offlinePreviews[it.id] }
+                                var thumbBmp by remember(item.id, item.thumbUrl) {
+                                    mutableStateOf(offlineBmp ?: OnlineReferenceFetcher.getCachedThumb(item.thumbUrl))
+                                }
+                                LaunchedEffect(item.id, item.thumbUrl) {
+                                    if (thumbBmp == null && item.thumbUrl.isNotBlank()) {
+                                        OnlineReferenceFetcher.loadThumbAsync(item.thumbUrl) { loaded ->
+                                            if (loaded != null) thumbBmp = loaded
+                                        }
+                                    }
+                                }
+                                val isItemLoading = loadingItemId == item.id
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(palette.surfaceMuted)
+                                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                        .padding(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(136.dp)
-                                            .clip(RoundedCornerShape(10.dp)),
+                                            .height(132.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.panelBg),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val bmp = thumbBmp
+                                        if (bmp != null && !bmp.isRecycled) {
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                colorFilter = previewColorFilter,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer { scaleX = if (flipX) -1f else 1f },
+                                            )
+                                        } else {
+                                            Text("Loading...", fontSize = 10.sp, color = palette.textSecondary)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0xB8141418))
+                                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(item.sourceLabel, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        }
+                                    }
+                                    Text(
+                                        item.title,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                }
-                                Text(pose.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    StudioChip(
-                                        label = "Ref",
-                                        selected = false,
-                                        palette = palette,
-                                        onClick = { onSendToReference(renderPoseMannequinBitmap(pose, 480, 640), false) },
-                                        modifier = Modifier.weight(1f),
+                                    Text(
+                                        "${item.credit} · ${item.license}",
+                                        fontSize = 9.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    StudioChip(
-                                        label = "60s Study",
-                                        selected = true,
-                                        palette = palette,
-                                        onClick = { onSendToReference(renderPoseMannequinBitmap(pose, 480, 640), true) },
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        StudioChip(
+                                            label = if (isItemLoading) "..." else "Trace",
+                                            selected = true,
+                                            palette = palette,
+                                            onClick = {
+                                                if (loadingItemId != null) return@StudioChip
+                                                loadingItemId = item.id
+                                                OnlineReferenceFetcher.loadFullAsync(item) { full ->
+                                                    loadingItemId = null
+                                                    if (full != null) dispatchBitmap(full, asTrace = true, asLayer = false, title = item.title, sourceLbl = item.sourceLabel)
+                                                    else errorMsg = "Failed to download full image."
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StudioChip(
+                                            label = "Ref",
+                                            selected = false,
+                                            palette = palette,
+                                            onClick = {
+                                                if (loadingItemId != null) return@StudioChip
+                                                loadingItemId = item.id
+                                                OnlineReferenceFetcher.loadFullAsync(item) { full ->
+                                                    loadingItemId = null
+                                                    if (full != null) dispatchBitmap(full, asTrace = false, asLayer = false, title = item.title, sourceLbl = item.sourceLabel)
+                                                    else errorMsg = "Failed to download full image."
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (onStampToLayer != null) {
+                                            StudioChip(
+                                                label = "Lyr",
+                                                selected = false,
+                                                palette = palette,
+                                                onClick = {
+                                                    if (loadingItemId != null) return@StudioChip
+                                                    loadingItemId = item.id
+                                                    OnlineReferenceFetcher.loadFullAsync(item) { full ->
+                                                        loadingItemId = null
+                                                        if (full != null) dispatchBitmap(full, asTrace = false, asLayer = true, title = item.title, sourceLbl = item.sourceLabel)
+                                                        else errorMsg = "Failed to download full image."
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }

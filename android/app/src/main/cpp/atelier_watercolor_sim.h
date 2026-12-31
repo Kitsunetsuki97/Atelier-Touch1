@@ -105,6 +105,10 @@ private:
     void rebuildPaperHeight();
     void expandActiveBounds(int32_t x0, int32_t y0, int32_t x1, int32_t y1) noexcept;
     void stepOnce();
+    bool evalOpticalPigment(
+        int32_t x, int32_t y,
+        float& outPremulR, float& outPremulG, float& outPremulB, float& outA
+    ) const noexcept;
 
     int32_t docW_ = 2400;
     int32_t docH_ = 3200;
@@ -115,6 +119,7 @@ private:
     int32_t paperPreset_ = 3; // ColdPress default
     float paperRoughness_ = 0.72f;
     uint32_t stepCount_ = 0;
+    int32_t waterLevelTicks_ = 0;
 
     bool paused_ = false;
     bool hasWater_ = false;
@@ -129,9 +134,13 @@ private:
     int32_t actMaxY_ = -1;
 
     std::vector<float> paperHeight_;
+    std::vector<float> basinField_;
     std::vector<float> microJitter_;
     std::vector<float> water_;
     std::vector<float> nextWater_;
+    std::vector<float> edgeProximity_;
+    std::vector<float> edgePin_;
+    std::vector<float> poolAccum_;
 
     // Mobile pigment (optical density * color)
     std::vector<float> mR_, mG_, mB_, mA_;

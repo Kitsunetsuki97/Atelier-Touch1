@@ -48,9 +48,18 @@ export class WatercolorFluidSim {
 
   // Authoritative water & pigment simulation buffers (premultiplied pigment densities 0..1)
   public water: Float32Array = new Float32Array(0);
+  private nextWater: Float32Array = new Float32Array(0);
   private heightField: Float32Array = new Float32Array(0);
+  private basinField: Float32Array = new Float32Array(0);
   private microJitter: Float32Array = new Float32Array(0);
+  private edgeProximity: Float32Array = new Float32Array(0);
+  private edgePin: Float32Array = new Float32Array(0);
+  private poolAccum: Float32Array = new Float32Array(0);
   private paperRoughness = 0.78;
+
+  // Reusable per-step neighbor scratch (zero GC allocations inside step())
+  private readonly cArr = new Float32Array(8);
+  private readonly nbrOffsets = new Int32Array(8);
 
   // Mobile (suspended in water film) pigment
   private mR: Float32Array = new Float32Array(0);
@@ -135,8 +144,13 @@ export class WatercolorFluidSim {
 
       const n = gw * gh;
       this.water = new Float32Array(n);
+      this.nextWater = new Float32Array(n);
       this.heightField = new Float32Array(n);
+      this.basinField = new Float32Array(n);
       this.microJitter = new Float32Array(n);
+      this.edgeProximity = new Float32Array(n);
+      this.edgePin = new Float32Array(n);
+      this.poolAccum = new Float32Array(n);
       this.mR = new Float32Array(n);
       this.mG = new Float32Array(n);
       this.mB = new Float32Array(n);
@@ -224,6 +238,8 @@ export class WatercolorFluidSim {
     }
     this.paperRoughness = roughness;
 
+    const bf = this.basinField;
+
     for (let y = 0; y < h; y++) {
       const row = y * w;
       for (let x = 0; x < w; x++) {
@@ -234,11 +250,42 @@ export class WatercolorFluidSim {
         } else if (mode === 'laid-charcoal') {
           const ribs = 0.5 + 0.5 * Math.sin(y * 1.35);
           v = v * 0.65 + ribs * 0.35;
+        } else {
+          // Subtle anisotropic cotton fiber grain for organic capillary tendrils & micro-basins
+          const fiberA = valueNoise2D(x * freq * 1.65 + 4.1, y * freq * 0.72 + 11.3, 5171);
+          const fiberB = valueNoise2D(x * freq * 0.78 + 19.7, y * freq * 1.58 + 2.9, 6329);
+          v = v * 0.76 + (fiberA * 0.52 + fiberB * 0.48) * 0.24;
         }
         // Subtle contrast curve around mid-tone so valleys and peaks guide capillary flow visibly
-        const shaped = clamp((v - 0.5) * (1 + roughness * 0.75) + 0.5, 0, 1);
+        const shaped = clamp((v - 0.5) * (1 + roughness * 0.82) + 0.5, 0, 1);
         hf[row + x] = shaped;
         mj[row + x] = hash2D(x, y, 4219);
+      }
+    }
+
+    // Precompute local micro-basin concavity field (8-neighbor Laplacian depression + valley depth)
+    // Used in step() and renderPigmentPatch() for O(1) hydraulic pigment pooling & flocculation
+    const basinScale = 0.58 + roughness * 0.42;
+    for (let y = 0; y < h; y++) {
+      const ym = y > 0 ? y - 1 : 0;
+      const yp = y < h - 1 ? y + 1 : h - 1;
+      const row = y * w;
+      const rowM = ym * w;
+      const rowP = yp * w;
+      for (let x = 0; x < w; x++) {
+        const xm = x > 0 ? x - 1 : 0;
+        const xp = x < w - 1 ? x + 1 : w - 1;
+        const hi = hf[row + x];
+        const avgNbrH =
+          (hf[row + xm] +
+            hf[row + xp] +
+            hf[rowM + x] +
+            hf[rowP + x] +
+            (hf[rowM + xm] + hf[rowM + xp] + hf[rowP + xm] + hf[rowP + xp]) * 0.7) /
+          6.8;
+        const concavity = clamp((avgNbrH - hi) * 4.2, 0, 1);
+        const valley = 1 - hi;
+        bf[row + x] = clamp((concavity * 0.62 + valley * valley * 0.38) * basinScale, 0, 1);
       }
     }
   }
@@ -323,6 +370,8 @@ export class WatercolorFluidSim {
         this.sG.fill(0, start, end);
         this.sB.fill(0, start, end);
         this.sA.fill(0, start, end);
+        this.edgePin.fill(0, start, end);
+        this.poolAccum.fill(0, start, end);
         if (this.pigmentImgData) {
           this.pigmentImgData.data.fill(0, start * 4, end * 4);
         }
@@ -337,6 +386,8 @@ export class WatercolorFluidSim {
       this.sG.fill(0);
       this.sB.fill(0);
       this.sA.fill(0);
+      this.edgePin.fill(0);
+      this.poolAccum.fill(0);
       this.pigmentImgData?.data.fill(0);
       this.pigmentCtx?.clearRect(0, 0, this.width, this.height);
     }
@@ -347,6 +398,10 @@ export class WatercolorFluidSim {
 
   public clearAll(): void {
     this.water.fill(0);
+    this.nextWater.fill(0);
+    this.edgeProximity.fill(0);
+    this.edgePin.fill(0);
+    this.poolAccum.fill(0);
     this.mR.fill(0);
     this.mG.fill(0);
     this.mB.fill(0);
@@ -478,6 +533,7 @@ export class WatercolorFluidSim {
     const hf = this.heightField;
     const w = this.width;
 
+    let remobilized = false;
     for (let y = y0; y <= y1; y++) {
       const dy = y - gy;
       const row = y * w;
@@ -492,10 +548,35 @@ export class WatercolorFluidSim {
         const add = strength * edgeMod;
         const cur = water[idx];
         water[idx] = clamp(cur + add * (1 - cur * 0.35), 0, 1);
+
+        // Fresh water landing on recently settled sim pigment re-suspends a fraction for organic backrun blooms
+        if (this.hasPigmentFlag && this.sA[idx] > 0.004) {
+          const liftFrac = clamp(add * 0.34, 0, 0.45);
+          const sr = this.sR[idx] * liftFrac;
+          const sg = this.sG[idx] * liftFrac;
+          const sb = this.sB[idx] * liftFrac;
+          const sa = this.sA[idx] * liftFrac;
+          this.sR[idx] -= sr;
+          this.sG[idx] -= sg;
+          this.sB[idx] -= sb;
+          this.sA[idx] -= sa;
+          this.mR[idx] += sr;
+          this.mG[idx] += sg;
+          this.mB[idx] += sb;
+          this.mA[idx] += sa;
+          this.edgePin[idx] *= 1 - liftFrac * 0.65;
+          this.poolAccum[idx] *= 1 - liftFrac * 0.45;
+          remobilized = true;
+        }
       }
     }
     this.hasWaterFlag = true;
     this.renderWaterPatch(x0, y0, x1, y1);
+    if (remobilized) {
+      this.expandActiveBounds(x0, y0, x1, y1);
+      this.isFlowingFlag = true;
+      this.lastActivityMs = performance.now();
+    }
   }
 
   public depositWaterFromCanvas(
@@ -831,6 +912,9 @@ export class WatercolorFluidSim {
         mG[idx] = ng * norm;
         mB[idx] = nb * norm;
         mA[idx] = nextA;
+        // Soften any previously pinned capillary rim / pooled deposit where fresh Clear Water re-wets it
+        this.edgePin[idx] *= Math.max(0.2, 1 - a * 0.85);
+        this.poolAccum[idx] *= Math.max(0.35, 1 - a * 0.6);
         injected = true;
       }
     }
@@ -893,6 +977,8 @@ export class WatercolorFluidSim {
         this.sG[idx] *= keep;
         this.sB[idx] *= keep;
         this.sA[idx] *= keep;
+        this.edgePin[idx] *= keep;
+        this.poolAccum[idx] *= keep;
       }
     }
     if (this.hasWaterFlag) this.renderWaterPatch(x0, y0, x1, y1);
@@ -970,6 +1056,8 @@ export class WatercolorFluidSim {
           this.sG[idx] *= keep;
           this.sB[idx] *= keep;
           this.sA[idx] *= keep;
+          this.edgePin[idx] *= keep * 0.85;
+          this.poolAccum[idx] *= keep;
           touched = true;
         }
         // Leave slight dampness so neighboring wet pigment softens gently into the lifted edge
@@ -1005,7 +1093,7 @@ export class WatercolorFluidSim {
   }
 
   /**
-   * Advance the anisotropic paper-capillary cellular automata by `substeps` ticks.
+   * Advance the coupled hydraulic pooling & dry-edge capillary cellular automata by `substeps` ticks.
    * Strictly mass-conserving and strictly confined to damp paper (water > WATER_THRESHOLD).
    * Returns true if visual pigment pixels changed this frame.
    */
@@ -1017,8 +1105,13 @@ export class WatercolorFluidSim {
     const w = this.width;
     const h = this.height;
     const water = this.water;
+    const nextWater = this.nextWater;
     const hf = this.heightField;
+    const bf = this.basinField;
     const mj = this.microJitter;
+    const ep = this.edgeProximity;
+    const edgePin = this.edgePin;
+    const poolAccum = this.poolAccum;
     const roughness = this.paperRoughness;
 
     let dirtyMinX = w;
@@ -1026,9 +1119,22 @@ export class WatercolorFluidSim {
     let dirtyMaxX = -1;
     let dirtyMaxY = -1;
 
-    // Pre-allocated neighbor conductance scratch (8 entries, zero GC)
-    const cArr = [0, 0, 0, 0, 0, 0, 0, 0];
-    const nbrOffsets = [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1];
+    let waterMinX = w;
+    let waterMinY = h;
+    let waterMaxX = -1;
+    let waterMaxY = -1;
+
+    // Populate pre-allocated neighbor offsets (zero GC allocations)
+    const cArr = this.cArr;
+    const nbrOffsets = this.nbrOffsets;
+    nbrOffsets[0] = 1;
+    nbrOffsets[1] = -1;
+    nbrOffsets[2] = w;
+    nbrOffsets[3] = -w;
+    nbrOffsets[4] = w + 1;
+    nbrOffsets[5] = w - 1;
+    nbrOffsets[6] = -w + 1;
+    nbrOffsets[7] = -w - 1;
 
     const startTime = performance.now();
 
@@ -1040,11 +1146,17 @@ export class WatercolorFluidSim {
       const x1 = clamp(this.actMaxX, 1, w - 2);
       const y1 = clamp(this.actMaxY, 1, h - 2);
 
-      // Clear ping-pong scratch only inside expanded active window
+      // Clear ping-pong pigment scratch only inside 1-cell expanded active window
       const px0 = Math.max(0, x0 - 1);
       const py0 = Math.max(0, y0 - 1);
       const px1 = Math.min(w - 1, x1 + 1);
       const py1 = Math.min(h - 1, y1 + 1);
+
+      // 3-cell extended window for multi-ring dry-edge proximity & hydraulic water film leveling
+      const ex0 = Math.max(1, x0 - 3);
+      const ey0 = Math.max(1, y0 - 3);
+      const ex1 = Math.min(w - 2, x1 + 3);
+      const ey1 = Math.min(h - 2, y1 + 3);
 
       const mR = this.mR;
       const mG = this.mG;
@@ -1068,10 +1180,138 @@ export class WatercolorFluidSim {
         nA.fill(0, start, end);
       }
 
+      // 0a. Compute dry-edge contact-line & wet-to-damp meniscus proximity + subtle hydraulic water leveling
+      const epClearX0 = Math.max(0, ex0 - 1);
+      const epClearY0 = Math.max(0, ey0 - 1);
+      const epClearX1 = Math.min(w - 1, ex1 + 1);
+      const epClearY1 = Math.min(h - 1, ey1 + 1);
+      for (let y = epClearY0; y <= epClearY1; y++) {
+        ep.fill(0, y * w + epClearX0, y * w + epClearX1 + 1);
+      }
+
+      const waterHeadScale = 0.28 * roughness;
+      for (let y = ey0; y <= ey1; y++) {
+        const row = y * w;
+        for (let x = ex0; x <= ex1; x++) {
+          const i = row + x;
+          const wi = water[i];
+          if (wi <= WATER_THRESHOLD) {
+            nextWater[i] = wi;
+            continue;
+          }
+
+          const wL = water[i - 1];
+          const wR = water[i + 1];
+          const wU = water[i - w];
+          const wD = water[i + w];
+          const wUL = water[i - w - 1];
+          const wUR = water[i - w + 1];
+          const wDL = water[i + w - 1];
+          const wDR = water[i + w + 1];
+
+          // Count dry 8-neighbors weighted by distance — sharp corners/tips have highest evaporation flux
+          let dryScore = 0;
+          if (wL <= WATER_THRESHOLD) dryScore += 1.0;
+          if (wR <= WATER_THRESHOLD) dryScore += 1.0;
+          if (wU <= WATER_THRESHOLD) dryScore += 1.0;
+          if (wD <= WATER_THRESHOLD) dryScore += 1.0;
+          if (wUL <= WATER_THRESHOLD) dryScore += 0.65;
+          if (wUR <= WATER_THRESHOLD) dryScore += 0.65;
+          if (wDL <= WATER_THRESHOLD) dryScore += 0.65;
+          if (wDR <= WATER_THRESHOLD) dryScore += 0.65;
+
+          const minCardW = Math.min(wL, wR, wU, wD);
+
+          if (dryScore > 0) {
+            // Direct dry-paper shoreline cell (0.56..1.0): strongest capillary suction anchor
+            const dryFrac = dryScore * 0.151515; // 1 / 6.6
+            ep[i] = clamp(0.56 + dryFrac * 0.44, 0.56, 1.0);
+          } else if (wi - minCardW > 0.12) {
+            // Wet-into-damp meniscus front (drives feathered backrun/cauliflower rings)
+            ep[i] = clamp((wi - minCardW) * 0.78, 0.14, 0.48);
+          }
+
+          // Subtle hydraulic water-film leveling strictly within wet cells (never breaches dry paper)
+          // Pools slightly deeper in paper basins and thins slightly along pigment-active dry edges
+          const headI = hf[i] * waterHeadScale + wi * 0.85;
+          let wFlux = 0;
+          if (wL > WATER_THRESHOLD) wFlux += hf[i - 1] * waterHeadScale + wL * 0.85 - headI;
+          if (wR > WATER_THRESHOLD) wFlux += hf[i + 1] * waterHeadScale + wR * 0.85 - headI;
+          if (wU > WATER_THRESHOLD) wFlux += hf[i - w] * waterHeadScale + wU * 0.85 - headI;
+          if (wD > WATER_THRESHOLD) wFlux += hf[i + w] * waterHeadScale + wD * 0.85 - headI;
+
+          let nextW = wi + wFlux * 0.036;
+          // Gentle evaporative rim thinning at active painted shorelines sustains outward capillary flow
+          // Floored strictly above WATER_THRESHOLD so damp washes remain re-paintable until user taps Dry
+          if (dryScore > 0 && mA[i] > MOBILE_EPS) {
+            const evap = 0.0024 * (0.5 + dryScore * 0.151515);
+            nextW = Math.max(WATER_THRESHOLD + 0.055, nextW - evap);
+          }
+          nextW = clamp(nextW, WATER_THRESHOLD + 0.012, 1.0);
+          nextWater[i] = nextW;
+        }
+      }
+
+      // Commit leveled water back in-place & track visual dirty water bounds only if shifted noticeably
+      for (let y = ey0; y <= ey1; y++) {
+        const row = y * w;
+        for (let x = ex0; x <= ex1; x++) {
+          const i = row + x;
+          const prevW = water[i];
+          if (prevW <= WATER_THRESHOLD) continue;
+          const nw = nextWater[i];
+          if (Math.abs(nw - prevW) > 0.0004) {
+            water[i] = nw;
+            if (x < waterMinX) waterMinX = x;
+            if (y < waterMinY) waterMinY = y;
+            if (x > waterMaxX) waterMaxX = x;
+            if (y > waterMaxY) waterMaxY = y;
+          }
+        }
+      }
+
+      // 0b. Fast-sweeping multi-ring inward propagation of dry-edge proximity (forward + backward chamfer)
+      // Gives interior wet pigment a smooth 3–5 cell capillary suction gradient toward the nearest drying shoreline
+      for (let y = ey0; y <= ey1; y++) {
+        const row = y * w;
+        for (let x = ex0; x <= ex1; x++) {
+          const i = row + x;
+          if (water[i] <= WATER_THRESHOLD) continue;
+          let cur = ep[i];
+          const c1 = ep[i - 1] * 0.68;
+          const c2 = ep[i - w] * 0.68;
+          const c3 = ep[i - w - 1] * 0.54;
+          const c4 = ep[i - w + 1] * 0.54;
+          if (c1 > cur) cur = c1;
+          if (c2 > cur) cur = c2;
+          if (c3 > cur) cur = c3;
+          if (c4 > cur) cur = c4;
+          ep[i] = cur;
+        }
+      }
+      for (let y = ey1; y >= ey0; y--) {
+        const row = y * w;
+        for (let x = ex1; x >= ex0; x--) {
+          const i = row + x;
+          if (water[i] <= WATER_THRESHOLD) continue;
+          let cur = ep[i];
+          const c1 = ep[i + 1] * 0.68;
+          const c2 = ep[i + w] * 0.68;
+          const c3 = ep[i + w + 1] * 0.54;
+          const c4 = ep[i + w - 1] * 0.54;
+          if (c1 > cur) cur = c1;
+          if (c2 > cur) cur = c2;
+          if (c3 > cur) cur = c3;
+          if (c4 > cur) cur = c4;
+          ep[i] = cur;
+        }
+      }
+
       this.stepCount++;
       const stepPhase = (this.stepCount & 7) * 0.125;
+      const headElevScale = 0.58 + roughness * 0.48;
 
-      // 1. Anisotropic capillary diffusion + wet-edge backrun flux pass
+      // 1. Coupled hydraulic-basin pooling + dry-edge capillary advection + backrun surge pass
       for (let y = y0; y <= y1; y++) {
         const row = y * w;
         for (let x = x0; x <= x1; x++) {
@@ -1085,15 +1325,23 @@ export class WatercolorFluidSim {
           const mb = mB[i];
 
           if (wi <= WATER_THRESHOLD) {
-            // Cell dried out — settle immediately in place
+            // Cell dried out — settle immediately in place and pin edge deposit
             sR[i] += mr;
             sG[i] += mg;
             sB[i] += mb;
             sA[i] += ma;
+            edgePin[i] = Math.min(1.5, edgePin[i] + ma * 0.9);
             continue;
           }
 
           const hi = hf[i];
+          const basinI = bf[i];
+          const epI = ep[i];
+          const headI = hi * headElevScale + wi * 0.46;
+
+          // Contact-line pinning: pigment already anchored on the evaporating dry shoreline resists washing back inland
+          const edgeRetention = epI >= 0.56 ? clamp(1 - (epI - 0.52) * 1.18, 0.26, 0.92) : 1.0;
+
           let sumC = 0;
 
           for (let k = 0; k < 8; k++) {
@@ -1104,28 +1352,69 @@ export class WatercolorFluidSim {
               cArr[k] = 0;
               continue;
             }
-            const wetConduct = wj > 0.72 ? 1.0 : (wj - WATER_THRESHOLD) * 1.48;
-            // Paper-valley capillary pull: pigment rushes along low paper valleys & downhill slopes
-            const hj = hf[j];
-            const dh = hi - hj;
-            const valleyPull = 0.36 + (1 - hj) * (0.48 + roughness * 0.56) + (dh > 0 ? dh * (0.65 + roughness * 0.65) : dh * 0.22);
-            // Subtle organic fiber jitter so blooms form feathery tendrils rather than geometric octagons
-            const jitter = 0.78 + 0.44 * ((mj[j] + stepPhase) % 1);
-            // Capillary edge pull: stronger outward suction toward thinner damp rims builds authentic watercolor edge fringe
-            const edgeSuction = wi > wj + 0.06 ? 1.56 : wj < 0.24 ? 1.24 : 1.0;
-            // Fickian outward concentration gradient + residual wet-on-wet color swirl
-            const diffA = ma - mA[j];
-            const gradFactor = diffA > 0 ? 0.24 + 0.98 * diffA : 0.16;
+            const wetConduct = wj > 0.72 ? 1.0 : clamp((wj - WATER_THRESHOLD) * 1.52, 0.06, 1.0);
 
-            const c = NBR_W[k] * wetConduct * Math.max(0.08, valleyPull) * jitter * edgeSuction * gradFactor;
+            // A. Hydraulic head & micro-basin pooling pull: pigment glides downhill into concave paper troughs
+            const hj = hf[j];
+            const basinJ = bf[j];
+            const headJ = hj * headElevScale + wj * 0.46;
+            const dHead = headI - headJ;
+            let basinPull =
+              0.3 +
+              basinJ * (0.76 + roughness * 0.68) +
+              (1 - hj) * 0.26 +
+              (dHead > 0 ? dHead * (0.98 + roughness * 0.68) : dHead * 0.26);
+            // Basin retention: pigment pooled inside a deep paper trough stays pooled rather than climbing out
+            if (basinI > basinJ + 0.12) {
+              basinPull *= clamp(1 - (basinI - basinJ) * 0.52, 0.42, 1.0);
+            }
+
+            // B. Multi-ring dry-edge capillary suction (coffee-ring evaporative outflow)
+            const epJ = ep[j];
+            const dEp = epJ - epI;
+            let capillaryPull = 1.0;
+            if (dEp > 0.012) {
+              // Strong outward advection toward nearer/thinner evaporating shoreline
+              const thinRimBoost = 1.0 + (1 - Math.min(wj, 0.68)) * 1.35;
+              capillaryPull = 1.0 + dEp * (1.85 * thinRimBoost);
+              if (epJ >= 0.56 && epI < 0.56) {
+                // Stepping directly onto the pinned contact line
+                capillaryPull *= 1.36;
+              }
+            } else if (dEp < -0.045) {
+              // Resist backward diffusion away from dry shoreline back into puddle center
+              capillaryPull = clamp(1 + dEp * 1.22, 0.32, 1.0);
+            }
+
+            // C. Wet-into-damp hydraulic backrun ("cauliflower") surge when fresh water pushes into drier wash
+            const dW = wi - wj;
+            const backrunBoost = dW > 0.09 ? 1.0 + clamp((dW - 0.09) * 2.55, 0, 1.48) : 1.0;
+
+            // D. Subtle organic cellulose fiber jitter so rims & pools feather naturally without octagonal artifacts
+            const jitter = 0.74 + 0.52 * ((mj[j] + stepPhase) % 1);
+
+            // E. Fickian concentration spread with capillary/basin counter-gradient pooling support
+            // (Real coffee-rings and paper basins concentrate pigment higher than the surrounding wash!)
+            const diffA = ma - mA[j];
+            const uphillFloor = dEp > 0.035 || basinJ > basinI + 0.14 ? 0.36 : 0.16;
+            const gradFactor = diffA > 0 ? 0.25 + 0.94 * diffA : uphillFloor;
+
+            const c =
+              NBR_W[k] *
+              wetConduct *
+              Math.max(0.06, basinPull) *
+              capillaryPull *
+              backrunBoost *
+              jitter *
+              gradFactor;
             cArr[k] = c;
             sumC += c;
           }
 
           if (sumC > 1e-5) {
             // Mass-conserving outgoing flow capped to keep explicit CA unconditionally stable
-            const maxOut = clamp(0.16 + wi * 0.3, 0.12, 0.46);
-            const totalOut = Math.min(maxOut, sumC * 0.095);
+            const maxOut = clamp((0.17 + wi * 0.31) * edgeRetention, 0.08, 0.47);
+            const totalOut = Math.min(maxOut, sumC * 0.088);
             const scaleOut = totalOut / sumC;
             const keep = 1 - totalOut;
 
@@ -1153,7 +1442,7 @@ export class WatercolorFluidSim {
         }
       }
 
-      // 2. Write back + paper-valley granulation settling + tighten next active bounding box
+      // 2. Write back + basin-pooling flocculation settling + dry-edge rim pinning + active box tightening
       let nextMinX = w;
       let nextMinY = h;
       let nextMaxX = -1;
@@ -1180,20 +1469,28 @@ export class WatercolorFluidSim {
           const ng = nG[i];
           const nb = nB[i];
           const wi = water[i];
-
-          // Pigment settles faster into deep paper valleys (granulation!) and along shallow drying boundaries (capillary edge fringe)
+          const epI = ep[i];
+          const basinI = bf[i];
           const valleyDepth = 1 - hf[i];
-          const nearDryEdge =
-            wi < 0.28 ||
-            water[i - 1] <= WATER_THRESHOLD ||
-            water[i + 1] <= WATER_THRESHOLD ||
-            water[i - w] <= WATER_THRESHOLD ||
-            water[i + w] <= WATER_THRESHOLD;
-          const edgeDryBoost = nearDryEdge ? 0.046 : 0;
+
+          // Contact-line pinning: scales continuously with dry-edge exposure (convex tips pin fastest)
+          let edgeDryBoost = 0;
+          if (epI >= 0.56) {
+            const cornerFactor = (epI - 0.56) * 2.2727; // 0..1
+            edgeDryBoost = 0.044 + cornerFactor * 0.072;
+          } else if (wi < 0.24) {
+            edgeDryBoost = 0.024;
+          }
+
+          // Basin pooling & concentration-driven flocculation: pigment settles deeply inside concave troughs
+          const basinSettle =
+            basinI * (0.024 + roughness * 0.028) + Math.min(na, 0.85) * basinI * 0.02;
+          const valleySettle = valleyDepth * 0.015 * roughness;
+
           const settleRate =
             na < SETTLE_SNAP_EPS
               ? 1.0
-              : clamp(0.011 + valleyDepth * 0.028 * roughness + edgeDryBoost, 0.01, 0.16);
+              : clamp(0.01 + valleySettle + basinSettle + edgeDryBoost, 0.01, 0.22);
 
           const srAdd = nr * settleRate;
           const sgAdd = ng * settleRate;
@@ -1204,6 +1501,18 @@ export class WatercolorFluidSim {
           sG[i] += sgAdd;
           sB[i] += sbAdd;
           sA[i] += saAdd;
+
+          // Record physically advected coffee-ring / backrun rim pinning & basin pooling deposits
+          if (epI >= 0.54) {
+            const pinStrength = 0.72 + (epI - 0.54) * 1.55;
+            edgePin[i] = Math.min(1.5, edgePin[i] + saAdd * pinStrength * 1.75);
+          } else if (epI >= 0.2 && wi < 0.38) {
+            // Secondary backrun tide-line ridge
+            edgePin[i] = Math.min(1.5, edgePin[i] + saAdd * epI * 0.95);
+          }
+          if (basinI > 0.24) {
+            poolAccum[i] = Math.min(1.5, poolAccum[i] + saAdd * (basinI - 0.2) * 1.45);
+          }
 
           const rem = 1 - settleRate;
           const remA = na * rem;
@@ -1222,6 +1531,12 @@ export class WatercolorFluidSim {
             sG[i] += ng * rem;
             sB[i] += nb * rem;
             sA[i] += remA;
+            if (epI >= 0.54) {
+              edgePin[i] = Math.min(1.5, edgePin[i] + remA * 1.25);
+            }
+            if (basinI > 0.24) {
+              poolAccum[i] = Math.min(1.5, poolAccum[i] + remA * (basinI - 0.2));
+            }
             mR[i] = 0;
             mG[i] = 0;
             mB[i] = 0;
@@ -1244,6 +1559,10 @@ export class WatercolorFluidSim {
         this.isFlowingFlag = false;
         break;
       }
+    }
+
+    if (waterMaxX >= waterMinX && waterMaxY >= waterMinY) {
+      this.renderWaterPatch(waterMinX, waterMinY, waterMaxX, waterMaxY);
     }
 
     if (dirtyMaxX >= dirtyMinX && dirtyMaxY >= dirtyMinY) {
@@ -1277,9 +1596,13 @@ export class WatercolorFluidSim {
     const sB = this.sB;
     const sA = this.sA;
     const hf = this.heightField;
+    const bf = this.basinField;
+    const mj = this.microJitter;
+    const edgePin = this.edgePin;
+    const poolAccum = this.poolAccum;
     const water = this.water;
     const h = this.height;
-    const granStrength = this.paperRoughness * 0.22;
+    const granStrength = this.paperRoughness * 0.24;
 
     for (let y = ry0; y <= ry1; y++) {
       const row = y * w;
@@ -1302,32 +1625,46 @@ export class WatercolorFluidSim {
         let g = clamp(totalG * invA, 0, 1);
         let b = clamp(totalB * invA, 0, 1);
 
-        // Capillary edge-fringe darkening along wet/dry rims (coffee-ring pigment accumulation)
-        let fringeBoost = 0;
+        // Live meniscus check combined with physically advected & pinned coffee-ring rim deposit
+        let liveFringe = 0;
         if (canCheckRim && x > 0 && x < w - 1) {
           const wi = water[idx];
           const minNbrW = Math.min(water[idx - 1], water[idx + 1], water[idx - w], water[idx + w]);
-          if (wi > WATER_THRESHOLD && minNbrW <= WATER_THRESHOLD + 0.09) {
-            fringeBoost = clamp((wi - minNbrW) * 0.42, 0, 0.24);
+          if (wi > WATER_THRESHOLD && minNbrW <= WATER_THRESHOLD + 0.1) {
+            liveFringe = clamp((wi - minNbrW) * 0.45, 0, 0.28);
           }
         }
+        const organicRimMod = 0.78 + 0.44 * mj[idx];
+        const rimFactor = clamp((edgePin[idx] * 0.46 + liveFringe * 0.34) * organicRimMod, 0, 0.5);
 
-        // Paper-tooth granulation: settled pigment pools richer inside paper valleys while peaks stay luminously translucent
+        // Paper-basin pooling & granulation depth: settled pigment concentrates into velvety micro-pools
         const settledFrac = sA[idx] * invA;
-        const thinWashHighlight = clamp(1 - rawA * 0.85, 0.25, 1);
-        const granMod = 1 - (0.35 + settledFrac * 0.65) * granStrength * thinWashHighlight * (hf[idx] - 0.38);
+        const poolFactor = clamp(
+          poolAccum[idx] * 0.42 + bf[idx] * settledFrac * (0.14 + this.paperRoughness * 0.18),
+          0,
+          0.44
+        );
 
-        // Slightly deepen color chroma along the capillary edge fringe like real drying watercolor
-        if (fringeBoost > 0.01) {
-          const fringeDarken = 1 - fringeBoost * 0.28;
-          r = clamp(r * fringeDarken, 0, 1);
-          g = clamp(g * fringeDarken, 0, 1);
-          b = clamp(b * fringeDarken, 0, 1);
+        // Paper-tooth granulation: deep valleys pool richly while high cotton fibers stay luminously translucent
+        const thinWashHighlight = clamp(1 - rawA * 0.82, 0.24, 1);
+        const granMod =
+          1 -
+          (0.32 + settledFrac * 0.68) * granStrength * thinWashHighlight * (hf[idx] - 0.36) +
+          poolFactor * 0.18;
+
+        // Beer-Lambert spectral deepening (fast pow-free transmittance curve: c * (1 - p * (1 - c)))
+        // Deepens value AND chromatic saturation inside coffee-ring rims & pigment pools without muddying gray
+        const spectralShift = clamp(rimFactor * 0.46 + poolFactor * 0.32, 0, 0.42);
+        if (spectralShift > 0.008) {
+          const rimDark = 1 - rimFactor * 0.15;
+          r = clamp(r * (1 - spectralShift * (1 - r)) * rimDark, 0, 1);
+          g = clamp(g * (1 - spectralShift * (1 - g)) * rimDark, 0, 1);
+          b = clamp(b * (1 - spectralShift * (1 - b)) * rimDark, 0, 1);
         }
 
         // Smooth optical Beer-Lambert alpha saturation so layered wet washes glow translucently
-        const density = rawA * (1 + fringeBoost * 0.65);
-        const opticalA = clamp((1 - Math.exp(-density * 1.5)) * granMod, 0, 1);
+        const density = rawA * (1 + rimFactor * 0.82 + poolFactor * 0.44);
+        const opticalA = clamp((1 - Math.exp(-density * 1.48)) * granMod, 0, 1);
 
         data[off] = (r * 255 + 0.5) | 0;
         data[off + 1] = (g * 255 + 0.5) | 0;
