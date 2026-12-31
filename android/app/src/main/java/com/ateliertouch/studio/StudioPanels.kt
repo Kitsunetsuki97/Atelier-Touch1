@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -69,10 +70,16 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Pure Jetpack Compose v1.0.35 studio modals & floating bars.
@@ -296,16 +303,7 @@ fun BrushGlyph(
     }
 }
 
-// ---------- 1. Brush Library Bottom Sheet (Studio Families Accordion + 61+ Brushes) ----------
-private data class BrushFamilyGroup(
-    val id: String,
-    val title: String,
-    val iconKind: String,
-    val previewKind: String,
-    val brushIds: List<String>,
-    val featuredLabel: String = "",
-)
-
+// ---------- 1. Brush Library Bottom Sheet (Clean Webapp-Aligned 8-Family Accordion) ----------
 @Composable
 fun BrushLibraryModal(
     state: StudioUiState,
@@ -322,65 +320,53 @@ fun BrushLibraryModal(
     onSelectVariant: (BrushVariantPreset) -> Unit = {},
     onSelectImportedAbr: (ImportedAbrBrush) -> Unit = {},
     onScanWatchFolder: () -> Unit = {},
+    onOpenOnlineBrushes: () -> Unit = {},
+    onSelectCustomPreset: (BrushTuningState) -> Unit = {},
 ) {
-    var viewMode by remember { mutableStateOf("families") } // "families" | "favorites" | "all"
+    var viewMode by remember { mutableStateOf("families") } // "families" | "favorites" | "imported" | "all"
     var searchOpen by remember { mutableStateOf(false) }
+    var addMenuOpen by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var expandedFamilyId by remember { mutableStateOf<String?>(null) }
     var peeking by remember { mutableStateOf(false) }
 
-    val allowedBrushes = remember(profile.allowedBrushIds) {
-        StudioCatalog.ALL_BRUSHES.filter { it.id in profile.allowedBrushIds && !it.isUtility }
-    }
-    val allLookupById = remember(profile.allowedBrushIds) {
-        StudioCatalog.ALL_BRUSHES
-            .filter { it.id in profile.allowedBrushIds || it.id == "blend" }
-            .associateBy { it.id }
-    }
-    val allowedById = remember(allowedBrushes) { allowedBrushes.associateBy { it.id } }
-
-    val familyGroups = remember(allowedBrushes, allLookupById) {
-        val coreGroups = listOf(
-            BrushFamilyGroup("pencils", "Pencils", "pencil", "pencil", listOf("pencil", "charcoal", "crayon"), "Fluffy Colored Pencil"),
-            BrushFamilyGroup("sketching", "Sketching", "rotring", "sketch", listOf("pen", "pencil"), "Technical Lead"),
-            BrushFamilyGroup("pastels", "Pastels", "pastel", "pastel", listOf("pastel", "charcoal", "crayon"), "Vine Charcoal"),
-            BrushFamilyGroup("inking", "Inking", "ink", "ink", listOf("ink", "pen"), "Fineliner"),
-            BrushFamilyGroup("markers", "Markers", "marker", "marker", listOf("marker"), "Bullet Marker"),
-            BrushFamilyGroup("painting", "Painting", "paint", "paint", listOf("oil", "acrylic", "gouache", "brush", "paletteKnife"), "Oil Glaze"),
-            BrushFamilyGroup("watercolor", "Watercolor", "water", "watercolor", listOf("water", "clear_water", "water_lift", "waterSurface"), "Water Lift"),
-            BrushFamilyGroup("airbrush", "Airbrush", "airbrush", "airbrush", listOf("airbrush", "splatter"), "Splatter"),
-            BrushFamilyGroup("blend", "Blend", "smudge", "blend", listOf("blend"), "Smudge"),
-        )
-        val extraCats = listOf(
-            Triple("nature", "Nature & Organic", BrushCategory.NATURE),
-            Triple("animal", "Animal & Fur", BrushCategory.ANIMAL),
-            Triple("material", "Materials & Grain", BrushCategory.MATERIAL),
-            Triple("shapes", "Shapes & Stamps", BrushCategory.SHAPES),
-            Triple("patterns", "Patterns & Halftone", BrushCategory.PATTERNS),
-            Triple("fx", "Atmosphere & FX", BrushCategory.FX),
-        ).mapNotNull { (id, title, cat) ->
-            val ids = allowedBrushes.filter { it.category == cat }.map { it.id }
-            val iconKind = when (cat) {
-                BrushCategory.PATTERNS -> "patterns"
-                BrushCategory.FX -> "fx"
-                else -> "paint"
-            }
-            if (ids.isEmpty()) null else BrushFamilyGroup(id, title, iconKind, id, ids)
-        }
-        (coreGroups + extraCats).mapNotNull { grp ->
-            val present = grp.brushIds.filter { it in allLookupById }
-            if (present.isEmpty()) null else grp.copy(brushIds = present)
+    val visibleFamilies = remember(profile.allowedBrushIds) {
+        StudioCatalog.STUDIO_FAMILIES.mapNotNull { fam ->
+            val allowedPresets = fam.presets.filter { it.parentBrushId in profile.allowedBrushIds }
+            if (allowedPresets.isEmpty()) null else fam.copy(presets = allowedPresets)
         }
     }
 
-    val flatBrushes = remember(viewMode, search, allowedBrushes, state.favoriteBrushIds) {
+    val allVisiblePresets = remember(visibleFamilies, profile.allowedBrushIds) {
+        val core = visibleFamilies.flatMap { it.presets }
+        val utils = buildList {
+            if ("blend" in profile.allowedBrushIds) addAll(StudioCatalog.SMUDGE_PRESETS)
+            if ("eraser" in profile.allowedBrushIds) addAll(StudioCatalog.ERASER_PRESETS)
+        }
+        core + utils
+    }
+
+    val flatPresets = remember(viewMode, search, allVisiblePresets, state.favoriteBrushIds) {
         val q = search.trim().lowercase()
-        val base = when (viewMode) {
-            "favorites" -> state.favoriteBrushIds.mapNotNull { allLookupById[it] }.distinctBy { it.id }
-            else -> allowedBrushes
-        }
-        if (q.isEmpty()) base else allLookupById.values.filter {
-            it.label.lowercase().contains(q) || it.desc.lowercase().contains(q) || it.category.label.lowercase().contains(q)
+        if (q.isNotEmpty()) {
+            allVisiblePresets.filter { preset ->
+                val parent = StudioCatalog.getBrush(preset.parentBrushId)
+                preset.label.lowercase().contains(q) ||
+                    parent.label.lowercase().contains(q) ||
+                    preset.parentBrushId.lowercase().contains(q)
+            }
+        } else if (viewMode == "favorites") {
+            val favSet = state.favoriteBrushIds.map { StudioCatalog.normalizeBrushId(it) }.toSet()
+            val direct = allVisiblePresets.filter { it.id in state.favoriteBrushIds }
+            val byParent = StudioCatalog.STUDIO_FAMILIES
+                .flatMap { it.presets }
+                .filter { it.parentBrushId in favSet }
+                .groupBy { it.parentBrushId }
+                .values
+                .mapNotNull { it.firstOrNull() }
+            (direct + byParent).distinctBy { it.id }
+        } else {
+            allVisiblePresets
         }
     }
 
@@ -416,7 +402,7 @@ fun BrushLibraryModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .fillMaxHeight(0.68f)
+                .fillMaxHeight(0.66f)
                 .graphicsLayer { alpha = sheetAlpha }
                 .shadow(24.dp, sheetShape)
                 .clip(sheetShape)
@@ -433,7 +419,7 @@ fun BrushLibraryModal(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -482,17 +468,17 @@ fun BrushLibraryModal(
                 }
             }
 
-            // 2. Icon Action Toolbar Row (★  ↓  [🖋️]  |\   ...   🎛️  🔍  +  ×)
+            // 2. Clean Webapp Icon Toolbar Row (★  ↓  [🖋️]  📚   ...   🎛️  🔍  +  ×)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                    .padding(horizontal = 14.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     // Favorites ★
                     BrushLibTopIconBtn(
@@ -500,7 +486,7 @@ fun BrushLibraryModal(
                         palette = palette,
                         onClick = { viewMode = if (viewMode == "favorites") "families" else "favorites" },
                     ) { c ->
-                        Canvas(modifier = Modifier.size(18.dp)) {
+                        Canvas(modifier = Modifier.size(17.dp)) {
                             val p = Path()
                             for (i in 0 until 10) {
                                 val r = if (i % 2 == 0) size.minDimension * 0.44f else size.minDimension * 0.20f
@@ -513,11 +499,11 @@ fun BrushLibraryModal(
                             drawPath(p, c, style = Stroke(1.5.dp.toPx(), join = StrokeJoin.Round))
                         }
                     }
-                    // Import .ABR ↓
+                    // Imported & Custom ↓
                     BrushLibTopIconBtn(
-                        active = false,
+                        active = viewMode == "imported",
                         palette = palette,
-                        onClick = onImportAbr,
+                        onClick = { viewMode = if (viewMode == "imported") "families" else "imported" },
                     ) { c ->
                         Canvas(modifier = Modifier.size(17.dp)) {
                             val sw = 1.55.dp.toPx()
@@ -537,13 +523,13 @@ fun BrushLibraryModal(
                             drawPath(tray, c, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
                     }
-                    // Studio Families (active coral-tinted circle matching screenshot)
+                    // Core Families 🖋️
                     BrushLibTopIconBtn(
                         active = viewMode == "families",
                         palette = palette,
                         onClick = { viewMode = "families" },
                     ) { c ->
-                        Canvas(modifier = Modifier.size(18.dp)) {
+                        Canvas(modifier = Modifier.size(17.dp)) {
                             val sw = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                             val nib = Path().apply {
                                 moveTo(size.width * 0.18f, size.height * 0.18f)
@@ -558,13 +544,13 @@ fun BrushLibraryModal(
                             drawCircle(c, 1.8.dp.toPx(), Offset(size.width * 0.50f, size.height * 0.50f))
                         }
                     }
-                    // All Brushes |\\
+                    // All Presets |\\
                     BrushLibTopIconBtn(
                         active = viewMode == "all",
                         palette = palette,
                         onClick = { viewMode = if (viewMode == "all") "families" else "all" },
                     ) { c ->
-                        Canvas(modifier = Modifier.size(17.dp)) {
+                        Canvas(modifier = Modifier.size(16.dp)) {
                             val sw = 1.6.dp.toPx()
                             drawLine(c, Offset(size.width * 0.22f, size.height * 0.18f), Offset(size.width * 0.22f, size.height * 0.82f), sw, StrokeCap.Round)
                             drawLine(c, Offset(size.width * 0.46f, size.height * 0.22f), Offset(size.width * 0.46f, size.height * 0.82f), sw, StrokeCap.Round)
@@ -575,9 +561,8 @@ fun BrushLibraryModal(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    // Coral Sliders (Brush Studio)
                     if (profile.showBrushStudio) {
                         Box(
                             modifier = Modifier
@@ -605,6 +590,7 @@ fun BrushLibraryModal(
                         palette = palette,
                         onClick = {
                             searchOpen = !searchOpen
+                            if (searchOpen) addMenuOpen = false
                             if (!searchOpen) search = ""
                         },
                     ) { c ->
@@ -614,13 +600,16 @@ fun BrushLibraryModal(
                             drawLine(c, Offset(size.width * 0.68f, size.height * 0.68f), Offset(size.width * 0.88f, size.height * 0.88f), sw, StrokeCap.Round)
                         }
                     }
-                    // + Custom Tip & Grain Creator
+                    // + Expandable Actions Drawer (Import .ABR / Tip & Grain / Online Packs)
                     BrushLibTopIconBtn(
-                        active = false,
+                        active = addMenuOpen,
                         palette = palette,
-                        onClick = onOpenTipGrain,
+                        onClick = {
+                            addMenuOpen = !addMenuOpen
+                            if (addMenuOpen) searchOpen = false
+                        },
                     ) { c ->
-                        Canvas(modifier = Modifier.size(16.dp)) {
+                        Canvas(modifier = Modifier.size(15.dp)) {
                             val sw = 1.65.dp.toPx()
                             drawLine(c, Offset(center.x, size.height * 0.18f), Offset(center.x, size.height * 0.82f), sw, StrokeCap.Round)
                             drawLine(c, Offset(size.width * 0.18f, center.y), Offset(size.width * 0.82f, center.y), sw, StrokeCap.Round)
@@ -641,7 +630,7 @@ fun BrushLibraryModal(
                 }
             }
 
-            // Smoothly expandable Search Bar
+            // Expandable Search Bar
             AnimatedVisibility(
                 visible = searchOpen,
                 enter = expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f)) + fadeIn(tween(140)),
@@ -654,10 +643,10 @@ fun BrushLibraryModal(
                         .clip(RoundedCornerShape(12.dp))
                         .background(palette.surfaceMuted)
                         .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     if (search.isEmpty()) {
-                        Text("Search 61+ brushes...", fontSize = 12.5.sp, color = palette.textSecondary)
+                        Text("Search brushes & presets...", fontSize = 12.5.sp, color = palette.textSecondary)
                     }
                     BasicTextField(
                         value = search,
@@ -665,6 +654,42 @@ fun BrushLibraryModal(
                         singleLine = true,
                         textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.5.sp),
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            // Expandable "+" Actions Drawer (matches webapp BrushLibraryPopover)
+            AnimatedVisibility(
+                visible = addMenuOpen,
+                enter = expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f)) + fadeIn(tween(140)),
+                exit = shrinkVertically(animationSpec = tween(150)) + fadeOut(tween(120)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StudioChip(
+                        label = "Import .ABR",
+                        selected = false,
+                        palette = palette,
+                        onClick = { addMenuOpen = false; onImportAbr() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioChip(
+                        label = "Tip & Grain",
+                        selected = state.customTipActive || state.customGrainActive,
+                        palette = palette,
+                        onClick = { addMenuOpen = false; onOpenTipGrain() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioChip(
+                        label = "Online Packs",
+                        selected = false,
+                        palette = palette,
+                        onClick = { addMenuOpen = false; onOpenOnlineBrushes() },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -677,77 +702,229 @@ fun BrushLibraryModal(
                     .background(palette.border.copy(alpha = 0.75f)),
             )
 
-            // 3. Main Scrollable List (Accordion Families OR Flat Search / Favorites / All)
+            // 3. Main Scrollable List (Clean 8-Family Accordion | Favorites | Imported | All / Search)
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                if (viewMode == "families" && search.isBlank()) {
-                    items(familyGroups, key = { it.id }) { grp ->
-                        val isExpanded = expandedFamilyId == grp.id
-                        val familyBrushes = grp.brushIds.mapNotNull { allLookupById[it] }
-                        val familyVariants = remember(grp.id, familyBrushes) {
-                            familyBrushes.flatMap { StudioCatalog.variantsFor(it.id) }
+                if (viewMode == "imported" && search.isBlank()) {
+                    item(key = "imported_actions") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StudioChip(
+                                label = "+ Import .ABR",
+                                selected = true,
+                                palette = palette,
+                                onClick = onImportAbr,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StudioChip(
+                                label = "Scan Folder",
+                                selected = false,
+                                palette = palette,
+                                onClick = onScanWatchFolder,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
-                        val totalPresets = (familyBrushes.size + familyVariants.size).coerceAtLeast(familyBrushes.size)
-                        val hasActive = familyBrushes.any { it.id == state.activeBrush.brushId }
-                        val activeRowHighlight by animateColorAsState(
+                    }
+
+                    if (state.importedAbrBrushes.isNotEmpty()) {
+                        item(key = "hdr_abr") {
+                            Text(
+                                text = "Imported .ABR (${state.importedAbrBrushes.size})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        items(state.importedAbrBrushes, key = { "abr_${it.id}" }) { abr ->
+                            val selected = state.activeImportedAbrId == abr.id && state.customTipActive
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (selected) palette.accentSoft else Color.Transparent)
+                                    .clickable { onSelectImportedAbr(abr) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TipShapeGlyph("softStar", if (selected) palette.accent else palette.textSecondary, Modifier.size(18.dp))
+                                Text(
+                                    text = abr.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) palette.accent else palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                RealisticBrushStrokePreview(
+                                    spec = BrushStrokePreviewSpec(
+                                        previewShape = "sCurve",
+                                        thickness = 0.52f,
+                                        opacity = 0.90f,
+                                        hardness = 0.65f,
+                                        grain = 0.35f,
+                                        taper = 0.30f,
+                                        seed = abr.id.hashCode(),
+                                    ),
+                                    isDark = palette.isDark,
+                                    modifier = Modifier.width(104.dp).height(24.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.6.dp)
+                                    .background(palette.border.copy(alpha = 0.55f)),
+                            )
+                        }
+                    }
+
+                    if (state.customBrushPresets.isNotEmpty()) {
+                        item(key = "hdr_custom") {
+                            Text(
+                                text = "Saved Custom Presets (${state.customBrushPresets.size})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                            )
+                        }
+                        items(state.customBrushPresets, key = { "custom_${it.first}" }) { (presetLabel, presetTuning) ->
+                            val selected = presetTuning.brushId == state.activeBrush.brushId &&
+                                abs(presetTuning.size - state.activeBrush.size) < 1f &&
+                                abs(presetTuning.opacity - state.activeBrush.opacity) < 0.02f
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (selected) palette.accentSoft else Color.Transparent)
+                                    .clickable { onSelectCustomPreset(presetTuning) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TipShapeGlyph("mediumCircle", if (selected) palette.accent else palette.textSecondary, Modifier.size(18.dp))
+                                Text(
+                                    text = presetLabel,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) palette.accent else palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                RealisticBrushStrokePreview(
+                                    spec = tuningToPreviewSpec(presetTuning),
+                                    isDark = palette.isDark,
+                                    modifier = Modifier.width(104.dp).height(24.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.6.dp)
+                                    .background(palette.border.copy(alpha = 0.55f)),
+                            )
+                        }
+                    }
+
+                    if (state.importedAbrBrushes.isEmpty() && state.customBrushPresets.isEmpty()) {
+                        item(key = "empty_imported") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "No imported or custom brushes yet",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "Import Photoshop .ABR files or pin custom presets in Brush Studio.",
+                                    fontSize = 11.5.sp,
+                                    color = palette.textSecondary,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                } else if (viewMode == "families" && search.isBlank()) {
+                    items(visibleFamilies, key = { it.id }) { fam ->
+                        val isExpanded = expandedFamilyId == fam.id
+                        val activePresetInFamily = fam.presets.firstOrNull {
+                            it.id == state.activeVariantId
+                        } ?: fam.presets.firstOrNull {
+                            it.parentBrushId == state.activeBrush.brushId
+                        }
+                        val hasActive = activePresetInFamily != null
+                        val previewPreset = activePresetInFamily
+                            ?: fam.presets.firstOrNull { it.id == fam.defaultPresetId }
+                            ?: fam.presets.first()
+
+                        val rowBg by animateColorAsState(
                             targetValue = when {
-                                hasActive -> if (palette.isDark) Color(0xFF2D201E) else Color(0xFFFCEEE9)
-                                isExpanded -> palette.surfaceMuted.copy(alpha = 0.45f)
+                                hasActive -> if (palette.isDark) Color(0xFF2B1F1D) else Color(0xFFFDF0EC)
+                                isExpanded -> palette.surfaceMuted.copy(alpha = 0.55f)
                                 else -> Color.Transparent
                             },
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = tween(durationMillis = 160),
                             label = "familyRowBg",
                         )
-                        val subtitleFeatured = grp.featuredLabel.ifEmpty { familyBrushes.firstOrNull()?.label ?: "" }
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(activeRowHighlight)
-                                    .clickable {
-                                        expandedFamilyId = if (isExpanded) null else grp.id
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                    .background(rowBg)
+                                    .clickable { expandedFamilyId = if (isExpanded) null else fam.id }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 BrushFamilyToolSilhouette(
-                                    kind = grp.iconKind,
+                                    kind = fam.iconKind,
                                     color = if (palette.isDark) Color(0xFFE7E9F0) else Color(0xFF1A1B20),
                                     isDark = palette.isDark,
                                     active = hasActive || isExpanded,
                                 )
-                                Spacer(Modifier.width(14.dp))
+                                Spacer(Modifier.width(12.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
                                 ) {
                                     Text(
-                                        text = grp.title,
-                                        fontSize = 15.sp,
+                                        text = fam.title,
+                                        fontSize = 14.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = palette.textPrimary,
+                                        color = if (hasActive) palette.accent else palette.textPrimary,
                                         maxLines = 1,
                                     )
                                     Text(
-                                        text = "$totalPresets · $subtitleFeatured",
-                                        fontSize = 11.5.sp,
+                                        text = "${fam.presets.size} · ${previewPreset.label}",
+                                        fontSize = 11.sp,
                                         color = palette.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                BrushStrokeWavePreview(
-                                    kind = grp.previewKind,
+                                RealisticBrushStrokePreview(
+                                    spec = remember(previewPreset.id) { presetToPreviewSpec(previewPreset) },
                                     isDark = palette.isDark,
                                     modifier = Modifier
                                         .width(114.dp)
                                         .height(28.dp),
                                 )
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Canvas(modifier = Modifier.size(12.dp)) {
                                     val p = Path()
                                     if (isExpanded) {
@@ -763,7 +940,7 @@ fun BrushLibraryModal(
                                 }
                             }
 
-                            // Smooth animated accordion for inline brushes & sub-variants
+                            // Clean hairline-divided preset rows (zero nested cards, zero clutter)
                             AnimatedVisibility(
                                 visible = isExpanded,
                                 enter = expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f)) + fadeIn(tween(140)),
@@ -772,39 +949,30 @@ fun BrushLibraryModal(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(palette.surfaceMuted.copy(alpha = 0.52f))
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        .background(if (palette.isDark) Color(0xFF141720) else Color(0xFFF6F6F9)),
                                 ) {
-                                    familyBrushes.forEach { entry ->
-                                        BrushLibraryEntryRow(
-                                            entry = entry,
-                                            selected = state.activeBrush.brushId == entry.id,
-                                            isFavorite = entry.id in state.favoriteBrushIds,
+                                    fam.presets.forEachIndexed { idx, preset ->
+                                        val isPresetActive = state.activeVariantId == preset.id ||
+                                            (state.activeVariantId.isBlank() && state.activeBrush.brushId == preset.parentBrushId && preset.id == fam.defaultPresetId)
+                                        val isFav = preset.id in state.favoriteBrushIds || preset.parentBrushId in state.favoriteBrushIds
+                                        BrushPresetRow(
+                                            preset = preset,
+                                            selected = isPresetActive,
+                                            isFavorite = isFav,
+                                            showStudioShortcut = isPresetActive && profile.showBrushStudio,
                                             palette = palette,
-                                            previewKind = grp.previewKind,
-                                            onSelect = { onSelectBrush(entry.id) },
-                                            onToggleFavorite = { onToggleFavorite(entry.id) },
+                                            onSelect = { onSelectVariant(preset) },
+                                            onToggleFavorite = { onToggleFavorite(preset.parentBrushId) },
+                                            onOpenStudio = onOpenBrushStudio,
                                         )
-                                        val entryVariants = StudioCatalog.variantsFor(entry.id)
-                                        if (entryVariants.isNotEmpty()) {
-                                            Row(
+                                        if (idx < fam.presets.lastIndex) {
+                                            Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .horizontalScroll(rememberScrollState())
-                                                    .padding(start = 6.dp, bottom = 2.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                entryVariants.forEach { variant ->
-                                                    StudioChip(
-                                                        label = variant.label,
-                                                        selected = state.activeVariantId == variant.id,
-                                                        palette = palette,
-                                                        onClick = { onSelectVariant(variant) },
-                                                        modifier = Modifier,
-                                                    )
-                                                }
-                                            }
+                                                    .padding(start = 46.dp)
+                                                    .height(0.6.dp)
+                                                    .background(palette.border.copy(alpha = 0.55f)),
+                                            )
                                         }
                                     }
                                 }
@@ -819,8 +987,8 @@ fun BrushLibraryModal(
                         }
                     }
                 } else {
-                    if (flatBrushes.isEmpty()) {
-                        item {
+                    if (flatPresets.isEmpty()) {
+                        item(key = "empty_flat") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -835,115 +1003,89 @@ fun BrushLibraryModal(
                             }
                         }
                     } else {
-                        items(flatBrushes, key = { it.id }) { entry ->
-                            val previewKind = when (entry.id) {
-                                "pencil" -> "pencil"
-                                "pen", "ink" -> "ink"
-                                "marker" -> "marker"
-                                "pastel", "charcoal", "crayon" -> "pastel"
-                                "water", "clear_water", "water_lift", "waterSurface" -> "watercolor"
-                                "airbrush", "splatter" -> "airbrush"
-                                "blend" -> "blend"
-                                else -> "paint"
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 3.dp),
-                            ) {
-                                BrushLibraryEntryRow(
-                                    entry = entry,
-                                    selected = state.activeBrush.brushId == entry.id,
-                                    isFavorite = entry.id in state.favoriteBrushIds,
-                                    palette = palette,
-                                    previewKind = previewKind,
-                                    onSelect = { onSelectBrush(entry.id) },
-                                    onToggleFavorite = { onToggleFavorite(entry.id) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Imported multi-tip .ABR packs & Watch Folder section
-                item(key = "imported_abr_section") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Imported .ABR Brushes (${state.importedAbrBrushes.size})",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textSecondary,
+                        items(flatPresets, key = { it.id }) { preset ->
+                            val isPresetActive = state.activeVariantId == preset.id ||
+                                (state.activeVariantId.isBlank() && state.activeBrush.brushId == preset.parentBrushId)
+                            val isFav = preset.id in state.favoriteBrushIds || preset.parentBrushId in state.favoriteBrushIds
+                            BrushPresetRow(
+                                preset = preset,
+                                selected = isPresetActive,
+                                isFavorite = isFav,
+                                showStudioShortcut = isPresetActive && profile.showBrushStudio,
+                                palette = palette,
+                                onSelect = { onSelectVariant(preset) },
+                                onToggleFavorite = { onToggleFavorite(preset.parentBrushId) },
+                                onOpenStudio = onOpenBrushStudio,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StudioChip(
-                                    label = "Scan Folder",
-                                    selected = false,
-                                    palette = palette,
-                                    onClick = onScanWatchFolder,
-                                    modifier = Modifier,
-                                )
-                                StudioChip(
-                                    label = "+ .ABR",
-                                    selected = false,
-                                    palette = palette,
-                                    onClick = onImportAbr,
-                                    modifier = Modifier,
-                                )
-                            }
-                        }
-                        if (state.importedAbrBrushes.isNotEmpty()) {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                state.importedAbrBrushes.forEach { abr ->
-                                    StudioChip(
-                                        label = abr.label,
-                                        selected = state.activeImportedAbrId == abr.id && state.customTipActive,
-                                        palette = palette,
-                                        onClick = { onSelectImportedAbr(abr) },
-                                        modifier = Modifier,
-                                    )
-                                }
-                            }
+                                    .padding(start = 46.dp)
+                                    .height(0.6.dp)
+                                    .background(palette.border.copy(alpha = 0.55f)),
+                            )
                         }
                     }
                 }
             }
 
-            // 4. Pinned Bottom Utility Footer: [ Smudge | Eraser ] (matches Chrome_123331)
+            // 4. Contextual Smudge / Eraser Preset Strip (only shown when Smudge or Eraser is active)
+            val smudgeActive = state.activeBrush.brushId == "blend"
+            val eraserActive = state.activeBrush.brushId == "eraser"
+            val utilityPresets = when {
+                smudgeActive -> StudioCatalog.SMUDGE_PRESETS
+                eraserActive -> StudioCatalog.ERASER_PRESETS
+                else -> emptyList()
+            }
+            AnimatedVisibility(
+                visible = utilityPresets.isNotEmpty(),
+                enter = expandVertically(animationSpec = tween(150)) + fadeIn(tween(120)),
+                exit = shrinkVertically(animationSpec = tween(120)) + fadeOut(tween(100)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.7.dp)
+                            .background(palette.border.copy(alpha = 0.6f)),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        utilityPresets.forEach { preset ->
+                            StudioChip(
+                                label = preset.label,
+                                selected = state.activeVariantId == preset.id,
+                                palette = palette,
+                                onClick = { onSelectVariant(preset) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Pinned Bottom Utility Footer: [ Smudge | Eraser ]
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.8.dp)
                     .background(palette.border.copy(alpha = 0.8f)),
             )
-            val smudgeActive = state.activeBrush.brushId == "blend"
-            val eraserActive = state.activeBrush.brushId == "eraser"
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Smudge button (warm coral soft tint)
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(44.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             if (smudgeActive) palette.accent.copy(alpha = 0.18f)
@@ -968,24 +1110,21 @@ fun BrushLibraryModal(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Smudge",
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.accent,
                     )
                 }
 
-                // Eraser button
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(44.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (eraserActive) palette.accentSoft else Color.Transparent,
-                        )
+                        .background(if (eraserActive) palette.accentSoft else Color.Transparent)
                         .border(
                             1.dp,
-                            if (eraserActive) palette.accent.copy(alpha = 0.55f) else Color.Transparent,
+                            if (eraserActive) palette.accent.copy(alpha = 0.55f) else palette.border.copy(alpha = 0.55f),
                             RoundedCornerShape(14.dp),
                         )
                         .clickable(onClick = onSelectEraser),
@@ -1002,7 +1141,7 @@ fun BrushLibraryModal(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Eraser",
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (eraserActive) palette.accent else palette.textPrimary,
                     )
@@ -1021,7 +1160,7 @@ private fun BrushLibTopIconBtn(
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(34.dp)
             .clip(CircleShape)
             .background(if (active) palette.accentSoft else Color.Transparent)
             .clickable(onClick = onClick),
@@ -1032,62 +1171,81 @@ private fun BrushLibTopIconBtn(
 }
 
 @Composable
-private fun BrushLibraryEntryRow(
-    entry: BrushCatalogEntry,
+private fun BrushPresetRow(
+    preset: BrushVariantPreset,
     selected: Boolean,
     isFavorite: Boolean,
+    showStudioShortcut: Boolean,
     palette: StudioPalette,
-    previewKind: String,
     onSelect: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onOpenStudio: () -> Unit,
 ) {
+    val rowBg = if (selected) {
+        if (palette.isDark) Color(0xFF2D211F) else Color(0xFFFDEEE9)
+    } else {
+        Color.Transparent
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(13.dp))
-            .background(if (selected) palette.accentSoft else palette.panelStrong)
-            .border(
-                1.dp,
-                if (selected) palette.accent else palette.border.copy(alpha = 0.7f),
-                RoundedCornerShape(13.dp),
-            )
+            .background(rowBg)
             .clickable(onClick = onSelect)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(start = 18.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = entry.label,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) palette.accent else palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = entry.desc,
-                fontSize = 10.5.sp,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        BrushStrokeWavePreview(
-            kind = previewKind,
+        TipShapeGlyph(
+            kind = preset.glyphKind,
+            color = if (selected) palette.accent else palette.textPrimary.copy(alpha = 0.78f),
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = preset.label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) palette.accent else palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(106.dp),
+        )
+        RealisticBrushStrokePreview(
+            spec = remember(preset.id) { presetToPreviewSpec(preset) },
             isDark = palette.isDark,
             modifier = Modifier
-                .width(74.dp)
-                .height(20.dp),
+                .weight(1f)
+                .height(26.dp),
         )
+        if (showStudioShortcut) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(palette.accentSoft)
+                    .clickable(onClick = onOpenStudio),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(13.dp)) {
+                    val c = palette.accent
+                    val sw = 1.4.dp.toPx()
+                    val ys = listOf(0.25f, 0.50f, 0.75f)
+                    val ks = listOf(0.66f, 0.34f, 0.58f)
+                    ys.forEachIndexed { idx, yf ->
+                        val y = size.height * yf
+                        drawLine(c, Offset(size.width * 0.1f, y), Offset(size.width * 0.9f, y), sw, StrokeCap.Round)
+                        drawLine(c, Offset(size.width * ks[idx], y - 2.dp.toPx()), Offset(size.width * ks[idx], y + 2.dp.toPx()), sw, StrokeCap.Round)
+                    }
+                }
+            }
+        }
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(26.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onToggleFavorite),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(14.dp)) {
+            Canvas(modifier = Modifier.size(13.dp)) {
                 val p = Path()
                 for (i in 0 until 10) {
                     val r = if (i % 2 == 0) size.minDimension * 0.46f else size.minDimension * 0.21f
@@ -1100,9 +1258,161 @@ private fun BrushLibraryEntryRow(
                 if (isFavorite) {
                     drawPath(p, palette.accent)
                 } else {
-                    drawPath(p, palette.textSecondary.copy(alpha = 0.65f), style = Stroke(1.3.dp.toPx(), join = StrokeJoin.Round))
+                    drawPath(p, palette.textSecondary.copy(alpha = 0.55f), style = Stroke(1.25.dp.toPx(), join = StrokeJoin.Round))
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun TipShapeGlyph(
+    kind: String,
+    color: Color,
+    modifier: Modifier = Modifier.size(18.dp),
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val sw = Stroke(1.35.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (kind) {
+            "filledDot" -> drawCircle(color, w * 0.16f, Offset(cx, cy))
+            "smallCircle" -> drawCircle(color, w * 0.24f, Offset(cx, cy), style = sw)
+            "mediumCircle" -> drawCircle(color, w * 0.34f, Offset(cx, cy), style = sw)
+            "largeCircle" -> drawCircle(color, w * 0.42f, Offset(cx, cy), style = sw)
+            "hatchedCircle" -> {
+                drawCircle(color, w * 0.38f, Offset(cx, cy), style = sw)
+                drawLine(color.copy(alpha = 0.65f), Offset(w * 0.26f, h * 0.66f), Offset(w * 0.66f, h * 0.26f), 1.1.dp.toPx(), StrokeCap.Round)
+                drawLine(color.copy(alpha = 0.65f), Offset(w * 0.38f, h * 0.78f), Offset(w * 0.78f, h * 0.38f), 1.1.dp.toPx(), StrokeCap.Round)
+            }
+            "scallopedCircle" -> {
+                val r = w * 0.36f
+                for (i in 0 until 8) {
+                    val a = i * PI / 4.0
+                    drawCircle(color, w * 0.10f, Offset(cx + (cos(a) * r).toFloat(), cy + (sin(a) * r).toFloat()), style = Stroke(1.1.dp.toPx()))
+                }
+            }
+            "broadChisel" -> {
+                rotate(-32f, Offset(cx, cy)) {
+                    drawRoundRect(color, Offset(w * 0.12f, h * 0.34f), Size(w * 0.76f, h * 0.32f), CornerRadius(2.dp.toPx()), style = sw)
+                }
+            }
+            "smallChisel" -> {
+                rotate(-28f, Offset(cx, cy)) {
+                    drawRoundRect(color, Offset(w * 0.20f, h * 0.38f), Size(w * 0.60f, h * 0.24f), CornerRadius(1.5.dp.toPx()), style = sw)
+                }
+            }
+            "taperedDrop" -> {
+                val p = Path().apply {
+                    moveTo(cx, h * 0.12f)
+                    cubicTo(w * 0.76f, h * 0.44f, w * 0.72f, h * 0.84f, cx, h * 0.88f)
+                    cubicTo(w * 0.28f, h * 0.84f, w * 0.24f, h * 0.44f, cx, h * 0.12f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+            }
+            "wideDrop" -> {
+                val p = Path().apply {
+                    moveTo(cx, h * 0.10f)
+                    cubicTo(w * 0.86f, h * 0.42f, w * 0.82f, h * 0.86f, cx, h * 0.90f)
+                    cubicTo(w * 0.18f, h * 0.86f, w * 0.14f, h * 0.42f, cx, h * 0.10f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+            }
+            "wideDropRight" -> {
+                rotate(28f, Offset(cx, cy)) {
+                    val p = Path().apply {
+                        moveTo(cx, h * 0.14f)
+                        cubicTo(w * 0.76f, h * 0.46f, w * 0.72f, h * 0.84f, cx, h * 0.88f)
+                        cubicTo(w * 0.28f, h * 0.84f, w * 0.24f, h * 0.46f, cx, h * 0.14f)
+                        close()
+                    }
+                    drawPath(p, color, style = sw)
+                }
+            }
+            "droplet", "tallDroplet" -> {
+                val topY = if (kind == "tallDroplet") h * 0.08f else h * 0.16f
+                val p = Path().apply {
+                    moveTo(cx, topY)
+                    cubicTo(w * 0.78f, h * 0.50f, w * 0.80f, h * 0.88f, cx, h * 0.88f)
+                    cubicTo(w * 0.20f, h * 0.88f, w * 0.22f, h * 0.50f, cx, topY)
+                    close()
+                }
+                drawPath(p, color.copy(alpha = 0.16f))
+                drawPath(p, color, style = sw)
+            }
+            "squareBox" -> {
+                drawRoundRect(color, Offset(w * 0.18f, h * 0.18f), Size(w * 0.64f, h * 0.64f), CornerRadius(2.dp.toPx()), style = sw)
+            }
+            "doubleSquares" -> {
+                drawRect(color, Offset(w * 0.14f, h * 0.24f), Size(w * 0.48f, h * 0.48f), style = sw)
+                drawRect(color, Offset(w * 0.36f, h * 0.34f), Size(w * 0.48f, h * 0.48f), style = sw)
+            }
+            "leafEye" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.12f, cy)
+                    quadraticBezierTo(cx, h * 0.14f, w * 0.88f, cy)
+                    quadraticBezierTo(cx, h * 0.86f, w * 0.12f, cy)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+            }
+            "wedgeTriangle" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.16f, h * 0.78f)
+                    lineTo(w * 0.84f, h * 0.22f)
+                    lineTo(w * 0.84f, h * 0.78f)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+            }
+            "diagonalHatch" -> {
+                drawLine(color, Offset(w * 0.16f, h * 0.70f), Offset(w * 0.70f, h * 0.16f), 1.4.dp.toPx(), StrokeCap.Round)
+                drawLine(color, Offset(w * 0.26f, h * 0.82f), Offset(w * 0.82f, h * 0.26f), 1.4.dp.toPx(), StrokeCap.Round)
+                drawLine(color, Offset(w * 0.44f, h * 0.86f), Offset(w * 0.86f, h * 0.44f), 1.2.dp.toPx(), StrokeCap.Round)
+            }
+            "stippleDots", "dottedCluster" -> {
+                val pts = listOf(
+                    Offset(0.32f, 0.32f) to 0.09f,
+                    Offset(0.64f, 0.28f) to 0.08f,
+                    Offset(0.50f, 0.52f) to 0.11f,
+                    Offset(0.26f, 0.68f) to 0.07f,
+                    Offset(0.72f, 0.66f) to 0.09f,
+                    Offset(0.48f, 0.78f) to 0.06f,
+                )
+                pts.forEach { (o, r) -> drawCircle(color, w * r, Offset(w * o.x, h * o.y)) }
+            }
+            "softStar" -> {
+                val p = Path()
+                for (i in 0 until 8) {
+                    val r = if (i % 2 == 0) w * 0.42f else w * 0.18f
+                    val a = (-90.0 + i * 45.0) * PI / 180.0
+                    val x = cx + (cos(a) * r).toFloat()
+                    val y = cy + (sin(a) * r).toFloat()
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close()
+                drawPath(p, color, style = sw)
+            }
+            "octagon", "chamferSquare" -> {
+                val c = w * 0.26f
+                val p = Path().apply {
+                    moveTo(w * 0.18f + c, h * 0.18f)
+                    lineTo(w * 0.82f - c, h * 0.18f)
+                    lineTo(w * 0.82f, h * 0.18f + c)
+                    lineTo(w * 0.82f, h * 0.82f - c)
+                    lineTo(w * 0.82f - c, h * 0.82f)
+                    lineTo(w * 0.18f + c, h * 0.82f)
+                    lineTo(w * 0.18f, h * 0.82f - c)
+                    lineTo(w * 0.18f, h * 0.18f + c)
+                    close()
+                }
+                drawPath(p, color, style = sw)
+            }
+            else -> drawCircle(color, w * 0.32f, Offset(cx, cy), style = sw)
         }
     }
 }
@@ -1413,119 +1723,464 @@ private fun BrushFamilyToolSilhouette(
     )
 }
 
+internal data class BrushStrokePreviewSpec(
+    val previewShape: String = "sCurve",
+    val thickness: Float = 0.50f,
+    val opacity: Float = 0.90f,
+    val hardness: Float = 0.72f,
+    val grain: Float = 0.25f,
+    val taper: Float = 0.30f,
+    val roundness: Float = 0.92f,
+    val angleDeg: Float = 0f,
+    val scatter: Float = 0f,
+    val wetMix: Float = 0f,
+    val seed: Int = 17,
+)
+
+internal fun presetToPreviewSpec(preset: BrushVariantPreset): BrushStrokePreviewSpec {
+    val base = StudioCatalog.getBrush(preset.parentBrushId)
+    val effSize = (base.defaultSize * preset.sizeScale).coerceIn(2f, 96f)
+    val normThickness = ((sqrt(effSize) - 1.4f) / 7.2f).coerceIn(0.14f, 0.96f)
+    return BrushStrokePreviewSpec(
+        previewShape = preset.previewShape,
+        thickness = normThickness,
+        opacity = preset.opacity,
+        hardness = preset.hardness,
+        grain = preset.grain,
+        taper = preset.taper,
+        roundness = preset.roundness ?: base.defaultRoundness,
+        angleDeg = preset.angleDeg ?: base.defaultAngleDeg,
+        scatter = preset.scatter ?: base.defaultScatter,
+        wetMix = preset.defaultWetMix,
+        seed = preset.id.hashCode(),
+    )
+}
+
+internal fun tuningToPreviewSpec(
+    tuning: BrushTuningState,
+    activeVariantId: String = "",
+): BrushStrokePreviewSpec {
+    val matchedPreset = StudioCatalog.getPreset(activeVariantId)?.takeIf { it.parentBrushId == tuning.brushId }
+    val shape = matchedPreset?.previewShape ?: when (tuning.brushId) {
+        "water" -> if (tuning.grainAmount > 0.62f) "watercolorGran" else "watercolorWash"
+        "clear_water" -> "clearWater"
+        "water_lift" -> "waterLift"
+        "airbrush" -> "fade"
+        "splatter" -> "stipple"
+        "acrylic", "oil" -> if (tuning.grainAmount > 0.48f && tuning.wetMix < 0.15f) "dryBrush" else "bristle"
+        "marker", "paletteKnife" -> "flatChisel"
+        "ink" -> if (tuning.roundness < 0.55f) "flatChisel" else "doubleTaper"
+        "brush" -> "doubleTaper"
+        "blend" -> "smudge"
+        "eraser" -> "eraser"
+        else -> if (tuning.roundness < 0.55f) "flatChisel" else "sCurve"
+    }
+    val normThickness = ((sqrt(tuning.size.coerceIn(2f, 120f)) - 1.4f) / 7.6f).coerceIn(0.15f, 0.96f)
+    return BrushStrokePreviewSpec(
+        previewShape = shape,
+        thickness = normThickness,
+        opacity = tuning.opacity,
+        hardness = tuning.hardness,
+        grain = tuning.grainAmount,
+        taper = tuning.taper,
+        roundness = tuning.roundness,
+        angleDeg = tuning.angleDeg,
+        scatter = tuning.scatter,
+        wetMix = tuning.wetMix,
+        seed = tuning.brushId.hashCode() * 31 + shape.hashCode(),
+    )
+}
+
+private fun previewHash01(seed: Int, idx: Int): Float {
+    var h = seed xor (idx * 0x27D4EB2D)
+    h = (h xor (h ushr 15)) * 0x2C1B3C6D
+    h = h xor (h ushr 12)
+    return ((h and 0x7FFFFFFF) % 10000) / 10000f
+}
+
+/**
+ * Parameter-driven Compose Canvas brush stroke preview renderer.
+ * Every brush preset renders an authentic, distinct signature stroke matching its real engine feel.
+ */
 @Composable
-private fun BrushStrokeWavePreview(
-    kind: String,
+internal fun RealisticBrushStrokePreview(
+    spec: BrushStrokePreviewSpec,
     isDark: Boolean,
     modifier: Modifier = Modifier,
+    accentColor: Color? = null,
 ) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val ink = if (isDark) Color(0xFFE5E7EB) else Color(0xFF2B2E36)
+        if (w < 8f || h < 6f) return@Canvas
 
-        if (kind == "watercolor") {
-            // Soft feathered periwinkle watercolor wash pill (matches Screenshot_20261230_135900!)
-            val cr = CornerRadius(h * 0.48f, h * 0.48f)
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFFACC9F6).copy(alpha = 0.40f),
-                        Color(0xFF8FB4F2).copy(alpha = 0.56f),
-                        Color(0xFFC8DCFA).copy(alpha = 0.48f),
-                        Color(0xFF9AC0F5).copy(alpha = 0.42f),
+        val padX = (w * 0.06f).coerceAtLeast(3.dp.toPx())
+        val usableW = (w - padX * 2f).coerceAtLeast(6f)
+        val midY = h * 0.50f
+        val ampY = h * 0.22f
+        val baseInk = accentColor ?: if (isDark) Color(0xFFE6E8EE) else Color(0xFF20232B)
+        val maxStrokeR = (h * (0.10f + spec.thickness * 0.27f)).coerceIn(0.85.dp.toPx(), h * 0.38f)
+
+        fun waveX(t: Float) = padX + usableW * t
+        fun waveY(t: Float) = midY + sin(t * 2.0 * PI).toFloat() * ampY
+
+        when (spec.previewShape) {
+            "watercolorWash", "watercolorGran" -> {
+                val washBase = accentColor ?: Color(0xFF6B9BE8)
+                val washDeep = accentColor?.copy(
+                    red = (accentColor.red * 0.78f).coerceIn(0f, 1f),
+                    green = (accentColor.green * 0.78f).coerceIn(0f, 1f),
+                    blue = (accentColor.blue * 0.85f).coerceIn(0f, 1f),
+                ) ?: Color(0xFF4F7FD6)
+                val steps = 30
+                // Soft outer bleed halo
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val env = 0.65f + 0.35f * sin(t * PI).toFloat()
+                    val r = maxStrokeR * (1.28f * env)
+                    drawCircle(washBase.copy(alpha = 0.10f), r, Offset(x, y))
+                }
+                // Translucent layered pigment clouds
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val env = 0.62f + 0.38f * sin(t * PI).toFloat()
+                    val jitterY = (previewHash01(spec.seed, i * 3) - 0.5f) * h * 0.12f
+                    val r = maxStrokeR * (0.94f * env)
+                    drawCircle(washBase.copy(alpha = (0.14f + spec.opacity * 0.16f).coerceIn(0.10f, 0.34f)), r, Offset(x, y + jitterY))
+                }
+                // Capillary darker wet rim (classic watercolor backrun border)
+                val topRim = Path()
+                val botRim = Path()
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val r = maxStrokeR * (0.72f + 0.28f * sin(t * PI).toFloat())
+                    val wobble = (previewHash01(spec.seed, i + 77) - 0.5f) * 1.4.dp.toPx()
+                    if (i == 0) {
+                        topRim.moveTo(x, (y - r + wobble).coerceIn(1f, h - 1f))
+                        botRim.moveTo(x, (y + r - wobble).coerceIn(1f, h - 1f))
+                    } else {
+                        topRim.lineTo(x, (y - r + wobble).coerceIn(1f, h - 1f))
+                        botRim.lineTo(x, (y + r - wobble).coerceIn(1f, h - 1f))
+                    }
+                }
+                drawPath(topRim, washDeep.copy(alpha = 0.42f), style = Stroke(1.1.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(botRim, washDeep.copy(alpha = 0.38f), style = Stroke(1.1.dp.toPx(), cap = StrokeCap.Round))
+                // Granulation mineral pigment speckles
+                if (spec.previewShape == "watercolorGran" || spec.grain > 0.55f) {
+                    for (i in 0..48) {
+                        val t = previewHash01(spec.seed, i * 5 + 1)
+                        val x = waveX(t)
+                        val spread = (previewHash01(spec.seed, i * 5 + 2) - 0.5f) * maxStrokeR * 1.6f
+                        val y = (waveY(t) + spread).coerceIn(2f, h - 2f)
+                        val dotR = (0.55f + previewHash01(spec.seed, i * 5 + 3) * 0.95f).dp.toPx()
+                        drawCircle(washDeep.copy(alpha = 0.52f), dotR, Offset(x, y))
+                    }
+                }
+            }
+
+            "clearWater" -> {
+                val aqua = Color(0xFF56B7EA)
+                val wave = Path().apply {
+                    moveTo(waveX(0f), waveY(0f))
+                    for (i in 1..28) {
+                        val t = i / 28f
+                        lineTo(waveX(t), waveY(t))
+                    }
+                }
+                drawPath(wave, aqua.copy(alpha = 0.16f), style = Stroke(maxStrokeR * 2.1f, cap = StrokeCap.Round))
+                drawPath(wave, aqua.copy(alpha = 0.28f), style = Stroke(maxStrokeR * 1.35f, cap = StrokeCap.Round))
+                // Dashed glistening wet boundary + specular highlight streak
+                drawPath(
+                    wave,
+                    aqua.copy(alpha = 0.58f),
+                    style = Stroke(
+                        1.1.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f),
                     ),
-                    start = Offset(w * 0.04f, 0f),
-                    end = Offset(w * 0.96f, h),
-                ),
-                topLeft = Offset(w * 0.05f, h * 0.14f),
-                size = Size(w * 0.90f, h * 0.72f),
-                cornerRadius = cr,
-            )
-            val bloom = Path().apply {
-                moveTo(w * 0.12f, h * 0.68f)
-                cubicTo(w * 0.36f, h * 0.32f, w * 0.62f, h * 0.70f, w * 0.88f, h * 0.34f)
-            }
-            drawPath(bloom, Color(0xFF7CA7EE).copy(alpha = 0.28f), style = Stroke(h * 0.36f, cap = StrokeCap.Round))
-            drawPath(bloom, Color(0xFFFFFFFF).copy(alpha = if (isDark) 0.12f else 0.35f), style = Stroke(h * 0.14f, cap = StrokeCap.Round))
-            return@Canvas
-        }
-
-        if (kind == "airbrush") {
-            // Organic splatter / mist constellation along S-arc (matches Screenshot_20261230_135900!)
-            for (i in 0..38) {
-                val t = i / 38f
-                val x = w * (0.06f + t * 0.88f)
-                val baseY = h * (0.52f + sin(t * 2.0 * PI).toFloat() * 0.18f)
-                val spreadY = (((i * 67 + 13) % 19) - 9) * (h * 0.042f)
-                val spreadX = (((i * 29 + 5) % 9) - 4) * 0.65.dp.toPx()
-                val radius = when {
-                    i % 7 == 0 -> 2.15.dp.toPx()
-                    i % 3 == 0 -> 1.35.dp.toPx()
-                    else -> 0.78.dp.toPx()
+                )
+                val highlight = Path().apply {
+                    moveTo(waveX(0.10f), waveY(0.10f) - maxStrokeR * 0.28f)
+                    for (i in 3..24) {
+                        val t = i / 28f
+                        lineTo(waveX(t), waveY(t) - maxStrokeR * 0.28f)
+                    }
                 }
-                val a = if (i % 5 == 0) 0.82f else if (i % 2 == 0) 0.56f else 0.36f
-                drawCircle(ink.copy(alpha = a), radius, Offset(x + spreadX, (baseY + spreadY).coerceIn(2f, h - 2f)))
+                drawPath(highlight, Color.White.copy(alpha = if (isDark) 0.45f else 0.78f), style = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round))
             }
-            return@Canvas
-        }
 
-        val wave = Path().apply {
-            moveTo(w * 0.06f, h * 0.52f)
-            cubicTo(w * 0.34f, h * 0.84f, w * 0.66f, h * 0.20f, w * 0.94f, h * 0.52f)
-        }
-
-        when (kind) {
-            "blend" -> {
-                // Soft feathered multi-pass dark smudge band (matches Screenshot_20261230_135900!)
-                drawPath(wave, ink.copy(alpha = 0.12f), style = Stroke(12.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave, ink.copy(alpha = 0.26f), style = Stroke(9.2.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave, ink.copy(alpha = 0.55f), style = Stroke(6.8.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave, ink.copy(alpha = 0.82f), style = Stroke(4.4.dp.toPx(), cap = StrokeCap.Round))
+            "waterLift" -> {
+                val washCol = (accentColor ?: Color(0xFF6B9BE8)).copy(alpha = 0.34f)
+                val paperBg = if (isDark) Color(0xFF191C24) else Color(0xFFFAF9F7)
+                // Muted pigment wash rectangle behind, with bright soft lifted S-ribbon carved through
+                drawRoundRect(
+                    color = washCol,
+                    topLeft = Offset(padX, h * 0.14f),
+                    size = Size(usableW, h * 0.72f),
+                    cornerRadius = CornerRadius(h * 0.32f, h * 0.32f),
+                )
+                val liftPath = Path().apply {
+                    moveTo(waveX(0.05f), waveY(0.05f))
+                    for (i in 2..28) {
+                        val t = i / 28f
+                        lineTo(waveX(t), waveY(t))
+                    }
+                }
+                drawPath(liftPath, paperBg.copy(alpha = 0.55f), style = Stroke(maxStrokeR * 1.65f, cap = StrokeCap.Round))
+                drawPath(liftPath, paperBg.copy(alpha = 0.90f), style = Stroke(maxStrokeR * 0.95f, cap = StrokeCap.Round))
             }
-            "pencil" -> {
-                drawPath(wave, ink.copy(alpha = 0.24f), style = Stroke(5.8.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave, ink.copy(alpha = 0.58f), style = Stroke(3.4.dp.toPx(), cap = StrokeCap.Round))
-                for (i in 0..28) {
-                    val t = i / 28f
-                    val x = w * (0.07f + t * 0.86f)
-                    val y = h * (0.52f + sin(t * 2.0 * PI).toFloat() * 0.14f)
-                    val jitter = ((i * 37) % 7 - 3) * 0.55.dp.toPx()
-                    drawCircle(ink.copy(alpha = 0.45f), 0.95.dp.toPx(), Offset(x, y + jitter))
+
+            "doubleTaper" -> {
+                // Expressive calligraphic ribbon with hairline entry/exit and lush center swell
+                val steps = 54
+                val taperPow = (0.75f + spec.taper * 1.15f).toDouble()
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val swell = sin(t * PI).pow(taperPow).toFloat()
+                    val r = (maxStrokeR * (0.10f + 0.90f * swell)).coerceAtLeast(0.55.dp.toPx())
+                    if (spec.hardness < 0.85f) {
+                        drawCircle(baseInk.copy(alpha = spec.opacity * 0.20f), r * 1.32f, Offset(x, y))
+                    }
+                    drawCircle(baseInk.copy(alpha = (spec.opacity * 0.96f).coerceIn(0.25f, 1f)), r, Offset(x, y))
                 }
             }
-            "sketch" -> {
-                drawPath(wave, ink.copy(alpha = 0.56f), style = Stroke(1.35.dp.toPx(), cap = StrokeCap.Round))
-            }
-            "pastel" -> {
-                drawPath(wave, ink.copy(alpha = 0.22f), style = Stroke(8.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave, ink.copy(alpha = 0.52f), style = Stroke(5.2.dp.toPx(), cap = StrokeCap.Round))
-                for (i in 0..34) {
-                    val t = i / 34f
-                    val x = w * (0.07f + t * 0.86f)
-                    val y = h * (0.52f + sin(t * 2.0 * PI).toFloat() * 0.14f)
-                    val jitter = ((i * 53) % 9 - 4) * 0.65.dp.toPx()
-                    drawCircle(ink.copy(alpha = 0.36f), 1.15.dp.toPx(), Offset(x, y + jitter))
+
+            "flatChisel" -> {
+                // True oblique chisel/calligraphy nib stamps that vary naturally with stroke tangent
+                val steps = 48
+                val nibW = maxStrokeR * 2.15f
+                val nibH = (maxStrokeR * 2.15f * spec.roundness.coerceIn(0.18f, 0.58f)).coerceAtLeast(1.1.dp.toPx())
+                val angle = if (abs(spec.angleDeg) > 1f) spec.angleDeg else -34f
+                val stampAlpha = (spec.opacity * 0.42f).coerceIn(0.14f, 0.62f)
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val env = 1f - spec.taper * 0.45f * abs(t - 0.5f) * 2f
+                    val cw = nibW * env
+                    val ch = nibH * env
+                    rotate(angle, Offset(x, y)) {
+                        drawRect(
+                            color = baseInk.copy(alpha = stampAlpha),
+                            topLeft = Offset(x - cw * 0.5f, y - ch * 0.5f),
+                            size = Size(cw, ch),
+                        )
+                    }
+                    if (spec.grain > 0.30f && i % 2 == 0) {
+                        val gx = x + (previewHash01(spec.seed, i * 3) - 0.5f) * cw * 0.7f
+                        val gy = y + (previewHash01(spec.seed, i * 3 + 1) - 0.5f) * ch * 0.8f
+                        drawCircle(
+                            color = (if (isDark) Color(0xFF191C24) else Color(0xFFFCFCFD)).copy(alpha = spec.grain * 0.42f),
+                            radius = 0.75.dp.toPx(),
+                            center = Offset(gx, gy),
+                        )
+                    }
                 }
             }
-            "ink" -> {
-                drawPath(wave, ink.copy(alpha = 0.92f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
+
+            "bristle" -> {
+                // Multi-track oil / acrylic hog-bristle ribbon with parallel filament grooves
+                val filaments = 7
+                val spread = maxStrokeR * 1.45f
+                for (f in 0 until filaments) {
+                    val norm = (f.toFloat() / (filaments - 1)) * 2f - 1f // -1..1
+                    val offsetY = norm * spread * 0.68f
+                    val alpha = (spec.opacity * (0.48f + 0.38f * previewHash01(spec.seed, f * 11 + 3))).coerceIn(0.22f, 0.92f)
+                    val width = (maxStrokeR * (0.34f + 0.18f * previewHash01(spec.seed, f * 11 + 5))).coerceAtLeast(1.0.dp.toPx())
+                    val p = Path()
+                    val endT = 0.90f + 0.10f * previewHash01(spec.seed, f * 11 + 9)
+                    for (i in 0..28) {
+                        val t = (i / 28f) * endT
+                        val x = waveX(t)
+                        val y = (waveY(t) + offsetY * (0.78f + 0.22f * sin(t * PI).toFloat())).coerceIn(1.5f, h - 1.5f)
+                        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                    }
+                    drawPath(p, baseInk.copy(alpha = alpha), style = Stroke(width, cap = StrokeCap.Round))
+                }
+                // Subtle specular impasto sheen ridge
+                val ridge = Path().apply {
+                    moveTo(waveX(0.14f), waveY(0.14f) - spread * 0.18f)
+                    for (i in 4..22) {
+                        val t = i / 28f
+                        lineTo(waveX(t), waveY(t) - spread * 0.18f)
+                    }
+                }
+                drawPath(ridge, Color.White.copy(alpha = if (isDark) 0.16f else 0.28f), style = Stroke(1.0.dp.toPx(), cap = StrokeCap.Round))
             }
-            "marker" -> {
-                drawPath(wave, ink.copy(alpha = 0.68f), style = Stroke(5.4.dp.toPx(), cap = StrokeCap.Round))
+
+            "dryBrush" -> {
+                // Broken streaking bristles that fray into crisp dry gaps toward the right
+                val filaments = 8
+                val spread = maxStrokeR * 1.45f
+                for (f in 0 until filaments) {
+                    val norm = (f.toFloat() / (filaments - 1)) * 2f - 1f
+                    val offsetY = norm * spread * 0.72f
+                    val wPx = (maxStrokeR * (0.24f + 0.16f * previewHash01(spec.seed, f * 7 + 1))).coerceAtLeast(0.85.dp.toPx())
+                    for (seg in 0 until 24) {
+                        val t0 = seg / 24f
+                        val t1 = (seg + 1) / 24f
+                        val dryDrop = previewHash01(spec.seed, f * 31 + seg)
+                        if (dryDrop < t0 * 0.62f + 0.12f) continue
+                        val x0 = waveX(t0)
+                        val y0 = (waveY(t0) + offsetY).coerceIn(1.5f, h - 1.5f)
+                        val x1 = waveX(t1)
+                        val y1 = (waveY(t1) + offsetY).coerceIn(1.5f, h - 1.5f)
+                        val a = ((1f - t0 * 0.55f) * spec.opacity * 0.90f).coerceIn(0.16f, 0.95f)
+                        drawLine(baseInk.copy(alpha = a), Offset(x0, y0), Offset(x1, y1), wPx, StrokeCap.Round)
+                    }
+                }
             }
-            "paint" -> {
-                drawPath(wave, ink.copy(alpha = 0.36f), style = Stroke(8.6.dp.toPx(), cap = StrokeCap.Butt))
-                drawPath(wave, ink.copy(alpha = 0.22f), style = Stroke(5.0.dp.toPx(), cap = StrokeCap.Round))
+
+            "fade" -> {
+                // Feathered airbrush / soft glaze mist dissolving gently along the S-curve
+                val steps = 36
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val fadeEnv = (1f - t * 0.82f).coerceIn(0.08f, 1f)
+                    val r = maxStrokeR * (1.35f - t * 0.18f)
+                    drawCircle(baseInk.copy(alpha = spec.opacity * fadeEnv * 0.10f), r * 1.45f, Offset(x, y))
+                    drawCircle(baseInk.copy(alpha = spec.opacity * fadeEnv * 0.18f), r * 0.95f, Offset(x, y))
+                    drawCircle(baseInk.copy(alpha = spec.opacity * fadeEnv * 0.28f), r * 0.52f, Offset(x, y))
+                }
+                if (spec.grain > 0.18f || spec.scatter > 0.08f) {
+                    for (i in 0..42) {
+                        val t = previewHash01(spec.seed, i * 3)
+                        val fadeEnv = (1f - t * 0.65f).coerceIn(0.15f, 1f)
+                        val x = waveX(t)
+                        val spread = (previewHash01(spec.seed, i * 3 + 1) - 0.5f) * maxStrokeR * 2.5f
+                        val y = (waveY(t) + spread).coerceIn(1.5f, h - 1.5f)
+                        drawCircle(baseInk.copy(alpha = 0.45f * fadeEnv), 0.75.dp.toPx(), Offset(x, y))
+                    }
+                }
             }
+
+            "stipple" -> {
+                // Organic multi-droplet splatter constellation along an energetic S-arc
+                for (i in 0..44) {
+                    val t = previewHash01(spec.seed, i * 4)
+                    val x = waveX(t)
+                    val spreadY = (previewHash01(spec.seed, i * 4 + 1) - 0.5f) * h * 0.78f
+                    val y = (waveY(t) + spreadY).coerceIn(2f, h - 2f)
+                    val sizePick = previewHash01(spec.seed, i * 4 + 2)
+                    val r = when {
+                        sizePick > 0.86f -> 2.3.dp.toPx()
+                        sizePick > 0.54f -> 1.35.dp.toPx()
+                        else -> 0.72.dp.toPx()
+                    }
+                    val a = (0.34f + previewHash01(spec.seed, i * 4 + 3) * 0.62f) * spec.opacity
+                    drawCircle(baseInk.copy(alpha = a.coerceIn(0.18f, 0.96f)), r, Offset(x, y))
+                }
+            }
+
+            "smudge" -> {
+                // Smooth directional pigment pull fading from rich start to whisper tail
+                val steps = 38
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val pull = (1f - t * 0.88f).pow(1.25f)
+                    val r = maxStrokeR * (1.15f - t * 0.35f)
+                    drawCircle(baseInk.copy(alpha = pull * 0.14f), r * 1.45f, Offset(x, y))
+                    drawCircle(baseInk.copy(alpha = pull * 0.28f), r * 0.95f, Offset(x, y))
+                    drawCircle(baseInk.copy(alpha = pull * 0.42f), r * 0.52f, Offset(x, y))
+                }
+                if (spec.grain > 0.35f) {
+                    for (i in 0..24) {
+                        val t = previewHash01(spec.seed, i * 3) * 0.75f
+                        val x = waveX(t)
+                        val y = (waveY(t) + (previewHash01(spec.seed, i * 3 + 1) - 0.5f) * maxStrokeR * 1.4f).coerceIn(2f, h - 2f)
+                        drawCircle(baseInk.copy(alpha = (1f - t) * 0.42f), 0.75.dp.toPx(), Offset(x, y))
+                    }
+                }
+            }
+
+            "eraser" -> {
+                // Micro-checkerboard strip with clean carved eraser wave
+                val cell = 4.dp.toPx()
+                val cols = (usableW / cell).toInt().coerceAtLeast(1)
+                val rows = ((h * 0.68f) / cell).toInt().coerceAtLeast(1)
+                val topY = h * 0.16f
+                val cLight = if (isDark) Color(0xFF2B3040) else Color(0xFFE5E7EE)
+                val cDark = if (isDark) Color(0xFF222634) else Color(0xFFD2D6E2)
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        drawRect(
+                            color = if ((r + c) % 2 == 0) cLight else cDark,
+                            topLeft = Offset(padX + c * cell, topY + r * cell),
+                            size = Size(cell, cell),
+                        )
+                    }
+                }
+                val eraseCol = if (isDark) Color(0xFF191C24) else Color(0xFFFFFFFF)
+                val wave = Path().apply {
+                    moveTo(waveX(0.05f), waveY(0.05f))
+                    for (i in 2..28) {
+                        val t = i / 28f
+                        lineTo(waveX(t), waveY(t))
+                    }
+                }
+                if (spec.hardness < 0.6f) {
+                    drawPath(wave, eraseCol.copy(alpha = 0.45f), style = Stroke(maxStrokeR * 1.95f, cap = StrokeCap.Round))
+                }
+                drawPath(wave, eraseCol.copy(alpha = spec.opacity.coerceIn(0.45f, 0.98f)), style = Stroke(maxStrokeR * 1.25f, cap = StrokeCap.Round))
+            }
+
             else -> {
-                drawPath(wave, ink.copy(alpha = 0.52f), style = Stroke(3.2.dp.toPx(), cap = StrokeCap.Round))
+                // "sCurve": Authentic pencil / charcoal / pastel / technical pen / bullet marker
+                val steps = 54
+                val isPaperTooth = spec.grain > 0.30f
+                val bgCut = if (isDark) Color(0xFF191C24) else Color(0xFFFCFCFD)
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val endEnv = 1f - spec.taper * 0.72f * (abs(t - 0.5f) * 2f).pow(1.6f)
+                    val r = (maxStrokeR * endEnv).coerceAtLeast(0.60.dp.toPx())
+                    if (spec.hardness < 0.78f) {
+                        val haloAlpha = (spec.opacity * (1f - spec.hardness) * 0.24f).coerceIn(0.04f, 0.26f)
+                        drawCircle(baseInk.copy(alpha = haloAlpha), r * 1.42f, Offset(x, y))
+                    }
+                    val coreAlpha = if (isPaperTooth) {
+                        (spec.opacity * (0.44f + 0.32f * previewHash01(spec.seed, i * 2))).coerceIn(0.18f, 0.88f)
+                    } else {
+                        (spec.opacity * 0.88f).coerceIn(0.24f, 0.98f)
+                    }
+                    drawCircle(baseInk.copy(alpha = coreAlpha), r, Offset(x, y))
+                }
+                // Paper tooth texture & dusty charcoal/graphite edge grains
+                if (isPaperTooth) {
+                    val speckCount = (28 + (spec.grain * 42).toInt()).coerceAtMost(70)
+                    for (i in 0 until speckCount) {
+                        val t = previewHash01(spec.seed, i * 5 + 11)
+                        val x = waveX(t)
+                        val spread = (previewHash01(spec.seed, i * 5 + 12) - 0.5f) * maxStrokeR * 2.15f
+                        val y = (waveY(t) + spread).coerceIn(1.5f, h - 1.5f)
+                        val isVoid = i % 3 == 0
+                        val dotR = (0.55f + previewHash01(spec.seed, i * 5 + 13) * 0.85f).dp.toPx()
+                        drawCircle(
+                            color = if (isVoid) bgCut.copy(alpha = spec.grain * 0.52f) else baseInk.copy(alpha = spec.opacity * 0.48f),
+                            radius = dotR,
+                            center = Offset(x, y),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-// ---------- 2. Brush Studio Modal ----------
+// ---------- 2. Brush Studio Modal (Clean 3-Tab Layout: Stroke | Shape & Grain | Paint & Stylus) ----------
 @Composable
 fun BrushStudioModal(
     state: StudioUiState,
@@ -1543,27 +2198,64 @@ fun BrushStudioModal(
 ) {
     val b = state.activeBrush
     val meta = StudioCatalog.getBrush(b.brushId)
+    val activePresetLabel = StudioCatalog.getPreset(state.activeVariantId)?.takeIf { it.parentBrushId == b.brushId }?.label
+    var studioTab by remember { mutableIntStateOf(0) } // 0=Stroke, 1=Shape & Grain, 2=Paint & Stylus
     var showPinInput by remember { mutableStateOf(false) }
-    var pinName by remember(b.brushId) { mutableStateOf("${meta.label} ${b.size.roundToInt()}px") }
+    var pinName by remember(b.brushId) { mutableStateOf("${activePresetLabel ?: meta.label} ${b.size.roundToInt()}px") }
 
     StudioModalBackdrop(onDismiss = onClose) {
         Column(
             modifier = Modifier
-                .widthIn(max = 400.dp)
-                .fillMaxWidth(0.90f)
-                .fillMaxHeight(0.72f)
+                .widthIn(max = 408.dp)
+                .fillMaxWidth(0.92f)
+                .fillMaxHeight(0.74f)
                 .shadow(20.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.panelStrong)
                 .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                .padding(16.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             StudioModalHeader(
                 title = "Brush Studio",
-                subtitle = meta.label,
+                subtitle = activePresetLabel ?: meta.label,
                 palette = palette,
                 onClose = onClose,
             )
+
+            // Pinned Live Brush Test Pad
+            BrushStudioTestPad(tuning = b, colorArgb = state.colorArgb, palette = palette)
+
+            // Clean 3-Tab Segmented Selector (Stroke | Shape & Grain | Paint & Stylus)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surfaceMuted)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                listOf("Stroke", "Shape & Grain", "Paint & Stylus").forEachIndexed { idx, label ->
+                    val sel = studioTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) palette.panelStrong else Color.Transparent)
+                            .clickable { studioTab = idx }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) palette.accent else palette.textSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -1571,294 +2263,248 @@ fun BrushStudioModal(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                BrushStudioTestPad(tuning = b, colorArgb = state.colorArgb, palette = palette)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioChip(
-                        label = "Tip & Grain",
-                        selected = state.customTipActive || state.customGrainActive,
-                        palette = palette,
-                        onClick = onOpenTipGrain,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioChip(
-                        label = "Smooth Curve",
-                        selected = false,
-                        palette = palette,
-                        onClick = onOpenSmoothingCurve,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioChip(
-                        label = "Dock / .ABR",
-                        selected = false,
-                        palette = palette,
-                        onClick = onOpenBrushFamily,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                // Quick-Action Favorite Presets (1-tap Pin & Recall)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Quick Favorites (${state.customBrushPresets.size})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                    )
-                    StudioChip(
-                        label = if (showPinInput) "Cancel" else "+ Pin Current",
-                        selected = showPinInput,
-                        palette = palette,
-                        onClick = {
-                            if (!showPinInput) {
-                                pinName = "${meta.label} ${b.size.roundToInt()}px"
+                when (studioTab) {
+                    0 -> {
+                        // TAB 0: STROKE (Quick Size, Feel, Core Sliders, Stroke Style, Pin Favorite)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            StudioPresets.QUICK_SIZES.forEach { sz ->
+                                StudioChip(
+                                    label = "${sz.roundToInt()} px",
+                                    selected = abs(b.size - sz) < 1.5f,
+                                    palette = palette,
+                                    onClick = { onUpdateBrush(b.copy(size = sz)) },
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
-                            showPinInput = !showPinInput
-                        },
-                    )
-                }
-                if (showPinInput) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.surfaceMuted)
-                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicTextField(
-                            value = pinName,
-                            onValueChange = { pinName = it.take(28) },
-                            singleLine = true,
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                            modifier = Modifier.weight(1f),
+                        }
+
+                        LabeledSlider(
+                            "Size",
+                            "${b.size.roundToInt()} px",
+                            perceptualSizeToSlider(b.size),
+                            0f..1f,
+                            palette,
+                            { onUpdateBrush(b.copy(size = perceptualSliderToSize(it))) },
                         )
-                        StudioChip(
-                            label = "Save",
-                            selected = true,
-                            palette = palette,
-                            onClick = {
-                                val clean = pinName.trim().ifBlank { "${meta.label} ${b.size.roundToInt()}px" }
-                                onSaveCustomPreset(clean, b)
-                                showPinInput = false
-                            },
-                        )
-                    }
-                }
-                if (state.customBrushPresets.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        state.customBrushPresets.forEach { (presetLabel, presetTuning) ->
-                            val isMatch = presetTuning.brushId == b.brushId &&
-                                kotlin.math.abs(presetTuning.size - b.size) < 1f &&
-                                kotlin.math.abs(presetTuning.opacity - b.opacity) < 0.02f
+                        LabeledSlider("Opacity", "${(b.opacity * 100).roundToInt()}%", b.opacity, 0.05f..1f, palette, {
+                            onUpdateBrush(b.copy(opacity = it))
+                        })
+                        LabeledSlider("Flow", "${(b.flow * 100).roundToInt()}%", b.flow, 0.05f..1f, palette, {
+                            onUpdateBrush(b.copy(flow = it))
+                        })
+                        LabeledSlider("Hardness", "${(b.hardness * 100).roundToInt()}%", b.hardness, 0.02f..1f, palette, {
+                            onUpdateBrush(b.copy(hardness = it))
+                        })
+                        LabeledSlider("Spacing", "${(b.spacing * 100).roundToInt()}%", b.spacing, 0.04f..1.2f, palette, {
+                            onUpdateBrush(b.copy(spacing = it))
+                        })
+                        LabeledSlider("Taper", "${(b.taper * 100).roundToInt()}%", b.taper, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(taper = it))
+                        })
+
+                        Text("Stroke Style", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("Solid" to 0, "Dash" to 1, "Dot" to 2, "Dash·Dot" to 3).forEach { (label, styleId) ->
+                                StudioChip(
+                                    label = label,
+                                    selected = b.dashStyle == styleId,
+                                    palette = palette,
+                                    onClick = { onUpdateBrush(b.copy(dashStyle = styleId)) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        // Compact Pin Favorite Preset
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Saved Presets (${state.customBrushPresets.size})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary,
+                            )
                             StudioChip(
-                                label = "★ $presetLabel",
-                                selected = isMatch,
+                                label = if (showPinInput) "Cancel" else "+ Save Preset",
+                                selected = showPinInput,
                                 palette = palette,
-                                onClick = { onUpdateBrush(presetTuning) },
+                                onClick = {
+                                    if (!showPinInput) pinName = "${activePresetLabel ?: meta.label} ${b.size.roundToInt()}px"
+                                    showPinInput = !showPinInput
+                                },
                             )
                         }
-                    }
-                }
-
-                // v0.6 Quick Brush Sizes (4, 12, 28, 64 px)
-                Text("Quick Size", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioPresets.QUICK_SIZES.forEach { sz ->
-                        StudioChip(
-                            label = "${sz.roundToInt()} px",
-                            selected = kotlin.math.abs(b.size - sz) < 1f,
-                            palette = palette,
-                            onClick = { onUpdateBrush(b.copy(size = sz)) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                // v0.6 Stroke Feel Presets (Raw, Clean Ink, Silky, Soft Shade)
-                Text("Stroke Feel", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioPresets.STROKE_FEEL_PRESETS.forEach { fp ->
-                        StudioChip(
-                            label = fp.label,
-                            selected = false,
-                            palette = palette,
-                            onClick = {
-                                onSetStabilizer(fp.stabilizer)
-                                onUpdateBrush(b.copy(taper = fp.taper, flow = fp.flow, spacing = fp.spacing))
-                            },
-                        )
-                    }
-                }
-
-                // v0.6 Studio Brush Recipes
-                Text("Studio Recipes", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StudioPresets.STUDIO_RECIPES.forEach { rec ->
-                        StudioChip(
-                            label = rec.label,
-                            selected = false,
-                            palette = palette,
-                            onClick = {
-                                onUpdateBrush(
-                                    b.copy(
-                                        hardness = rec.hardness,
-                                        flow = rec.flow,
-                                        spacing = rec.spacing,
-                                        scatter = rec.scatter,
-                                        taper = rec.taper,
-                                        grainAmount = rec.grainAmount,
-                                        wetMix = rec.wetMix,
-                                        kmMix = rec.kmMix,
-                                    )
+                        if (showPinInput) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surfaceMuted)
+                                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicTextField(
+                                    value = pinName,
+                                    onValueChange = { pinName = it.take(28) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                                    modifier = Modifier.weight(1f),
                                 )
-                            },
-                        )
+                                StudioChip(
+                                    label = "Save",
+                                    selected = true,
+                                    palette = palette,
+                                    onClick = {
+                                        val clean = pinName.trim().ifBlank { "${activePresetLabel ?: meta.label} ${b.size.roundToInt()}px" }
+                                        onSaveCustomPreset(clean, b)
+                                        showPinInput = false
+                                    },
+                                )
+                            }
+                        }
+                        if (state.customBrushPresets.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                state.customBrushPresets.forEach { (presetLabel, presetTuning) ->
+                                    val isMatch = presetTuning.brushId == b.brushId &&
+                                        abs(presetTuning.size - b.size) < 1f &&
+                                        abs(presetTuning.opacity - b.opacity) < 0.02f
+                                    StudioChip(
+                                        label = "★ $presetLabel",
+                                        selected = isMatch,
+                                        palette = palette,
+                                        onClick = { onUpdateBrush(presetTuning) },
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
 
-                LabeledSlider(
-                    "Size",
-                    "${b.size.roundToInt()} px",
-                    perceptualSizeToSlider(b.size),
-                    0f..1f,
-                    palette,
-                    { onUpdateBrush(b.copy(size = perceptualSliderToSize(it))) },
-                )
-                LabeledSlider("Opacity", "${(b.opacity * 100).roundToInt()}%", b.opacity, 0.05f..1f, palette, {
-                    onUpdateBrush(b.copy(opacity = it))
-                })
-                LabeledSlider("Flow", "${(b.flow * 100).roundToInt()}%", b.flow, 0.05f..1f, palette, {
-                    onUpdateBrush(b.copy(flow = it))
-                })
-                LabeledSlider("Hardness", "${(b.hardness * 100).roundToInt()}%", b.hardness, 0.02f..1f, palette, {
-                    onUpdateBrush(b.copy(hardness = it))
-                })
-                LabeledSlider("Spacing", "${(b.spacing * 100).roundToInt()}%", b.spacing, 0.04f..1.2f, palette, {
-                    onUpdateBrush(b.copy(spacing = it))
-                })
-                LabeledSlider("Roundness", "${(b.roundness * 100).roundToInt()}%", b.roundness, 0.12f..1f, palette, {
-                    onUpdateBrush(b.copy(roundness = it))
-                })
-                LabeledSlider("Nib Angle", "${b.angleDeg.roundToInt()}°", b.angleDeg, -90f..90f, palette, {
-                    onUpdateBrush(b.copy(angleDeg = it))
-                })
-                LabeledSlider("Scatter", "${(b.scatter * 100).roundToInt()}%", b.scatter, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(scatter = it))
-                })
-                LabeledSlider("Taper", "${(b.taper * 100).roundToInt()}%", b.taper, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(taper = it))
-                })
-                LabeledSlider("Size Jitter", "${(b.sizeJitter * 100).roundToInt()}%", b.sizeJitter, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(sizeJitter = it))
-                })
-                LabeledSlider("Opacity Jitter", "${(b.opacityJitter * 100).roundToInt()}%", b.opacityJitter, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(opacityJitter = it))
-                })
-                LabeledSlider("Angle Jitter", "${(b.angleJitter * 100).roundToInt()}%", b.angleJitter, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(angleJitter = it))
-                })
-                LabeledSlider("Color Jitter", "${(b.hueJitter * 100).roundToInt()}%", b.hueJitter, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(hueJitter = it))
-                })
-                LabeledSlider("Paint Load", "${(b.paintLoad * 100).roundToInt()}%", b.paintLoad, 0.15f..1f, palette, {
-                    onUpdateBrush(b.copy(paintLoad = it))
-                })
-                LabeledSlider("Paper Grain", "${(b.grainAmount * 100).roundToInt()}%", b.grainAmount, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(grainAmount = it))
-                })
-                LabeledSlider("Wet Mix", "${(b.wetMix * 100).roundToInt()}%", b.wetMix, 0f..1f, palette, {
-                    onUpdateBrush(b.copy(wetMix = it))
-                })
-
-                Spacer(Modifier.height(2.dp))
-                Text("Stroke Style", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("Solid" to 0, "Dash" to 1, "Dot" to 2, "Dash·Dot" to 3).forEach { (label, styleId) ->
-                        StudioChip(
-                            label = label,
-                            selected = b.dashStyle == styleId,
-                            palette = palette,
-                            onClick = { onUpdateBrush(b.copy(dashStyle = styleId)) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text("Kubelka-Munk Pigment Mix", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                        Text("Physical yellow + blue → green mixing", fontSize = 10.sp, color = palette.textSecondary)
-                    }
-                    Switch(
-                        checked = b.kmMix,
-                        onCheckedChange = { onUpdateBrush(b.copy(kmMix = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-
-                if (profile.showSmoothing) {
-                    LabeledSlider("Stabilizer", "${(state.snapshot.stabilizer * 100).roundToInt()}%", state.snapshot.stabilizer, 0f..0.95f, palette, onSetStabilizer)
-                }
-
-                if (profile.showSPenControls) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("S Pen Pressure Curve", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf("Soft" to 0.65f, "Linear" to 1.0f, "Firm" to 1.45f, "Heavy" to 1.9f).forEach { (label, g) ->
+                    1 -> {
+                        // TAB 1: SHAPE & GRAIN
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             StudioChip(
-                                label = label,
-                                selected = kotlin.math.abs(state.snapshot.pressureGamma - g) < 0.08f,
+                                label = "Tip & Grain Editor",
+                                selected = state.customTipActive || state.customGrainActive,
                                 palette = palette,
-                                onClick = { onSetPressureGamma(g) },
+                                onClick = onOpenTipGrain,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StudioChip(
+                                label = "Dock / .ABR",
+                                selected = false,
+                                palette = palette,
+                                onClick = onOpenBrushFamily,
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        LabeledSlider("Roundness", "${(b.roundness * 100).roundToInt()}%", b.roundness, 0.12f..1f, palette, {
+                            onUpdateBrush(b.copy(roundness = it))
+                        })
+                        LabeledSlider("Nib Angle", "${b.angleDeg.roundToInt()}°", b.angleDeg, -90f..90f, palette, {
+                            onUpdateBrush(b.copy(angleDeg = it))
+                        })
+                        LabeledSlider("Paper Grain", "${(b.grainAmount * 100).roundToInt()}%", b.grainAmount, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(grainAmount = it))
+                        })
+                        LabeledSlider("Scatter", "${(b.scatter * 100).roundToInt()}%", b.scatter, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(scatter = it))
+                        })
+                        LabeledSlider("Size Jitter", "${(b.sizeJitter * 100).roundToInt()}%", b.sizeJitter, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(sizeJitter = it))
+                        })
+                        LabeledSlider("Opacity Jitter", "${(b.opacityJitter * 100).roundToInt()}%", b.opacityJitter, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(opacityJitter = it))
+                        })
+                        LabeledSlider("Angle Jitter", "${(b.angleJitter * 100).roundToInt()}%", b.angleJitter, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(angleJitter = it))
+                        })
+                        LabeledSlider("Color Jitter", "${(b.hueJitter * 100).roundToInt()}%", b.hueJitter, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(hueJitter = it))
+                        })
                     }
-                    LabeledSlider("Gamma", String.format("%.2f", state.snapshot.pressureGamma), state.snapshot.pressureGamma, 0.45f..2.2f, palette, onSetPressureGamma)
+
+                    else -> {
+                        // TAB 2: PAINT & STYLUS
+                        LabeledSlider("Paint Load", "${(b.paintLoad * 100).roundToInt()}%", b.paintLoad, 0.15f..1f, palette, {
+                            onUpdateBrush(b.copy(paintLoad = it))
+                        })
+                        LabeledSlider("Wet Mix", "${(b.wetMix * 100).roundToInt()}%", b.wetMix, 0f..1f, palette, {
+                            onUpdateBrush(b.copy(wetMix = it))
+                        })
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surfaceMuted)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Kubelka-Munk Pigment Mix", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text("Physical yellow + blue → green mixing", fontSize = 10.sp, color = palette.textSecondary)
+                            }
+                            Switch(
+                                checked = b.kmMix,
+                                onCheckedChange = { onUpdateBrush(b.copy(kmMix = it)) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                            )
+                        }
+
+                        if (profile.showSmoothing) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Stabilizer & Curve", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                                StudioChip(label = "Smooth Curve", selected = false, palette = palette, onClick = onOpenSmoothingCurve)
+                            }
+                            LabeledSlider("Stabilizer", "${(state.snapshot.stabilizer * 100).roundToInt()}%", state.snapshot.stabilizer, 0f..0.95f, palette, onSetStabilizer)
+                        }
+
+                        if (profile.showSPenControls) {
+                            Text("S Pen Pressure Curve", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf("Soft" to 0.65f, "Linear" to 1.0f, "Firm" to 1.45f, "Heavy" to 1.9f).forEach { (label, g) ->
+                                    StudioChip(
+                                        label = label,
+                                        selected = abs(state.snapshot.pressureGamma - g) < 0.08f,
+                                        palette = palette,
+                                        onClick = { onSetPressureGamma(g) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            LabeledSlider("Gamma", String.format("%.2f", state.snapshot.pressureGamma), state.snapshot.pressureGamma, 0.45f..2.2f, palette, onSetPressureGamma)
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

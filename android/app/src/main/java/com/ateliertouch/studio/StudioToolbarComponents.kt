@@ -304,14 +304,14 @@ fun TopCenterDropdownCard(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     QuickExportPill(
                         label = "PNG",
                         palette = palette,
                         modifier = Modifier.weight(1f),
-                        icon = { DownloadGlyph(palette.accent, Modifier.size(14.dp)) },
+                        icon = { DownloadGlyph(palette.accent, Modifier.size(13.dp)) },
                     ) {
                         onQuickExport(ExportFormat.PNG, false, false); onDismiss()
                     }
@@ -322,7 +322,7 @@ fun TopCenterDropdownCard(
                         icon = {
                             Box(
                                 modifier = Modifier
-                                    .size(14.dp)
+                                    .size(13.dp)
                                     .clip(RoundedCornerShape(3.dp))
                                     .border(1.dp, palette.border, RoundedCornerShape(3.dp)),
                             ) {
@@ -336,9 +336,17 @@ fun TopCenterDropdownCard(
                         label = "JPG",
                         palette = palette,
                         modifier = Modifier.weight(1f),
-                        icon = { DownloadGlyph(palette.textPrimary, Modifier.size(14.dp)) },
+                        icon = { DownloadGlyph(palette.textPrimary, Modifier.size(13.dp)) },
                     ) {
                         onQuickExport(ExportFormat.JPEG, false, false); onDismiss()
+                    }
+                    QuickExportPill(
+                        label = "PSD",
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        icon = { DownloadGlyph(palette.textPrimary, Modifier.size(13.dp)) },
+                    ) {
+                        onQuickExport(ExportFormat.PSD, false, false); onDismiss()
                     }
                 }
             }
@@ -399,7 +407,7 @@ fun TopCenterDropdownCard(
                         onDismiss(); onOpenModal(ActiveModal.SPEN_CURVE)
                     }
                     StudioToolGridBtn("Touch Gestures", "hand", false, palette, Modifier.weight(1f)) {
-                        onDismiss(); onOpenModal(ActiveModal.LAYOUT_EDITOR)
+                        onDismiss(); onOpenSettings()
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -411,54 +419,25 @@ fun TopCenterDropdownCard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioToolGridBtn("Export .PSD", "share", false, palette, Modifier.weight(1f)) {
-                        onQuickExport(ExportFormat.PSD, false, false); onDismiss()
-                    }
                     StudioToolGridBtn("Cloud Sync", "cloud", state.cloudSync.signedInEmail != null, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.CLOUD_SYNC)
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioToolGridBtn("Help & Gestures", "help", false, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.HELP_GUIDE)
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioToolGridBtn("Send Feedback", "feedback", false, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.FEEDBACK)
+                    }
+                    StudioToolGridBtn("Hide Top Bar", "eye", false, palette, Modifier.weight(1f)) {
+                        onDismiss(); onCollapseTopBar()
                     }
                 }
                 if (state.availableUpdate != null) {
                     StudioToolGridBtn("Update Available", "update", true, palette, Modifier.fillMaxWidth()) {
                         onDismiss(); onOpenModal(ActiveModal.UPDATE)
                     }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                onDismiss()
-                                onCollapseTopBar()
-                            }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        EyeOffGlyph(palette.textSecondary, Modifier.size(13.dp))
-                        Text("Hide Top Bar", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
-                    }
-                    Text(
-                        "${state.snapshot.canvasWidth}×${state.snapshot.canvasHeight} · ${(state.viewZoom * 100).roundToInt()}%",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
                 }
             }
         }
@@ -638,6 +617,15 @@ private fun StudioToolMenuIcon(kind: String, color: Color) {
                 drawPath(p, color, style = sw)
                 drawLine(color, Offset(w * 0.50f, h * 0.34f), Offset(w * 0.50f, h * 0.56f), 1.35.dp.toPx(), StrokeCap.Round)
                 drawLine(color, Offset(w * 0.39f, h * 0.45f), Offset(w * 0.61f, h * 0.45f), 1.35.dp.toPx(), StrokeCap.Round)
+            }
+            "eye" -> {
+                val eye = Path().apply {
+                    moveTo(w * 0.10f, h * 0.50f)
+                    quadraticBezierTo(w * 0.50f, h * 0.16f, w * 0.90f, h * 0.50f)
+                    quadraticBezierTo(w * 0.50f, h * 0.84f, w * 0.10f, h * 0.50f)
+                }
+                drawPath(eye, color, style = sw)
+                drawLine(color, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), 1.4.dp.toPx(), StrokeCap.Round)
             }
             else -> {
                 drawCircle(color, w * 0.38f, center, style = sw)

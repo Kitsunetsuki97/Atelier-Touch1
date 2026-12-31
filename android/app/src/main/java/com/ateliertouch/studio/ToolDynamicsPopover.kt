@@ -33,29 +33,6 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private data class DynamicsRecipe(
-    val label: String,
-    val opacity: Float,
-    val flow: Float,
-    val hardness: Float,
-    val spacing: Float,
-    val scatter: Float,
-    val taper: Float,
-    val grain: Float,
-    val wetMix: Float,
-    val kmMix: Boolean,
-    val bristleSpread: Float,
-)
-
-private val STUDIO_BRUSH_RECIPES = listOf(
-    DynamicsRecipe("Crisp Inker", 1.0f, 1.0f, 0.96f, 0.06f, 0.0f, 0.65f, 0.04f, 0.0f, false, 0.0f),
-    DynamicsRecipe("Dry Pencil", 0.86f, 0.80f, 0.56f, 0.11f, 0.03f, 0.52f, 0.68f, 0.0f, false, 0.12f),
-    DynamicsRecipe("Wet Painter", 0.92f, 0.84f, 0.42f, 0.12f, 0.02f, 0.35f, 0.28f, 0.72f, true, 0.52f),
-    DynamicsRecipe("Soft Glow", 0.42f, 0.48f, 0.08f, 0.16f, 0.06f, 0.25f, 0.05f, 0.18f, false, 0.0f),
-    DynamicsRecipe("Flat Nib", 0.96f, 0.95f, 0.88f, 0.08f, 0.0f, 0.48f, 0.10f, 0.0f, false, 0.25f),
-    DynamicsRecipe("Organic Grain", 0.84f, 0.76f, 0.48f, 0.18f, 0.18f, 0.38f, 0.78f, 0.20f, true, 0.35f),
-)
-
 private data class FeelPreset(
     val label: String,
     val stabilizer: Float,
@@ -133,7 +110,10 @@ fun ToolDynamicsPopover(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Header: Full Non-Truncated Brush Name + Brushes + Done
+            // Header: Active Preset / Brush Name + Brushes + Done
+            val activePresetLabel = remember(state.activeVariantId, brush.brushId) {
+                StudioCatalog.getPreset(state.activeVariantId)?.takeIf { it.parentBrushId == brush.brushId }?.label
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -141,7 +121,7 @@ fun ToolDynamicsPopover(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = entry.label,
+                        text = activePresetLabel ?: entry.label,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary,
@@ -149,7 +129,7 @@ fun ToolDynamicsPopover(
                         maxLines = 2,
                     )
                     Text(
-                        text = "${entry.category.label} • ${brush.size.roundToInt()}px • ${(brush.opacity * 100f).roundToInt()}%",
+                        text = "${entry.label} · ${brush.size.roundToInt()}px · ${(brush.opacity * 100f).roundToInt()}%",
                         fontSize = 9.5.sp,
                         color = palette.textSecondary,
                         maxLines = 1,
@@ -160,9 +140,10 @@ fun ToolDynamicsPopover(
                 StudioChip(label = "Done", selected = true, palette = palette, onClick = onDismiss)
             }
 
-            // Interactive Live Scratchpad (renders sample S-curve + accepts live finger/S Pen strokes!)
+            // Interactive Live Scratchpad (renders realistic brush stroke preview + accepts live strokes!)
             LiveDynamicsScratchpad(
                 tuning = brush,
+                activeVariantId = state.activeVariantId,
                 colorArgb = state.colorArgb,
                 multiColorEnabled = state.multiColorEnabled && !isEraser && !isBlend,
                 multiColorStops = state.multiColorStops,
@@ -337,38 +318,7 @@ fun ToolDynamicsPopover(
                             }
 
                             1 -> {
-                                // PAINT TAB: 6 Recipes + Wetness + KM Visual Compare + Bristle Spread + Paper Grain
-                                Text("Studio Brush Recipes", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-                                STUDIO_BRUSH_RECIPES.chunked(3).forEach { rowRecipes ->
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        rowRecipes.forEach { rec ->
-                                            StudioChip(
-                                                label = rec.label,
-                                                selected = false,
-                                                palette = palette,
-                                                onClick = {
-                                                    onUpdateBrush(
-                                                        brush.copy(
-                                                            opacity = rec.opacity,
-                                                            flow = rec.flow,
-                                                            hardness = rec.hardness,
-                                                            spacing = rec.spacing,
-                                                            scatter = rec.scatter,
-                                                            taper = rec.taper,
-                                                            grainAmount = rec.grain,
-                                                            wetMix = rec.wetMix,
-                                                            kmMix = rec.kmMix,
-                                                        ),
-                                                    )
-                                                    onUpdateExtraDynamics(state.eraserStyle, state.blendSubMode, rec.bristleSpread, state.sampleAllLayers)
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Wetness Presets (Dry | Damp | Wet)
+                                // PAINT TAB: Wetness Presets + KM Visual Compare + Bristle Spread + Paper Grain
                                 Text("Wetness & Pigment Mixing", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     StudioChip(label = "Dry", selected = brush.wetMix < 0.15f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.0f)) }, modifier = Modifier.weight(1f))
@@ -568,6 +518,7 @@ private fun QuickSizeRow(
 @Composable
 private fun LiveDynamicsScratchpad(
     tuning: BrushTuningState,
+    activeVariantId: String,
     colorArgb: Int,
     multiColorEnabled: Boolean,
     multiColorStops: List<Int>,
@@ -642,34 +593,22 @@ private fun LiveDynamicsScratchpad(
                 }
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            if (dabs.isEmpty()) {
-                // Live parametric S-curve sample preview reflecting current size/taper/opacity/multi-color
-                val samples = 48
-                val padX = 18.dp.toPx()
-                val usableW = (size.width - padX * 2f).coerceAtLeast(20f)
-                val midY = size.height * 0.5f
-                val ampY = size.height * 0.24f
-                for (i in 0..samples) {
-                    val u = i.toFloat() / samples
-                    val taperEnv = 1f - tuning.taper * (kotlin.math.abs(u - 0.5f) * 1.7f).coerceIn(0f, 0.88f)
-                    val r = (tuning.size * 0.22f * taperEnv).coerceIn(1.5f, 18f)
-                    val x = padX + usableW * u
-                    val y = midY - sin(u * kotlin.math.PI.toFloat() * 2f) * ampY
-                    val sampleCol = if (isEraser) {
-                        palette.textSecondary.copy(alpha = 0.35f)
-                    } else if (multiColorEnabled && multiColorStops.size >= 2) {
-                        Color(KubelkaMunkSpectral.samplePalette(multiColorStops, u))
-                    } else {
-                        Color(colorArgb)
-                    }
-                    drawCircle(
-                        color = sampleCol.copy(alpha = (tuning.opacity * (0.45f + 0.55f * tuning.hardness)).coerceIn(0.12f, 1f)),
-                        radius = r,
-                        center = Offset(x, y),
-                    )
-                }
+        if (dabs.isEmpty()) {
+            val previewTint = if (isEraser || tuning.brushId == "clear_water" || tuning.brushId == "water_lift") {
+                null
             } else {
+                Color(colorArgb)
+            }
+            RealisticBrushStrokePreview(
+                spec = tuningToPreviewSpec(tuning, activeVariantId),
+                isDark = palette.isDark,
+                accentColor = previewTint,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
                 dabs.forEach { d ->
                     drawCircle(
                         color = d.color.copy(alpha = d.alpha * (0.45f + 0.55f * tuning.hardness)),

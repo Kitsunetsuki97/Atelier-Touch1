@@ -208,9 +208,9 @@ void WatercolorFluidSim::init(int32_t docWidth, int32_t docHeight, int32_t paper
     paperPreset_ = paperPreset;
 
     const float maxSide = static_cast<float>(std::max(docW_, docH_));
-    const float scale = std::min(0.24f, 384.0f / std::max(1.0f, maxSide));
-    w_ = std::max(24, static_cast<int32_t>(std::round(static_cast<float>(docW_) * scale)));
-    h_ = std::max(24, static_cast<int32_t>(std::round(static_cast<float>(docH_) * scale)));
+    const float scale = std::min(0.45f, 768.0f / std::max(1.0f, maxSide));
+    w_ = std::max(32, static_cast<int32_t>(std::round(static_cast<float>(docW_) * scale)));
+    h_ = std::max(32, static_cast<int32_t>(std::round(static_cast<float>(docH_) * scale)));
     scaleX_ = static_cast<float>(w_) / static_cast<float>(docW_);
     scaleY_ = static_cast<float>(h_) / static_cast<float>(docH_);
 
@@ -261,13 +261,16 @@ void WatercolorFluidSim::rebuildPaperHeight() {
     if (microJitter_.size() != n) microJitter_.assign(n, 0.5f);
     if (basinField_.size() != n) basinField_.assign(n, 0.0f);
 
+    // Normalize paper height-field frequency to document space so grain physical size stays consistent at higher grid resolution
+    const float grainNormX = 0.22f / std::max(0.08f, scaleX_);
+    const float grainNormY = 0.22f / std::max(0.08f, scaleY_);
     for (int32_t y = 0; y < h_; ++y) {
-        const float fy = static_cast<float>(y);
+        const float fy = static_cast<float>(y) * grainNormY;
         const std::size_t row = static_cast<std::size_t>(y) * w_;
         for (int32_t x = 0; x < w_; ++x) {
-            const float fx = static_cast<float>(x);
+            const float fx = static_cast<float>(x) * grainNormX;
             const std::size_t idx = row + x;
-            microJitter_[idx] = hash2D(x * 3 + 17, y * 5 + 31);
+            microJitter_[idx] = valueNoise(fx * 0.55f + 13.7f, fy * 0.55f + 29.3f);
             float hVal = 0.5f;
             switch (paperPreset_) {
                 case 0: { // Smooth
@@ -457,12 +460,13 @@ void WatercolorFluidSim::injectPigmentDab(
     if (w_ <= 0 || h_ <= 0 || alpha <= 0.001f) return;
     const float gx = docX * scaleX_;
     const float gy = docY * scaleY_;
-    const float gr = std::max(1.5f, docRadius * std::min(scaleX_, scaleY_));
-    const int32_t x0 = clampI(static_cast<int32_t>(std::floor(gx - gr - 1.0f)), 0, w_ - 1);
-    const int32_t x1 = clampI(static_cast<int32_t>(std::ceil(gx + gr + 1.0f)), 0, w_ - 1);
-    const int32_t y0 = clampI(static_cast<int32_t>(std::floor(gy - gr - 1.0f)), 0, h_ - 1);
-    const int32_t y1 = clampI(static_cast<int32_t>(std::ceil(gy + gr + 1.0f)), 0, h_ - 1);
+    const float gr = std::max(1.35f, docRadius * std::min(scaleX_, scaleY_));
+    const int32_t x0 = clampI(static_cast<int32_t>(std::floor(gx - gr - 1.5f)), 0, w_ - 1);
+    const int32_t x1 = clampI(static_cast<int32_t>(std::ceil(gx + gr + 1.5f)), 0, w_ - 1);
+    const int32_t y0 = clampI(static_cast<int32_t>(std::floor(gy - gr - 1.5f)), 0, h_ - 1);
+    const int32_t y1 = clampI(static_cast<int32_t>(std::ceil(gy + gr + 1.5f)), 0, h_ - 1);
     const float invR = 1.0f / gr;
+    const float aaBand = clampF(1.15f * invR, 0.08f, 0.48f);
 
     const float rf = static_cast<float>(r) * (1.0f / 255.0f);
     const float gf = static_cast<float>(g) * (1.0f / 255.0f);
@@ -474,18 +478,22 @@ void WatercolorFluidSim::injectPigmentDab(
         for (int32_t x = x0; x <= x1; ++x) {
             const float dx = static_cast<float>(x) + 0.5f - gx;
             const float d = std::sqrt(dx * dx + dy * dy) * invR;
-            if (d >= 1.0f) continue;
+            if (d >= 1.0f + aaBand * 0.5f) continue;
 
             const std::size_t idx = static_cast<std::size_t>(y) * w_ + x;
             const float ph = paperHeight_[idx];
             const float basin = basinField_[idx];
-            const float organicD = clampF(d + (ph - 0.5f) * 0.13f, 0.0f, 1.0f);
+            const float organicD = clampF(d + (ph - 0.5f) * 0.10f, 0.0f, 1.0f + aaBand);
             if (organicD >= 1.0f) continue;
 
-            const float soft = 1.0f - organicD * organicD;
-            // Subtle capillary rim boost right inside stroke perimeter + paper-basin pooling affinity
-            const float rim = 1.0f + 0.34f * std::exp(-std::pow((organicD - 0.80f) / 0.16f, 2.0f));
-            const float valleyBoost = 0.76f + 0.32f * (1.0f - ph) + 0.24f * basin;
+            // C1 smoothstep radial profile with sub-cell anti-aliased outer feather (prevents grid staircasing on thin strokes)
+            const float edgeT = clampF((organicD - (1.0f - aaBand)) / std::max(0.05f, aaBand), 0.0f, 1.0f);
+            const float edgeAA = 1.0f - edgeT * edgeT * (3.0f - 2.0f * edgeT);
+            const float bodyProfile = 1.0f - organicD * organicD * (0.65f + 0.35f * organicD);
+            const float soft = bodyProfile * edgeAA;
+            // Gentle broad capillary rim profile inside stroke perimeter + paper-basin pooling affinity
+            const float rim = 1.0f + 0.24f * std::exp(-std::pow((organicD - 0.72f) / 0.24f, 2.0f));
+            const float valleyBoost = 0.80f + 0.26f * (1.0f - ph) + 0.20f * basin;
             const float depA = clampF(alpha * soft * rim * valleyBoost * 0.52f, 0.0f, 0.74f);
             if (depA <= 0.001f) continue;
 
@@ -1080,57 +1088,55 @@ bool WatercolorFluidSim::evalOpticalPigment(
     float g = clampF((mG_[i] + sG_[i]) * invA, 0.0f, 1.0f);
     float b = clampF((mB_[i] + sB_[i]) * invA, 0.0f, 1.0f);
 
-    // Combine persisted coffee-ring rim pinning with live wet/dry meniscus & pigment-edge boundary
+    // Smooth continuous meniscus & pigment-edge rim (avoids hard 1-cell staircase rings)
     float liveFringe = 0.0f;
     if (x > 0 && x + 1 < w_ && y > 0 && y + 1 < h_) {
         const float wi = water_[i];
-        const float minNbrW = std::min(
-            std::min(water_[i - 1], water_[i + 1]),
-            std::min(water_[i - w_], water_[i + w_])
-        );
-        if (wi > kWaterThreshold && minNbrW <= kWaterThreshold + 0.10f) {
-            liveFringe = clampF((wi - minNbrW) * 0.45f, 0.0f, 0.28f);
+        const float avgNbrW = 0.25f * (water_[i - 1] + water_[i + 1] + water_[i - w_] + water_[i + w_]);
+        if (wi > kWaterThreshold && avgNbrW < wi) {
+            const float dryProx = clampF(1.0f - (avgNbrW - kWaterThreshold) * 3.2f, 0.0f, 1.0f);
+            liveFringe = clampF((wi - avgNbrW) * 0.52f * dryProx, 0.0f, 0.24f);
         }
-        const float minNbrA = std::min(
-            std::min(mA_[i - 1] + sA_[i - 1], mA_[i + 1] + sA_[i + 1]),
-            std::min(mA_[i - w_] + sA_[i - w_], mA_[i + w_] + sA_[i + w_])
+        const float avgNbrA = 0.25f * (
+            (mA_[i - 1] + sA_[i - 1]) + (mA_[i + 1] + sA_[i + 1]) +
+            (mA_[i - w_] + sA_[i - w_]) + (mA_[i + w_] + sA_[i + w_])
         );
-        if (minNbrA < rawA * 0.45f) {
-            const float edgeGrad = clampF((rawA - minNbrA) * 0.72f, 0.0f, 0.26f);
+        if (avgNbrA < rawA) {
+            const float edgeGrad = clampF((rawA - avgNbrA) * 0.58f, 0.0f, 0.22f);
             if (edgeGrad > liveFringe) liveFringe = edgeGrad;
         }
     }
 
-    const float organicRimMod = 0.78f + 0.44f * microJitter_[i];
-    const float rimFactor = clampF((edgePin_[i] * 0.46f + liveFringe * 0.34f) * organicRimMod, 0.0f, 0.52f);
+    // Use smooth continuous microJitter_ (valueNoise) instead of per-cell white noise so upscaled washes stay silky
+    const float organicRimMod = 0.86f + 0.28f * microJitter_[i];
+    const float rimFactor = clampF((edgePin_[i] * 0.42f + liveFringe * 0.34f) * organicRimMod, 0.0f, 0.46f);
 
     // Paper-basin pooling & granulation depth: settled pigment concentrates into velvety micro-pools
     const float settledFrac = sA_[i] * invA;
     const float poolFactor = clampF(
-        poolAccum_[i] * 0.42f + basinField_[i] * settledFrac * (0.14f + paperRoughness_ * 0.18f),
+        poolAccum_[i] * 0.38f + basinField_[i] * settledFrac * (0.12f + paperRoughness_ * 0.16f),
         0.0f,
-        0.46f
+        0.42f
     );
 
-    // Paper-tooth granulation: deep valleys pool richly while high cotton fibers stay luminously translucent
-    const float granStrength = paperRoughness_ * 0.24f;
+    // Gentle low-frequency paper-tooth modulation (fine cotton tooth is added at native full resolution in GLES3 & bake)
+    const float granStrength = paperRoughness_ * 0.18f;
     const float thinWashHighlight = clampF(1.0f - rawA * 0.82f, 0.24f, 1.0f);
     const float granMod =
         1.0f -
-        (0.32f + settledFrac * 0.68f) * granStrength * thinWashHighlight * (paperHeight_[i] - 0.36f) +
-        poolFactor * 0.18f;
+        (0.30f + settledFrac * 0.70f) * granStrength * thinWashHighlight * (paperHeight_[i] - 0.38f) +
+        poolFactor * 0.16f;
 
     // Fast pow-free Beer-Lambert spectral deepening: c * (1 - shift * (1 - c))
-    // Deepens value AND chromatic saturation inside coffee-ring rims & pigment pools without muddying gray
-    const float spectralShift = clampF(rimFactor * 0.48f + poolFactor * 0.34f, 0.0f, 0.44f);
+    const float spectralShift = clampF(rimFactor * 0.46f + poolFactor * 0.32f, 0.0f, 0.42f);
     if (spectralShift > 0.008f) {
-        const float rimDark = 1.0f - rimFactor * 0.14f;
+        const float rimDark = 1.0f - rimFactor * 0.12f;
         r = clampF(r * (1.0f - spectralShift * (1.0f - r)) * rimDark, 0.0f, 1.0f);
         g = clampF(g * (1.0f - spectralShift * (1.0f - g)) * rimDark, 0.0f, 1.0f);
         b = clampF(b * (1.0f - spectralShift * (1.0f - b)) * rimDark, 0.0f, 1.0f);
     }
 
-    const float density = rawA * (1.0f + rimFactor * 0.84f + poolFactor * 0.46f);
+    const float density = rawA * (1.0f + rimFactor * 0.76f + poolFactor * 0.42f);
     const float opticalA = clampF((1.0f - std::exp(-density * 1.48f)) * granMod, 0.0f, 0.96f);
 
     outPremulR = r * opticalA;
@@ -1228,47 +1234,78 @@ bool WatercolorFluidSim::bakeAndClearIntoLayerRgba(std::vector<uint8_t>& layerRg
         return false;
     }
 
-    const int32_t x0 = clampI(static_cast<int32_t>(std::floor((static_cast<float>(minGx) - 1.0f) / scaleX_)), 0, docW - 1);
-    const int32_t x1 = clampI(static_cast<int32_t>(std::ceil((static_cast<float>(maxGx) + 2.0f) / scaleX_)), 0, docW - 1);
-    const int32_t y0 = clampI(static_cast<int32_t>(std::floor((static_cast<float>(minGy) - 1.0f) / scaleY_)), 0, docH - 1);
-    const int32_t y1 = clampI(static_cast<int32_t>(std::ceil((static_cast<float>(maxGy) + 2.0f) / scaleY_)), 0, docH - 1);
-    const float fineToothAmp = paperRoughness_ * 0.11f;
+    const int32_t x0 = clampI(static_cast<int32_t>(std::floor((static_cast<float>(minGx) - 2.0f) / scaleX_)), 0, docW - 1);
+    const int32_t x1 = clampI(static_cast<int32_t>(std::ceil((static_cast<float>(maxGx) + 3.0f) / scaleX_)), 0, docW - 1);
+    const int32_t y0 = clampI(static_cast<int32_t>(std::floor((static_cast<float>(minGy) - 2.0f) / scaleY_)), 0, docH - 1);
+    const int32_t y1 = clampI(static_cast<int32_t>(std::ceil((static_cast<float>(maxGy) + 3.0f) / scaleY_)), 0, docH - 1);
+    const float fineToothAmp = paperRoughness_ * 0.13f;
+
+    // Overshoot-free C2 Cubic B-Spline bicubic upsampling (matches live GLES3 watercolorProgram_ WYSIWYG)
+    auto bsplineWeights = [](float t, float outW[4]) noexcept {
+        const float t2 = t * t;
+        const float t3 = t2 * t;
+        const float omt = 1.0f - t;
+        outW[0] = (omt * omt * omt) * (1.0f / 6.0f);
+        outW[1] = (3.0f * t3 - 6.0f * t2 + 4.0f) * (1.0f / 6.0f);
+        outW[2] = (-3.0f * t3 + 3.0f * t2 + 3.0f * t + 1.0f) * (1.0f / 6.0f);
+        outW[3] = t3 * (1.0f / 6.0f);
+    };
 
     for (int32_t py = y0; py <= y1; ++py) {
-        const float fy = clampF((static_cast<float>(py) + 0.5f) * scaleY_ - 0.5f, 0.0f, static_cast<float>(h_ - 1));
-        const int32_t iy0 = static_cast<int32_t>(fy);
-        const int32_t iy1 = std::min(iy0 + 1, h_ - 1);
-        const float ty = fy - static_cast<float>(iy0);
-        const float ity = 1.0f - ty;
+        const float fy = (static_cast<float>(py) + 0.5f) * scaleY_ - 0.5f;
+        const int32_t baseY = static_cast<int32_t>(std::floor(fy));
+        float wy[4];
+        bsplineWeights(fy - static_cast<float>(baseY), wy);
+        const std::size_t rowOff[4] = {
+            static_cast<std::size_t>(clampI(baseY - 1, 0, h_ - 1)) * w_,
+            static_cast<std::size_t>(clampI(baseY,     0, h_ - 1)) * w_,
+            static_cast<std::size_t>(clampI(baseY + 1, 0, h_ - 1)) * w_,
+            static_cast<std::size_t>(clampI(baseY + 2, 0, h_ - 1)) * w_,
+        };
 
         for (int32_t px = x0; px <= x1; ++px) {
-            const float fx = clampF((static_cast<float>(px) + 0.5f) * scaleX_ - 0.5f, 0.0f, static_cast<float>(w_ - 1));
-            const int32_t ix0 = static_cast<int32_t>(fx);
-            const int32_t ix1 = std::min(ix0 + 1, w_ - 1);
-            const float tx = fx - static_cast<float>(ix0);
-            const float itx = 1.0f - tx;
+            const float fx = (static_cast<float>(px) + 0.5f) * scaleX_ - 0.5f;
+            const int32_t baseX = static_cast<int32_t>(std::floor(fx));
+            float wx[4];
+            bsplineWeights(fx - static_cast<float>(baseX), wx);
+            const int32_t xs[4] = {
+                clampI(baseX - 1, 0, w_ - 1),
+                clampI(baseX,     0, w_ - 1),
+                clampI(baseX + 1, 0, w_ - 1),
+                clampI(baseX + 2, 0, w_ - 1),
+            };
 
-            const std::size_t i00 = static_cast<std::size_t>(iy0) * w_ + ix0;
-            const std::size_t i10 = static_cast<std::size_t>(iy0) * w_ + ix1;
-            const std::size_t i01 = static_cast<std::size_t>(iy1) * w_ + ix0;
-            const std::size_t i11 = static_cast<std::size_t>(iy1) * w_ + ix1;
-
-            const float w00 = itx * ity;
-            const float w10 = tx * ity;
-            const float w01 = itx * ty;
-            const float w11 = tx * ty;
-
-            const float rawSA = nA_[i00] * w00 + nA_[i10] * w10 + nA_[i01] * w01 + nA_[i11] * w11;
+            float rawSA = 0.0f;
+            float rawSR = 0.0f, rawSG = 0.0f, rawSB = 0.0f;
+            for (int ry = 0; ry < 4; ++ry) {
+                const float wry = wy[ry];
+                const std::size_t rOff = rowOff[ry];
+                float rA = 0.0f, rR = 0.0f, rG = 0.0f, rB = 0.0f;
+                for (int rx = 0; rx < 4; ++rx) {
+                    const float w = wx[rx];
+                    const std::size_t idx = rOff + static_cast<std::size_t>(xs[rx]);
+                    rA += nA_[idx] * w;
+                    rR += nR_[idx] * w;
+                    rG += nG_[idx] * w;
+                    rB += nB_[idx] * w;
+                }
+                rawSA += rA * wry;
+                rawSR += rR * wry;
+                rawSG += rG * wry;
+                rawSB += rB * wry;
+            }
             if (rawSA <= 0.002f) continue;
 
-            // Fine full-resolution cotton paper tooth micro-modulation so baked washes stay crisp at 100% zoom
-            const float fineTooth = 1.0f + (0.5f - hash2D(px >> 1, py >> 1)) * fineToothAmp * (1.0f - rawSA * 0.45f);
+            // Smooth full-resolution cotton paper tooth micro-modulation (matches live GLES3 watercolor shader)
+            const float toothN = valueNoise(static_cast<float>(px) * 0.16f, static_cast<float>(py) * 0.16f) * 0.62f
+                               + valueNoise(static_cast<float>(px) * 0.42f, static_cast<float>(py) * 0.42f) * 0.38f;
+            const float fineTooth = 1.0f + (0.5f - toothN) * fineToothAmp * (1.0f - rawSA * 0.42f);
             const float sA = clampF(rawSA * fineTooth, 0.0f, 0.98f);
             const float scalePm = sA / rawSA;
 
-            const float sR_pm = (nR_[i00] * w00 + nR_[i10] * w10 + nR_[i01] * w01 + nR_[i11] * w11) * scalePm;
-            const float sG_pm = (nG_[i00] * w00 + nG_[i10] * w10 + nG_[i01] * w01 + nG_[i11] * w11) * scalePm;
-            const float sB_pm = (nB_[i00] * w00 + nB_[i10] * w10 + nB_[i01] * w01 + nB_[i11] * w11) * scalePm;
+            const float sR_pm = rawSR * scalePm;
+            const float sG_pm = rawSG * scalePm;
+            const float sB_pm = rawSB * scalePm;
 
             uint8_t* dst = layerRgba.data() + (static_cast<std::size_t>(py) * docW + px) * 4u;
             const float dA = static_cast<float>(dst[3]) * (1.0f / 255.0f);

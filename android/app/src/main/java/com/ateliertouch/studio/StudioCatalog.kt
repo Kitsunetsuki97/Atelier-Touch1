@@ -65,13 +65,23 @@ data class BrushVariantPreset(
     val sizeJitter: Float? = null,
     val opacityJitter: Float? = null,
     val paintLoad: Float? = null,
+    val glyphKind: String = "mediumCircle",
+    val previewShape: String = "sCurve",
+)
+
+data class StudioBrushFamily(
+    val id: String,
+    val title: String,
+    val iconKind: String,
+    val defaultPresetId: String,
+    val presets: List<BrushVariantPreset>,
 )
 
 enum class ArtistMode(val id: String, val label: String, val tagline: String, val summary: String) {
-    BEGINNER("beginner", "Beginner", "Simple Sketchbook", "11 classic sketch & paint brushes, clean clutter-free menus."),
-    CASUAL("casual", "Casual", "Everyday Studio", "18 sketch & paint brushes, smoothing, wet mix, blend modes & replay."),
-    PRO("pro", "Pro", "Full Illustration", "44 illustration & FX brushes, layers, effects, liquify & animation."),
-    ADVANCED("advanced", "Advanced", "Master Engine", "All 61+ texture & pattern brushes, Brush Studio, guides & 2× HD."),
+    BEGINNER("beginner", "Beginner", "Simple Sketchbook", "Core sketch & paint brushes with calm, clutter-free menus."),
+    CASUAL("casual", "Casual", "Everyday Studio", "Full classic brush set, smoothing, wet mix, blend modes & replay."),
+    PRO("pro", "Pro", "Full Illustration", "Complete brush studio, layers, live effects, liquify & animation."),
+    ADVANCED("advanced", "Advanced", "Master Engine", "Every studio brush, custom tips, guides, S Pen curves & 2× HD."),
 }
 
 data class ArtistModeProfile(
@@ -163,103 +173,83 @@ data class EffectDescriptor(
 )
 
 object StudioCatalog {
-    // 61 procedural brushes + 3 studio utilities (eraser, blend, fill handled as tools/utilities)
+    // Curated core studio brushes matching the webapp's 8 authentic drawing & painting families + Smudge & Eraser
     val ALL_BRUSHES: List<BrushCatalogEntry> = listOf(
-        // --- SKETCH (calibrated to webapp brushes.ts SKETCHES_STROKE_FAMILIES) ---
+        // --- SKETCH & DRAWING ---
         BrushCatalogEntry("pencil", "Pencil", "Pencil", BrushCategory.SKETCH, "Porous graphite pencil with warm paper tooth & tilt shading.", NativeEngineBridge.BRUSH_PENCIL, NativeEngineBridge.KERNEL_PENCIL_GRAIN, 12f, 0.90f, 0.52f, 0.062f, 0.04f, 0.28f, 0.82f, 0.66f, defaultRoundness = 0.84f, defaultAngleJitter = 0.72f, defaultSizeJitter = 0.10f, defaultOpacityJitter = 0.12f),
-        BrushCatalogEntry("pen", "Rotring", "Rotring", BrushCategory.SKETCH, "Precision technical fineliner with razor-clean anti-aliased lines.", NativeEngineBridge.BRUSH_ROTRING, NativeEngineBridge.KERNEL_TECHNICAL_INK, 4.5f, 0.99f, 0.94f, 0.036f, 0f, 0.10f, 1.0f, 0.0f),
-        BrushCatalogEntry("ink", "Pen Brush", "Ink", BrushCategory.SKETCH, "Pointed sable brush pen with sweeping pressure taper & clean flicks.", NativeEngineBridge.BRUSH_CALLIGRAPHY, NativeEngineBridge.KERNEL_CALLIGRAPHY_NIB, 20f, 0.99f, 0.92f, 0.034f, 0f, 0.78f, 0.98f, 0.02f, defaultRoundness = 0.92f, defaultAngleDeg = 0f),
-        BrushCatalogEntry("marker", "Felt Pen", "Marker", BrushCategory.SKETCH, "Smooth layering alcohol chisel marker with beveled ends.", NativeEngineBridge.BRUSH_MARKER, NativeEngineBridge.KERNEL_CHISEL_MARKER, 32f, 0.66f, 0.88f, 0.042f, 0f, 0.06f, 0.84f, 0.06f, defaultRoundness = 0.44f, defaultAngleDeg = -34f),
+        BrushCatalogEntry("pen", "Technical Pen", "Fineliner", BrushCategory.SKETCH, "Precision technical fineliner with crisp monoline ink.", NativeEngineBridge.BRUSH_ROTRING, NativeEngineBridge.KERNEL_TECHNICAL_INK, 4.5f, 0.99f, 0.94f, 0.036f, 0f, 0.10f, 1.0f, 0.0f),
         BrushCatalogEntry("charcoal", "Charcoal", "Charcoal", BrushCategory.SKETCH, "Fractured vine charcoal stick with velvety dusty shading.", NativeEngineBridge.BRUSH_CHARCOAL, NativeEngineBridge.KERNEL_CHARCOAL_DUST, 30f, 0.82f, 0.50f, 0.065f, 0.05f, 0.24f, 0.78f, 0.62f, defaultRoundness = 0.82f, defaultAngleJitter = 0.60f, defaultSizeJitter = 0.12f, defaultOpacityJitter = 0.14f),
-        BrushCatalogEntry("pastel", "Oil Pastel", "Pastel", BrushCategory.SKETCH, "Pillowed creamy pastel with buttery organic paper tooth.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_PASTEL_WAX, 30f, 0.88f, 0.56f, 0.062f, 0.03f, 0.18f, 0.86f, 0.58f, defaultRoundness = 0.84f, defaultAngleJitter = 0.32f, defaultSizeJitter = 0.08f),
-        BrushCatalogEntry("crayon", "Crayon", "Crayon", BrushCategory.SKETCH, "Waxy paper-tooth dry crayon with warm textured catch.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_CRAYON_ROUGH, 24f, 0.88f, 0.64f, 0.060f, 0.03f, 0.18f, 0.84f, 0.66f, defaultRoundness = 0.84f, defaultAngleJitter = 0.45f, defaultSizeJitter = 0.08f),
+        BrushCatalogEntry("pastel", "Pastel", "Pastel", BrushCategory.SKETCH, "Soft chalk & creamy oil pastel with organic paper tooth.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_PASTEL_WAX, 30f, 0.88f, 0.56f, 0.062f, 0.03f, 0.18f, 0.86f, 0.58f, defaultRoundness = 0.84f, defaultAngleJitter = 0.32f, defaultSizeJitter = 0.08f),
+        BrushCatalogEntry("crayon", "Conté Crayon", "Crayon", BrushCategory.SKETCH, "Waxy paper-tooth Conté crayon with warm textured catch.", NativeEngineBridge.BRUSH_PASTEL, NativeEngineBridge.KERNEL_CRAYON_ROUGH, 24f, 0.88f, 0.64f, 0.060f, 0.03f, 0.18f, 0.84f, 0.66f, defaultRoundness = 0.84f, defaultAngleJitter = 0.45f, defaultSizeJitter = 0.08f),
+        BrushCatalogEntry("ink", "Ink Pen", "Ink", BrushCategory.SKETCH, "Expressive manga dip pen, sable brush pen & calligraphy nib.", NativeEngineBridge.BRUSH_CALLIGRAPHY, NativeEngineBridge.KERNEL_CALLIGRAPHY_NIB, 20f, 0.99f, 0.92f, 0.034f, 0f, 0.78f, 0.98f, 0.02f, defaultRoundness = 0.92f, defaultAngleDeg = 0f),
+        BrushCatalogEntry("marker", "Marker", "Marker", BrushCategory.SKETCH, "Smooth layering alcohol chisel & bullet marker.", NativeEngineBridge.BRUSH_MARKER, NativeEngineBridge.KERNEL_CHISEL_MARKER, 32f, 0.66f, 0.88f, 0.042f, 0f, 0.06f, 0.84f, 0.06f, defaultRoundness = 0.44f, defaultAngleDeg = -34f),
 
-        // --- PAINT (calibrated to webapp brushes.ts) ---
-        BrushCatalogEntry("brush", "Brush", "Brush", BrushCategory.PAINT, "Loaded studio painterly round brush with silky pressure taper.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ROUND, 28f, 0.96f, 0.78f, 0.044f, 0f, 0.44f, 0.92f, 0.04f, defaultRoundness = 0.96f),
+        // --- PAINTING & WATERCOLOR ---
+        BrushCatalogEntry("brush", "Round Brush", "Brush", BrushCategory.PAINT, "Loaded studio painterly round brush with silky pressure taper.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ROUND, 28f, 0.96f, 0.78f, 0.044f, 0f, 0.44f, 0.92f, 0.04f, defaultRoundness = 0.96f),
+        BrushCatalogEntry("acrylic", "Acrylic", "Acrylic", BrushCategory.PAINT, "Opaque hog-bristle acrylic flat with crisp parallel tracks.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_ACRYLIC_FLAT, 38f, 0.97f, 0.84f, 0.046f, 0f, 0.14f, 0.95f, 0.24f, 0.24f, true, defaultRoundness = 0.68f, defaultPaintLoad = 0.94f),
+        BrushCatalogEntry("oil", "Oil Paint", "Oil", BrushCategory.PAINT, "Domed filbert bristle brush with Kubelka-Munk pigment mixing.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_OIL_BRISTLE, 38f, 0.94f, 0.76f, 0.050f, 0.01f, 0.20f, 0.90f, 0.30f, 0.66f, true, defaultRoundness = 0.76f, defaultPaintLoad = 0.88f),
+        BrushCatalogEntry("paletteKnife", "Palette Knife", "Knife", BrushCategory.PAINT, "Beveled steel trowel blade with impasto ridges and scrapes.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_PALETTE_KNIFE, 48f, 0.96f, 0.92f, 0.038f, 0f, 0.08f, 0.92f, 0.24f, 0.64f, true, defaultRoundness = 0.38f, defaultPaintLoad = 0.86f),
         BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with live capillary blooms.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 48f, 0.56f, 0.34f, 0.085f, 0.02f, 0.18f, 0.60f, 0.42f, 0.58f, true, defaultRoundness = 0.92f, defaultAngleJitter = 0.85f),
         BrushCatalogEntry("clear_water", "Clear Water", "H2O", BrushCategory.PAINT, "Pre-wet puddles & reactivate settled watercolor pigment.", NativeEngineBridge.BRUSH_CLEAR_WATER, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 64f, 0.72f, 0.28f, 0.085f, 0.01f, 0.14f, 0.72f, 0.26f, 0.96f, false, defaultRoundness = 0.96f, defaultAngleJitter = 0.90f),
-        BrushCatalogEntry("water_lift", "Thirsty Lift", "Lift", BrushCategory.PAINT, "Blot & lift soft highlights off paper peaks.", NativeEngineBridge.BRUSH_WATER_LIFT, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.68f, 0.34f, 0.080f, 0.01f, 0.22f, 0.68f, 0.40f, 0.48f, false, defaultRoundness = 0.94f, defaultAngleJitter = 0.85f),
-        BrushCatalogEntry("oil", "Oil", "Oil", BrushCategory.PAINT, "Domed filbert bristle brush with Kubelka-Munk pigment mixing.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_OIL_BRISTLE, 38f, 0.94f, 0.76f, 0.050f, 0.01f, 0.20f, 0.90f, 0.30f, 0.66f, true, defaultRoundness = 0.76f, defaultPaintLoad = 0.88f),
-        BrushCatalogEntry("acrylic", "Acrylic", "Acrylic", BrushCategory.PAINT, "Opaque hog-bristle acrylic flat with crisp parallel tracks.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_ACRYLIC_FLAT, 38f, 0.97f, 0.84f, 0.046f, 0f, 0.14f, 0.95f, 0.24f, 0.24f, true, defaultRoundness = 0.68f, defaultPaintLoad = 0.94f),
-        BrushCatalogEntry("gouache", "Gouache Matte", "Gouache", BrushCategory.PAINT, "Velvety opaque matte flat poster paint.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_GOUACHE_MATTE, 32f, 0.97f, 0.82f, 0.048f, 0f, 0.18f, 0.96f, 0.22f, 0.12f, true, defaultRoundness = 0.82f, defaultPaintLoad = 0.96f),
-        BrushCatalogEntry("paletteKnife", "Palette Knife", "Knife", BrushCategory.PAINT, "Beveled steel trowel blade with impasto ridges and scrapes.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_PALETTE_KNIFE, 48f, 0.96f, 0.92f, 0.038f, 0f, 0.08f, 0.92f, 0.24f, 0.64f, true, defaultRoundness = 0.38f, defaultPaintLoad = 0.86f),
-        BrushCatalogEntry("airbrush", "Airbrush", "Air", BrushCategory.PAINT, "Silky feathered spray cone for seamless atmospheric gradients.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_AIRBRUSH_MIST, 76f, 0.52f, 0.08f, 0.075f, 0.0f, 0.14f, 0.44f, 0.0f),
+        BrushCatalogEntry("water_lift", "Water Lift", "Lift", BrushCategory.PAINT, "Blot & lift soft highlights off paper peaks.", NativeEngineBridge.BRUSH_WATER_LIFT, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.68f, 0.34f, 0.080f, 0.01f, 0.22f, 0.68f, 0.40f, 0.48f, false, defaultRoundness = 0.94f, defaultAngleJitter = 0.85f),
+        BrushCatalogEntry("airbrush", "Airbrush", "Airbrush", BrushCategory.PAINT, "Silky feathered spray cone for seamless atmospheric gradients.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_AIRBRUSH_MIST, 76f, 0.52f, 0.08f, 0.075f, 0.0f, 0.14f, 0.44f, 0.0f),
+        BrushCatalogEntry("splatter", "Splatter", "Splatter", BrushCategory.PAINT, "Organic multi-droplet ink & watercolor flicks.", NativeEngineBridge.BRUSH_SPLATTER, NativeEngineBridge.KERNEL_SPLATTER_DROPS, 48f, 0.92f, 0.88f, 0.56f, 0.68f, 0.0f, 0.90f, 0.04f, defaultAngleJitter = 1.0f, defaultSizeJitter = 0.55f, defaultOpacityJitter = 0.26f),
 
-        // --- NATURE (anti-aliased SDFs with crisp readable stamp cadence) ---
-        BrushCatalogEntry("grass", "Grass", "Grass", BrushCategory.NATURE, "Organic curved tapered grass blades along your path.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_GRASS_BLADE, 40f, 0.92f, 0.80f, 0.34f, 0.26f, 0.15f, 0.92f, 0.10f, defaultAngleJitter = 0.22f, defaultSizeJitter = 0.22f),
-        BrushCatalogEntry("leaves", "Leaves", "Leaves", BrushCategory.NATURE, "Botanical pointed leaves with soft central vein.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_LEAF_SPRIG, 42f, 0.92f, 0.84f, 0.46f, 0.30f, 0.10f, 0.92f, 0.12f, defaultAngleJitter = 0.35f, defaultSizeJitter = 0.22f),
-        BrushCatalogEntry("flowers", "Flowers & Petals", "Flowers", BrushCategory.NATURE, "Wild five-petal blossoms with crisp smooth petals.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FLOWER_BLOSSOM, 46f, 0.94f, 0.86f, 0.58f, 0.34f, 0.0f, 0.94f, 0.06f, defaultAngleJitter = 0.85f, defaultSizeJitter = 0.24f),
-        BrushCatalogEntry("foliage", "Foliage Brush", "Foliage", BrushCategory.NATURE, "Impressionist multi-leaf canopy cluster masses.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FOLIAGE_CLUSTER, 56f, 0.90f, 0.72f, 0.34f, 0.32f, 0.10f, 0.88f, 0.22f, defaultAngleJitter = 0.90f, defaultSizeJitter = 0.26f),
-        BrushCatalogEntry("bark", "Tree Bark", "Bark", BrushCategory.NATURE, "Interlocking organic oak bark plates and fibers.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_BARK_GRAIN, 46f, 0.90f, 0.72f, 0.12f, 0.04f, 0.16f, 0.86f, 0.42f),
-        BrushCatalogEntry("clouds", "Cloud Wash", "Clouds", BrushCategory.NATURE, "Velvety billowy atmospheric sky cloud puffs.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_CLOUD_PUFF, 96f, 0.50f, 0.16f, 0.22f, 0.22f, 0.10f, 0.48f, 0.14f, defaultAngleJitter = 0.85f, defaultSizeJitter = 0.20f),
-        BrushCatalogEntry("rain", "Rain & Mist", "Rain", BrushCategory.NATURE, "Slanted tapered driving rain streaks.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_RAIN_STREAK, 48f, 0.68f, 0.72f, 0.42f, 0.52f, 0.0f, 0.70f, 0.0f, defaultSizeJitter = 0.28f),
-        BrushCatalogEntry("sand", "Sand & Earth", "Sand", BrushCategory.NATURE, "Smooth mineral dune grit and fine pebbles.", NativeEngineBridge.BRUSH_SPLATTER, NativeEngineBridge.KERNEL_SAND_SPECK, 48f, 0.84f, 0.68f, 0.26f, 0.42f, 0.0f, 0.80f, 0.40f, defaultAngleJitter = 0.90f, defaultSizeJitter = 0.24f),
-        BrushCatalogEntry("snow", "Snow & Frost", "Snow", BrushCategory.NATURE, "Crystalline six-point dendritic snowflakes.", NativeEngineBridge.BRUSH_SPLATTER, NativeEngineBridge.KERNEL_SNOW_CRYSTAL, 40f, 0.92f, 0.84f, 0.56f, 0.58f, 0.0f, 0.92f, 0.0f, defaultAngleJitter = 0.90f, defaultSizeJitter = 0.34f),
-        BrushCatalogEntry("waterSurface", "Water & Ripples", "Ripples", BrushCategory.NATURE, "Shimmering liquid caustic ripples.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATER_RIPPLE, 60f, 0.68f, 0.58f, 0.38f, 0.24f, 0.10f, 0.68f, 0.14f, defaultSizeJitter = 0.22f),
-        BrushCatalogEntry("hair", "Hair", "Hair", BrushCategory.NATURE, "Flowing multi-strand silky locks with natural taper.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_HAIR_STRAND, 36f, 0.90f, 0.76f, 0.065f, 0.02f, 0.72f, 0.86f, 0.04f, defaultRoundness = 0.84f),
-        BrushCatalogEntry("fur", "Fur", "Fur", BrushCategory.NATURE, "Tapered directional bristle coat strokes.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FUR_TUFT, 38f, 0.88f, 0.70f, 0.085f, 0.08f, 0.62f, 0.84f, 0.16f, defaultRoundness = 0.78f, defaultAngleJitter = 0.12f),
-        BrushCatalogEntry("light", "Light", "Light", BrushCategory.NATURE, "Luminous soft glow and sunbeam wash.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_LIGHT_GLOW, 86f, 0.54f, 0.08f, 0.12f, 0.06f, 0.12f, 0.44f, 0.0f),
-        BrushCatalogEntry("smoke", "Mist & Smoke", "Smoke", BrushCategory.NATURE, "Translucent billowing vapor wisps.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_SMOKE_WISP, 90f, 0.44f, 0.12f, 0.20f, 0.20f, 0.14f, 0.40f, 0.10f, defaultAngleJitter = 0.90f, defaultSizeJitter = 0.22f),
-        BrushCatalogEntry("splatter", "Paint Splatter", "Splatter", BrushCategory.NATURE, "Organic multi-droplet ink & watercolor flicks.", NativeEngineBridge.BRUSH_SPLATTER, NativeEngineBridge.KERNEL_SPLATTER_DROPS, 52f, 0.92f, 0.88f, 0.56f, 0.62f, 0.0f, 0.90f, 0.06f, defaultAngleJitter = 1.0f, defaultSizeJitter = 0.42f, defaultOpacityJitter = 0.24f),
-
-        // --- ANIMAL ---
-        BrushCatalogEntry("scales", "Scales", "Scales", BrushCategory.ANIMAL, "Overlapping dragon & shimmering fish scales.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FISH_SCALE, 44f, 0.92f, 0.86f, 0.46f, 0.04f, 0.0f, 0.92f, 0.08f),
-        BrushCatalogEntry("feathers", "Feathers", "Feather", BrushCategory.ANIMAL, "Soft tapered avian plumes with central quill.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FEATHER_PLUME, 54f, 0.92f, 0.80f, 0.48f, 0.16f, 0.12f, 0.90f, 0.08f, defaultAngleJitter = 0.18f, defaultSizeJitter = 0.18f),
-        BrushCatalogEntry("spots", "Animal Coat", "Spots", BrushCategory.ANIMAL, "Leopard rosettes and wild coat markings.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_SPOTS_ORGANIC, 46f, 0.88f, 0.80f, 0.54f, 0.38f, 0.0f, 0.88f, 0.12f, defaultAngleJitter = 0.85f, defaultSizeJitter = 0.28f),
-        BrushCatalogEntry("skin", "Skin & Pores", "Skin", BrushCategory.ANIMAL, "Subtle portrait skin micro-pores & freckles.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_SKIN_PORE, 44f, 0.42f, 0.50f, 0.22f, 0.30f, 0.05f, 0.42f, 0.24f, defaultAngleJitter = 0.90f),
-
-        // --- MATERIAL ---
-        BrushCatalogEntry("wood", "Wood Grain", "Wood", BrushCategory.MATERIAL, "Parallel timber fibers and weathered planks.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_WOOD_GRAIN, 52f, 0.88f, 0.74f, 0.12f, 0.02f, 0.12f, 0.86f, 0.32f),
-        BrushCatalogEntry("stone", "Stone & Rock", "Stone", BrushCategory.MATERIAL, "Speckled granite grit and slate planes.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_STONE_NOISE, 48f, 0.86f, 0.68f, 0.14f, 0.12f, 0.12f, 0.84f, 0.42f, defaultAngleJitter = 0.75f),
-        BrushCatalogEntry("fabric", "Woven Fabric", "Fabric", BrushCategory.MATERIAL, "Criss-cross linen warp & weft weave.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FABRIC_WEAVE, 52f, 0.84f, 0.76f, 0.14f, 0.0f, 0.06f, 0.84f, 0.22f),
-        BrushCatalogEntry("brick", "Brick & Tile", "Brick", BrushCategory.MATERIAL, "Staggered masonry bricks with beveled mortar lines.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_BRICK_WALL, 60f, 0.92f, 0.86f, 0.18f, 0.0f, 0.0f, 0.90f, 0.18f),
-        BrushCatalogEntry("metal", "Brushed Metal", "Metal", BrushCategory.MATERIAL, "Anisotropic brushed steel streaks.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_METAL_BRUSH, 48f, 0.88f, 0.78f, 0.10f, 0.02f, 0.12f, 0.86f, 0.20f),
-        BrushCatalogEntry("leather", "Leather", "Leather", BrushCategory.MATERIAL, "Pebbled animal hide full-grain texture.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_LEATHER_PEBBLE, 48f, 0.88f, 0.72f, 0.14f, 0.04f, 0.08f, 0.86f, 0.34f),
-        BrushCatalogEntry("tileWork", "Tile & Parquet", "Parquet", BrushCategory.MATERIAL, "Clean beveled mosaic square tile grid.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_TILE_GRID, 58f, 0.90f, 0.86f, 0.18f, 0.0f, 0.0f, 0.88f, 0.10f),
-        BrushCatalogEntry("metalPlate", "Metal Plate", "Plate", BrushCategory.MATERIAL, "Industrial tread plate and beveled steel rivets.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_METAL_RIVET, 46f, 0.92f, 0.88f, 0.56f, 0.02f, 0.0f, 0.92f, 0.10f),
-        BrushCatalogEntry("quilt", "Quilt & Weave", "Quilt", BrushCategory.MATERIAL, "Tufted diamond quilting and basket weave.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_QUILT_DIAMOND, 54f, 0.88f, 0.82f, 0.18f, 0.0f, 0.0f, 0.86f, 0.16f),
-
-        // --- SHAPES ---
-        BrushCatalogEntry("geoShapes", "Solid Shapes", "Solids", BrushCategory.SHAPES, "Crisp anti-aliased hexagonal geometric stamps.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_GEO_POLY, 44f, 0.96f, 0.94f, 0.62f, 0.12f, 0.0f, 0.96f, 0.0f, defaultAngleJitter = 0.25f),
-        BrushCatalogEntry("outlineShapes", "Outline Shapes", "Rings", BrushCategory.SHAPES, "Clean hollow rings and frame stamps.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_OUTLINE_RING, 46f, 0.94f, 0.92f, 0.64f, 0.10f, 0.0f, 0.94f, 0.0f),
-        BrushCatalogEntry("hearts", "Hearts & Gems", "Hearts", BrushCategory.SHAPES, "Crisp symmetric heart stamps.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_HEART_SHAPE, 46f, 0.96f, 0.92f, 0.68f, 0.18f, 0.0f, 0.96f, 0.0f, defaultSizeJitter = 0.18f),
-        BrushCatalogEntry("arrows", "Arrows", "Arrows", BrushCategory.SHAPES, "Directional arrows aligned cleanly with stroke.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ARROW_SHAPE, 48f, 0.96f, 0.94f, 0.72f, 0.02f, 0.0f, 0.96f, 0.0f),
-        BrushCatalogEntry("ribbons", "Ribbons & Swirls", "Ribbon", BrushCategory.SHAPES, "Shaded flowing satin ribbon strip.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_RIBBON_STRIP, 44f, 0.92f, 0.84f, 0.07f, 0.0f, 0.20f, 0.90f, 0.02f),
-        BrushCatalogEntry("speechBubble", "Comic Callouts", "Bubble", BrushCategory.SHAPES, "Single-tap crisp comic speech balloon stamps.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_SPEECH_BUBBLE, 96f, 0.98f, 0.95f, 1.0f, 0.0f, 0.0f, 0.98f, 0.0f),
-
-        // --- PATTERNS ---
-        BrushCatalogEntry("halftone", "Halftone & Dots", "Halftone", BrushCategory.PATTERNS, "Staggered anti-aliased comic polka dot screen.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_HALFTONE_DOT, 54f, 0.90f, 0.90f, 0.18f, 0.0f, 0.0f, 0.88f, 0.0f),
-        BrushCatalogEntry("stripes", "Stripes & Waves", "Stripes", BrushCategory.PATTERNS, "Crisp parallel stripes and wave bands.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_STRIPE_BAND, 50f, 0.90f, 0.88f, 0.16f, 0.0f, 0.0f, 0.88f, 0.0f),
-        BrushCatalogEntry("gridPattern", "Grid & Checker", "Grid", BrushCategory.PATTERNS, "Clean intersecting windowpane graph grid.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_GRID_LINES, 56f, 0.86f, 0.90f, 0.18f, 0.0f, 0.0f, 0.85f, 0.0f),
-        BrushCatalogEntry("hatch", "Hatch & Deco", "Hatch", BrushCategory.PATTERNS, "Pen-and-ink anti-aliased crosshatching mesh.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_CROSS_HATCH, 50f, 0.84f, 0.86f, 0.16f, 0.02f, 0.10f, 0.84f, 0.08f),
-        BrushCatalogEntry("chains", "Chains", "Chains", BrushCategory.PATTERNS, "Interlocking metallic cable chain links.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_CHAIN_LINK, 38f, 0.94f, 0.90f, 0.56f, 0.0f, 0.0f, 0.94f, 0.04f),
-        BrushCatalogEntry("fencing", "Fencing & Wire", "Fence", BrushCategory.PATTERNS, "Seamless diamond chain-link wire mesh.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FENCE_MESH, 54f, 0.88f, 0.88f, 0.18f, 0.0f, 0.0f, 0.86f, 0.04f),
-        BrushCatalogEntry("rope", "Rope & Stitch", "Rope", BrushCategory.PATTERNS, "Twisted helical 3-strand nautical cord.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_ROPE_TWIST, 30f, 0.94f, 0.86f, 0.12f, 0.0f, 0.06f, 0.92f, 0.10f),
-        BrushCatalogEntry("lace", "Mesh & Lace", "Lace", BrushCategory.PATTERNS, "Scalloped decorative lace eyelet mesh.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_LACE_SCALLOP, 50f, 0.88f, 0.86f, 0.56f, 0.0f, 0.0f, 0.88f, 0.02f),
-
-        // --- FX ---
-        BrushCatalogEntry("bubbles", "Bubbles", "Bubbles", BrushCategory.FX, "Glossy translucent soap bubbles with highlight.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_BUBBLE_RING, 48f, 0.80f, 0.78f, 0.62f, 0.42f, 0.0f, 0.80f, 0.0f, defaultSizeJitter = 0.36f),
-        BrushCatalogEntry("sparkles", "Sparkles", "Sparkle", BrushCategory.FX, "Twinkling 4-point diamond glints.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_SPARKLE_STAR, 44f, 0.96f, 0.88f, 0.62f, 0.56f, 0.0f, 0.94f, 0.0f, defaultAngleJitter = 0.25f, defaultSizeJitter = 0.38f),
-        BrushCatalogEntry("stars", "Stars", "Stars", BrushCategory.FX, "Crisp sharp-pointed celestial 5-point stars.", NativeEngineBridge.BRUSH_PAINT, NativeEngineBridge.KERNEL_FIVE_POINT_STAR, 42f, 0.96f, 0.94f, 0.66f, 0.54f, 0.0f, 0.96f, 0.0f, defaultAngleJitter = 0.75f, defaultSizeJitter = 0.34f),
-        BrushCatalogEntry("fire", "Fire & Embers", "Fire", BrushCategory.FX, "Licking flame tongues and glowing embers.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_FIRE_FLAME, 62f, 0.76f, 0.34f, 0.20f, 0.18f, 0.18f, 0.72f, 0.08f, defaultSizeJitter = 0.20f),
-        BrushCatalogEntry("bokeh", "Bokeh & Lens", "Bokeh", BrushCategory.FX, "Creamy photographic light bokeh orbs.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_BOKEH_DISC, 72f, 0.52f, 0.48f, 0.68f, 0.60f, 0.0f, 0.52f, 0.0f, defaultSizeJitter = 0.38f, defaultOpacityJitter = 0.28f),
-
-        // --- UTILITIES (for dock slot assignment) ---
+        // --- UTILITIES ---
+        BrushCatalogEntry("blend", "Smudge", "Smudge", BrushCategory.PAINT, "Silky smudge & pigment blender.", NativeEngineBridge.BRUSH_SMUDGE, NativeEngineBridge.KERNEL_ROUND, 40f, 0.74f, 0.30f, 0.065f, 0f, 0.14f, 0.78f, 0.08f, defaultWetMix = 0.78f, defaultKmMix = true, isUtility = true),
         BrushCatalogEntry("eraser", "Eraser", "Eraser", BrushCategory.SKETCH, "Clean anti-aliased active-layer eraser.", NativeEngineBridge.BRUSH_ERASER, NativeEngineBridge.KERNEL_ROUND, 36f, 1.0f, 0.88f, 0.055f, 0f, 0.08f, 1.0f, 0.0f, isUtility = true),
-        BrushCatalogEntry("blend", "Smudge / Blend", "Blend", BrushCategory.PAINT, "Silky smudge & pigment blender.", NativeEngineBridge.BRUSH_SMUDGE, NativeEngineBridge.KERNEL_ROUND, 40f, 0.74f, 0.30f, 0.065f, 0f, 0.14f, 0.78f, 0.08f, defaultWetMix = 0.78f, defaultKmMix = true, isUtility = true),
     )
 
     val BRUSH_BY_ID: Map<String, BrushCatalogEntry> = ALL_BRUSHES.associateBy { it.id }
 
-    fun getBrush(id: String): BrushCatalogEntry = BRUSH_BY_ID[id] ?: ALL_BRUSHES.first()
-
-    private val BEGINNER_IDS = setOf("pencil", "pen", "marker", "ink", "pastel", "charcoal", "brush", "water", "clear_water", "water_lift", "acrylic", "oil", "airbrush", "eraser")
-    private val CASUAL_IDS = BEGINNER_IDS + setOf("gouache", "hair", "fur", "foliage", "clouds", "light", "blend")
-    private val PRO_IDS = CASUAL_IDS + setOf(
-        "paletteKnife", "waterSurface", "grass", "leaves", "flowers", "bark", "sand", "snow", "rain",
-        "scales", "feathers", "spots", "skin", "smoke", "bubbles", "sparkles", "stars", "fire", "bokeh",
-        "splatter", "geoShapes", "outlineShapes", "hearts", "arrows", "ribbons", "speechBubble", "crayon",
+    private val LEGACY_BRUSH_ALIASES: Map<String, String> = mapOf(
+        "rotring" to "pen",
+        "watercolor" to "water",
+        "waterSurface" to "water",
+        "oil_paint" to "oil",
+        "calligraphy" to "ink",
+        "gouache" to "acrylic",
+        "pencil_4b" to "pencil",
+        "charcoal_vine" to "charcoal",
+        "cloud_brush" to "airbrush",
+        "clouds" to "airbrush",
+        "smoke" to "airbrush",
+        "light" to "airbrush",
+        "fire" to "airbrush",
+        "bokeh" to "airbrush",
+        "bubbles" to "airbrush",
+        "sparkles" to "airbrush",
+        "foliage" to "brush",
+        "grass" to "brush",
+        "leaves" to "brush",
+        "flowers" to "brush",
+        "bark" to "brush",
+        "hair" to "brush",
+        "fur" to "brush",
+        "feathers" to "brush",
+        "scales" to "brush",
+        "spots" to "brush",
+        "skin" to "airbrush",
+        "sand" to "splatter",
+        "snow" to "splatter",
+        "rain" to "splatter",
     )
+
+    fun normalizeBrushId(rawId: String): String {
+        val trimmed = rawId.trim()
+        if (BRUSH_BY_ID.containsKey(trimmed)) return trimmed
+        return LEGACY_BRUSH_ALIASES[trimmed] ?: "pencil"
+    }
+
+    fun getBrush(id: String): BrushCatalogEntry =
+        BRUSH_BY_ID[id] ?: BRUSH_BY_ID[LEGACY_BRUSH_ALIASES[id]] ?: ALL_BRUSHES.first()
+
+    private val BEGINNER_IDS = setOf(
+        "pencil", "pen", "charcoal", "pastel", "crayon", "ink", "marker",
+        "brush", "acrylic", "oil", "water", "clear_water", "water_lift", "airbrush", "eraser",
+    )
+    private val CASUAL_IDS = BEGINNER_IDS + setOf("paletteKnife", "splatter", "blend")
+    private val PRO_IDS = ALL_BRUSHES.map { it.id }.toSet()
     private val ADVANCED_IDS = ALL_BRUSHES.map { it.id }.toSet()
 
     fun getModeProfile(mode: ArtistMode, cleanMode: Boolean): ArtistModeProfile {
@@ -322,66 +312,136 @@ object StudioCatalog {
 
     val DEFAULT_DOCK_SLOTS = listOf("pencil", "pen", "marker", "eraser", "blend")
 
-    // Curated brush sub-variants matching web SKETCHES_STROKE_FAMILIES (zero stale args)
-    val VARIANTS_BY_BRUSH_ID: Map<String, List<BrushVariantPreset>> = mapOf(
-        "pencil" to listOf(
-            BrushVariantPreset("pencil_fluffy", "pencil", "Fluffy Pencil", sizeScale = 1.0f, opacity = 0.90f, hardness = 0.44f, spacing = 0.070f, scatter = 0.06f, grain = 0.70f, taper = 0.28f, roundness = 0.84f, angleJitter = 0.82f),
-            BrushVariantPreset("pencil_hb", "pencil", "HB Classic", sizeScale = 0.55f, opacity = 0.88f, hardness = 0.76f, spacing = 0.055f, scatter = 0.0f, grain = 0.58f, taper = 0.28f, roundness = 0.90f, angleJitter = 0.45f),
-            BrushVariantPreset("pencil_2b", "pencil", "2B Sketch", sizeScale = 0.90f, opacity = 0.92f, hardness = 0.62f, spacing = 0.056f, scatter = 0.0f, grain = 0.64f, taper = 0.26f, roundness = 0.84f, angleJitter = 0.55f),
-            BrushVariantPreset("pencil_6b", "pencil", "6B Shading", sizeScale = 1.65f, opacity = 0.86f, hardness = 0.44f, spacing = 0.062f, scatter = 0.02f, grain = 0.74f, taper = 0.20f, roundness = 0.74f, angleJitter = 0.65f),
-            BrushVariantPreset("pencil_mech", "pencil", "0.3 Mech Lead", sizeScale = 0.30f, opacity = 0.92f, hardness = 0.88f, spacing = 0.048f, scatter = 0.0f, grain = 0.32f, taper = 0.14f, roundness = 0.96f, angleJitter = 0.15f),
+    // Exact 8 non-overlapping curated families matching webapp SKETCHES_STROKE_FAMILIES
+    val STUDIO_FAMILIES: List<StudioBrushFamily> = listOf(
+        StudioBrushFamily(
+            id = "pencils",
+            title = "Pencils",
+            iconKind = "pencil",
+            defaultPresetId = "pencil_fluffy",
+            presets = listOf(
+                BrushVariantPreset("pencil_fluffy", "pencil", "Fluffy Pencil", sizeScale = 1.0f, opacity = 0.88f, hardness = 0.44f, spacing = 0.068f, scatter = 0.05f, grain = 0.72f, taper = 0.28f, roundness = 0.84f, angleJitter = 0.80f, glyphKind = "hatchedCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_mech", "pencil", "0.5 Mech Lead", sizeScale = 0.28f, opacity = 0.92f, hardness = 0.88f, spacing = 0.048f, scatter = 0.0f, grain = 0.26f, taper = 0.14f, roundness = 0.98f, angleJitter = 0.12f, glyphKind = "filledDot", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_2h", "pencil", "2H Hard Lead", sizeScale = 0.40f, opacity = 0.62f, hardness = 0.84f, spacing = 0.052f, scatter = 0.0f, grain = 0.44f, taper = 0.24f, roundness = 0.94f, angleJitter = 0.28f, glyphKind = "smallCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_hb", "pencil", "HB Classic", sizeScale = 0.56f, opacity = 0.86f, hardness = 0.74f, spacing = 0.054f, scatter = 0.0f, grain = 0.58f, taper = 0.28f, roundness = 0.90f, angleJitter = 0.45f, glyphKind = "mediumCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_2b", "pencil", "2B Sketch", sizeScale = 0.90f, opacity = 0.92f, hardness = 0.62f, spacing = 0.056f, scatter = 0.0f, grain = 0.64f, taper = 0.26f, roundness = 0.84f, angleJitter = 0.55f, glyphKind = "mediumCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_4b", "pencil", "4B Soft", sizeScale = 1.25f, opacity = 0.90f, hardness = 0.52f, spacing = 0.058f, scatter = 0.02f, grain = 0.70f, taper = 0.24f, roundness = 0.80f, angleJitter = 0.62f, glyphKind = "largeCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_6b", "pencil", "6B Shading", sizeScale = 1.70f, opacity = 0.86f, hardness = 0.42f, spacing = 0.062f, scatter = 0.03f, grain = 0.76f, taper = 0.20f, roundness = 0.72f, angleJitter = 0.68f, glyphKind = "scallopedCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pencil_flat", "pencil", "Flat Shader", sizeScale = 1.60f, opacity = 0.80f, hardness = 0.64f, spacing = 0.050f, scatter = 0.01f, grain = 0.68f, taper = 0.14f, roundness = 0.34f, angleDeg = -32f, glyphKind = "broadChisel", previewShape = "flatChisel"),
+            ),
         ),
-        "pen" to listOf(
-            BrushVariantPreset("pen_03", "pen", "0.3 Fineliner", sizeScale = 0.80f, opacity = 0.99f, hardness = 0.95f, spacing = 0.034f, grain = 0.0f, taper = 0.06f, roundness = 1.0f),
-            BrushVariantPreset("pen_08", "pen", "0.8 Liner", sizeScale = 1.50f, opacity = 0.99f, hardness = 0.94f, spacing = 0.036f, grain = 0.0f, taper = 0.12f, roundness = 1.0f),
-            BrushVariantPreset("pen_gpen", "pen", "Manga Dip Pen", sizeScale = 2.40f, opacity = 1.0f, hardness = 0.94f, spacing = 0.030f, grain = 0.0f, taper = 0.74f, roundness = 0.98f),
+        StudioBrushFamily(
+            id = "sketching",
+            title = "Sketching",
+            iconKind = "rotring",
+            defaultPresetId = "pen_03",
+            presets = listOf(
+                BrushVariantPreset("pen_03", "pen", "Technical 0.3", sizeScale = 0.72f, opacity = 0.99f, hardness = 0.96f, spacing = 0.032f, grain = 0.0f, taper = 0.06f, roundness = 1.0f, glyphKind = "filledDot", previewShape = "sCurve"),
+                BrushVariantPreset("pen_08", "pen", "Sketch Fineliner", sizeScale = 1.35f, opacity = 0.98f, hardness = 0.92f, spacing = 0.036f, grain = 0.08f, taper = 0.14f, roundness = 1.0f, glyphKind = "smallCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pen_ballpoint", "pen", "Ballpoint Pen", sizeScale = 1.05f, opacity = 0.84f, hardness = 0.86f, spacing = 0.042f, grain = 0.22f, taper = 0.32f, roundness = 0.96f, glyphKind = "mediumCircle", previewShape = "doubleTaper"),
+                BrushVariantPreset("sketch_charcoal", "charcoal", "Gesture Charcoal", sizeScale = 0.80f, opacity = 0.82f, hardness = 0.56f, spacing = 0.058f, grain = 0.68f, taper = 0.28f, roundness = 0.80f, angleJitter = 0.58f, glyphKind = "chamferSquare", previewShape = "sCurve"),
+            ),
         ),
-        "ink" to listOf(
-            BrushVariantPreset("ink_brush", "ink", "Brush Pen", sizeScale = 1.15f, opacity = 1.0f, hardness = 0.92f, spacing = 0.032f, grain = 0.0f, taper = 0.82f, roundness = 0.94f, angleDeg = 0f),
-            BrushVariantPreset("ink_calligraphy", "ink", "Calligraphy Nib", sizeScale = 1.20f, opacity = 1.0f, hardness = 0.95f, spacing = 0.028f, grain = 0.0f, taper = 0.28f, roundness = 0.34f, angleDeg = -38f),
-            BrushVariantPreset("ink_sumi", "ink", "Dry Sumi", sizeScale = 1.40f, opacity = 0.90f, hardness = 0.78f, spacing = 0.044f, grain = 0.52f, taper = 0.72f, roundness = 0.88f, angleDeg = 0f),
-            BrushVariantPreset("ink_fine", "ink", "Fine Nib", sizeScale = 0.60f, opacity = 0.99f, hardness = 0.94f, spacing = 0.030f, grain = 0.0f, taper = 0.70f, roundness = 0.96f, angleDeg = 0f),
+        StudioBrushFamily(
+            id = "pastels",
+            title = "Pastels",
+            iconKind = "pastel",
+            defaultPresetId = "pastel_soft",
+            presets = listOf(
+                BrushVariantPreset("pastel_soft", "pastel", "Soft Pastel", sizeScale = 1.35f, opacity = 0.80f, hardness = 0.44f, spacing = 0.062f, scatter = 0.04f, grain = 0.64f, taper = 0.16f, roundness = 0.94f, angleJitter = 0.24f, glyphKind = "largeCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pastel_oil", "pastel", "Oil Pastel", sizeScale = 1.05f, opacity = 0.96f, hardness = 0.78f, spacing = 0.056f, grain = 0.48f, taper = 0.10f, defaultWetMix = 0.16f, defaultKmMix = true, roundness = 0.86f, angleJitter = 0.28f, glyphKind = "octagon", previewShape = "sCurve"),
+                BrushVariantPreset("charcoal_vine", "charcoal", "Vine Charcoal", sizeScale = 1.15f, opacity = 0.82f, hardness = 0.50f, spacing = 0.064f, scatter = 0.05f, grain = 0.68f, taper = 0.22f, roundness = 0.84f, angleJitter = 0.55f, glyphKind = "scallopedCircle", previewShape = "sCurve"),
+                BrushVariantPreset("pastel_conte", "crayon", "Conté Crayon", sizeScale = 0.95f, opacity = 0.90f, hardness = 0.76f, spacing = 0.054f, grain = 0.58f, taper = 0.12f, roundness = 0.48f, angleDeg = -28f, glyphKind = "smallChisel", previewShape = "flatChisel"),
+            ),
         ),
-        "marker" to listOf(
-            BrushVariantPreset("marker_chisel", "marker", "Chisel Broad", sizeScale = 1.15f, opacity = 0.66f, hardness = 0.90f, spacing = 0.038f, flow = 0.82f, grain = 0.06f, taper = 0.04f, roundness = 0.42f, angleDeg = -34f),
-            BrushVariantPreset("marker_bullet", "marker", "Bullet Marker", sizeScale = 0.78f, opacity = 0.78f, hardness = 0.86f, spacing = 0.042f, flow = 0.86f, grain = 0.05f, taper = 0.08f, roundness = 0.94f, angleDeg = 0f),
-            BrushVariantPreset("marker_highlight", "marker", "Highlighter", sizeScale = 1.75f, opacity = 0.34f, hardness = 0.94f, spacing = 0.040f, flow = 0.72f, grain = 0.0f, taper = 0.0f, roundness = 0.34f, angleDeg = -16f),
+        StudioBrushFamily(
+            id = "inking",
+            title = "Inking",
+            iconKind = "ink",
+            defaultPresetId = "ink_gpen",
+            presets = listOf(
+                BrushVariantPreset("ink_gpen", "ink", "G-Pen Dip", sizeScale = 0.78f, opacity = 1.0f, hardness = 0.96f, spacing = 0.028f, grain = 0.0f, taper = 0.82f, roundness = 0.96f, glyphKind = "taperedDrop", previewShape = "doubleTaper"),
+                BrushVariantPreset("ink_brush", "ink", "Brush Pen", sizeScale = 1.15f, opacity = 1.0f, hardness = 0.92f, spacing = 0.030f, grain = 0.0f, taper = 0.86f, roundness = 0.94f, glyphKind = "wideDrop", previewShape = "doubleTaper"),
+                BrushVariantPreset("ink_calligraphy", "ink", "Calligraphy Nib", sizeScale = 1.25f, opacity = 1.0f, hardness = 0.96f, spacing = 0.026f, grain = 0.0f, taper = 0.24f, roundness = 0.28f, angleDeg = -38f, glyphKind = "broadChisel", previewShape = "flatChisel"),
+                BrushVariantPreset("ink_sumi", "ink", "Dry Sumi", sizeScale = 1.40f, opacity = 0.92f, hardness = 0.80f, spacing = 0.044f, grain = 0.54f, taper = 0.74f, roundness = 0.88f, glyphKind = "diagonalHatch", previewShape = "dryBrush"),
+            ),
         ),
-        "water" to listOf(
-            BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.15f, opacity = 0.56f, hardness = 0.46f, spacing = 0.085f, flow = 0.58f, grain = 0.40f, defaultWetMix = 0.72f, defaultKmMix = true, roundness = 0.92f, angleJitter = 0.90f),
-            BrushVariantPreset("water_bloom", "water", "Soft Bloom", sizeScale = 1.55f, opacity = 0.46f, hardness = 0.22f, spacing = 0.095f, flow = 0.52f, grain = 0.34f, defaultWetMix = 0.92f, defaultKmMix = true, roundness = 0.96f, angleJitter = 1.0f),
-            BrushVariantPreset("water_gran", "water", "Granulation", sizeScale = 1.0f, opacity = 0.64f, hardness = 0.42f, spacing = 0.082f, flow = 0.64f, grain = 0.78f, defaultWetMix = 0.30f, defaultKmMix = true, roundness = 0.90f, angleJitter = 0.95f),
-            BrushVariantPreset("water_liner", "water", "Detail Liner", sizeScale = 0.35f, opacity = 0.86f, hardness = 0.78f, spacing = 0.040f, flow = 0.84f, grain = 0.16f, taper = 0.52f, defaultWetMix = 0.32f, defaultKmMix = true, roundness = 0.96f),
+        StudioBrushFamily(
+            id = "markers",
+            title = "Markers",
+            iconKind = "marker",
+            defaultPresetId = "marker_chisel",
+            presets = listOf(
+                BrushVariantPreset("marker_chisel", "marker", "Chisel Marker", sizeScale = 1.15f, opacity = 0.66f, hardness = 0.90f, spacing = 0.038f, flow = 0.82f, grain = 0.06f, taper = 0.04f, roundness = 0.36f, angleDeg = -34f, glyphKind = "broadChisel", previewShape = "flatChisel"),
+                BrushVariantPreset("marker_bullet", "marker", "Bullet Marker", sizeScale = 0.78f, opacity = 0.78f, hardness = 0.88f, spacing = 0.040f, flow = 0.86f, grain = 0.04f, taper = 0.08f, roundness = 0.96f, angleDeg = 0f, glyphKind = "mediumCircle", previewShape = "sCurve"),
+                BrushVariantPreset("marker_highlight", "marker", "Highlighter", sizeScale = 1.70f, opacity = 0.34f, hardness = 0.94f, spacing = 0.040f, flow = 0.70f, grain = 0.0f, taper = 0.0f, roundness = 0.32f, angleDeg = -16f, glyphKind = "smallChisel", previewShape = "flatChisel"),
+            ),
         ),
-        "oil" to listOf(
-            BrushVariantPreset("oil_bristle", "oil", "Oil Filbert", sizeScale = 1.10f, opacity = 0.94f, hardness = 0.78f, spacing = 0.048f, flow = 0.90f, grain = 0.28f, taper = 0.18f, defaultWetMix = 0.68f, defaultKmMix = true, roundness = 0.80f),
-            BrushVariantPreset("oil_impasto", "oil", "Impasto Bristle", sizeScale = 1.35f, opacity = 0.98f, hardness = 0.86f, spacing = 0.044f, flow = 0.95f, grain = 0.36f, taper = 0.14f, defaultWetMix = 0.48f, defaultKmMix = true, roundness = 0.66f),
-            BrushVariantPreset("oil_glaze", "oil", "Oil Glaze", sizeScale = 1.45f, opacity = 0.44f, hardness = 0.56f, spacing = 0.050f, flow = 0.46f, grain = 0.22f, taper = 0.22f, defaultWetMix = 0.78f, defaultKmMix = true, roundness = 0.90f),
+        StudioBrushFamily(
+            id = "painting",
+            title = "Painting",
+            iconKind = "paint",
+            defaultPresetId = "paint_round",
+            presets = listOf(
+                BrushVariantPreset("paint_round", "brush", "Round Brush", sizeScale = 1.0f, opacity = 0.96f, hardness = 0.80f, spacing = 0.042f, flow = 0.92f, grain = 0.06f, taper = 0.44f, defaultWetMix = 0.22f, defaultKmMix = true, roundness = 0.96f, glyphKind = "largeCircle", previewShape = "doubleTaper"),
+                BrushVariantPreset("acrylic_flat", "acrylic", "Flat Acrylic", sizeScale = 1.12f, opacity = 0.98f, hardness = 0.88f, spacing = 0.044f, flow = 0.95f, grain = 0.28f, taper = 0.12f, defaultWetMix = 0.24f, defaultKmMix = true, roundness = 0.68f, glyphKind = "squareBox", previewShape = "bristle"),
+                BrushVariantPreset("oil_bristle", "oil", "Oil Filbert", sizeScale = 1.10f, opacity = 0.95f, hardness = 0.80f, spacing = 0.048f, flow = 0.90f, grain = 0.28f, taper = 0.18f, defaultWetMix = 0.72f, defaultKmMix = true, roundness = 0.82f, glyphKind = "leafEye", previewShape = "bristle"),
+                BrushVariantPreset("oil_impasto", "oil", "Impasto Bristle", sizeScale = 1.35f, opacity = 0.98f, hardness = 0.88f, spacing = 0.044f, flow = 0.96f, grain = 0.36f, taper = 0.14f, defaultWetMix = 0.78f, defaultKmMix = true, roundness = 0.66f, glyphKind = "doubleSquares", previewShape = "bristle"),
+                BrushVariantPreset("oil_glaze", "oil", "Oil Glaze", sizeScale = 1.45f, opacity = 0.44f, hardness = 0.60f, spacing = 0.048f, flow = 0.48f, grain = 0.22f, taper = 0.22f, defaultWetMix = 0.58f, defaultKmMix = true, roundness = 0.92f, glyphKind = "leafEye", previewShape = "fade"),
+                BrushVariantPreset("acrylic_dry", "acrylic", "Dry Brush", sizeScale = 1.25f, opacity = 0.92f, hardness = 0.90f, spacing = 0.052f, flow = 0.82f, grain = 0.56f, taper = 0.18f, defaultWetMix = 0.04f, defaultKmMix = true, roundness = 0.74f, glyphKind = "diagonalHatch", previewShape = "dryBrush"),
+                BrushVariantPreset("paint_knife", "paletteKnife", "Palette Knife", sizeScale = 1.05f, opacity = 0.98f, hardness = 0.95f, spacing = 0.032f, flow = 0.94f, grain = 0.24f, taper = 0.06f, defaultWetMix = 0.44f, defaultKmMix = true, roundness = 0.36f, angleDeg = 14f, glyphKind = "wedgeTriangle", previewShape = "flatChisel"),
+            ),
         ),
-        "acrylic" to listOf(
-            BrushVariantPreset("acrylic_flat", "acrylic", "Flat Acrylic", sizeScale = 1.10f, opacity = 0.98f, hardness = 0.86f, spacing = 0.044f, flow = 0.95f, grain = 0.28f, taper = 0.12f, defaultWetMix = 0.24f, defaultKmMix = true, roundness = 0.68f),
-            BrushVariantPreset("acrylic_dry", "acrylic", "Dry Brush", sizeScale = 1.25f, opacity = 0.90f, hardness = 0.86f, spacing = 0.052f, flow = 0.82f, grain = 0.56f, taper = 0.18f, defaultWetMix = 0.05f, defaultKmMix = true, roundness = 0.74f),
-            BrushVariantPreset("acrylic_soft", "acrylic", "Round Painterly", sizeScale = 0.90f, opacity = 0.94f, hardness = 0.76f, spacing = 0.042f, flow = 0.90f, grain = 0.12f, taper = 0.42f, defaultWetMix = 0.28f, defaultKmMix = true, roundness = 0.96f),
+        StudioBrushFamily(
+            id = "watercolor",
+            title = "Watercolor",
+            iconKind = "water",
+            defaultPresetId = "water_wash",
+            presets = listOf(
+                BrushVariantPreset("water_clear", "clear_water", "Clear Water", sizeScale = 1.05f, opacity = 0.72f, hardness = 0.28f, spacing = 0.085f, flow = 0.72f, grain = 0.24f, taper = 0.14f, defaultWetMix = 0.96f, defaultKmMix = false, roundness = 0.96f, angleJitter = 1.0f, glyphKind = "tallDroplet", previewShape = "clearWater"),
+                BrushVariantPreset("water_lift_soft", "water_lift", "Water Lift", sizeScale = 1.0f, opacity = 0.68f, hardness = 0.34f, spacing = 0.080f, flow = 0.68f, grain = 0.34f, taper = 0.22f, defaultWetMix = 0.72f, defaultKmMix = false, roundness = 0.94f, angleJitter = 0.95f, glyphKind = "tallDroplet", previewShape = "waterLift"),
+                BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.12f, opacity = 0.56f, hardness = 0.46f, spacing = 0.085f, flow = 0.58f, grain = 0.38f, taper = 0.18f, defaultWetMix = 0.85f, defaultKmMix = true, roundness = 0.92f, angleJitter = 0.90f, glyphKind = "droplet", previewShape = "watercolorWash"),
+                BrushVariantPreset("water_bloom", "water", "Soft Bloom", sizeScale = 1.55f, opacity = 0.46f, hardness = 0.20f, spacing = 0.095f, flow = 0.52f, grain = 0.34f, taper = 0.14f, defaultWetMix = 0.96f, defaultKmMix = true, roundness = 0.96f, angleJitter = 1.0f, glyphKind = "tallDroplet", previewShape = "watercolorWash"),
+                BrushVariantPreset("water_gran", "water", "Granulation", sizeScale = 1.0f, opacity = 0.64f, hardness = 0.42f, spacing = 0.082f, flow = 0.64f, grain = 0.76f, taper = 0.18f, defaultWetMix = 0.88f, defaultKmMix = true, roundness = 0.90f, angleJitter = 0.95f, glyphKind = "dottedCluster", previewShape = "watercolorGran"),
+                BrushVariantPreset("water_liner", "water", "Detail Liner", sizeScale = 0.34f, opacity = 0.86f, hardness = 0.78f, spacing = 0.040f, flow = 0.84f, grain = 0.16f, taper = 0.52f, defaultWetMix = 0.38f, defaultKmMix = true, roundness = 0.96f, glyphKind = "wideDropRight", previewShape = "doubleTaper"),
+            ),
         ),
-        "charcoal" to listOf(
-            BrushVariantPreset("charcoal_vine", "charcoal", "Vine Charcoal", sizeScale = 1.10f, opacity = 0.80f, hardness = 0.52f, spacing = 0.064f, grain = 0.62f, taper = 0.22f, roundness = 0.86f, angleJitter = 0.55f),
-            BrushVariantPreset("charcoal_comp", "charcoal", "Compressed Stick", sizeScale = 0.65f, opacity = 0.90f, hardness = 0.66f, spacing = 0.054f, grain = 0.72f, taper = 0.24f, roundness = 0.74f, angleJitter = 0.26f),
-        ),
-        "pastel" to listOf(
-            BrushVariantPreset("pastel_soft", "pastel", "Soft Pastel", sizeScale = 1.35f, opacity = 0.80f, hardness = 0.46f, spacing = 0.062f, grain = 0.58f, taper = 0.16f, roundness = 0.94f, angleJitter = 0.18f),
-            BrushVariantPreset("pastel_oil", "pastel", "Oil Pastel", sizeScale = 1.05f, opacity = 0.95f, hardness = 0.78f, spacing = 0.060f, grain = 0.48f, taper = 0.10f, defaultWetMix = 0.14f, defaultKmMix = true, roundness = 0.88f, angleJitter = 0.28f),
-            BrushVariantPreset("pastel_conte", "pastel", "Conté Crayon", sizeScale = 0.85f, opacity = 0.88f, hardness = 0.76f, spacing = 0.054f, grain = 0.52f, taper = 0.12f, roundness = 0.54f, angleDeg = -28f),
-        ),
-        "airbrush" to listOf(
-            BrushVariantPreset("air_soft", "airbrush", "Soft Airbrush", sizeScale = 1.15f, opacity = 0.56f, hardness = 0.08f, spacing = 0.075f, flow = 0.42f, grain = 0.0f),
-            BrushVariantPreset("air_grain", "airbrush", "Grain Spray", sizeScale = 1.0f, opacity = 0.72f, hardness = 0.30f, spacing = 0.11f, scatter = 0.14f, flow = 0.52f, grain = 0.46f, angleJitter = 1.0f, sizeJitter = 0.24f),
-            BrushVariantPreset("air_detail", "airbrush", "Detail Mist", sizeScale = 0.50f, opacity = 0.62f, hardness = 0.20f, spacing = 0.068f, flow = 0.54f, grain = 0.0f),
-        ),
-        "eraser" to listOf(
-            BrushVariantPreset("eraser_hard", "eraser", "Vinyl Clean", sizeScale = 1.0f, opacity = 1.0f, hardness = 0.90f, spacing = 0.050f, flow = 1.0f, grain = 0.0f),
-            BrushVariantPreset("eraser_kneaded", "eraser", "Kneaded Soft", sizeScale = 1.35f, opacity = 0.50f, hardness = 0.22f, spacing = 0.065f, flow = 0.52f, grain = 0.24f),
+        StudioBrushFamily(
+            id = "airbrush",
+            title = "Airbrush",
+            iconKind = "airbrush",
+            defaultPresetId = "air_soft",
+            presets = listOf(
+                BrushVariantPreset("air_soft", "airbrush", "Soft Airbrush", sizeScale = 1.12f, opacity = 0.58f, hardness = 0.08f, spacing = 0.075f, flow = 0.44f, grain = 0.0f, taper = 0.14f, glyphKind = "mediumCircle", previewShape = "fade"),
+                BrushVariantPreset("air_grain", "airbrush", "Grain Spray", sizeScale = 1.0f, opacity = 0.74f, hardness = 0.32f, spacing = 0.11f, scatter = 0.16f, flow = 0.54f, grain = 0.46f, taper = 0.12f, angleJitter = 1.0f, sizeJitter = 0.24f, glyphKind = "stippleDots", previewShape = "fade"),
+                BrushVariantPreset("air_splatter", "splatter", "Splatter", sizeScale = 0.96f, opacity = 0.92f, hardness = 0.90f, spacing = 0.56f, scatter = 0.78f, flow = 0.90f, grain = 0.0f, taper = 0.0f, angleJitter = 1.0f, sizeJitter = 0.72f, opacityJitter = 0.30f, glyphKind = "softStar", previewShape = "stipple"),
+            ),
         ),
     )
+
+    val SMUDGE_PRESETS: List<BrushVariantPreset> = listOf(
+        BrushVariantPreset("blend_smudge", "blend", "Smudge", sizeScale = 1.0f, opacity = 0.74f, hardness = 0.30f, spacing = 0.065f, flow = 0.78f, grain = 0.08f, taper = 0.14f, defaultWetMix = 0.78f, defaultKmMix = true, glyphKind = "droplet", previewShape = "smudge"),
+        BrushVariantPreset("blend_soften", "blend", "Soften Blur", sizeScale = 1.25f, opacity = 0.52f, hardness = 0.10f, spacing = 0.072f, flow = 0.58f, grain = 0.0f, taper = 0.12f, defaultWetMix = 0.55f, defaultKmMix = true, glyphKind = "mediumCircle", previewShape = "smudge"),
+        BrushVariantPreset("blend_water", "blend", "Water Blend", sizeScale = 1.35f, opacity = 0.66f, hardness = 0.22f, spacing = 0.078f, flow = 0.68f, grain = 0.26f, taper = 0.16f, defaultWetMix = 0.92f, defaultKmMix = true, glyphKind = "tallDroplet", previewShape = "watercolorWash"),
+        BrushVariantPreset("blend_grain", "blend", "Grain Rub", sizeScale = 1.10f, opacity = 0.70f, hardness = 0.42f, spacing = 0.068f, flow = 0.72f, grain = 0.64f, taper = 0.14f, defaultWetMix = 0.62f, defaultKmMix = true, glyphKind = "hatchedCircle", previewShape = "smudge"),
+    )
+
+    val ERASER_PRESETS: List<BrushVariantPreset> = listOf(
+        BrushVariantPreset("eraser_hard", "eraser", "Hard Clean", sizeScale = 1.0f, opacity = 1.0f, hardness = 0.92f, spacing = 0.048f, flow = 1.0f, grain = 0.0f, taper = 0.08f, glyphKind = "squareBox", previewShape = "eraser"),
+        BrushVariantPreset("eraser_soft", "eraser", "Soft Airbrush", sizeScale = 1.30f, opacity = 0.78f, hardness = 0.12f, spacing = 0.065f, flow = 0.76f, grain = 0.0f, taper = 0.12f, glyphKind = "mediumCircle", previewShape = "eraser"),
+        BrushVariantPreset("eraser_kneaded", "eraser", "Kneaded Rubber", sizeScale = 1.40f, opacity = 0.48f, hardness = 0.24f, spacing = 0.065f, flow = 0.50f, grain = 0.28f, taper = 0.16f, glyphKind = "scallopedCircle", previewShape = "eraser"),
+        BrushVariantPreset("eraser_grain", "eraser", "Textured Grain", sizeScale = 1.15f, opacity = 0.86f, hardness = 0.52f, spacing = 0.060f, flow = 0.84f, grain = 0.66f, taper = 0.12f, glyphKind = "hatchedCircle", previewShape = "eraser"),
+    )
+
+    val ALL_PRESETS: List<BrushVariantPreset> = STUDIO_FAMILIES.flatMap { it.presets } + SMUDGE_PRESETS + ERASER_PRESETS
+
+    val PRESET_BY_ID: Map<String, BrushVariantPreset> = ALL_PRESETS.associateBy { it.id }
+
+    fun getPreset(id: String): BrushVariantPreset? = PRESET_BY_ID[id]
+
+    // Derived per-brush map so existing callers of VARIANTS_BY_BRUSH_ID / variantsFor keep working cleanly
+    val VARIANTS_BY_BRUSH_ID: Map<String, List<BrushVariantPreset>> =
+        ALL_PRESETS.groupBy { it.parentBrushId }
 
     fun variantsFor(brushId: String): List<BrushVariantPreset> = VARIANTS_BY_BRUSH_ID[brushId].orEmpty()
 

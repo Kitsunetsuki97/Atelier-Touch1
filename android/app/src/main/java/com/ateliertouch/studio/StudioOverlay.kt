@@ -2526,6 +2526,11 @@ fun StudioOverlay(
                     onSetModal(ActiveModal.NONE)
                 },
                 onScanWatchFolder = ext.onScanWatchFolder,
+                onOpenOnlineBrushes = { onSetModal(ActiveModal.ONLINE_BRUSHES) },
+                onSelectCustomPreset = { presetTuning ->
+                    onUpdateBrush(presetTuning)
+                    onSetModal(ActiveModal.NONE)
+                },
             )
             ActiveModal.BRUSH_STUDIO -> BrushStudioModal(
                 state = state, palette = palette, profile = profile,

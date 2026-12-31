@@ -255,11 +255,26 @@ fun BrushStudioTestPad(
                 }
             }
             if (dabs.isEmpty()) {
+                val previewTint = if (isEraser || tuning.brushId == "clear_water" || tuning.brushId == "water_lift") {
+                    null
+                } else {
+                    Color(colorArgb)
+                }
+                RealisticBrushStrokePreview(
+                    spec = tuningToPreviewSpec(tuning),
+                    isDark = palette.isDark,
+                    accentColor = previewTint,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                )
                 Text(
-                    if (isEraser) "Draw here to test eraser tip & hardness" else "Sketch here with S Pen or finger to test live edits",
-                    fontSize = 11.sp,
+                    if (isEraser) "Draw here to test eraser" else "Sketch here to test live edits",
+                    fontSize = 9.5.sp,
                     color = palette.textSecondary.copy(alpha = 0.72f),
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp),
                 )
             }
         }
@@ -707,14 +722,42 @@ fun BrushFamilyAssignModal(
                 StudioCatalog.ALL_BRUSHES.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         pair.forEach { b ->
-                            StudioChip(
-                                label = b.label,
-                                selected = b.id == currentId,
-                                palette = palette,
-                                onClick = { onAssignSlot(selectedSlot, b.id) },
-                                modifier = Modifier.weight(1f),
-                            )
+                            val selected = b.id == currentId
+                            val strokeCol = if (selected) palette.accent else (if (palette.isDark) Color(0xFFE7E9F0) else Color(0xFF1A1B20))
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) palette.accentSoft else palette.surfaceMuted)
+                                    .border(
+                                        1.dp,
+                                        if (selected) palette.accent else palette.border,
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable { onAssignSlot(selectedSlot, b.id) }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                WebappToolFamilyGlyph(
+                                    family = brushIdToWebappFamily(b.id),
+                                    active = selected,
+                                    accentColor = if (selected) palette.accent else null,
+                                    strokeColor = strokeCol,
+                                    isDark = palette.isDark,
+                                    modifier = Modifier.size(width = 14.dp, height = 24.dp),
+                                )
+                                Text(
+                                    text = b.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) palette.accent else palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -756,12 +799,12 @@ private data class CommunityBrushPack(
 )
 
 private val CURATED_ONLINE_PACKS = listOf(
-    CommunityBrushPack("pack_graphite", "Studio Graphite Pro", "Atelier Collective", "Sketch", "Velvety 4B tilt-shaded sketching pencil with toothy rag grain.", "pencil_4b", 22f, 0.88f, 0.52f, 0.10f, 0.04f, 0.58f, 0f, 6),
-    CommunityBrushPack("pack_botanical", "Botanical Ink & Foliage", "M. Sato", "Nature", "Organic leaf cluster & ink twig stippler with lively scatter.", "foliage", 44f, 0.92f, 0.78f, 0.34f, 0.36f, 0.25f, 0f, 4),
-    CommunityBrushPack("pack_gouache", "Painterly Gouache Set", "Atelier Studio", "Paint", "Opaque matte bristle gouache with Kubelka-Munk wet edge mixing.", "gouache", 48f, 0.95f, 0.62f, 0.14f, 0.05f, 0.42f, 0.38f, 2),
-    CommunityBrushPack("pack_manga", "Manga G-Pen & Halftone", "K. Takahashi", "Ink", "Razor-crisp tapered comic inker with zero bleed and high velocity snap.", "calligraphy", 14f, 1.0f, 0.96f, 0.06f, 0f, 0.05f, 0f, 3),
-    CommunityBrushPack("pack_clouds", "Atmospheric Clouds & Mist", "L. Moreau", "FX", "Soft volumetric cumulus dabber for luminous sky paintings.", "cloud_brush", 74f, 0.42f, 0.18f, 0.26f, 0.28f, 0.18f, 0.22f, 0),
-    CommunityBrushPack("pack_charcoal", "Vine Charcoal Life Study", "Atelier Studio", "Gesture", "Expressive dry willow charcoal for 60-second figure studies.", "charcoal_vine", 38f, 0.82f, 0.35f, 0.14f, 0.10f, 0.72f, 0f, 6),
+    CommunityBrushPack("pack_graphite", "Studio Graphite Pro", "Atelier Collective", "Sketch", "Velvety 4B tilt-shaded sketching pencil with toothy rag grain.", "pencil", 22f, 0.88f, 0.52f, 0.10f, 0.04f, 0.58f, 0f, 6),
+    CommunityBrushPack("pack_botanical", "Botanical Ink & Foliage", "M. Sato", "Nature", "Organic leaf cluster & ink twig stippler with lively scatter.", "brush", 44f, 0.92f, 0.78f, 0.34f, 0.36f, 0.25f, 0f, 4),
+    CommunityBrushPack("pack_gouache", "Painterly Gouache Set", "Atelier Studio", "Paint", "Opaque matte bristle gouache with Kubelka-Munk wet edge mixing.", "acrylic", 48f, 0.95f, 0.62f, 0.14f, 0.05f, 0.42f, 0.38f, 2),
+    CommunityBrushPack("pack_manga", "Manga G-Pen & Halftone", "K. Takahashi", "Ink", "Razor-crisp tapered comic inker with zero bleed and high velocity snap.", "ink", 14f, 1.0f, 0.96f, 0.06f, 0f, 0.05f, 0f, 3),
+    CommunityBrushPack("pack_clouds", "Atmospheric Clouds & Mist", "L. Moreau", "FX", "Soft volumetric cumulus dabber for luminous sky paintings.", "airbrush", 74f, 0.42f, 0.18f, 0.26f, 0.28f, 0.18f, 0.22f, 0),
+    CommunityBrushPack("pack_charcoal", "Vine Charcoal Life Study", "Atelier Studio", "Gesture", "Expressive dry willow charcoal for 60-second figure studies.", "charcoal", 38f, 0.82f, 0.35f, 0.14f, 0.10f, 0.72f, 0f, 6),
 )
 
 /**

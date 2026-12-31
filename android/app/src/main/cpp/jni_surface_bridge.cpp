@@ -213,6 +213,106 @@ void main() {
 }
 )";
 
+// 4-tap hardware-accelerated C2 Cubic B-Spline bicubic upsampler + native full-resolution cotton paper tooth
+// Eliminates bilinear grid diamonds & pixelation on live watercolor washes at any zoom level.
+constexpr const char* kWatercolorFragSrc = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec2 vCanvasPos;
+uniform sampler2D uWcTex;
+uniform vec2 uTexSize;
+uniform int uPaperPreset;
+uniform float uPaperStrength;
+out vec4 fragColor;
+
+float wcHash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float wcValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = wcHash21(i);
+    float b = wcHash21(i + vec2(1.0, 0.0));
+    float c = wcHash21(i + vec2(0.0, 1.0));
+    float d = wcHash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float evalWcPaperTooth(vec2 pos, int preset) {
+    if (preset == 0) {
+        return mix(wcValueNoise(pos * 0.22), wcValueNoise(pos * 0.55), 0.40);
+    } else if (preset == 3 || preset == 4) {
+        float n1 = wcValueNoise(pos * 0.11);
+        float n2 = wcValueNoise(pos * 0.28);
+        float n3 = wcValueNoise(pos * 0.62);
+        return clamp(n1 * 0.45 + n2 * 0.35 + n3 * 0.20, 0.0, 1.0);
+    } else if (preset == 5) {
+        vec2 wp = fract(pos / 12.0);
+        float weave = sin(wp.x * 3.1415926) * sin(wp.y * 3.1415926);
+        return clamp(weave * 0.65 + wcValueNoise(pos * 0.35) * 0.35, 0.0, 1.0);
+    } else {
+        return clamp(wcValueNoise(pos * 0.16) * 0.62 + wcValueNoise(pos * 0.42) * 0.38, 0.0, 1.0);
+    }
+}
+
+vec4 sampleBicubicBSpline(sampler2D tex, vec2 uv, vec2 texSize) {
+    vec2 invSize = 1.0 / max(texSize, vec2(1.0));
+    vec2 texCoords = uv * texSize - 0.5;
+    vec2 fxy = fract(texCoords);
+    vec2 ixy = floor(texCoords);
+
+    vec2 fxy2 = fxy * fxy;
+    vec2 fxy3 = fxy2 * fxy;
+
+    vec2 w0 = (1.0 - 3.0 * fxy + 3.0 * fxy2 - fxy3) * (1.0 / 6.0);
+    vec2 w1 = (4.0 - 6.0 * fxy2 + 3.0 * fxy3) * (1.0 / 6.0);
+    vec2 w2 = (1.0 + 3.0 * fxy + 3.0 * fxy2 - 3.0 * fxy3) * (1.0 / 6.0);
+    vec2 w3 = fxy3 * (1.0 / 6.0);
+
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    vec2 h0 = (w1 / max(g0, vec2(1e-5))) - 0.5 + ixy;
+    vec2 h1 = (w3 / max(g1, vec2(1e-5))) + 1.5 + ixy;
+
+    vec2 uv00 = clamp(h0 * invSize, vec2(0.0), vec2(1.0));
+    vec2 uv10 = clamp(vec2(h1.x, h0.y) * invSize, vec2(0.0), vec2(1.0));
+    vec2 uv01 = clamp(vec2(h0.x, h1.y) * invSize, vec2(0.0), vec2(1.0));
+    vec2 uv11 = clamp(h1 * invSize, vec2(0.0), vec2(1.0));
+
+    vec4 s00 = texture(tex, uv00);
+    vec4 s10 = texture(tex, uv10);
+    vec4 s01 = texture(tex, uv01);
+    vec4 s11 = texture(tex, uv11);
+
+    return mix(mix(s11, s01, g0.x), mix(s10, s00, g0.x), g0.y);
+}
+
+void main() {
+    // Organic sub-texel paper-fiber edge warp so diagonal wash contours hug cotton fibers instead of grid axes
+    float tooth = evalWcPaperTooth(vCanvasPos, uPaperPreset);
+    float toothX = evalWcPaperTooth(vCanvasPos + vec2(2.2, 0.0), uPaperPreset);
+    float toothY = evalWcPaperTooth(vCanvasPos + vec2(0.0, 2.2), uPaperPreset);
+    vec2 fiberWarp = vec2(toothX - tooth, toothY - tooth) * (0.48 / max(uTexSize, vec2(1.0)));
+
+    vec4 col = sampleBicubicBSpline(uWcTex, clamp(vUv + fiberWarp, vec2(0.0), vec2(1.0)), uTexSize);
+    if (col.a <= 0.002) {
+        discard;
+    }
+
+    // Native full-resolution cotton paper tooth granulation modulation (crisp even at 400% zoom)
+    float rough = (uPaperPreset == 4) ? 0.96 : ((uPaperPreset == 3) ? 0.80 : ((uPaperPreset == 0) ? 0.24 : 0.56));
+    float toothAmp = rough * clamp(uPaperStrength + 0.35, 0.25, 1.0) * 0.13;
+    float modFactor = 1.0 + (0.5 - tooth) * toothAmp * (1.0 - col.a * 0.42);
+    float newA = clamp(col.a * modFactor, 0.0, 0.98);
+    float pmScale = newA / max(col.a, 1e-5);
+    fragColor = vec4(clamp(col.rgb * pmScale, vec3(0.0), vec3(newA)), newA);
+}
+)";
+
 constexpr const char* kPaperFragSrc = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -614,6 +714,7 @@ public:
             releaseOffscreenFbos();
             if (backdropProgram_) { glDeleteProgram(backdropProgram_); backdropProgram_ = 0; }
             if (tileProgram_) { glDeleteProgram(tileProgram_); tileProgram_ = 0; }
+            if (watercolorProgram_) { glDeleteProgram(watercolorProgram_); watercolorProgram_ = 0; }
             if (paperProgram_) { glDeleteProgram(paperProgram_); paperProgram_ = 0; }
             if (blendProgram_) { glDeleteProgram(blendProgram_); blendProgram_ = 0; }
             if (guideProgram_) { glDeleteProgram(guideProgram_); guideProgram_ = 0; }
@@ -843,19 +944,34 @@ public:
         };
 
         const auto drawWatercolorOverlayPass = [&]() {
-            if (!hasWcOverlay || wcOverlayTex_ == 0) return;
+            if (!hasWcOverlay || wcOverlayTex_ == 0 || wcTexW_ <= 0 || wcTexH_ <= 0) return;
             glEnable(GL_BLEND);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            glUseProgram(tileProgram_);
-            glUniform2f(tileLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
-            glUniform2f(tileLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
-            glUniform2f(tileLocPan_, panX, panY);
-            glUniform1f(tileLocZoom_, safeZoom);
-            glUniform1f(tileLocRotation_, rotationRad);
-            glUniform1i(tileLocFlipX_, viewFlipX ? 1 : 0);
-            glUniform1i(tileLocTex_, 0);
-            glUniform1f(tileLocOpacity_, 1.0f);
-            glUniform4f(tileLocRect_, 0.0f, 0.0f, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            if (watercolorProgram_ != 0) {
+                glUseProgram(watercolorProgram_);
+                glUniform2f(wcLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+                glUniform2f(wcLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+                glUniform2f(wcLocPan_, panX, panY);
+                glUniform1f(wcLocZoom_, safeZoom);
+                glUniform1f(wcLocRotation_, rotationRad);
+                glUniform1i(wcLocFlipX_, viewFlipX ? 1 : 0);
+                glUniform4f(wcLocRect_, 0.0f, 0.0f, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+                glUniform1i(wcLocTex_, 0);
+                glUniform2f(wcLocTexSize_, static_cast<float>(wcTexW_), static_cast<float>(wcTexH_));
+                glUniform1i(wcLocPaperPreset_, stats.paperPreset);
+                glUniform1f(wcLocPaperStrength_, stats.paperStrength);
+            } else {
+                glUseProgram(tileProgram_);
+                glUniform2f(tileLocViewport_, static_cast<float>(vpW), static_cast<float>(vpH));
+                glUniform2f(tileLocCanvas_, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+                glUniform2f(tileLocPan_, panX, panY);
+                glUniform1f(tileLocZoom_, safeZoom);
+                glUniform1f(tileLocRotation_, rotationRad);
+                glUniform1i(tileLocFlipX_, viewFlipX ? 1 : 0);
+                glUniform1i(tileLocTex_, 0);
+                glUniform1f(tileLocOpacity_, 1.0f);
+                glUniform4f(tileLocRect_, 0.0f, 0.0f, static_cast<float>(stats.canvasWidth), static_cast<float>(stats.canvasHeight));
+            }
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, wcOverlayTex_);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -1238,11 +1354,25 @@ private:
         backdropProgram_ = linkProgram(kScreenVertSrc, kBackdropFragSrc);
         paperProgram_ = linkProgram(kQuadVertSrc, kPaperFragSrc);
         tileProgram_ = linkProgram(kQuadVertSrc, kTileFragSrc);
+        watercolorProgram_ = linkProgram(kQuadVertSrc, kWatercolorFragSrc);
         blendProgram_ = linkProgram(kScreenVertSrc, kBlendFragSrc);
         guideProgram_ = linkProgram(kGuideVertSrc, kGuideFragSrc);
         desatProgram_ = linkProgram(kScreenVertSrc, kDesatFragSrc);
         adjProgram_ = linkProgram(kScreenVertSrc, kAdjFragSrc);
         if (!paperProgram_ || !tileProgram_ || !blendProgram_ || !guideProgram_) return false;
+        if (watercolorProgram_) {
+            wcLocViewport_ = glGetUniformLocation(watercolorProgram_, "uViewport");
+            wcLocCanvas_ = glGetUniformLocation(watercolorProgram_, "uCanvasSize");
+            wcLocPan_ = glGetUniformLocation(watercolorProgram_, "uPan");
+            wcLocZoom_ = glGetUniformLocation(watercolorProgram_, "uZoom");
+            wcLocRotation_ = glGetUniformLocation(watercolorProgram_, "uRotation");
+            wcLocFlipX_ = glGetUniformLocation(watercolorProgram_, "uFlipX");
+            wcLocRect_ = glGetUniformLocation(watercolorProgram_, "uRect");
+            wcLocTex_ = glGetUniformLocation(watercolorProgram_, "uWcTex");
+            wcLocTexSize_ = glGetUniformLocation(watercolorProgram_, "uTexSize");
+            wcLocPaperPreset_ = glGetUniformLocation(watercolorProgram_, "uPaperPreset");
+            wcLocPaperStrength_ = glGetUniformLocation(watercolorProgram_, "uPaperStrength");
+        }
         if (desatProgram_) desatLocTex_ = glGetUniformLocation(desatProgram_, "uTex");
         if (adjProgram_) {
             adjLocTex_ = glGetUniformLocation(adjProgram_, "uTex");
@@ -1347,6 +1477,7 @@ private:
     GLuint backdropProgram_ = 0;
     GLuint paperProgram_ = 0;
     GLuint tileProgram_ = 0;
+    GLuint watercolorProgram_ = 0;
     GLuint blendProgram_ = 0;
     GLuint guideProgram_ = 0;
     GLuint quadVao_ = 0;
@@ -1367,6 +1498,7 @@ private:
     GLuint adjProgram_ = 0;
     GLint adjLocTex_ = -1, adjLocKind_ = -1, adjLocParams_ = -1, adjLocOpacity_ = -1;
     GLint tileLocViewport_ = -1, tileLocCanvas_ = -1, tileLocPan_ = -1, tileLocZoom_ = -1, tileLocRotation_ = -1, tileLocFlipX_ = -1, tileLocRect_ = -1, tileLocTex_ = -1, tileLocOpacity_ = -1;
+    GLint wcLocViewport_ = -1, wcLocCanvas_ = -1, wcLocPan_ = -1, wcLocZoom_ = -1, wcLocRotation_ = -1, wcLocFlipX_ = -1, wcLocRect_ = -1, wcLocTex_ = -1, wcLocTexSize_ = -1, wcLocPaperPreset_ = -1, wcLocPaperStrength_ = -1;
     GLint blendLocDst_ = -1, blendLocSrc_ = -1, blendLocMode_ = -1;
     GLint guideLocViewport_ = -1, guideLocCanvas_ = -1, guideLocPan_ = -1, guideLocZoom_ = -1, guideLocRotation_ = -1, guideLocFlipX_ = -1, guideLocColor_ = -1;
 

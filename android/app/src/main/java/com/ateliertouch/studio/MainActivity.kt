@@ -3271,7 +3271,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val slots = if (savedSlotsRaw.isNullOrBlank()) {
             StudioCatalog.DEFAULT_DOCK_SLOTS
         } else {
-            val parsed = savedSlotsRaw.split(",").map { it.trim() }.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }
+            val parsed = savedSlotsRaw.split(",").map { StudioCatalog.normalizeBrushId(it) }.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }
             if (parsed.size == 5) parsed else StudioCatalog.DEFAULT_DOCK_SLOTS
         }
         val activeSlot = prefs.getInt(KEY_ACTIVE_DOCK_IDX, 0).coerceIn(0, 4)
@@ -3302,20 +3302,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         val opNotchesRaw = prefs.getString(KEY_OPACITY_NOTCHES, null)
         val opNotches = opNotchesRaw?.split(",")?.mapNotNull { it.toFloatOrNull() }?.take(4)?.ifEmpty { null }
             ?: listOf(0.25f, 0.50f, 0.85f)
-        val normalizeBrushId: (String) -> String = { raw ->
-            when (raw.trim()) {
-                "rotring" -> "pen"
-                "watercolor" -> "water"
-                "oil_paint" -> "oil"
-                "calligraphy" -> "ink"
-                else -> raw.trim()
-            }
-        }
         val favsRaw = prefs.getString(KEY_FAV_BRUSHES, null)
-        val favs = favsRaw?.split(",")?.map(normalizeBrushId)?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.distinct()?.ifEmpty { null }
+        val favs = favsRaw?.split(",")?.map { StudioCatalog.normalizeBrushId(it) }?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.distinct()?.ifEmpty { null }
             ?: listOf("pencil", "pen", "marker", "water", "oil", "eraser")
         val pcRaw = prefs.getString(KEY_PENCIL_CASE_SLOTS, null)
-        val pcSlots = pcRaw?.split(",")?.map(normalizeBrushId)?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.distinct()?.take(6)?.takeIf { it.size == 6 }
+        val pcSlots = pcRaw?.split(",")?.map { StudioCatalog.normalizeBrushId(it) }?.filter { StudioCatalog.BRUSH_BY_ID.containsKey(it) }?.distinct()?.take(6)?.takeIf { it.size == 6 }
             ?: listOf("pencil", "pen", "marker", "ink", "water", "eraser")
         val railOffsetY = prefs.getFloat(KEY_RAIL_OFFSET_Y, 0f).coerceIn(-130f, 110f)
         val uiScaleModeName = prefs.getString(KEY_UI_SCALE_MODE, UiScaleMode.AUTO.name)
@@ -4388,6 +4379,20 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             performSubtleHaptic(surfaceView)
             uiState.update { cur ->
                 val base = StudioCatalog.getBrush(variant.parentBrushId)
+                val nextEraserStyle = when (variant.id) {
+                    "eraser_hard" -> NativeEngineBridge.ERASER_HARD_CLEAN
+                    "eraser_soft" -> NativeEngineBridge.ERASER_SOFT_AIRBRUSH
+                    "eraser_kneaded" -> NativeEngineBridge.ERASER_KNEADED_RUBBER
+                    "eraser_grain" -> NativeEngineBridge.ERASER_TEXTURED_GRAIN
+                    else -> cur.eraserStyle
+                }
+                val nextBlendSub = when (variant.id) {
+                    "blend_smudge" -> NativeEngineBridge.BLEND_SUB_SMUDGE
+                    "blend_soften" -> NativeEngineBridge.BLEND_SUB_SOFTEN
+                    "blend_water" -> NativeEngineBridge.BLEND_SUB_WATER
+                    "blend_grain" -> NativeEngineBridge.BLEND_SUB_GRAIN_RUB
+                    else -> cur.blendSubMode
+                }
                 val tuned = BrushTuningState(
                     brushId = base.id,
                     size = (base.defaultSize * variant.sizeScale).coerceIn(1f, 500f),
@@ -4411,11 +4416,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     toolMode = ToolMode.BRUSH,
                     activeBrush = tuned,
                     activeVariantId = variant.id,
+                    eraserStyle = nextEraserStyle,
+                    blendSubMode = nextBlendSub,
                     perBrushTuning = cur.perBrushTuning + (base.id to tuned),
                 )
             }
             savePreferences()
-            showToast("Variant: ${variant.label}")
+            showToast(variant.label)
         },
         onSelectImportedAbrBrush = { abr -> selectImportedAbrBrush(abr) },
         onImportPendingWatchFiles = { importPendingWatchFiles() },

@@ -519,14 +519,19 @@ fun QuickBrushStripBar(
     onClose: () -> Unit,
 ) {
     var tab by remember { mutableStateOf("favorites") }
+    val starterFallback = remember { listOf("pencil", "ink", "water", "brush", "oil", "airbrush") }
     val activeList = remember(tab, favoriteIds, recentIds) {
-        val raw = if (tab == "favorites") favoriteIds else recentIds
-        raw.map { StudioCatalog.getBrush(it).id }.distinct()
+        val raw = if (tab == "favorites") {
+            favoriteIds.ifEmpty { starterFallback }
+        } else {
+            recentIds
+        }
+        raw.map { StudioCatalog.normalizeBrushId(it) }.distinct()
     }
 
     Column(
         modifier = Modifier
-            .widthIn(min = 280.dp, max = 380.dp)
+            .widthIn(min = 280.dp, max = 388.dp)
             .shadow(16.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
             .background(palette.panelStrong)
@@ -562,7 +567,7 @@ fun QuickBrushStripBar(
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
-                        "Favorites (${favoriteIds.size})",
+                        if (favoriteIds.isNotEmpty()) "Favorites (${favoriteIds.size})" else "Favorites",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (tab == "favorites") palette.textPrimary else palette.textSecondary,
@@ -616,10 +621,10 @@ fun QuickBrushStripBar(
             }
         }
 
-        // Brush Cards Strip with drawn icon + 1-tap Star pin toggle
+        // Clean 84dp Webapp-style Tool Cards with WebappToolFamilyGlyph + Star Pin
         if (activeList.isEmpty()) {
             Text(
-                text = if (tab == "favorites") "Tap a star on any recent brush to pin it here." else "Start sketching to build your recent brushes.",
+                text = "Start sketching to build your recent brushes.",
                 fontSize = 11.sp,
                 color = palette.textSecondary,
                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
@@ -627,58 +632,64 @@ fun QuickBrushStripBar(
         } else {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 activeList.forEach { id ->
                     val b = StudioCatalog.getBrush(id)
                     val selected = activeBrushId == b.id
-                    val isFav = favoriteIds.contains(b.id)
-                    Column(
+                    val isFav = favoriteIds.any { StudioCatalog.normalizeBrushId(it) == b.id }
+                    val strokeColor = if (selected) palette.accent else (if (palette.isDark) Color(0xFFE7E9F0) else Color(0xFF1A1B20))
+                    Box(
                         modifier = Modifier
-                            .width(86.dp)
-                            .clip(RoundedCornerShape(13.dp))
+                            .width(84.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) palette.accentSoft else palette.surfaceMuted)
                             .border(
                                 width = if (selected) 1.5.dp else 1.dp,
                                 color = if (selected) palette.accent else palette.border,
-                                shape = RoundedCornerShape(13.dp),
+                                shape = RoundedCornerShape(14.dp),
                             )
                             .clickable { onSelectBrush(b.id) }
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable { onToggleFavorite(b.id) },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            BrushCategoryMiniIcon(
-                                brushId = b.id,
-                                color = if (selected) palette.accent else palette.textPrimary,
-                                modifier = Modifier.size(16.dp),
+                            StarGlyph(
+                                filled = isFav,
+                                color = if (isFav) palette.accent else palette.textSecondary.copy(alpha = 0.50f),
+                                modifier = Modifier.size(11.5.dp),
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onToggleFavorite(b.id) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                StarGlyph(
-                                    filled = isFav,
-                                    color = if (isFav) palette.accent else palette.textSecondary.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(13.dp),
-                                )
-                            }
                         }
-                        Text(
-                            text = b.label,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) palette.accent else palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            WebappToolFamilyGlyph(
+                                family = brushIdToWebappFamily(b.id),
+                                active = selected,
+                                accentColor = if (selected) palette.accent else null,
+                                strokeColor = strokeColor,
+                                isDark = palette.isDark,
+                                modifier = Modifier.size(width = 19.dp, height = 34.dp),
+                            )
+                            Text(
+                                text = b.shortLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) palette.accent else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
