@@ -1754,8 +1754,8 @@ internal fun presetToPreviewSpec(preset: BrushVariantPreset): BrushStrokePreview
         angleDeg = preset.angleDeg ?: base.defaultAngleDeg,
         scatter = preset.scatter ?: base.defaultScatter,
         wetMix = preset.defaultWetMix,
-        granulationDensity = preset.granulationDensity,
-        wetEdgeBleedRadius = preset.wetEdgeBleedRadius,
+        granulationDensity = preset.granulationDensity ?: base.defaultGranulationDensity,
+        wetEdgeBleedRadius = preset.wetEdgeBleedRadius ?: base.defaultWetEdgeBleedRadius,
         seed = preset.id.hashCode(),
     )
 }
