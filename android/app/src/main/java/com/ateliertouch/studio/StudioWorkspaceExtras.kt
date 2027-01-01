@@ -268,7 +268,7 @@ fun DesktopStudioRail(
     onFitCanvas: () -> Unit,
 ) {
     val symActive = state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF
-    val collabActive = state.collabRoom.connected
+    val collabActive = state.collabRoom.session.isActive
     val rulerActive = state.precisionDrafting.mode != PrecisionDraftingMode.OFF
 
     Column(
@@ -377,7 +377,12 @@ fun DesktopStudioRail(
         RailIconBtn(
             active = collabActive || state.activeModal == ActiveModal.COLLAB_ROOM,
             palette = palette,
-            dotColor = if (collabActive) Color(0xFF10B981) else null,
+            dotColor = when {
+                state.collabRoom.session.isConnected -> Color(0xFF10B981)
+                state.collabRoom.session.isReconnecting -> Color(0xFFF59E0B)
+                collabActive -> Color(0xFF38BDF8)
+                else -> null
+            },
             onClick = { onOpenModal(ActiveModal.COLLAB_ROOM) },
         ) { c -> UsersGlyph(c, Modifier.size(17.dp)) }
 

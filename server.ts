@@ -1597,6 +1597,7 @@ async function createServer() {
     operations: CollabOp[];
     opIds: Set<string>;
     messages: CollabChatMessage[];
+    maxParticipants: number;
     msgIds: Set<string>;
     emptySince: number | null;
   }
@@ -1932,6 +1933,10 @@ async function createServer() {
           const canvasHeight = Number.isFinite(h) ? Math.min(4096, Math.max(256, Math.round(h))) : 1200;
           const bgMode =
             typeof msg.bgMode === 'string' && msg.bgMode.length <= 24 ? msg.bgMode : '#FFFFFF';
+          const reqMax = Number(msg.maxPeers);
+          const roomMaxParticipants = Number.isFinite(reqMax)
+            ? Math.min(MAX_ROOM_PARTICIPANTS, Math.max(2, Math.round(reqMax)))
+            : MAX_ROOM_PARTICIPANTS;
           room = {
             roomCode,
             hostId: requestedClientId,
@@ -1946,6 +1951,7 @@ async function createServer() {
             operations: [],
             opIds: new Set(),
             messages: [],
+            maxParticipants: roomMaxParticipants,
             msgIds: new Set(),
             emptySince: null,
           };
@@ -1961,11 +1967,11 @@ async function createServer() {
           });
           return;
         }
-        if (!existingSlot && room.participants.size >= MAX_ROOM_PARTICIPANTS) {
+        if (!existingSlot && room.participants.size >= room.maxParticipants) {
           sendWsJson(ws, {
             type: 'room:error',
             code: 'ROOM_FULL',
-            message: `This shared canvas room already has ${MAX_ROOM_PARTICIPANTS} artists connected.`,
+            message: `This shared canvas room already has ${room.maxParticipants} artists connected.`,
           });
           return;
         }
@@ -2006,7 +2012,7 @@ async function createServer() {
           selfColor: assignedColor,
           hostId: room.hostId,
           roomLocked: room.locked,
-          maxParticipants: MAX_ROOM_PARTICIPANTS,
+          maxParticipants: room.maxParticipants,
           canvasWidth: room.canvasWidth,
           canvasHeight: room.canvasHeight,
           bgMode: room.bgMode,
@@ -2151,6 +2157,69 @@ async function createServer() {
             size: Number.isFinite(size) ? Math.max(0.5, Math.min(1024, size)) : 12,
             opacity: Number.isFinite(opacity) ? Math.max(0.02, Math.min(1, opacity)) : 1,
             points,
+          },
+          sender.clientId
+        );
+        return;
+      }
+
+      if (msg.type === 'stroke_batch') {
+        const batchId = typeof msg.batchId === 'string' ? msg.batchId.slice(0, 48) : `sb_${Date.now()}`;
+        const layerId = Number.isFinite(Number(msg.layerId)) ? Math.round(Number(msg.layerId)) : -1;
+        const brushId = typeof msg.brushId === 'string' ? msg.brushId.slice(0, 32) : 'pen';
+        const color = sanitizeHexColor(msg.color) ?? '#141418';
+        const size = Number(msg.size);
+        const opacity = Number(msg.opacity);
+        const hardness = Number(msg.hardness);
+        const ptsRaw = Array.isArray(msg.points) ? msg.points.slice(0, 128) : [];
+        const points = ptsRaw
+          .map((pt) => {
+            const p = pt as { x?: unknown; y?: unknown; p?: unknown; pressure?: unknown };
+            return {
+              x: Number(p?.x),
+              y: Number(p?.y),
+              p: Number(p?.p ?? p?.pressure ?? 0.7),
+            };
+          })
+          .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+        if (points.length === 0) return;
+
+        broadcastToRoom(
+          room,
+          {
+            type: 'stroke_batch',
+            clientId: sender.clientId,
+            batchId,
+            layerId,
+            brushId,
+            color,
+            size: Number.isFinite(size) ? Math.max(0.5, Math.min(512, size)) : 14,
+            opacity: Number.isFinite(opacity) ? Math.max(0.02, Math.min(1, opacity)) : 0.9,
+            hardness: Number.isFinite(hardness) ? Math.max(0.05, Math.min(1, hardness)) : 0.8,
+            ts: Date.now(),
+            points,
+          },
+          sender.clientId
+        );
+        return;
+      }
+
+      if (msg.type === 'tile_dirty') {
+        const layerId = Number.isFinite(Number(msg.layerId)) ? Math.round(Number(msg.layerId)) : -1;
+        const tileX = Number(msg.tileX);
+        const tileY = Number(msg.tileY);
+        const tileSize = Number(msg.tileSize);
+        if (!Number.isFinite(tileX) || !Number.isFinite(tileY)) return;
+        broadcastToRoom(
+          room,
+          {
+            type: 'tile_dirty',
+            clientId: sender.clientId,
+            layerId,
+            tileX: Math.max(0, Math.min(64, Math.round(tileX))),
+            tileY: Math.max(0, Math.min(64, Math.round(tileY))),
+            tileSize: Number.isFinite(tileSize) ? Math.max(64, Math.min(1024, Math.round(tileSize))) : 256,
+            rev: Date.now(),
           },
           sender.clientId
         );

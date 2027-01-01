@@ -150,8 +150,12 @@ data class StudioExtendedCallbacks(
     val onCloudDeleteArtwork: (String) -> Unit = {},
     val onCollabUpdateConfig: (String, String, String) -> Unit = { _, _, _ -> },
     val onCollabConnect: (String, String, String) -> Unit = { _, _, _ -> },
+    val onCollabHost: (String, String, String) -> Unit = { _, _, _ -> },
+    val onCollabJoin: (String, String, String) -> Unit = { _, _, _ -> },
+    val onCollabReconnect: () -> Unit = {},
     val onCollabDisconnect: () -> Unit = {},
     val onCollabSendChat: (String) -> Unit = {},
+    val onCollabToast: (String) -> Unit = {},
     // Toolbar Parity Callbacks
     val onToggleTopBarCollapsed: () -> Unit = {},
     val onToggleTopDropdown: () -> Unit = {},
@@ -609,23 +613,28 @@ fun StudioOverlay(
             activePing = state.collabRoom.activePing,
         )
 
-        // Compact Floating Live Collab HUD Pill when connected
-        if (state.collabRoom.connected && !state.fullscreenUiHidden && !state.cleanMode && state.activeModal == ActiveModal.NONE) {
-            CollabLiveHudPill(
+        // Compact Non-Blocking Draw Together Status Pill (Connected / Connecting / Reconnecting)
+        AnimatedVisibility(
+            visible = state.collabRoom.session.isActive && !state.fullscreenUiHidden && !state.cleanMode && state.activeModal == ActiveModal.NONE,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .statusBarsPadding()
+                .padding(top = if (state.reference.visible && state.reference.traceMode) 118.dp else 60.dp),
+        ) {
+            DrawTogetherStatusPill(
                 state = state.collabRoom,
                 palette = palette,
-                onOpenRoom = { onSetModal(ActiveModal.COLLAB_ROOM) },
+                onOpenSheet = { onSetModal(ActiveModal.COLLAB_ROOM) },
                 onToggleBroadcast = {
                     ext.onCollabUpdateOptions(
                         state.collabRoom.copy(broadcastMyStrokes = !state.collabRoom.broadcastMyStrokes),
                     )
                 },
                 onPingCanvas = ext.onCollabSendPing,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .displayCutoutPadding()
-                    .statusBarsPadding()
-                    .padding(top = if (state.reference.visible && state.reference.traceMode) 118.dp else 60.dp),
+                modifier = Modifier,
             )
         }
 
@@ -779,7 +788,7 @@ fun StudioOverlay(
                     } else {
                         MoreDotsGlyph(palette.textPrimary)
                     }
-                    if (!centerOpen && (state.availableUpdate != null || topGuidesActive || state.collabRoom.connected)) {
+                    if (!centerOpen && (state.availableUpdate != null || topGuidesActive || state.collabRoom.session.isActive)) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -788,7 +797,9 @@ fun StudioOverlay(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        state.collabRoom.connected -> Color(0xFF10B981)
+                                        state.collabRoom.session.isConnected -> Color(0xFF10B981)
+                                        state.collabRoom.session.isReconnecting -> Color(0xFFF59E0B)
+                                        state.collabRoom.session.isActive -> Color(0xFF38BDF8)
                                         topGuidesActive -> if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
                                         else -> palette.accent
                                     }
@@ -2921,17 +2932,22 @@ fun StudioOverlay(
                 onDeleteArtwork = ext.onCloudDeleteArtwork,
                 onDismiss = { onSetModal(ActiveModal.NONE) },
             )
-            ActiveModal.COLLAB_ROOM -> CollabRoomModal(
+            ActiveModal.COLLAB_ROOM -> DrawTogetherSheet(
                 state = state.collabRoom,
                 palette = palette,
                 onUpdateConfig = ext.onCollabUpdateConfig,
-                onConnect = ext.onCollabConnect,
+                onHostRoom = ext.onCollabHost,
+                onJoinRoom = ext.onCollabJoin,
+                onReconnect = ext.onCollabReconnect,
                 onDisconnect = ext.onCollabDisconnect,
                 onSendChat = ext.onCollabSendChat,
-                onDismiss = { onSetModal(ActiveModal.NONE) },
                 onUpdateOptions = ext.onCollabUpdateOptions,
                 onSendPing = ext.onCollabSendPing,
                 onClearChat = ext.onCollabClearChat,
+                onDismiss = { onSetModal(ActiveModal.NONE) },
+                hapticsEnabled = state.hapticsEnabled,
+                onNotifyToast = ext.onCollabToast,
+                modifier = Modifier,
             )
             ActiveModal.NONE -> Unit
         }
@@ -4551,7 +4567,11 @@ private fun RightStudioDrawer(
                         }
                     }
 
-                    // Custom Pixel Dimensions Resize
+                    // Custom Pixel Dimensions Resize with Aspect Ratio Lock
+                    var lockCanvasRatio by remember { mutableStateOf(false) }
+                    val canvasAspect = remember(state.snapshot.canvasWidth, state.snapshot.canvasHeight) {
+                        state.snapshot.canvasWidth.toFloat() / state.snapshot.canvasHeight.coerceAtLeast(1).toFloat()
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4561,7 +4581,20 @@ private fun RightStudioDrawer(
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("Custom Size (512–4096)", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Custom Size (256–4096)", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                            StudioChip(
+                                label = if (lockCanvasRatio) "Ratio Locked" else "Free Ratio",
+                                selected = lockCanvasRatio,
+                                palette = palette,
+                                onClick = { lockCanvasRatio = !lockCanvasRatio },
+                                modifier = Modifier,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -4577,7 +4610,14 @@ private fun RightStudioDrawer(
                             ) {
                                 BasicTextField(
                                     value = customW,
-                                    onValueChange = { raw -> customW = raw.filter { it.isDigit() }.take(4) },
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(4)
+                                        customW = digits
+                                        val parsed = digits.toIntOrNull()
+                                        if (lockCanvasRatio && parsed != null && parsed > 0) {
+                                            customH = (parsed / canvasAspect).roundToInt().coerceIn(256, 4096).toString()
+                                        }
+                                    },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
@@ -4589,11 +4629,11 @@ private fun RightStudioDrawer(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(palette.panelStrong)
                                     .border(1.dp, palette.border, RoundedCornerShape(8.dp))
-                                    .clickable {
+                                    .clickable(onClick = {
                                         val tmp = customW
                                         customW = customH
                                         customH = tmp
-                                    }
+                                    })
                                     .padding(horizontal = 7.dp, vertical = 5.dp),
                             ) {
                                 Text("⇄", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
@@ -4608,7 +4648,14 @@ private fun RightStudioDrawer(
                             ) {
                                 BasicTextField(
                                     value = customH,
-                                    onValueChange = { raw -> customH = raw.filter { it.isDigit() }.take(4) },
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(4)
+                                        customH = digits
+                                        val parsed = digits.toIntOrNull()
+                                        if (lockCanvasRatio && parsed != null && parsed > 0) {
+                                            customW = (parsed * canvasAspect).roundToInt().coerceIn(256, 4096).toString()
+                                        }
+                                    },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
@@ -4621,13 +4668,13 @@ private fun RightStudioDrawer(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(palette.accent)
-                                .clickable {
-                                    val w = (customW.toIntOrNull() ?: state.snapshot.canvasWidth).coerceIn(512, 4096)
-                                    val h = (customH.toIntOrNull() ?: state.snapshot.canvasHeight).coerceIn(512, 4096)
+                                .clickable(onClick = {
+                                    val w = (customW.toIntOrNull() ?: state.snapshot.canvasWidth).coerceIn(256, 4096)
+                                    val h = (customH.toIntOrNull() ?: state.snapshot.canvasHeight).coerceIn(256, 4096)
                                     customW = w.toString()
                                     customH = h.toString()
                                     onResizeCanvas(w, h)
-                                }
+                                })
                                 .padding(vertical = 7.dp),
                             contentAlignment = Alignment.Center,
                         ) {

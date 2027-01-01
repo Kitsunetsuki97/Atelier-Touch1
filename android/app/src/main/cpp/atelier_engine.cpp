@@ -1010,14 +1010,28 @@ void AtelierEngine::stampDabLocked(
     if (mode == BrushMode::Watercolor) {
         const float localWater = watercolorSim_.sampleWaterAtDoc(cx, cy);
         if (localWater > 0.045f || brushParams_.wetMix >= 0.25f) {
+            const float effWcSpacing = clampf(
+                std::max(0.5f / std::max(0.5f, stroke_.baseSize), stroke_.spacing),
+                0.02f,
+                1.0f
+            );
+            // Spacing-compensated fluid injection keeps single strokes luminous & translucent while re-passes glaze richly
+            const float wcSpacingFlow = clampf(std::sqrt(effWcSpacing) * 0.58f, 0.14f, 0.46f);
+            const float flowClamped = clampf(brushParams_.flow, 0.15f, 1.0f);
             const float wetness = localWater > 0.045f
                 ? clampf(std::max(brushParams_.wetMix, 0.78f), 0.45f, 1.0f)
                 : clampf(0.28f + brushParams_.wetMix * 0.68f, 0.22f, 0.96f);
+            const float targetLoad = clampf(alpha * flowClamped * 1.12f, 0.08f, 0.94f);
+            const float granDensity = clampf(brushParams_.granulationDensity, 0.0f, 1.0f);
+            const float bleedRadius = clampf(brushParams_.wetEdgeBleedRadius, 0.0f, 1.0f);
             watercolorSim_.injectPigmentDab(
-                cx, cy, radius * 1.02f,
+                cx, cy, radius * 1.04f,
                 srcR, srcG, srcB,
-                alpha * clampf(brushParams_.flow, 0.15f, 1.0f),
-                wetness
+                alpha * flowClamped * wcSpacingFlow,
+                wetness,
+                targetLoad,
+                granDensity,
+                bleedRadius
             );
             ++totalDabsStamped_;
             ++stroke_.dabCount;
@@ -1195,9 +1209,9 @@ void AtelierEngine::stampDabLocked(
                         falloff = 1.0f - smoothstep(innerEdge, 1.0f, normDist);
                     }
 
-                    // Watercolor capillary edge pigment bloom
+                    // Gentle watercolor capillary edge bloom for low-wetness dry-glaze strokes
                     if (mode == BrushMode::Watercolor) {
-                        const float edgeRing = 1.0f + 0.36f * smoothstep(0.62f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
+                        const float edgeRing = 1.0f + 0.14f * smoothstep(0.64f, 0.88f, normDist) * (1.0f - smoothstep(0.88f, 1.0f, normDist));
                         falloff *= edgeRing;
                     }
                     // Multi-Bristle Reservoir modulation for Oil, Acrylic & Bristle Spread fan
@@ -1468,6 +1482,10 @@ bool AtelierEngine::beginStrokeEx(
     }
     stroke_.histCount = 1;
 
+    if (mode == BrushMode::Watercolor || mode == BrushMode::ClearWater) {
+        watercolorSim_.beginStroke();
+    }
+
     const uint8_t srcR = static_cast<uint8_t>((argb >> 16) & 0xFFu);
     const uint8_t srcG = static_cast<uint8_t>((argb >> 8) & 0xFFu);
     const uint8_t srcB = static_cast<uint8_t>(argb & 0xFFu);
@@ -1483,7 +1501,7 @@ bool AtelierEngine::beginStrokeEx(
         case BrushMode::Charcoal:
         case BrushMode::Pastel:      sizeP = 0.34f + 0.66f * p; opP = 0.24f + 0.76f * std::pow(p, 0.88f); break;
         case BrushMode::Airbrush:    sizeP = 0.55f + 0.45f * p; opP = 0.18f + 0.82f * p; break;
-        case BrushMode::Watercolor:  sizeP = 0.42f + 0.58f * p; opP = 0.32f + 0.68f * p; break;
+        case BrushMode::Watercolor:  sizeP = 0.36f + 0.64f * p; opP = 0.26f + 0.74f * std::pow(p, 0.85f); break;
         case BrushMode::Oil:
         case BrushMode::Acrylic:     sizeP = 0.38f + 0.62f * p; opP = 0.54f + 0.46f * p; break;
         case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * p; opP = 0.50f + 0.50f * p; break;
@@ -1670,7 +1688,7 @@ int32_t AtelierEngine::moveStroke(
             case BrushMode::Charcoal:
             case BrushMode::Pastel:      sizeP = 0.34f + 0.66f * pp; opP = 0.24f + 0.76f * std::pow(pp, 0.88f); break;
             case BrushMode::Airbrush:    sizeP = 0.55f + 0.45f * pp; opP = 0.18f + 0.82f * pp; break;
-            case BrushMode::Watercolor:  sizeP = 0.42f + 0.58f * pp; opP = 0.32f + 0.68f * pp; break;
+            case BrushMode::Watercolor:  sizeP = 0.36f + 0.64f * pp; opP = 0.26f + 0.74f * std::pow(pp, 0.85f); break;
             case BrushMode::Oil:
             case BrushMode::Acrylic:     sizeP = 0.38f + 0.62f * pp; opP = 0.54f + 0.46f * pp; break;
             case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * pp; opP = 0.50f + 0.50f * pp; break;
@@ -3729,6 +3747,13 @@ bool AtelierEngine::stepWatercolorSim(int32_t substeps) {
 void AtelierEngine::setWatercolorFlowPaused(bool paused) {
     std::lock_guard<std::mutex> lock(mutex_);
     watercolorSim_.setPaused(paused);
+}
+
+void AtelierEngine::setWatercolorPhysics(float granulationDensity, float wetEdgeBleedRadius) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    brushParams_.granulationDensity = clampf(granulationDensity, 0.0f, 1.0f);
+    brushParams_.wetEdgeBleedRadius = clampf(wetEdgeBleedRadius, 0.0f, 1.0f);
+    watercolorSim_.setWatercolorPhysics(brushParams_.granulationDensity, brushParams_.wetEdgeBleedRadius);
 }
 
 bool AtelierEngine::isWatercolorFlowActive() const {

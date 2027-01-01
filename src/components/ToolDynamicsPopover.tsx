@@ -1761,6 +1761,85 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                     );
                   })}
                 </div>
+
+                {!isEraser && (
+                  <div className="space-y-1.5 pt-1 border-t border-black/[0.06]">
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <span className="font-medium text-[#52525E]">Quick Flow Rate</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#E85D3F]">
+                        {Math.round((settings.opacity ?? 0.9) * 100)}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { label: '25%', val: 0.25 },
+                        { label: '55%', val: 0.55 },
+                        { label: '80%', val: 0.8 },
+                        { label: '100%', val: 1.0 },
+                      ].map((p) => {
+                        const active = Math.abs((settings.opacity ?? 0.9) - p.val) < 0.06;
+                        return (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => onUpdateSettings({ opacity: p.val })}
+                            className={`min-h-[28px] rounded-lg border text-[10.5px] font-mono tabular-nums font-semibold transition ${
+                              active
+                                ? 'bg-[#E85D3F]/14 border-[#E85D3F]/65 text-[#141418]'
+                                : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10.5px] pt-0.5">
+                      <span className="font-medium text-[#52525E]">Quick Wetness</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#0284C7]">
+                        {Math.round((settings.wetness ?? 0) * 100)}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { label: 'Dry', val: 0.0, km: false },
+                        { label: 'Damp', val: 0.38, km: true },
+                        { label: 'Wet', val: 0.78, km: true },
+                        { label: 'Soak', val: 0.96, km: true },
+                      ].map((p) => {
+                        const w = settings.wetness ?? 0;
+                        const active =
+                          p.label === 'Dry'
+                            ? w < 0.14
+                            : p.label === 'Damp'
+                              ? w >= 0.14 && w <= 0.56
+                              : p.label === 'Wet'
+                                ? w > 0.56 && w < 0.89
+                                : w >= 0.89;
+                        return (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({
+                                wetness: p.val,
+                                ...(p.km ? { pigmentMixing: true } : {}),
+                              })
+                            }
+                            className={`min-h-[28px] rounded-lg border text-[10.5px] font-semibold transition ${
+                              active
+                                ? 'bg-[#0284C7]/14 border-[#0284C7]/60 text-[#0369A1]'
+                                : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 1-Tap Stroke Feel Presets */}
@@ -1819,11 +1898,108 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 </div>
               )}
 
-              {modeProfile.showStrokeSmoothing && (
-                <div className="grid grid-cols-2 gap-3">
+              {/* Dedicated StreamLine & Stabilization Card for Ultra-Smooth Ink Lines */}
+              <div className="p-2.5 rounded-2xl bg-[#F6F7F9] border border-black/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-[#141418] leading-tight">
+                      StreamLine &amp; Stabilization
+                    </div>
+                    <div className="text-[9.5px] text-[#646472] leading-tight">
+                      Ultra-smooth ink curves &amp; tremor control
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          streamline: 0.78,
+                          ropeStabilization: 0.45,
+                          smoothing: 0.65,
+                          stabilizerMode: 'constant',
+                        })
+                      }
+                      aria-pressed={
+                        (settings.streamline ?? 0) >= 0.72 &&
+                        (settings.ropeStabilization ?? 0) >= 0.38
+                      }
+                      className={`h-6 px-2 rounded-lg border text-[10px] font-semibold transition whitespace-nowrap active:scale-95 ${
+                        (settings.streamline ?? 0) >= 0.72 &&
+                        (settings.ropeStabilization ?? 0) >= 0.38
+                          ? 'bg-[#E85D3F] border-[#E85D3F] text-white'
+                          : 'bg-white hover:bg-black/[0.04] border-black/10 text-[#141418]'
+                      }`}
+                    >
+                      Ultra Ink
+                    </button>
+                    {((settings.streamline ?? 0) > 0.01 ||
+                      (settings.ropeStabilization ?? 0) > 0.01) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            streamline: 0,
+                            ropeStabilization: 0,
+                            smoothing: 0.15,
+                          })
+                        }
+                        className="h-6 px-1.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[10px] font-medium text-[#52525E] hover:text-[#141418] transition"
+                      >
+                        Off
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E] font-medium">StreamLine</span>
+                    <span className="font-mono tabular-nums text-[#E85D3F] font-semibold">
+                      {Math.round((settings.streamline ?? 0) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round((settings.streamline ?? 0) * 100)}
+                    onChange={(e) =>
+                      onUpdateSettings({ streamline: Number(e.target.value) / 100 })
+                    }
+                    aria-label="StreamLine ink smoothing"
+                    className="w-full studio-slider h-6"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <span className="text-[#52525E] font-medium">Stabilization</span>
+                    <span className="font-mono tabular-nums text-[#E85D3F] font-semibold">
+                      {computeRopeScreenPx(settings.ropeStabilization ?? 0) > 0
+                        ? `${Math.round((settings.ropeStabilization ?? 0) * 100)}% · ${computeRopeScreenPx(
+                            settings.ropeStabilization ?? 0
+                          )}px`
+                        : '0%'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round((settings.ropeStabilization ?? 0) * 100)}
+                    onChange={(e) =>
+                      onUpdateSettings({ ropeStabilization: Number(e.target.value) / 100 })
+                    }
+                    aria-label="Stabilization pull-string strength"
+                    className="w-full studio-slider h-6"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-0.5 items-center">
                   <div>
-                    <div className="flex items-center justify-between text-[11px] mb-0.5">
-                      <span className="text-[#52525E]">Smoothing</span>
+                    <div className="flex items-center justify-between text-[10.5px] mb-0.5">
+                      <span className="text-[#52525E]">Curve Smooth</span>
                       <span className="font-mono tabular-nums text-[#E85D3F]">
                         {Math.round((settings.smoothing ?? 0.35) * 100)}%
                       </span>
@@ -1837,57 +2013,40 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                         onUpdateSettings({ smoothing: Number(e.target.value) / 100 })
                       }
                       aria-label="Line curve smoothing"
-                      className="w-full studio-slider h-6"
+                      className="w-full studio-slider h-5"
                     />
                   </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-[11px] mb-0.5">
-                      <span className="text-[#52525E]">StreamLine</span>
-                      <span className="font-mono tabular-nums text-[#E85D3F]">
-                        {Math.round(settings.streamline * 100)}%
-                      </span>
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] text-[#52525E]">Response</div>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-black/[0.05]">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ stabilizerMode: 'constant' })}
+                        aria-pressed={(settings.stabilizerMode ?? 'constant') === 'constant'}
+                        className={`h-6 rounded-md text-[10px] font-semibold transition ${
+                          (settings.stabilizerMode ?? 'constant') === 'constant'
+                            ? 'bg-white text-[#141418] shadow-xs'
+                            : 'text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        Steady
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ stabilizerMode: 'fast-strokes' })}
+                        aria-pressed={settings.stabilizerMode === 'fast-strokes'}
+                        className={`h-6 rounded-md text-[10px] font-semibold transition ${
+                          settings.stabilizerMode === 'fast-strokes'
+                            ? 'bg-white text-[#141418] shadow-xs'
+                            : 'text-[#52525E] hover:text-[#141418]'
+                        }`}
+                      >
+                        Fast
+                      </button>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round(settings.streamline * 100)}
-                      onChange={(e) =>
-                        onUpdateSettings({ streamline: Number(e.target.value) / 100 })
-                      }
-                      aria-label="StreamLine stabilization"
-                      className="w-full studio-slider h-6"
-                    />
                   </div>
                 </div>
-              )}
-
-              {modeProfile.showRopeStabilizer && (
-                <div>
-                  <div className="flex items-center justify-between text-[11px] mb-0.5">
-                    <span className="text-[#52525E]">Rope Tether</span>
-                    <span className="font-mono tabular-nums text-[#E85D3F]">
-                      {computeRopeScreenPx(settings.ropeStabilization ?? 0) > 0
-                        ? `${Math.round((settings.ropeStabilization ?? 0) * 100)}% · ${computeRopeScreenPx(
-                            settings.ropeStabilization ?? 0
-                          )}px`
-                        : 'Off'}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round((settings.ropeStabilization ?? 0) * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ ropeStabilization: Number(e.target.value) / 100 })
-                    }
-                    aria-label="Rope pull-string stabilization"
-                    className="w-full studio-slider h-6"
-                  />
-                </div>
-              )}
+              </div>
 
               {Boolean(settings.shaderParams?.sketchesPatternId) && (
                 <div>
@@ -2258,6 +2417,54 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                         aria-label="Paint wetness from dry to wet"
                         className="w-full studio-slider h-6"
                       />
+
+                      <div className="mt-2 p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
+                        <div className="text-[11px] font-semibold text-[#141418]">
+                          Watercolor Physics
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] mb-0.5">
+                            <span className="text-[#52525E]">Pigment Granulation</span>
+                            <span className="font-mono tabular-nums font-semibold text-[#E85D3F]">
+                              {Math.round((settings.granulationDensity ?? 0.45) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round((settings.granulationDensity ?? 0.45) * 100)}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                granulationDensity: Number(e.target.value) / 100,
+                              })
+                            }
+                            aria-label="Pigment granulation density"
+                            className="w-full studio-slider h-6"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] mb-0.5">
+                            <span className="text-[#52525E]">Wet-Edge Bleed Radius</span>
+                            <span className="font-mono tabular-nums font-semibold text-[#0284C7]">
+                              {Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                wetEdgeBleedRadius: Number(e.target.value) / 100,
+                              })
+                            }
+                            aria-label="Wet-edge bleeding radius"
+                            className="w-full studio-slider h-6"
+                          />
+                        </div>
+                      </div>
                     </div>
                   )}
 

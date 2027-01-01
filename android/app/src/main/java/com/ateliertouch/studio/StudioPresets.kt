@@ -364,6 +364,8 @@ object StudioPresets {
                     grainAmount = o.optDouble("grainAmount", base.defaultGrain.toDouble()).toFloat().coerceIn(0f, 1f),
                     wetMix = o.optDouble("wetMix", base.defaultWetMix.toDouble()).toFloat().coerceIn(0f, 1f),
                     kmMix = o.optBoolean("kmMix", base.defaultKmMix),
+                    granulationDensity = o.optDouble("granulationDensity", base.defaultGranulationDensity.toDouble()).toFloat().coerceIn(0f, 1f),
+                    wetEdgeBleedRadius = o.optDouble("wetEdgeBleedRadius", base.defaultWetEdgeBleedRadius.toDouble()).toFloat().coerceIn(0f, 1f),
                 )
                 out.add(name to tuning)
             }

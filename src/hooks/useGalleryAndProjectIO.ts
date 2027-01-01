@@ -560,6 +560,95 @@ export function useGalleryAndProjectIO({
     syncHistoryMeta,
   ]);
 
+  const handleResizeCanvas = useCallback(
+    (rawWidth: number, rawHeight: number) => {
+      const nextW = Math.max(256, Math.min(4096, Math.round(rawWidth)));
+      const nextH = Math.max(256, Math.min(4096, Math.round(rawHeight)));
+      const { width: prevW, height: prevH } = canvasSizeRef.current;
+      if (nextW === prevW && nextH === prevH) return;
+
+      const offsetX = Math.round((nextW - prevW) / 2);
+      const offsetY = Math.round((nextH - prevH) / 2);
+      const resizedMap = new Map<string, HTMLCanvasElement>();
+      const resizedLayers: LayerMeta[] = [];
+
+      for (const layer of layersRef.current) {
+        if (layer.kind === 'adjustment') {
+          resizedMap.set(layer.id, createOffscreenCanvas(1, 1));
+          resizedLayers.push(layer);
+          continue;
+        }
+        const newC = createOffscreenCanvas(nextW, nextH);
+        if (layer.kind === 'vector') {
+          const shiftedStrokes = (layer.vectorStrokes ?? []).map((s) => ({
+            ...s,
+            points: s.points.map((pt) => ({
+              ...pt,
+              x: pt.x + offsetX,
+              y: pt.y + offsetY,
+            })),
+          }));
+          renderVectorLayerToCanvas(shiftedStrokes, newC);
+          resizedMap.set(layer.id, newC);
+          resizedLayers.push({ ...layer, vectorStrokes: shiftedStrokes });
+        } else {
+          const oldC = layerCanvasesRef.current.get(layer.id);
+          const nctx = newC.getContext('2d');
+          if (nctx && oldC) {
+            nctx.imageSmoothingEnabled = true;
+            nctx.imageSmoothingQuality = 'high';
+            nctx.drawImage(oldC, offsetX, offsetY);
+          }
+          resizedMap.set(layer.id, newC);
+          resizedLayers.push(layer);
+        }
+      }
+
+      for (const oldC of layerCanvasesRef.current.values()) {
+        releaseCanvas(oldC);
+      }
+      layerCanvasesRef.current = resizedMap;
+      layersRef.current = resizedLayers;
+      ensureDocumentBuffers(nextW, nextH);
+      clearHistoryStacks();
+      resetSaveCache();
+      canvasSizeRef.current = { width: nextW, height: nextH };
+
+      setLayers(resizedLayers);
+      setCanvasSize({ width: nextW, height: nextH });
+      setRuler((prev) => ({
+        ...prev,
+        x1: Math.round(nextW * 0.2),
+        y1: Math.round(nextH * 0.5),
+        x2: Math.round(nextW * 0.8),
+        y2: Math.round(nextH * 0.5),
+      }));
+      syncHistoryMeta();
+      setThumbnailVersion((v) => v + 1);
+      fitCanvasToViewport(nextW, nextH);
+      scheduleComposite();
+      scheduleAutosave();
+      showToast(`Canvas resized to ${nextW}×${nextH}`);
+    },
+    [
+      canvasSizeRef,
+      clearHistoryStacks,
+      ensureDocumentBuffers,
+      fitCanvasToViewport,
+      layerCanvasesRef,
+      layersRef,
+      resetSaveCache,
+      scheduleAutosave,
+      scheduleComposite,
+      setCanvasSize,
+      setLayers,
+      setRuler,
+      setThumbnailVersion,
+      showToast,
+      syncHistoryMeta,
+    ]
+  );
+
   const handleCreateNewCanvas = useCallback(
     (preset: CanvasPreset) => {
       const { width, height } = preset;
@@ -1558,6 +1647,7 @@ export function useGalleryAndProjectIO({
     handleExportSvg,
     handleExportOpenPackage,
     handleUpscaleCanvas2x,
+    handleResizeCanvas,
     handleCreateNewCanvas,
     handleQuickExportPng,
     handleQuickExportTransparentPng,

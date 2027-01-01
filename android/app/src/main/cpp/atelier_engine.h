@@ -223,6 +223,8 @@ struct BrushParams {
     float paintLoad = 1.0f;       // 0.08..1.0 bristle paint reservoir load
     bool usePaperAsGrain = false; // modulate any brush tip by active canvas paper tooth
     int32_t dashStyle = 0;        // 0=Solid, 1=Dashed, 2=Dotted, 3=DashDot
+    float granulationDensity = 0.45f; // 0..1 mineral particle settling in paper tooth
+    float wetEdgeBleedRadius = 0.42f; // 0..1 feathered wet-edge capillary bleeding halo
 };
 
 struct MultiColorState {
@@ -516,6 +518,7 @@ public:
     bool applyWatercolorBloom(int32_t layerId, float wetness);
     bool stepWatercolorSim(int32_t substeps);
     void setWatercolorFlowPaused(bool paused);
+    void setWatercolorPhysics(float granulationDensity, float wetEdgeBleedRadius);
     bool isWatercolorFlowActive() const;
     bool hasWatercolorWater() const;
     bool bakeAndDryWatercolor(int32_t layerId);

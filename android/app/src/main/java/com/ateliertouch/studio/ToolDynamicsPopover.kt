@@ -48,6 +48,31 @@ private val STROKE_FEEL_PRESETS = listOf(
     FeelPreset("Soft Shade", 0.28f, 0.35f, 0.52f, 0.18f),
 )
 
+private data class QuickFlowPreset(
+    val label: String,
+    val flow: Float,
+)
+
+private val QUICK_FLOW_PRESETS = listOf(
+    QuickFlowPreset("25%", 0.25f),
+    QuickFlowPreset("55%", 0.55f),
+    QuickFlowPreset("80%", 0.80f),
+    QuickFlowPreset("100%", 1.00f),
+)
+
+private data class QuickWetnessPreset(
+    val label: String,
+    val wetMix: Float,
+    val enableKm: Boolean,
+)
+
+private val QUICK_WETNESS_PRESETS = listOf(
+    QuickWetnessPreset("Dry", 0.0f, false),
+    QuickWetnessPreset("Damp", 0.38f, true),
+    QuickWetnessPreset("Wet", 0.78f, true),
+    QuickWetnessPreset("Soak", 0.96f, true),
+)
+
 private data class PopoverPadDab(
     val x: Float,
     val y: Float,
@@ -251,6 +276,70 @@ fun ToolDynamicsPopover(
                     }
 
                     else -> {
+                        // One-Handed Quick-Action Flow Rate & Wetness Presets
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Quick Flow", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                                Text("${(brush.flow * 100f).roundToInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                QUICK_FLOW_PRESETS.forEach { preset ->
+                                    val isSelected = kotlin.math.abs(brush.flow - preset.flow) < 0.06f
+                                    StudioChip(
+                                        label = preset.label,
+                                        selected = isSelected,
+                                        palette = palette,
+                                        onClick = { onUpdateBrush(brush.copy(flow = preset.flow)) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Quick Wetness", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
+                                Text("${(brush.wetMix * 100f).roundToInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                QUICK_WETNESS_PRESETS.forEach { preset ->
+                                    val isSelected = when (preset.label) {
+                                        "Dry" -> brush.wetMix < 0.14f
+                                        "Damp" -> brush.wetMix in 0.14f..0.56f
+                                        "Wet" -> brush.wetMix > 0.56f && brush.wetMix < 0.89f
+                                        else -> brush.wetMix >= 0.89f
+                                    }
+                                    StudioChip(
+                                        label = preset.label,
+                                        selected = isSelected,
+                                        palette = palette,
+                                        onClick = {
+                                            onUpdateBrush(
+                                                brush.copy(
+                                                    wetMix = preset.wetMix,
+                                                    kmMix = if (preset.enableKm) true else brush.kmMix,
+                                                ),
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+
                         // 3 Focused Tabs: Stroke | Paint | Color
                         Row(
                             modifier = Modifier
@@ -314,7 +403,87 @@ fun ToolDynamicsPopover(
                                 LabeledSlider("Hardness", "${(brush.hardness * 100f).roundToInt()}%", brush.hardness, 0f..1f, palette, { onUpdateBrush(brush.copy(hardness = it)) })
                                 LabeledSlider("Spacing", "${(brush.spacing * 100f).roundToInt()}%", brush.spacing, 0.04f..0.85f, palette, { onUpdateBrush(brush.copy(spacing = it)) })
                                 LabeledSlider("Taper", "${(brush.taper * 100f).roundToInt()}%", brush.taper, 0f..1f, palette, { onUpdateBrush(brush.copy(taper = it)) })
-                                LabeledSlider("StreamLine / Stabilizer", "${(state.snapshot.stabilizer * 100f).roundToInt()}%", state.snapshot.stabilizer, 0f..0.90f, palette, onSetStabilizer)
+
+                                // Dedicated StreamLine & Stabilization Card for Ultra-Smooth Ink Lines
+                                var streamlineAmt by remember { mutableFloatStateOf(state.snapshot.stabilizer.coerceIn(0f, 1f)) }
+                                var stabilizationAmt by remember { mutableFloatStateOf((state.snapshot.stabilizer * 0.85f).coerceIn(0f, 1f)) }
+                                LaunchedEffect(state.snapshot.stabilizer) {
+                                    val expected = (streamlineAmt * 0.60f + stabilizationAmt * 0.40f).coerceIn(0f, 0.95f)
+                                    if (kotlin.math.abs(expected - state.snapshot.stabilizer) > 0.04f) {
+                                        streamlineAmt = state.snapshot.stabilizer.coerceIn(0f, 1f)
+                                        stabilizationAmt = (state.snapshot.stabilizer * 0.85f).coerceIn(0f, 1f)
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.surfaceMuted)
+                                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                        .padding(9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("StreamLine & Stabilization", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                            Text("Ultra-smooth ink curves & tremor damping", fontSize = 9.sp, color = palette.textSecondary)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            val isUltraInk = streamlineAmt >= 0.72f && stabilizationAmt >= 0.60f
+                                            StudioChip(
+                                                label = "Ultra Ink",
+                                                selected = isUltraInk,
+                                                palette = palette,
+                                                onClick = {
+                                                    streamlineAmt = 0.84f
+                                                    stabilizationAmt = 0.76f
+                                                    onSetStabilizer((streamlineAmt * 0.60f + stabilizationAmt * 0.40f).coerceIn(0f, 0.95f))
+                                                    onUpdateBrush(brush.copy(spacing = brush.spacing.coerceAtMost(0.08f)))
+                                                },
+                                                modifier = Modifier,
+                                            )
+                                            if (state.snapshot.stabilizer > 0.01f) {
+                                                StudioChip(
+                                                    label = "Off",
+                                                    selected = false,
+                                                    palette = palette,
+                                                    onClick = {
+                                                        streamlineAmt = 0f
+                                                        stabilizationAmt = 0f
+                                                        onSetStabilizer(0f)
+                                                    },
+                                                    modifier = Modifier,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    LabeledSlider(
+                                        label = "StreamLine",
+                                        valueText = "${(streamlineAmt * 100f).roundToInt()}%",
+                                        value = streamlineAmt,
+                                        range = 0f..1f,
+                                        palette = palette,
+                                        onValueChange = { nextStream ->
+                                            streamlineAmt = nextStream
+                                            onSetStabilizer((nextStream * 0.60f + stabilizationAmt * 0.40f).coerceIn(0f, 0.95f))
+                                        },
+                                    )
+                                    LabeledSlider(
+                                        label = "Stabilization",
+                                        valueText = "${(stabilizationAmt * 100f).roundToInt()}%",
+                                        value = stabilizationAmt,
+                                        range = 0f..1f,
+                                        palette = palette,
+                                        onValueChange = { nextStab ->
+                                            stabilizationAmt = nextStab
+                                            onSetStabilizer((streamlineAmt * 0.60f + nextStab * 0.40f).coerceIn(0f, 0.95f))
+                                        },
+                                    )
+                                }
                             }
 
                             1 -> {
@@ -380,6 +549,36 @@ fun ToolDynamicsPopover(
                                 }
 
                                 LabeledSlider("Wet Pigment Mix", "${(brush.wetMix * 100f).roundToInt()}%", brush.wetMix, 0f..1f, palette, { onUpdateBrush(brush.copy(wetMix = it)) })
+
+                                // Watercolor Pigment Granulation & Wet-Edge Bleeding Halo Controls
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.surfaceMuted)
+                                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                        .padding(9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text("Watercolor Physics", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                    LabeledSlider(
+                                        label = "Pigment Granulation",
+                                        valueText = "${(brush.granulationDensity * 100f).roundToInt()}%",
+                                        value = brush.granulationDensity,
+                                        range = 0f..1f,
+                                        palette = palette,
+                                        onValueChange = { onUpdateBrush(brush.copy(granulationDensity = it)) },
+                                    )
+                                    LabeledSlider(
+                                        label = "Wet-Edge Bleed Radius",
+                                        valueText = "${(brush.wetEdgeBleedRadius * 100f).roundToInt()}%",
+                                        value = brush.wetEdgeBleedRadius,
+                                        range = 0f..1f,
+                                        palette = palette,
+                                        onValueChange = { onUpdateBrush(brush.copy(wetEdgeBleedRadius = it)) },
+                                    )
+                                }
+
                                 LabeledSlider("Bristle Fan / Spread", "${(state.bristleSpread * 100f).roundToInt()}%", state.bristleSpread, 0f..1f, palette, {
                                     onUpdateExtraDynamics(state.eraserStyle, state.blendSubMode, it, state.sampleAllLayers)
                                 })
@@ -609,7 +808,16 @@ private fun LiveDynamicsScratchpad(
             )
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val showBleedHalo = !isEraser && tuning.wetMix >= 0.22f && tuning.wetEdgeBleedRadius > 0.05f
                 dabs.forEach { d ->
+                    if (showBleedHalo) {
+                        val haloR = d.radius * (1.12f + tuning.wetEdgeBleedRadius * 0.65f)
+                        drawCircle(
+                            color = d.color.copy(alpha = (d.alpha * 0.16f * tuning.wetEdgeBleedRadius).coerceIn(0.02f, 0.22f)),
+                            radius = haloR,
+                            center = Offset(d.x, d.y),
+                        )
+                    }
                     drawCircle(
                         color = d.color.copy(alpha = d.alpha * (0.45f + 0.55f * tuning.hardness)),
                         radius = d.radius,

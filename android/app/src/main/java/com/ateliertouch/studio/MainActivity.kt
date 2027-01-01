@@ -252,10 +252,18 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private var collabClient: NativeCollabSocketClient? = null
+    private var roomCodeRepo: RoomCodeRepository? = null
     private var lastCollabStrokeX = 0f
     private var lastCollabStrokeY = 0f
     private var lastCollabCursorMs = 0L
+    private val collabBatchPts = FloatArray(COLLAB_BATCH_MAX_PTS * 3)
+    private var collabBatchCount = 0
+    private var collabBatchSeq = 0L
+    private var collabBatchLastFlushMs = 0L
+    private var collabDirtyMinTx = Int.MAX_VALUE
+    private var collabDirtyMinTy = Int.MAX_VALUE
+    private var collabDirtyMaxTx = Int.MIN_VALUE
+    private var collabDirtyMaxTy = Int.MIN_VALUE
 
     private val pickAtelierLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -551,6 +559,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 perBrushTuning = cur.perBrushTuning + (updated.brushId to updated),
                             )
                         }
+                        glHandler.post {
+                            bridge.setWatercolorPhysics(updated.granulationDensity, updated.wetEdgeBleedRadius)
+                            requestRender()
+                        }
                         savePreferences()
                     },
                     onResetBrushDefaults = {
@@ -562,6 +574,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 activeVariantId = null,
                                 perBrushTuning = cur.perBrushTuning - id,
                             )
+                        }
+                        glHandler.post {
+                            bridge.setWatercolorPhysics(defaults.granulationDensity, defaults.wetEdgeBleedRadius)
+                            requestRender()
                         }
                         savePreferences()
                         showToast("Reset to defaults")
@@ -1131,6 +1147,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
         }
         scanWatchFolder()
+        handleIncomingDeepLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingDeepLink(intent)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -1426,6 +1449,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         quickShapeAnchorScreenX = rawSx
                         quickShapeAnchorScreenY = rawSy
                         cancelQuickShapeHold()
+                        beginCollabStrokeBatch(cx, cy, pressure, brushState.size, event.eventTime)
                         if (cur.fadeWhileDrawing && !cur.isActivelyDrawing) {
                             uiState.update { it.copy(isActivelyDrawing = true) }
                         }
@@ -1448,6 +1472,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                     activeGestureToolMode = ToolMode.EYEDROPPER
                                     strokeGeoPts.clear()
                                     strokeXypPts.clear()
+                                    resetCollabStrokeStaging()
                                     uiState.update { it.copy(isActivelyDrawing = false) }
                                     glHandler.post {
                                         bridge.endStroke()
@@ -1486,6 +1511,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 usePaperAsGrain = brushState.grainAmount > 0.25f,
                                 dashStyle = brushState.dashStyle,
                             )
+                            bridge.setWatercolorPhysics(brushState.granulationDensity, brushState.wetEdgeBleedRadius)
                             bridge.setMultiColorBrush(multiEnabled, multiMode, multiColors)
                             bridge.beginStroke(
                                 layerId = layerId,
@@ -1714,21 +1740,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                             strokeXypPts.add(cx); strokeXypPts.add(cy)
                             strokeXypPts.add(normalizePressure(event.getPressure(pIndex), isStylus))
                         }
-                        collabClient?.let { cc ->
-                            if (cc.isConnected) {
-                                if (curMove.collabRoom.broadcastMyStrokes) {
-                                    cc.sendLiveStrokeSegment(
-                                        curMove.colorArgb, curMove.activeBrush.size, curMove.activeBrush.opacity,
-                                        lastCollabStrokeX, lastCollabStrokeY, cx, cy,
-                                    )
-                                }
-                                val now = System.currentTimeMillis()
-                                if (now - lastCollabCursorMs > 75L) {
-                                    lastCollabCursorMs = now
-                                    cc.sendCursor(cx, cy, drawing = curMove.collabRoom.broadcastMyStrokes)
-                                }
-                            }
-                        }
+                        appendCollabStrokePoint(
+                            curMove = curMove,
+                            cx = cx,
+                            cy = cy,
+                            pressure = normalizePressure(event.getPressure(pIndex), isStylus),
+                            eventTimeMs = event.eventTime,
+                        )
                         lastCollabStrokeX = cx
                         lastCollabStrokeY = cy
                         if (motionStageDrainPosted.compareAndSet(false, true)) {
@@ -1745,6 +1763,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 cancelTouchHoldEyedropper()
                 cancelQuickShapeHold()
+                if (actionMasked == MotionEvent.ACTION_CANCEL) {
+                    resetCollabStrokeStaging()
+                }
                 if (swallowTouchUntilUp) {
                     swallowTouchUntilUp = false
                     strokePointerId = MotionEvent.INVALID_POINTER_ID
@@ -2232,6 +2253,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             uiState.update { it.copy(isActivelyDrawing = false) }
         }
         val cur = uiState.value
+        flushCollabStrokeBatch(cur, finalFlush = true)
         // QuickShape now snaps on hold-at-end (armQuickShapeHold) so natural freehand strokes remain untouched on lift!
         val vecArr = if (cur.vectorInkEnabled && strokeXypPts.size >= 6) strokeXypPts.toFloatArray() else null
         val argb = cur.colorArgb
@@ -2773,6 +2795,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             sizeJitter = m.defaultSizeJitter,
             opacityJitter = m.defaultOpacityJitter,
             paintLoad = m.defaultPaintLoad,
+            granulationDensity = m.defaultGranulationDensity,
+            wetEdgeBleedRadius = m.defaultWetEdgeBleedRadius,
         )
     }
 
@@ -3383,6 +3407,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         put("grainAmount", t.grainAmount.toDouble())
         put("wetMix", t.wetMix.toDouble())
         put("kmMix", t.kmMix)
+        put("granulationDensity", t.granulationDensity.toDouble())
+        put("wetEdgeBleedRadius", t.wetEdgeBleedRadius.toDouble())
     }
 
     private fun deserializeBrushTuning(o: JSONObject): BrushTuningState? {
@@ -3400,6 +3426,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             grainAmount = o.optDouble("grainAmount", def.grainAmount.toDouble()).toFloat().coerceIn(0f, 1f),
             wetMix = o.optDouble("wetMix", def.wetMix.toDouble()).toFloat().coerceIn(0f, 1f),
             kmMix = o.optBoolean("kmMix", def.kmMix),
+            granulationDensity = o.optDouble("granulationDensity", def.granulationDensity.toDouble()).toFloat().coerceIn(0f, 1f),
+            wetEdgeBleedRadius = o.optDouble("wetEdgeBleedRadius", def.wetEdgeBleedRadius.toDouble()).toFloat().coerceIn(0f, 1f),
         )
     }
 
@@ -3630,8 +3658,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         stopPoseTimer()
         periodicAutosaveRunnable?.let { mainHandler.removeCallbacks(it) }
         periodicAutosaveRunnable = null
-        collabClient?.disconnect()
-        collabClient = null
+        roomCodeRepo?.dispose()
+        roomCodeRepo = null
         toastClearRunnable?.let { mainHandler.removeCallbacks(it) }
         glHandler.post { bridge.destroy() }
         glThread.quitSafely()
@@ -4111,17 +4139,29 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         onCloudRestoreArtwork = { art -> performCloudRestore(art) },
         onCloudDeleteArtwork = { id -> performCloudDelete(id) },
         onCollabUpdateConfig = { url, code, name ->
-            uiState.update { it.copy(collabRoom = it.collabRoom.copy(serverUrl = url, roomCode = code, selfName = name)) }
+            uiState.update {
+                it.copy(
+                    collabRoom = it.collabRoom.copy(
+                        serverUrl = url,
+                        roomCode = RoomCodeRepository.normalizeRoomCode(code),
+                        selfName = name,
+                    ),
+                )
+            }
         },
-        onCollabConnect = { url, code, name -> connectCollabRoom(url, code, name) },
+        onCollabConnect = { url, code, name -> joinCollabRoom(url, code, name) },
+        onCollabHost = { url, code, name -> hostCollabRoom(url, code, name) },
+        onCollabJoin = { url, code, name -> joinCollabRoom(url, code, name) },
+        onCollabReconnect = { roomCodeRepo?.reconnectNow() },
         onCollabDisconnect = {
-            collabClient?.disconnect()
+            roomCodeRepo?.leaveRoom("Left room")
             uiState.update {
                 it.copy(
                     collabRoom = it.collabRoom.copy(
                         connected = false,
                         connecting = false,
                         participants = emptyList(),
+                        activePing = null,
                         statusNote = "Disconnected from room",
                     ),
                 )
@@ -4130,7 +4170,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         onCollabSendChat = { msg ->
             val room = uiState.value.collabRoom
             val name = room.selfName.ifBlank { "Artist" }
-            collabClient?.sendChat(name, msg, room.selfColorArgb)
+            roomCodeRepo?.sendChat(name, msg, room.selfColorArgb)
             uiState.update { cur ->
                 val list = (cur.collabRoom.messages + CollabChatMessage(
                     sender = name,
@@ -4142,6 +4182,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 cur.copy(collabRoom = cur.collabRoom.copy(messages = list))
             }
         },
+        onCollabToast = { msg -> showToast(msg) },
         // Toolbar Parity Handlers
         onToggleTopBarCollapsed = {
             uiState.update { it.copy(topBarCollapsed = !it.topBarCollapsed, showTopMenuDrop = false) }
@@ -4411,6 +4452,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     sizeJitter = variant.sizeJitter ?: base.defaultSizeJitter,
                     opacityJitter = variant.opacityJitter ?: base.defaultOpacityJitter,
                     paintLoad = variant.paintLoad ?: base.defaultPaintLoad,
+                    granulationDensity = variant.granulationDensity ?: base.defaultGranulationDensity,
+                    wetEdgeBleedRadius = variant.wetEdgeBleedRadius ?: base.defaultWetEdgeBleedRadius,
                 )
                 cur.copy(
                     toolMode = ToolMode.BRUSH,
@@ -4420,6 +4463,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     blendSubMode = nextBlendSub,
                     perBrushTuning = cur.perBrushTuning + (base.id to tuned),
                 )
+            }
+            val syncedBrush = uiState.value.activeBrush
+            glHandler.post {
+                bridge.setWatercolorPhysics(syncedBrush.granulationDensity, syncedBrush.wetEdgeBleedRadius)
+                requestRender()
             }
             savePreferences()
             showToast(variant.label)
@@ -4746,13 +4794,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         onCollabUpdateOptions = { nextRoom ->
             val prevRoom = uiState.value.collabRoom
             uiState.update { it.copy(collabRoom = nextRoom) }
-            val cc = collabClient
-            if (cc != null && cc.isConnected) {
+            val repo = roomCodeRepo
+            if (repo != null && repo.isConnected) {
                 if (nextRoom.selfColorArgb != prevRoom.selfColorArgb || nextRoom.selfName != prevRoom.selfName) {
-                    cc.sendProfileUpdate(nextRoom.selfName, nextRoom.selfColorArgb)
+                    repo.sendProfileUpdate(nextRoom.selfName, nextRoom.selfColorArgb)
                 }
                 if (nextRoom.roomLocked != prevRoom.roomLocked) {
-                    cc.sendRoomLock(nextRoom.roomLocked)
+                    repo.sendRoomLock(nextRoom.roomLocked)
                 }
             }
         },
@@ -4762,7 +4810,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             val px = if (lastCollabStrokeX > 1f) lastCollabStrokeX else snap.canvasWidth * 0.5f
             val py = if (lastCollabStrokeY > 1f) lastCollabStrokeY else snap.canvasHeight * 0.5f
             val sender = room.selfName.ifBlank { "Artist" }
-            collabClient?.sendPing(sender, room.selfColorArgb, px, py)
+            roomCodeRepo?.sendPing(sender, room.selfColorArgb, px, py)
             val now = System.currentTimeMillis()
             val pulse = CollabPingPulse(
                 id = now,
@@ -5166,70 +5214,86 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun connectCollabRoom(url: String, roomCode: String, displayName: String) {
-        uiState.update {
-            it.copy(
-                collabRoom = it.collabRoom.copy(
-                    serverUrl = url,
-                    roomCode = roomCode,
-                    selfName = displayName,
-                    connecting = true,
-                    statusNote = "Connecting to $roomCode...",
-                ),
-            )
-        }
-        collabClient?.disconnect()
-        val client = NativeCollabSocketClient(
-            onConnected = { note ->
+    private fun ensureRoomCodeRepository(): RoomCodeRepository {
+        roomCodeRepo?.let { return it }
+        val repo = RoomCodeRepository(
+            onSessionChanged = { nextSession ->
                 mainHandler.post {
-                    uiState.update {
-                        it.copy(collabRoom = it.collabRoom.copy(connected = true, connecting = false, statusNote = note))
-                    }
-                    showToast(note)
-                    StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
-                }
-            },
-            onDisconnected = { reason ->
-                mainHandler.post {
-                    uiState.update {
-                        it.copy(
-                            collabRoom = it.collabRoom.copy(
-                                connected = false,
-                                connecting = false,
-                                participants = emptyList(),
-                                activePing = null,
-                                statusNote = reason,
+                    val prevStatus = uiState.value.collabRoom.session.status
+                    uiState.update { cur ->
+                        cur.copy(
+                            collabRoom = cur.collabRoom.copy(
+                                connected = nextSession.isConnected,
+                                connecting = nextSession.status == RoomSessionStatus.CONNECTING,
+                                serverUrl = nextSession.relayUrl,
+                                roomCode = nextSession.roomCode.ifBlank { cur.collabRoom.roomCode },
+                                maxSeats = nextSession.maxPeers,
+                                statusNote = nextSession.statusNote,
+                                session = nextSession,
                             ),
                         )
                     }
-                }
-            },
-            onPeerUpdate = { peer ->
-                mainHandler.post {
-                    uiState.update { cur ->
-                        val others = cur.collabRoom.participants.filter { it.peerId != peer.peerId }
-                        cur.copy(collabRoom = cur.collabRoom.copy(participants = others + peer))
+                    if (nextSession.isConnected && prevStatus != RoomSessionStatus.CONNECTED) {
+                        showToast(nextSession.statusNote)
+                        StudioAudioEngine.play(StudioAudioEngine.Cue.SUCCESS, uiState.value.audioFeedbackEnabled)
+                    } else if (nextSession.status == RoomSessionStatus.FULL) {
+                        showToast("Room is full (2/2 artists)")
                     }
                 }
             },
-            onRemoteStroke = { argb, size, opacity, x0, y0, x1, y1 ->
-                if (uiState.value.collabRoom.receiveRemoteStrokes) {
+            onParticipantsChanged = { peers ->
+                mainHandler.post {
+                    uiState.update { cur ->
+                        cur.copy(collabRoom = cur.collabRoom.copy(participants = peers))
+                    }
+                }
+            },
+            onStrokeBatchReceived = { batch ->
+                if (uiState.value.collabRoom.receiveRemoteStrokes && batch.pointCount > 0) {
                     val lid = uiState.value.snapshot.activeLayerId
                     glHandler.post {
-                        bridge.drawShape(
-                            layerId = lid,
-                            shapeKind = NativeEngineBridge.SHAPE_LINE,
-                            argb = argb,
-                            size = size,
-                            opacity = opacity,
-                            hardness = 0.8f,
-                            x0 = x0, y0 = y0, x1 = x1, y1 = y1,
-                        )
+                        val n = batch.pointCount.coerceAtMost(batch.points.size / 3)
+                        if (n == 1) {
+                            val x = batch.points[0]
+                            val y = batch.points[1]
+                            bridge.drawShape(
+                                layerId = lid,
+                                shapeKind = NativeEngineBridge.SHAPE_LINE,
+                                argb = batch.colorArgb,
+                                size = batch.size,
+                                opacity = batch.opacity,
+                                hardness = batch.hardness,
+                                x0 = x, y0 = y, x1 = x + 0.25f, y1 = y + 0.25f,
+                            )
+                        } else {
+                            for (i in 0 until n - 1) {
+                                val b0 = i * 3
+                                val b1 = (i + 1) * 3
+                                val segPressure = ((batch.points[b0 + 2] + batch.points[b1 + 2]) * 0.5f).coerceIn(0.2f, 1f)
+                                bridge.drawShape(
+                                    layerId = lid,
+                                    shapeKind = NativeEngineBridge.SHAPE_LINE,
+                                    argb = batch.colorArgb,
+                                    size = (batch.size * (0.45f + 0.55f * segPressure)).coerceAtLeast(1f),
+                                    opacity = batch.opacity,
+                                    hardness = batch.hardness,
+                                    x0 = batch.points[b0],
+                                    y0 = batch.points[b0 + 1],
+                                    x1 = batch.points[b1],
+                                    y1 = batch.points[b1 + 1],
+                                )
+                            }
+                        }
                         requestRender()
                     }
                 }
             },
-            onChat = { msg ->
+            onTileDirtyReceived = { _ ->
+                if (uiState.value.collabRoom.receiveRemoteStrokes) {
+                    glHandler.post { requestRender() }
+                }
+            },
+            onChatReceived = { msg ->
                 mainHandler.post {
                     var shouldToast = false
                     uiState.update { cur ->
@@ -5248,18 +5312,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     }
                 }
             },
-            onPeerLeft = { peerId ->
-                mainHandler.post {
-                    uiState.update { cur ->
-                        cur.copy(
-                            collabRoom = cur.collabRoom.copy(
-                                participants = cur.collabRoom.participants.filter { it.peerId != peerId },
-                            ),
-                        )
-                    }
-                }
-            },
-            onPing = { pulse ->
+            onPingReceived = { pulse ->
                 mainHandler.post {
                     uiState.update { cur ->
                         cur.copy(collabRoom = cur.collabRoom.copy(activePing = pulse))
@@ -5286,12 +5339,206 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 }
             },
         )
-        collabClient = client
-        client.connect(url, roomCode, displayName, uiState.value.collabRoom.selfColorArgb)
+        roomCodeRepo = repo
+        return repo
+    }
+
+    private fun hostCollabRoom(url: String, requestedCode: String, displayName: String) {
+        val repo = ensureRoomCodeRepository()
+        val cur = uiState.value
+        val code = repo.hostRoom(
+            relayUrl = url,
+            requestedCode = requestedCode,
+            displayName = displayName,
+            colorArgb = cur.collabRoom.selfColorArgb,
+            canvasWidth = cur.snapshot.canvasWidth,
+            canvasHeight = cur.snapshot.canvasHeight,
+        )
+        uiState.update {
+            it.copy(
+                collabRoom = it.collabRoom.copy(
+                    serverUrl = url.trim(),
+                    roomCode = code,
+                    selfName = displayName,
+                ),
+            )
+        }
+    }
+
+    private fun joinCollabRoom(url: String, rawCode: String, displayName: String) {
+        val repo = ensureRoomCodeRepository()
+        val cur = uiState.value
+        val norm = RoomCodeRepository.normalizeRoomCode(rawCode)
+        uiState.update {
+            it.copy(
+                collabRoom = it.collabRoom.copy(
+                    serverUrl = url.trim(),
+                    roomCode = norm,
+                    selfName = displayName,
+                ),
+            )
+        }
+        repo.joinRoom(
+            relayUrl = url,
+            rawCode = norm,
+            displayName = displayName,
+            colorArgb = cur.collabRoom.selfColorArgb,
+            canvasWidth = cur.snapshot.canvasWidth,
+            canvasHeight = cur.snapshot.canvasHeight,
+        )
+    }
+
+    private fun handleIncomingDeepLink(incoming: Intent?) {
+        val dataUri = incoming?.data ?: return
+        if (!dataUri.scheme.equals(RoomCodeRepository.JOIN_URI_SCHEME, ignoreCase = true)) return
+        if (!dataUri.host.equals(RoomCodeRepository.JOIN_URI_HOST, ignoreCase = true)) return
+        val (parsedCode, parsedRelay) = RoomCodeRepository.parseJoinPayload(dataUri.toString())
+        if (!RoomCodeRepository.isValidRoomCode(parsedCode)) return
+
+        val cur = uiState.value
+        val targetRelay = parsedRelay ?: cur.collabRoom.serverUrl.ifBlank { RoomCodeRepository.DEFAULT_RELAY_URL }
+        val displayName = cur.collabRoom.selfName.ifBlank { "Artist" }
+        uiState.update {
+            it.copy(
+                showSplash = false,
+                activeModal = ActiveModal.COLLAB_ROOM,
+            )
+        }
+        performSubtleHaptic(surfaceView)
+        showToast("Joining room ${RoomCodeRepository.formatRoomCodeDisplay(parsedCode)}...")
+        joinCollabRoom(targetRelay, parsedCode, displayName)
+    }
+
+    private fun beginCollabStrokeBatch(cx: Float, cy: Float, pressure: Float, brushSize: Float, eventTimeMs: Long) {
+        collabBatchCount = 0
+        collabBatchLastFlushMs = eventTimeMs
+        collabDirtyMinTx = Int.MAX_VALUE
+        collabDirtyMinTy = Int.MAX_VALUE
+        collabDirtyMaxTx = Int.MIN_VALUE
+        collabDirtyMaxTy = Int.MIN_VALUE
+        val repo = roomCodeRepo
+        if (repo == null || !repo.isSessionActive) return
+        val cur = uiState.value
+        if (!cur.collabRoom.broadcastMyStrokes) return
+        collabBatchPts[0] = cx
+        collabBatchPts[1] = cy
+        collabBatchPts[2] = pressure
+        collabBatchCount = 1
+        expandCollabDirtyTileBounds(cx, cy, brushSize, cur.snapshot.canvasWidth, cur.snapshot.canvasHeight)
+    }
+
+    private fun appendCollabStrokePoint(curMove: StudioUiState, cx: Float, cy: Float, pressure: Float, eventTimeMs: Long) {
+        val repo = roomCodeRepo ?: return
+        if (!repo.isSessionActive) return
+        if (curMove.collabRoom.broadcastMyStrokes) {
+            if (collabBatchCount < COLLAB_BATCH_MAX_PTS) {
+                val base = collabBatchCount * 3
+                collabBatchPts[base] = cx
+                collabBatchPts[base + 1] = cy
+                collabBatchPts[base + 2] = pressure
+                collabBatchCount++
+            }
+            expandCollabDirtyTileBounds(cx, cy, curMove.activeBrush.size, curMove.snapshot.canvasWidth, curMove.snapshot.canvasHeight)
+            if (collabBatchCount >= 16 || (collabBatchCount >= 2 && eventTimeMs - collabBatchLastFlushMs >= 40L)) {
+                flushCollabStrokeBatch(curMove, finalFlush = false)
+                collabBatchLastFlushMs = eventTimeMs
+            }
+        }
+        if (repo.isConnected && eventTimeMs - lastCollabCursorMs > 75L) {
+            lastCollabCursorMs = eventTimeMs
+            repo.sendCursor(cx, cy, drawing = curMove.collabRoom.broadcastMyStrokes)
+        }
+    }
+
+    private fun expandCollabDirtyTileBounds(cx: Float, cy: Float, brushSize: Float, canvasW: Int, canvasH: Int) {
+        val half = (brushSize * 0.55f).coerceAtLeast(4f)
+        val maxTxBound = ((canvasW - 1).coerceAtLeast(0)) shr 8
+        val maxTyBound = ((canvasH - 1).coerceAtLeast(0)) shr 8
+        val tx0 = (((cx - half).toInt()).coerceIn(0, (canvasW - 1).coerceAtLeast(0)) shr 8).coerceIn(0, maxTxBound)
+        val ty0 = (((cy - half).toInt()).coerceIn(0, (canvasH - 1).coerceAtLeast(0)) shr 8).coerceIn(0, maxTyBound)
+        val tx1 = (((cx + half).toInt()).coerceIn(0, (canvasW - 1).coerceAtLeast(0)) shr 8).coerceIn(0, maxTxBound)
+        val ty1 = (((cy + half).toInt()).coerceIn(0, (canvasH - 1).coerceAtLeast(0)) shr 8).coerceIn(0, maxTyBound)
+        if (tx0 < collabDirtyMinTx) collabDirtyMinTx = tx0
+        if (ty0 < collabDirtyMinTy) collabDirtyMinTy = ty0
+        if (tx1 > collabDirtyMaxTx) collabDirtyMaxTx = tx1
+        if (ty1 > collabDirtyMaxTy) collabDirtyMaxTy = ty1
+    }
+
+    private fun resetCollabStrokeStaging() {
+        collabBatchCount = 0
+        collabDirtyMinTx = Int.MAX_VALUE
+        collabDirtyMinTy = Int.MAX_VALUE
+        collabDirtyMaxTx = Int.MIN_VALUE
+        collabDirtyMaxTy = Int.MIN_VALUE
+    }
+
+    private fun flushCollabStrokeBatch(cur: StudioUiState, finalFlush: Boolean) {
+        val repo = roomCodeRepo
+        if (repo == null || !repo.isSessionActive || !cur.collabRoom.broadcastMyStrokes) {
+            resetCollabStrokeStaging()
+            return
+        }
+        val count = collabBatchCount
+        if (count > 0) {
+            val copy = collabBatchPts.copyOf(count * 3)
+            val seq = ++collabBatchSeq
+            val lastX = collabBatchPts[(count - 1) * 3]
+            val lastY = collabBatchPts[(count - 1) * 3 + 1]
+            val lastP = collabBatchPts[(count - 1) * 3 + 2]
+            repo.enqueueFrame(
+                CollabFrame.StrokeBatch(
+                    batchId = "sb_$seq",
+                    layerId = cur.snapshot.activeLayerId,
+                    brushId = cur.activeBrush.brushId,
+                    colorArgb = cur.colorArgb,
+                    size = cur.activeBrush.size,
+                    opacity = cur.activeBrush.opacity,
+                    hardness = cur.activeBrush.hardness,
+                    points = copy,
+                    pointCount = count,
+                ),
+            )
+            if (finalFlush) {
+                collabBatchCount = 0
+            } else {
+                // Keep tail point as continuity anchor for next StrokeBatch segment
+                collabBatchPts[0] = lastX
+                collabBatchPts[1] = lastY
+                collabBatchPts[2] = lastP
+                collabBatchCount = 1
+            }
+        }
+        if (collabDirtyMinTx <= collabDirtyMaxTx && collabDirtyMinTy <= collabDirtyMaxTy) {
+            val lid = cur.snapshot.activeLayerId
+            val rev = System.currentTimeMillis()
+            var emitted = 0
+            for (ty in collabDirtyMinTy..collabDirtyMaxTy) {
+                for (tx in collabDirtyMinTx..collabDirtyMaxTx) {
+                    if (emitted >= 32) break
+                    repo.enqueueFrame(
+                        CollabFrame.TileDirty(
+                            layerId = lid,
+                            tileX = tx,
+                            tileY = ty,
+                            tileSize = COLLAB_TILE_SIZE,
+                            revision = rev,
+                        ),
+                    )
+                    emitted++
+                }
+                if (emitted >= 32) break
+            }
+            collabDirtyMinTx = Int.MAX_VALUE
+            collabDirtyMinTy = Int.MAX_VALUE
+            collabDirtyMaxTx = Int.MIN_VALUE
+            collabDirtyMaxTy = Int.MIN_VALUE
+        }
     }
 
     companion object {
         private const val TAG = "AtelierNative"
+        private const val COLLAB_BATCH_MAX_PTS = 24
+        private const val COLLAB_TILE_SIZE = 256
         private const val PREFS_NAME = "atelier_native_prefs_v2"
         private const val KEY_DOCK_SLOTS = "dock_slots"
         private const val KEY_ACTIVE_DOCK_IDX = "active_dock_idx"

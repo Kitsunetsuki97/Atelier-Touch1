@@ -214,7 +214,7 @@ void main() {
 )";
 
 // 4-tap hardware-accelerated C2 Cubic B-Spline bicubic upsampler + native full-resolution cotton paper tooth
-// Eliminates bilinear grid diamonds & pixelation on live watercolor washes at any zoom level.
+// & Beer-Lambert valley granulation (matches bakeAndClearIntoLayerRgba 100% WYSIWYG at any zoom level).
 constexpr const char* kWatercolorFragSrc = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -244,18 +244,18 @@ float wcValueNoise(vec2 p) {
 
 float evalWcPaperTooth(vec2 pos, int preset) {
     if (preset == 0) {
-        return mix(wcValueNoise(pos * 0.22), wcValueNoise(pos * 0.55), 0.40);
+        return mix(wcValueNoise(pos * 0.20), wcValueNoise(pos * 0.52), 0.40);
     } else if (preset == 3 || preset == 4) {
-        float n1 = wcValueNoise(pos * 0.11);
-        float n2 = wcValueNoise(pos * 0.28);
-        float n3 = wcValueNoise(pos * 0.62);
-        return clamp(n1 * 0.45 + n2 * 0.35 + n3 * 0.20, 0.0, 1.0);
+        float n1 = wcValueNoise(pos * 0.09);
+        float n2 = wcValueNoise(pos * 0.24 + vec2(7.3, 2.1));
+        float n3 = wcValueNoise(pos * 0.58 + vec2(13.1, 9.7));
+        return clamp(n1 * 0.44 + n2 * 0.34 + n3 * 0.22, 0.0, 1.0);
     } else if (preset == 5) {
         vec2 wp = fract(pos / 12.0);
         float weave = sin(wp.x * 3.1415926) * sin(wp.y * 3.1415926);
-        return clamp(weave * 0.65 + wcValueNoise(pos * 0.35) * 0.35, 0.0, 1.0);
+        return clamp(weave * 0.62 + wcValueNoise(pos * 0.34) * 0.38, 0.0, 1.0);
     } else {
-        return clamp(wcValueNoise(pos * 0.16) * 0.62 + wcValueNoise(pos * 0.42) * 0.38, 0.0, 1.0);
+        return clamp(wcValueNoise(pos * 0.15) * 0.60 + wcValueNoise(pos * 0.40) * 0.40, 0.0, 1.0);
     }
 }
 
@@ -292,24 +292,29 @@ vec4 sampleBicubicBSpline(sampler2D tex, vec2 uv, vec2 texSize) {
 }
 
 void main() {
-    // Organic sub-texel paper-fiber edge warp so diagonal wash contours hug cotton fibers instead of grid axes
+    // Organic sub-texel cotton-fiber edge displacement so translucent wash contours hug real paper fibers
     float tooth = evalWcPaperTooth(vCanvasPos, uPaperPreset);
-    float toothX = evalWcPaperTooth(vCanvasPos + vec2(2.2, 0.0), uPaperPreset);
-    float toothY = evalWcPaperTooth(vCanvasPos + vec2(0.0, 2.2), uPaperPreset);
-    vec2 fiberWarp = vec2(toothX - tooth, toothY - tooth) * (0.48 / max(uTexSize, vec2(1.0)));
+    float toothX = evalWcPaperTooth(vCanvasPos + vec2(2.6, 0.0), uPaperPreset);
+    float toothY = evalWcPaperTooth(vCanvasPos + vec2(0.0, 2.6), uPaperPreset);
+    float rough = (uPaperPreset == 4) ? 0.98 : ((uPaperPreset == 3) ? 0.82 : ((uPaperPreset == 0) ? 0.24 : 0.56));
+    vec2 fiberWarp = vec2(toothX - tooth, toothY - tooth) * ((0.55 + rough * 0.42) / max(uTexSize, vec2(1.0)));
 
     vec4 col = sampleBicubicBSpline(uWcTex, clamp(vUv + fiberWarp, vec2(0.0), vec2(1.0)), uTexSize);
     if (col.a <= 0.002) {
         discard;
     }
 
-    // Native full-resolution cotton paper tooth granulation modulation (crisp even at 400% zoom)
-    float rough = (uPaperPreset == 4) ? 0.96 : ((uPaperPreset == 3) ? 0.80 : ((uPaperPreset == 0) ? 0.24 : 0.56));
-    float toothAmp = rough * clamp(uPaperStrength + 0.35, 0.25, 1.0) * 0.13;
-    float modFactor = 1.0 + (0.5 - tooth) * toothAmp * (1.0 - col.a * 0.42);
-    float newA = clamp(col.a * modFactor, 0.0, 0.98);
-    float pmScale = newA / max(col.a, 1e-5);
-    fragColor = vec4(clamp(col.rgb * pmScale, vec3(0.0), vec3(newA)), newA);
+    // Native full-resolution cotton paper tooth & Beer-Lambert valley granulation (crisp even at 400% zoom)
+    float toothAmp = rough * clamp(uPaperStrength + 0.45, 0.30, 1.0) * 0.22;
+    float valley = clamp(0.54 - tooth, -0.50, 0.54);
+    float modFactor = 1.0 + valley * toothAmp * (1.0 - col.a * 0.36);
+    float newA = clamp(col.a * modFactor, 0.0, 0.96);
+
+    vec3 straightRgb = clamp(col.rgb / max(col.a, 1e-5), vec3(0.0), vec3(1.0));
+    float valDeep = clamp(valley * toothAmp * 0.65, 0.0, 0.16);
+    straightRgb = clamp(straightRgb * (vec3(1.0) - valDeep * (vec3(1.0) - straightRgb)), vec3(0.0), vec3(1.0));
+
+    fragColor = vec4(straightRgb * newA, newA);
 }
 )";
 
@@ -2261,6 +2266,14 @@ JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSet
     JNIEnv*, jclass, jlong handle, jboolean paused
 ) {
     if (auto* host = fromHandle(handle)) host->engine.setWatercolorFlowPaused(paused == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeSetWatercolorPhysics(
+    JNIEnv*, jclass, jlong handle, jfloat granulationDensity, jfloat wetEdgeBleedRadius
+) {
+    if (auto* host = fromHandle(handle)) {
+        host->engine.setWatercolorPhysics(granulationDensity, wetEdgeBleedRadius);
+    }
 }
 
 JNIEXPORT jboolean JNICALL Java_com_ateliertouch_studio_NativeEngineBridge_nativeIsWatercolorFlowActive(

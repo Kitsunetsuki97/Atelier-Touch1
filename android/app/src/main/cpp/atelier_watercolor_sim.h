@@ -39,15 +39,24 @@ public:
     void depositWaterDab(float docX, float docY, float docRadius, float amount, float feather = 0.72f);
     void wetAll(float amount);
 
+    /** Resets per-stroke pigment ceiling mask in O(stroke bbox) with zero heap allocations. */
+    void beginStroke() noexcept;
+
     /**
      * Injects mobile watercolor pigment into the simulation grid.
      * On damp paper: blooms freely across connected wet puddles (Wet-on-Wet).
      * On dry paper: deposits crisp Wet-on-Dry pigment with subtle capillary drying rim.
+     * targetLoad (> 0) smoothly caps single-stroke saturation so washes stay luminous & glaze cleanly on re-pass.
      */
+    void setWatercolorPhysics(float granulationDensity, float wetEdgeBleedRadius) noexcept;
+
     void injectPigmentDab(
         float docX, float docY, float docRadius,
         uint8_t r, uint8_t g, uint8_t b,
-        float alpha, float wetness
+        float alpha, float wetness,
+        float targetLoad = 0.0f,
+        float granulation = 0.45f,
+        float bleedRadius = -1.0f
     );
 
     /**
@@ -83,15 +92,15 @@ public:
     uint64_t overlayVersion() const noexcept { return overlayVersion_; }
 
     /**
-     * Rebuilds the premultiplied RGBA8888 live overlay texture (mobile + settled pigment
-     * + coffee-ring edge-fringe darkening + paper granulation + cool wet water sheen).
+     * Rebuilds only dirty cells of the premultiplied RGBA8888 live overlay texture
+     * (mobile + settled pigment + Beer-Lambert optical glazing + paper granulation + soft wet sheen).
      */
     const uint8_t* buildOverlayRgba();
 
     /**
      * Bakes all mobile + settled pigment cleanly into a full-resolution premultiplied
-     * RGBA8888 layer buffer using bilinear upsampling + coffee-ring fringe + fine paper
-     * tooth modulation, then clears the live simulation. Returns true if any pigment was baked.
+     * RGBA8888 layer buffer using C2 Cubic B-Spline upsampling + fine cotton paper tooth
+     * + Kubelka-Munk optical glazing, then clears the live simulation.
      */
     bool bakeAndClearIntoLayerRgba(std::vector<uint8_t>& layerRgba, int32_t docW, int32_t docH);
 
@@ -104,6 +113,8 @@ public:
 private:
     void rebuildPaperHeight();
     void expandActiveBounds(int32_t x0, int32_t y0, int32_t x1, int32_t y1) noexcept;
+    void markOverlayDirty(int32_t x0, int32_t y0, int32_t x1, int32_t y1) noexcept;
+    void markFullOverlayDirty() noexcept;
     void stepOnce();
     bool evalOpticalPigment(
         int32_t x, int32_t y,
@@ -118,6 +129,8 @@ private:
     float scaleY_ = 0.2f;
     int32_t paperPreset_ = 3; // ColdPress default
     float paperRoughness_ = 0.72f;
+    float granulationDensity_ = 0.45f;
+    float wetEdgeBleedRadius_ = 0.42f;
     uint32_t stepCount_ = 0;
     int32_t waterLevelTicks_ = 0;
 
@@ -133,6 +146,16 @@ private:
     int32_t actMaxX_ = -1;
     int32_t actMaxY_ = -1;
 
+    int32_t dirtyMinX_ = 0;
+    int32_t dirtyMinY_ = 0;
+    int32_t dirtyMaxX_ = -1;
+    int32_t dirtyMaxY_ = -1;
+
+    int32_t strokeMinX_ = 0;
+    int32_t strokeMinY_ = 0;
+    int32_t strokeMaxX_ = -1;
+    int32_t strokeMaxY_ = -1;
+
     std::vector<float> paperHeight_;
     std::vector<float> basinField_;
     std::vector<float> microJitter_;
@@ -141,6 +164,7 @@ private:
     std::vector<float> edgeProximity_;
     std::vector<float> edgePin_;
     std::vector<float> poolAccum_;
+    std::vector<float> strokeDeposit_;
 
     // Mobile pigment (optical density * color)
     std::vector<float> mR_, mG_, mB_, mA_;

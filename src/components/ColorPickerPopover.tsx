@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Disc,
+  Download,
   Flame,
   Grid3X3,
   LayoutGrid,
@@ -59,6 +60,7 @@ import { speakAccessibilityText } from '../utils/feedbackAudio';
 import { ARTIST_MODE_PROFILES, ArtistModeProfile } from '../utils/artistModes';
 import { MultiColorMode, MultiColorOrientation } from '../types/studio';
 import { MULTI_COLOR_PRESETS, RAINBOW_COLORS } from '../utils/storage';
+import { downloadPaletteAsAco, downloadPaletteAsJson } from '../utils/paletteExport';
 
 interface ColorPickerPopoverProps {
   open: boolean;
@@ -170,6 +172,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const [savedViewId, setSavedViewId] = useState<string>('swatches');
   const [creatingPalette, setCreatingPalette] = useState(false);
   const [newPaletteName, setNewPaletteName] = useState('');
+  const [exportFlash, setExportFlash] = useState<'aco' | 'json' | null>(null);
 
   // Active quick-footer palette (supports both curated and custom palettes)
   const [activePaletteId, setActivePaletteId] = useState<string>(() => {
@@ -238,6 +241,26 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
       });
     },
     []
+  );
+
+  const handleExportActivePalette = useCallback(
+    (format: 'aco' | 'json') => {
+      const targetName = activeCustomPalette ? activeCustomPalette.label : 'Atelier Swatches';
+      const targetColors = activeCustomPalette ? activeCustomPalette.colors : swatches;
+      const ok =
+        format === 'aco'
+          ? downloadPaletteAsAco(targetName, targetColors)
+          : downloadPaletteAsJson(
+              targetName,
+              targetColors,
+              activeCustomPalette ? undefined : customPalettes
+            );
+      if (ok) {
+        setExportFlash(format);
+        window.setTimeout(() => setExportFlash((cur) => (cur === format ? null : cur)), 1800);
+      }
+    },
+    [activeCustomPalette, customPalettes, swatches]
   );
 
   const handleCreateCustomPalette = (seedMode: 'harmony' | 'active') => {
@@ -2087,6 +2110,63 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                       <Trash2 className="w-3 h-3" />
                       <span>Delete "{activeCustomPalette.label}"</span>
                     </button>
+                  </div>
+                )}
+
+                {/* Export Active Swatches / Custom Palette as .ACO or .JSON */}
+                {activeSwatchList.length > 0 && (
+                  <div className="mt-2.5 pt-2 border-t border-black/10 flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-medium text-[#52525E] truncate">
+                      Export {activeCustomPalette ? `"${activeCustomPalette.label}"` : 'Swatches'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleExportActivePalette('aco')}
+                        title="Download Adobe Color Swatch (.ACO) file"
+                        aria-label={`Export ${activeCustomPalette ? activeCustomPalette.label : 'Swatches'} as .ACO`}
+                        className={`h-7 px-2.5 rounded-lg border text-[10.5px] font-semibold flex items-center gap-1 transition active:scale-95 ${
+                          exportFlash === 'aco'
+                            ? 'bg-[#E85D3F]/15 border-[#E85D3F]/60 text-[#C84023]'
+                            : 'bg-[#F3F4F6] hover:bg-[#ECEEF2] border-black/10 text-[#141418]'
+                        }`}
+                      >
+                        {exportFlash === 'aco' ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>Saved .ACO</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-3 h-3 text-[#E85D3F]" />
+                            <span>.ACO</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportActivePalette('json')}
+                        title="Download Atelier Palette (.JSON) file"
+                        aria-label={`Export ${activeCustomPalette ? activeCustomPalette.label : 'Swatches'} as .JSON`}
+                        className={`h-7 px-2.5 rounded-lg border text-[10.5px] font-semibold flex items-center gap-1 transition active:scale-95 ${
+                          exportFlash === 'json'
+                            ? 'bg-[#E85D3F]/15 border-[#E85D3F]/60 text-[#C84023]'
+                            : 'bg-[#F3F4F6] hover:bg-[#ECEEF2] border-black/10 text-[#141418]'
+                        }`}
+                      >
+                        {exportFlash === 'json' ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>Saved .JSON</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-3 h-3 text-[#52525E]" />
+                            <span>.JSON</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

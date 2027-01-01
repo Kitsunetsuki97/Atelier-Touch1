@@ -110,6 +110,8 @@ export class WatercolorFluidSim {
   private paused = false;
   private stepCount = 0;
   private lastActivityMs = 0;
+  private granulationDensity = 0.45;
+  private wetEdgeBleedRadius = 0.42;
 
   constructor() {
     this.waterCanvas = document.createElement('canvas');
@@ -647,22 +649,36 @@ export class WatercolorFluidSim {
    * Inject pigment LIVE during a brushstroke wherever the brush lands on damp paper (water > WATER_THRESHOLD).
    * Returns true if any pigment entered the fluid simulation.
    */
+  public setWatercolorPhysics(granulationDensity: number, wetEdgeBleedRadius: number): void {
+    this.granulationDensity = clamp(granulationDensity, 0, 1);
+    this.wetEdgeBleedRadius = clamp(wetEdgeBleedRadius, 0, 1);
+  }
+
   public injectPigmentDab(
     docX: number,
     docY: number,
     docRadius: number,
     hex: string,
     alpha: number,
-    wetness: number
+    wetness: number,
+    granulationDensity?: number,
+    wetEdgeBleedRadius?: number
   ): boolean {
     if (!this.hasWaterFlag || this.width <= 0 || this.height <= 0) return false;
+    const effGran = clamp(granulationDensity ?? this.granulationDensity, 0, 1);
+    const effBleed = clamp(wetEdgeBleedRadius ?? this.wetEdgeBleedRadius, 0, 1);
+    this.granulationDensity = effGran;
+    this.wetEdgeBleedRadius = effBleed;
+
     const r = Math.max(1.4, docRadius * this.scale);
+    const haloReach = 1 + effBleed * 0.36;
+    const outerR = r * haloReach;
     const gx = docX * this.scale;
     const gy = docY * this.scale;
-    const x0 = clamp(Math.floor(gx - r - 1), 1, this.width - 2);
-    const y0 = clamp(Math.floor(gy - r - 1), 1, this.height - 2);
-    const x1 = clamp(Math.ceil(gx + r + 1), 1, this.width - 2);
-    const y1 = clamp(Math.ceil(gy + r + 1), 1, this.height - 2);
+    const x0 = clamp(Math.floor(gx - outerR - 1), 1, this.width - 2);
+    const y0 = clamp(Math.floor(gy - outerR - 1), 1, this.height - 2);
+    const x1 = clamp(Math.ceil(gx + outerR + 1), 1, this.width - 2);
+    const y1 = clamp(Math.ceil(gy + outerR + 1), 1, this.height - 2);
     if (x1 < x0 || y1 < y0) return false;
 
     const rgb = hexToRgb(hex);
@@ -674,6 +690,9 @@ export class WatercolorFluidSim {
     const depositStrength = clamp(alpha * (0.48 + wetness * 0.56), 0.03, 0.82);
 
     const water = this.water;
+    const hf = this.heightField;
+    const bf = this.basinField;
+    const poolAccum = this.poolAccum;
     const mR = this.mR;
     const mG = this.mG;
     const mB = this.mB;
@@ -690,17 +709,31 @@ export class WatercolorFluidSim {
         if (wi <= WATER_THRESHOLD) continue;
         const dx = x - gx;
         const dNorm = Math.hypot(dx, dy) * invR;
-        if (dNorm >= 1) continue;
-        // Soft dome profile inside the brush footprint, weighted by paper moisture
+        if (dNorm >= haloReach) continue;
+        // Soft dome profile inside brush core + feathered wet-edge halo outside core
         const wetMask = clamp((wi - WATER_THRESHOLD) * 3.2, 0, 1);
-        const falloff = (1 - dNorm * dNorm);
-        const da = depositStrength * falloff * falloff * wetMask;
+        let soft = 0;
+        if (dNorm < 1) {
+          const falloff = 1 - dNorm * dNorm;
+          soft = falloff * falloff;
+        } else if (effBleed > 0.06) {
+          const tHalo = clamp((haloReach - dNorm) / Math.max(0.05, haloReach - 1), 0, 1);
+          soft = tHalo * tHalo * effBleed * 0.32;
+        }
+        const valleyBoost =
+          (0.92 - effGran * 0.24) +
+          (0.10 + effGran * 0.34) * (1 - hf[idx]) +
+          bf[idx] * (0.08 + effGran * 0.34);
+        const da = depositStrength * soft * wetMask * valleyBoost;
         if (da <= 0.001) continue;
 
         // Premultiplied watercolor pigment injection (blends smoothly with any existing wet pigment!)
         const curA = mA[idx];
         const nextA = clamp(curA + da * (1 - curA * 0.55), 0, 1);
         const addWeight = nextA - curA;
+        if (bf[idx] > 0.14) {
+          poolAccum[idx] = Math.min(1.45, poolAccum[idx] + da * bf[idx] * (0.16 + effGran * 0.92));
+        }
         if (curA + da > 1e-4) {
           // Allow fresh color to shift existing wet puddle hue cleanly
           const mixKeep = Math.max(0, 1 - da * 0.45);
@@ -1639,17 +1672,18 @@ export class WatercolorFluidSim {
 
         // Paper-basin pooling & granulation depth: settled pigment concentrates into velvety micro-pools
         const settledFrac = sA[idx] * invA;
+        const granGain = 0.32 + this.granulationDensity * 1.32;
         const poolFactor = clamp(
-          poolAccum[idx] * 0.42 + bf[idx] * settledFrac * (0.14 + this.paperRoughness * 0.18),
+          (poolAccum[idx] * 0.42 + bf[idx] * settledFrac * (0.14 + this.paperRoughness * 0.18)) * granGain,
           0,
-          0.44
+          0.60
         );
 
         // Paper-tooth granulation: deep valleys pool richly while high cotton fibers stay luminously translucent
         const thinWashHighlight = clamp(1 - rawA * 0.82, 0.24, 1);
         const granMod =
           1 -
-          (0.32 + settledFrac * 0.68) * granStrength * thinWashHighlight * (hf[idx] - 0.36) +
+          (0.32 + settledFrac * 0.68) * clamp(granStrength * granGain, 0.02, 0.46) * thinWashHighlight * (hf[idx] - 0.36) +
           poolFactor * 0.18;
 
         // Beer-Lambert spectral deepening (fast pow-free transmittance curve: c * (1 - p * (1 - c)))

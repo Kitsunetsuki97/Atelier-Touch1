@@ -43,6 +43,8 @@ data class BrushCatalogEntry(
     val defaultSizeJitter: Float = 0.0f,
     val defaultOpacityJitter: Float = 0.0f,
     val defaultPaintLoad: Float = 1.0f,
+    val defaultGranulationDensity: Float = 0.45f,
+    val defaultWetEdgeBleedRadius: Float = 0.42f,
 )
 
 data class BrushVariantPreset(
@@ -65,6 +67,8 @@ data class BrushVariantPreset(
     val sizeJitter: Float? = null,
     val opacityJitter: Float? = null,
     val paintLoad: Float? = null,
+    val granulationDensity: Float? = null,
+    val wetEdgeBleedRadius: Float? = null,
     val glyphKind: String = "mediumCircle",
     val previewShape: String = "sCurve",
 )
@@ -189,7 +193,7 @@ object StudioCatalog {
         BrushCatalogEntry("acrylic", "Acrylic", "Acrylic", BrushCategory.PAINT, "Opaque hog-bristle acrylic flat with crisp parallel tracks.", NativeEngineBridge.BRUSH_ACRYLIC, NativeEngineBridge.KERNEL_ACRYLIC_FLAT, 38f, 0.97f, 0.84f, 0.046f, 0f, 0.14f, 0.95f, 0.24f, 0.24f, true, defaultRoundness = 0.68f, defaultPaintLoad = 0.94f),
         BrushCatalogEntry("oil", "Oil Paint", "Oil", BrushCategory.PAINT, "Domed filbert bristle brush with Kubelka-Munk pigment mixing.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_OIL_BRISTLE, 38f, 0.94f, 0.76f, 0.050f, 0.01f, 0.20f, 0.90f, 0.30f, 0.66f, true, defaultRoundness = 0.76f, defaultPaintLoad = 0.88f),
         BrushCatalogEntry("paletteKnife", "Palette Knife", "Knife", BrushCategory.PAINT, "Beveled steel trowel blade with impasto ridges and scrapes.", NativeEngineBridge.BRUSH_OIL, NativeEngineBridge.KERNEL_PALETTE_KNIFE, 48f, 0.96f, 0.92f, 0.038f, 0f, 0.08f, 0.92f, 0.24f, 0.64f, true, defaultRoundness = 0.38f, defaultPaintLoad = 0.86f),
-        BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with live capillary blooms.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 48f, 0.56f, 0.34f, 0.085f, 0.02f, 0.18f, 0.60f, 0.42f, 0.58f, true, defaultRoundness = 0.92f, defaultAngleJitter = 0.85f),
+        BrushCatalogEntry("water", "Watercolor", "Water", BrushCategory.PAINT, "Luminous wet watercolor wash with live capillary blooms.", NativeEngineBridge.BRUSH_WATERCOLOR, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 48f, 0.56f, 0.34f, 0.085f, 0.02f, 0.18f, 0.60f, 0.42f, 0.58f, true, defaultRoundness = 0.92f, defaultAngleJitter = 0.85f, defaultGranulationDensity = 0.48f, defaultWetEdgeBleedRadius = 0.50f),
         BrushCatalogEntry("clear_water", "Clear Water", "H2O", BrushCategory.PAINT, "Pre-wet puddles & reactivate settled watercolor pigment.", NativeEngineBridge.BRUSH_CLEAR_WATER, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 64f, 0.72f, 0.28f, 0.085f, 0.01f, 0.14f, 0.72f, 0.26f, 0.96f, false, defaultRoundness = 0.96f, defaultAngleJitter = 0.90f),
         BrushCatalogEntry("water_lift", "Water Lift", "Lift", BrushCategory.PAINT, "Blot & lift soft highlights off paper peaks.", NativeEngineBridge.BRUSH_WATER_LIFT, NativeEngineBridge.KERNEL_WATERCOLOR_WASH, 44f, 0.68f, 0.34f, 0.080f, 0.01f, 0.22f, 0.68f, 0.40f, 0.48f, false, defaultRoundness = 0.94f, defaultAngleJitter = 0.85f),
         BrushCatalogEntry("airbrush", "Airbrush", "Airbrush", BrushCategory.PAINT, "Silky feathered spray cone for seamless atmospheric gradients.", NativeEngineBridge.BRUSH_AIRBRUSH, NativeEngineBridge.KERNEL_AIRBRUSH_MIST, 76f, 0.52f, 0.08f, 0.075f, 0.0f, 0.14f, 0.44f, 0.0f),
@@ -398,12 +402,12 @@ object StudioCatalog {
             iconKind = "water",
             defaultPresetId = "water_wash",
             presets = listOf(
-                BrushVariantPreset("water_clear", "clear_water", "Clear Water", sizeScale = 1.05f, opacity = 0.72f, hardness = 0.28f, spacing = 0.085f, flow = 0.72f, grain = 0.24f, taper = 0.14f, defaultWetMix = 0.96f, defaultKmMix = false, roundness = 0.96f, angleJitter = 1.0f, glyphKind = "tallDroplet", previewShape = "clearWater"),
-                BrushVariantPreset("water_lift_soft", "water_lift", "Water Lift", sizeScale = 1.0f, opacity = 0.68f, hardness = 0.34f, spacing = 0.080f, flow = 0.68f, grain = 0.34f, taper = 0.22f, defaultWetMix = 0.72f, defaultKmMix = false, roundness = 0.94f, angleJitter = 0.95f, glyphKind = "tallDroplet", previewShape = "waterLift"),
-                BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.12f, opacity = 0.56f, hardness = 0.46f, spacing = 0.085f, flow = 0.58f, grain = 0.38f, taper = 0.18f, defaultWetMix = 0.85f, defaultKmMix = true, roundness = 0.92f, angleJitter = 0.90f, glyphKind = "droplet", previewShape = "watercolorWash"),
-                BrushVariantPreset("water_bloom", "water", "Soft Bloom", sizeScale = 1.55f, opacity = 0.46f, hardness = 0.20f, spacing = 0.095f, flow = 0.52f, grain = 0.34f, taper = 0.14f, defaultWetMix = 0.96f, defaultKmMix = true, roundness = 0.96f, angleJitter = 1.0f, glyphKind = "tallDroplet", previewShape = "watercolorWash"),
-                BrushVariantPreset("water_gran", "water", "Granulation", sizeScale = 1.0f, opacity = 0.64f, hardness = 0.42f, spacing = 0.082f, flow = 0.64f, grain = 0.76f, taper = 0.18f, defaultWetMix = 0.88f, defaultKmMix = true, roundness = 0.90f, angleJitter = 0.95f, glyphKind = "dottedCluster", previewShape = "watercolorGran"),
-                BrushVariantPreset("water_liner", "water", "Detail Liner", sizeScale = 0.34f, opacity = 0.86f, hardness = 0.78f, spacing = 0.040f, flow = 0.84f, grain = 0.16f, taper = 0.52f, defaultWetMix = 0.38f, defaultKmMix = true, roundness = 0.96f, glyphKind = "wideDropRight", previewShape = "doubleTaper"),
+                BrushVariantPreset("water_clear", "clear_water", "Clear Water", sizeScale = 1.08f, opacity = 0.74f, hardness = 0.24f, spacing = 0.072f, flow = 0.74f, grain = 0.24f, taper = 0.14f, defaultWetMix = 0.96f, defaultKmMix = false, roundness = 0.96f, angleJitter = 1.0f, glyphKind = "tallDroplet", previewShape = "clearWater"),
+                BrushVariantPreset("water_lift_soft", "water_lift", "Water Lift", sizeScale = 1.0f, opacity = 0.68f, hardness = 0.30f, spacing = 0.072f, flow = 0.68f, grain = 0.36f, taper = 0.22f, defaultWetMix = 0.72f, defaultKmMix = false, roundness = 0.94f, angleJitter = 0.95f, glyphKind = "tallDroplet", previewShape = "waterLift"),
+                BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.16f, opacity = 0.58f, hardness = 0.36f, spacing = 0.066f, flow = 0.62f, grain = 0.42f, taper = 0.20f, defaultWetMix = 0.84f, defaultKmMix = true, roundness = 0.94f, angleJitter = 0.90f, granulationDensity = 0.46f, wetEdgeBleedRadius = 0.52f, glyphKind = "droplet", previewShape = "watercolorWash"),
+                BrushVariantPreset("water_bloom", "water", "Soft Bloom", sizeScale = 1.58f, opacity = 0.48f, hardness = 0.18f, spacing = 0.074f, flow = 0.54f, grain = 0.32f, taper = 0.16f, defaultWetMix = 0.96f, defaultKmMix = true, roundness = 0.96f, angleJitter = 1.0f, granulationDensity = 0.36f, wetEdgeBleedRadius = 0.86f, glyphKind = "tallDroplet", previewShape = "watercolorWash"),
+                BrushVariantPreset("water_gran", "water", "Granulation", sizeScale = 1.04f, opacity = 0.66f, hardness = 0.38f, spacing = 0.064f, flow = 0.68f, grain = 0.86f, taper = 0.18f, defaultWetMix = 0.86f, defaultKmMix = true, roundness = 0.90f, angleJitter = 0.95f, granulationDensity = 0.90f, wetEdgeBleedRadius = 0.58f, glyphKind = "dottedCluster", previewShape = "watercolorGran"),
+                BrushVariantPreset("water_liner", "water", "Detail Liner", sizeScale = 0.36f, opacity = 0.84f, hardness = 0.74f, spacing = 0.042f, flow = 0.82f, grain = 0.20f, taper = 0.54f, defaultWetMix = 0.42f, defaultKmMix = true, roundness = 0.96f, granulationDensity = 0.22f, wetEdgeBleedRadius = 0.14f, glyphKind = "wideDropRight", previewShape = "doubleTaper"),
             ),
         ),
         StudioBrushFamily(
@@ -534,13 +538,13 @@ object StudioCatalog {
         .filter { !it.isTransparent }
         .map { it.argb }
 
-    // Exact 6 web app canvas presets (src/types/canvasTypes.ts CANVAS_PRESETS)
+    // Aspect-ratio canvas presets including Square, Portrait, Landscape, and 4K UHD
     val CANVAS_PRESETS: List<CanvasPresetInfo> = listOf(
-        CanvasPresetInfo("portrait-hd", "Portrait", "3:4 · 2400×3200", 2400, 3200, "3:4"),
-        CanvasPresetInfo("square-hd", "Square", "1:1 · 2400×2400", 2400, 2400, "1:1"),
-        CanvasPresetInfo("landscape-wide", "Landscape", "16:9 · 3200×1800", 3200, 1800, "16:9"),
+        CanvasPresetInfo("square-hd", "Square", "1:1 · 2048×2048", 2048, 2048, "1:1"),
+        CanvasPresetInfo("portrait-hd", "Portrait", "3:4 · 1536×2048", 1536, 2048, "3:4"),
+        CanvasPresetInfo("landscape-hd", "Landscape", "4:3 · 2048×1536", 2048, 1536, "4:3"),
+        CanvasPresetInfo("uhd-4k", "4K UHD", "16:9 · 3840×2160", 3840, 2160, "16:9"),
         CanvasPresetInfo("phone-wallpaper", "Phone Wallpaper", "9:16 · 1440×3200", 1440, 3200, "9:16"),
-        CanvasPresetInfo("landscape-hd", "Classic Print", "4:3 · 3200×2400", 3200, 2400, "4:3"),
         CanvasPresetInfo("ultra-hd", "Ultra HD Poster", "3:4 · 3000×4000", 3000, 4000, "3:4"),
     )
 

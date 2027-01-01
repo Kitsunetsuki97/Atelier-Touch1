@@ -7712,7 +7712,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             session.onLiveWetPigment = (cx, cy, r, hex, a, wetness) => {
               const sim = wcSimRef.current;
               if (!sim || sim.layerId !== activeLayer.id || !sim.hasWater()) return;
-              if (sim.injectPigmentDab(cx, cy, r, hex, a, wetness)) {
+              const granDensity = settings.granulationDensity ?? 0.45;
+              const bleedRadius = settings.wetEdgeBleedRadius ?? 0.42;
+              if (sim.injectPigmentDab(cx, cy, r, hex, a, wetness, granDensity, bleedRadius)) {
                 startWatercolorSimLoop();
               }
             };
@@ -11494,6 +11496,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     handleExportSvg,
     handleExportOpenPackage,
     handleUpscaleCanvas2x,
+    handleResizeCanvas,
     handleCreateNewCanvas,
     handleQuickExportPng,
     handleQuickExportTransparentPng,
@@ -13872,6 +13875,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         onQuickExportPng={handleQuickExportPng}
         onOpenExportModal={() => setExportOpen(true)}
         onUpscaleCanvas2x={handleUpscaleCanvas2x}
+        onResizeCanvas={handleResizeCanvas}
       />
       </LazyPanelGate>
 

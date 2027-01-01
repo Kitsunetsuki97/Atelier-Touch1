@@ -2353,6 +2353,26 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                               onChange={(v) => onUpdateSettings({ wetness: v })}
                             />
                             <ShaderSliderRow
+                              label="Pigment Granulation Density"
+                              valueLabel={`${Math.round((settings.granulationDensity ?? 0.45) * 100)}%`}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              defaultValue={0.45}
+                              value={settings.granulationDensity ?? 0.45}
+                              onChange={(v) => onUpdateSettings({ granulationDensity: v })}
+                            />
+                            <ShaderSliderRow
+                              label="Wet-Edge Bleeding Radius"
+                              valueLabel={`${Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}%`}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              defaultValue={0.42}
+                              value={settings.wetEdgeBleedRadius ?? 0.42}
+                              onChange={(v) => onUpdateSettings({ wetEdgeBleedRadius: v })}
+                            />
+                            <ShaderSliderRow
                               label="Bristle Spread"
                               valueLabel={`${Math.round((settings.bristleSpread ?? 0) * 100)}%`}
                               min={0}

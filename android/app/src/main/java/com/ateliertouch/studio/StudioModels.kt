@@ -148,6 +148,8 @@ data class BrushTuningState(
     val hueJitter: Float = 0.0f,
     val paintLoad: Float = 1.0f,
     val dashStyle: Int = 0,
+    val granulationDensity: Float = 0.45f,
+    val wetEdgeBleedRadius: Float = 0.42f,
 )
 
 data class ProjectEntry(
@@ -368,8 +370,8 @@ data class CollabPingPulse(
 data class CollabRoomState(
     val connected: Boolean = false,
     val connecting: Boolean = false,
-    val serverUrl: String = "wss://ateliertouch-collab.onrender.com/ws",
-    val roomCode: String = "ATELIER-101",
+    val serverUrl: String = RoomCodeRepository.DEFAULT_RELAY_URL,
+    val roomCode: String = "",
     val selfName: String = "Artist",
     val selfColorArgb: Int = 0xFFE85D3F.toInt(),
     val showRemoteCursors: Boolean = true,
@@ -377,13 +379,14 @@ data class CollabRoomState(
     val receiveRemoteStrokes: Boolean = true,
     val muteChatToasts: Boolean = false,
     val roomLocked: Boolean = false,
-    val maxSeats: Int = 4,
+    val maxSeats: Int = RoomCodeRepository.MAX_PEERS,
     val unreadCount: Int = 0,
     val latencyMs: Int = -1,
     val activePing: CollabPingPulse? = null,
     val participants: List<CollabParticipant> = emptyList(),
     val messages: List<CollabChatMessage> = emptyList(),
-    val statusNote: String = "Create or join a room to draw live together",
+    val statusNote: String = "Host a 6-character code or enter your partner's code",
+    val session: RoomCodeSession = RoomCodeSession(),
 )
 
 data class StudioUiState(

@@ -1,6 +1,16 @@
 package com.ateliertouch.studio
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -327,3 +337,127 @@ object StudioColorHarmonies {
         }
     }
 }
+
+/**
+ * Pure-Kotlin Adobe Color Swatch (.ACO Version 1 + Version 2) and .JSON palette exporter
+ * for sharing custom swatches and palettes natively via FileProvider.
+ */
+object StudioPaletteExporter {
+    fun encodeAco(entries: List<Pair<String, Int>>): ByteArray {
+        val clamped = entries.take(65535)
+        val baos = ByteArrayOutputStream(64 + clamped.size * 36)
+        val dos = DataOutputStream(baos)
+
+        // Version 1 section (RGB16 compatibility)
+        dos.writeShort(1)
+        dos.writeShort(clamped.size)
+        for ((_, argb) in clamped) {
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            dos.writeShort(0) // Color space 0 = RGB
+            dos.writeShort(r * 257)
+            dos.writeShort(g * 257)
+            dos.writeShort(b * 257)
+            dos.writeShort(0)
+        }
+
+        // Version 2 section (RGB16 + UTF-16BE swatch names + NUL terminator)
+        dos.writeShort(2)
+        dos.writeShort(clamped.size)
+        for ((rawName, argb) in clamped) {
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            val safeName = rawName.take(255)
+            dos.writeShort(0)
+            dos.writeShort(r * 257)
+            dos.writeShort(g * 257)
+            dos.writeShort(b * 257)
+            dos.writeShort(0)
+            dos.writeInt(safeName.length + 1)
+            for (ch in safeName) {
+                dos.writeShort(ch.code)
+            }
+            dos.writeShort(0)
+        }
+
+        dos.flush()
+        return baos.toByteArray()
+    }
+
+    fun encodeJson(paletteName: String, entries: List<Pair<String, Int>>): String {
+        val arr = JSONArray()
+        for ((name, argb) in entries) {
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
+            arr.put(
+                JSONObject()
+                    .put("name", name)
+                    .put("hex", hex)
+                    .put("rgb", JSONArray().put(r).put(g).put(b)),
+            )
+        }
+        return JSONObject()
+            .put("format", "atelier-touch-palette")
+            .put("version", 1)
+            .put("name", paletteName.ifBlank { "Atelier Palette" })
+            .put("swatches", arr)
+            .toString(2)
+    }
+
+    private fun sanitizeFileSlug(raw: String): String {
+        val sb = StringBuilder(48)
+        var prevDash = false
+        for (ch in raw.trim().lowercase(Locale.US)) {
+            if ((ch in 'a'..'z') || (ch in '0'..'9')) {
+                sb.append(ch)
+                prevDash = false
+            } else if (!prevDash && sb.isNotEmpty()) {
+                sb.append('-')
+                prevDash = true
+            }
+            if (sb.length >= 44) break
+        }
+        return sb.toString().trim('-').ifEmpty { "atelier-palette" }
+    }
+
+    fun exportAndShare(
+        context: Context,
+        paletteName: String,
+        colors: List<Int>,
+        asAco: Boolean,
+    ): Boolean {
+        val distinct = colors.distinct()
+        if (distinct.isEmpty()) return false
+        val entries = distinct.map { argb -> StudioColorNaming.describe(argb).name to argb }
+        val ext = if (asAco) "aco" else "json"
+        val mime = if (asAco) "application/octet-stream" else "application/json"
+        return try {
+            val dir = File(context.cacheDir, "AtelierShare")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, "${sanitizeFileSlug(paletteName)}.$ext")
+            if (asAco) {
+                file.writeBytes(encodeAco(entries))
+            } else {
+                file.writeText(encodeJson(paletteName, entries), Charsets.UTF_8)
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "$paletteName (.$ext)")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Toast.makeText(context, "Exported ${file.name}", Toast.LENGTH_SHORT).show()
+            context.startActivity(Intent.createChooser(intent, "Export Palette (.$ext)"))
+            true
+        } catch (_: Throwable) {
+            Toast.makeText(context, "Could not export .$ext palette", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+}
+

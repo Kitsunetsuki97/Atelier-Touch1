@@ -2471,6 +2471,108 @@ fun BrushStudioModal(
                             )
                         }
 
+                        // Watercolor Pigment Granulation & Wet-Edge Bleeding Halo Physics
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceMuted)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Watercolor & Wet-Edge Physics",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        "Mineral granulation settling & feathered halo bleed",
+                                        fontSize = 10.sp,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                // Live mini halo indicator reflecting wetEdgeBleedRadius
+                                Canvas(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(if (palette.isDark) Color(0xFF151820) else Color(0xFFFDFCFA))
+                                        .border(1.dp, palette.border, CircleShape),
+                                ) {
+                                    val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                                    val ink = Color(state.colorArgb)
+                                    val coreR = size.minDimension * 0.22f
+                                    val haloR = coreR * (1.15f + b.wetEdgeBleedRadius * 1.15f)
+                                    if (b.wetEdgeBleedRadius > 0.04f) {
+                                        drawCircle(
+                                            color = ink.copy(alpha = (0.14f + b.wetEdgeBleedRadius * 0.16f).coerceIn(0.08f, 0.30f)),
+                                            radius = haloR,
+                                            center = c,
+                                        )
+                                    }
+                                    drawCircle(
+                                        color = ink.copy(alpha = 0.86f),
+                                        radius = coreR,
+                                        center = c,
+                                    )
+                                }
+                            }
+
+                            LabeledSlider(
+                                label = "Pigment Granulation",
+                                valueText = "${(b.granulationDensity * 100f).roundToInt()}%",
+                                value = b.granulationDensity,
+                                range = 0f..1f,
+                                palette = palette,
+                                onValueChange = { onUpdateBrush(b.copy(granulationDensity = it)) },
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf("Smooth" to 0.15f, "Mineral" to 0.50f, "Heavy" to 0.88f).forEach { (label, v) ->
+                                    StudioChip(
+                                        label = label,
+                                        selected = abs(b.granulationDensity - v) < 0.10f,
+                                        palette = palette,
+                                        onClick = { onUpdateBrush(b.copy(granulationDensity = v)) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            LabeledSlider(
+                                label = "Wet-Edge Bleed Radius",
+                                valueText = "${(b.wetEdgeBleedRadius * 100f).roundToInt()}%",
+                                value = b.wetEdgeBleedRadius,
+                                range = 0f..1f,
+                                palette = palette,
+                                onValueChange = { onUpdateBrush(b.copy(wetEdgeBleedRadius = it)) },
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf("Crisp" to 0.14f, "Soft Halo" to 0.50f, "Wide Bloom" to 0.88f).forEach { (label, v) ->
+                                    StudioChip(
+                                        label = label,
+                                        selected = abs(b.wetEdgeBleedRadius - v) < 0.10f,
+                                        palette = palette,
+                                        onClick = { onUpdateBrush(b.copy(wetEdgeBleedRadius = v)) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+
                         if (profile.showSmoothing) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),

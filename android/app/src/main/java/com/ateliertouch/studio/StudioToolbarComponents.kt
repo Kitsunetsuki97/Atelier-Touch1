@@ -381,14 +381,20 @@ fun TopCenterDropdownCard(
                     fontWeight = FontWeight.Medium,
                     color = palette.textPrimary,
                 )
-                if (state.collabRoom.connected) {
+                if (state.collabRoom.session.isActive) {
+                    val isReconnecting = state.collabRoom.session.isReconnecting
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x2210B981))
+                            .background(if (isReconnecting) Color(0x22F59E0B) else Color(0x2210B981))
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     ) {
-                        Text("LIVE", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981))
+                        Text(
+                            text = if (isReconnecting) "SYNC" else "LIVE",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isReconnecting) Color(0xFFF59E0B) else Color(0xFF10B981),
+                        )
                     }
                 }
             }
@@ -411,7 +417,7 @@ fun TopCenterDropdownCard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioToolGridBtn("Draw Together", "users", state.collabRoom.connected, palette, Modifier.weight(1f)) {
+                    StudioToolGridBtn("Draw Together", "users", state.collabRoom.session.isActive, palette, Modifier.weight(1f)) {
                         onDismiss(); onOpenModal(ActiveModal.COLLAB_ROOM)
                     }
                     StudioToolGridBtn("Share Artwork", "share", false, palette, Modifier.weight(1f)) {
@@ -847,7 +853,7 @@ fun WetPaintStatusRow(
             .background(palette.panelStrong)
             .border(1.dp, palette.border, RoundedCornerShape(16.dp))
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -865,14 +871,14 @@ fun WetPaintStatusRow(
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (paperWet) Color(0x240EA5E9) else palette.surfaceMuted)
                     .clickable(onClick = onToggleWetPaper)
-                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 DropletGlyph(if (paperWet) Color(0xFF0EA5E9) else palette.textSecondary, Modifier.size(12.dp))
                 Text(
-                    if (paperWet) "Wet Sheet" else "Wet Paper",
-                    fontSize = 10.sp,
+                    if (paperWet) "Wet" else "Wet Paper",
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (paperWet) Color(0xFF0EA5E9) else palette.textPrimary,
                 )
@@ -882,14 +888,14 @@ fun WetPaintStatusRow(
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (isClearWaterActive) Color(0x2A0EA5E9) else palette.surfaceMuted)
                     .clickable(onClick = onSelectClearWater)
-                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 DropletGlyph(if (isClearWaterActive) Color(0xFF0EA5E9) else palette.textSecondary, Modifier.size(11.dp))
                 Text(
                     "H2O",
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isClearWaterActive) Color(0xFF0EA5E9) else palette.textPrimary,
                 )
@@ -900,13 +906,13 @@ fun WetPaintStatusRow(
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (watercolorFlowPaused) Color(0x24F59E0B) else palette.surfaceMuted)
                         .clickable(onClick = onToggleFlowPaused)
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         if (watercolorFlowPaused) "Resume" else "Pause",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (watercolorFlowPaused) Color(0xFFD97706) else palette.textPrimary,
                     )
@@ -917,12 +923,12 @@ fun WetPaintStatusRow(
                     .clip(RoundedCornerShape(10.dp))
                     .background(palette.surfaceMuted)
                     .clickable(onClick = onDryPaint)
-                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 WindDryGlyph(palette.accent, Modifier.size(12.dp))
-                Text("Dry Paint", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                Text("Dry", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
             }
         }
         Row(
@@ -930,21 +936,21 @@ fun WetPaintStatusRow(
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (fingerBlends) palette.accentSoft else palette.surfaceMuted)
                 .clickable(onClick = onToggleFingerBlends)
-                .padding(horizontal = 7.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             BlendMiniGlyph(if (fingerBlends) palette.accent else palette.textSecondary, Modifier.size(12.dp))
             Text(
                 if (fingerBlends) "Blend" else "Draw",
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (fingerBlends) palette.accent else palette.textSecondary,
             )
         }
         Box(
             modifier = Modifier
-                .size(20.dp)
+                .size(22.dp)
                 .clip(CircleShape)
                 .background(palette.surfaceMuted)
                 .clickable(onClick = onToggleCollapsed),

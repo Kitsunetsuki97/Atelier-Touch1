@@ -588,15 +588,15 @@ float evalStampKernel(
             return clampf(bladeMask * 0.55f + roundMask * 0.45f, 0.0f, 1.0f);
         }
         case StampKernel::WatercolorWash: {
-            // Organic wet bloom puddle with feathered cauliflower rim & soft mineral granulation
-            const float wobble = (fbmNoise(lx * 3.1f + seed * 8.3f, ly * 3.1f - seed * 4.7f) - 0.5f) * 0.16f;
+            // Silky organic wet wash puddle with feathered cotton edge & soft mineral granulation
+            const float wobble = (fbmNoise(lx * 2.6f + seed * 8.3f, ly * 2.6f - seed * 4.7f) - 0.5f) * 0.13f;
             const float dW = dist + wobble;
             if (dW >= 1.0f) return 0.0f;
-            const float featherStart = std::min(effHard * 0.75f, 0.65f);
+            const float featherStart = std::min(effHard * 0.68f, 0.54f);
             const float sEdge = 1.0f - smoothstepf(featherStart, 1.0f, dW);
-            const float ring = smoothstepf(0.54f, 0.82f, dW) * (1.0f - smoothstepf(0.84f, 0.99f, dW));
-            const float gran = fbmNoise(fpx * 0.12f, fpy * 0.12f);
-            return clampf(sEdge * (0.58f + ring * 0.42f) * (0.78f + gran * 0.28f), 0.0f, 1.0f);
+            const float softRing = smoothstepf(0.56f, 0.80f, dW) * (1.0f - smoothstepf(0.84f, 0.99f, dW));
+            const float gran = fbmNoise(fpx * 0.14f, fpy * 0.14f);
+            return clampf(sEdge * (0.76f + softRing * 0.18f) * (0.80f + gran * 0.24f), 0.0f, 1.0f);
         }
         case StampKernel::OilBristle:
         case StampKernel::AcrylicFlat:

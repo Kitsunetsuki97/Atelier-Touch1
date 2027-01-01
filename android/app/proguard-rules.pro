@@ -8,3 +8,10 @@
 }
 -keep public class com.ateliertouch.studio.MainActivity { *; }
 -keep public class com.ateliertouch.studio.NativeEngineBridge { *; }
+
+# OkHttp / Okio release R8 compatibility
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+

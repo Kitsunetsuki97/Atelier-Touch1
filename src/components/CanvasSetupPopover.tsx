@@ -2,7 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AnimatedPopoverBackdrop, getPanelMotionProps } from './PanelMotion';
 import { useCanvasAdjustFade } from '../hooks/useCanvasAdjustFade';
-import { Compass, Download, ExternalLink, Frame, Lock, RotateCw, Sparkles, Upload, X, ZoomIn } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Compass,
+  Download,
+  ExternalLink,
+  Frame,
+  Lock,
+  RotateCw,
+  Sparkles,
+  Unlock,
+  Upload,
+  X,
+  ZoomIn,
+} from 'lucide-react';
 import {
   CANVAS_BG_PRESETS,
   CanvasBgMode,
@@ -78,7 +91,26 @@ interface CanvasSetupPopoverProps {
   onQuickExportPng: () => void;
   onOpenExportModal: () => void;
   onUpscaleCanvas2x: () => void;
+  onResizeCanvas?: (width: number, height: number) => void;
 }
+
+interface DimensionAspectPreset {
+  id: string;
+  label: string;
+  ratio: string;
+  width: number;
+  height: number;
+}
+
+const CANVAS_DIMENSION_PRESETS: DimensionAspectPreset[] = [
+  { id: 'square', label: 'Square', ratio: '1:1', width: 2048, height: 2048 },
+  { id: 'portrait', label: 'Portrait', ratio: '3:4', width: 1536, height: 2048 },
+  { id: 'landscape', label: 'Landscape', ratio: '4:3', width: 2048, height: 1536 },
+  { id: '4k', label: '4K UHD', ratio: '16:9', width: 3840, height: 2160 },
+];
+
+const MIN_CANVAS_DIM = 256;
+const MAX_CANVAS_DIM = 4096;
 
 const PaperPreviewThumb: React.FC<{
   background: CanvasBgMode;
@@ -242,10 +274,14 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
   onQuickExportPng,
   onOpenExportModal,
   onUpscaleCanvas2x,
+  onResizeCanvas,
 }) => {
   const [tab, setTab] = useState<CanvasSetupTab>(initialTab);
   const [paperAssetVersion, setPaperAssetVersion] = useState(0);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [widthInput, setWidthInput] = useState<string>(String(canvasSize.width));
+  const [heightInput, setHeightInput] = useState<string>(String(canvasSize.height));
+  const [lockAspect, setLockAspect] = useState<boolean>(false);
   const customPaperInputRef = useRef<HTMLInputElement | null>(null);
   const { fadeProps, fadeClassName } = useCanvasAdjustFade({ fadeOpacityClass: 'opacity-35' });
 
@@ -259,8 +295,10 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
     if (open) {
       setTab(initialTab);
       setUploadNotice(null);
+      setWidthInput(String(canvasSize.width));
+      setHeightInput(String(canvasSize.height));
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, canvasSize.width, canvasSize.height]);
 
   const handleCustomPaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -946,6 +984,226 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
                 </div>
               </div>
 
+              {/* Custom Canvas Dimensions & Preset Aspect Ratios */}
+              {onResizeCanvas && (() => {
+                const parsedW = parseInt(widthInput, 10);
+                const parsedH = parseInt(heightInput, 10);
+                const clampedW = Number.isFinite(parsedW)
+                  ? Math.max(MIN_CANVAS_DIM, Math.min(MAX_CANVAS_DIM, parsedW))
+                  : canvasSize.width;
+                const clampedH = Number.isFinite(parsedH)
+                  ? Math.max(MIN_CANVAS_DIM, Math.min(MAX_CANVAS_DIM, parsedH))
+                  : canvasSize.height;
+                const isValidDims =
+                  Number.isFinite(parsedW) &&
+                  Number.isFinite(parsedH) &&
+                  parsedW >= MIN_CANVAS_DIM &&
+                  parsedW <= MAX_CANVAS_DIM &&
+                  parsedH >= MIN_CANVAS_DIM &&
+                  parsedH <= MAX_CANVAS_DIM;
+                const isChanged =
+                  clampedW !== canvasSize.width || clampedH !== canvasSize.height;
+                const aspectRatio = canvasSize.width / Math.max(1, canvasSize.height);
+
+                return (
+                  <div className="p-2.5 rounded-2xl bg-[#F6F7F9] border border-black/10 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-[#141418] leading-tight">
+                          Canvas Dimensions
+                        </div>
+                        <div className="text-[9.5px] font-mono tabular-nums text-[#646472] leading-tight">
+                          Current: {canvasSize.width} × {canvasSize.height} px ·{' '}
+                          {getMaxRasterLayers(clampedW, clampedH)} layers max
+                        </div>
+                      </div>
+                      {canUpscale && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpscaleCanvas2x();
+                            onClose();
+                          }}
+                          className="h-7 px-2 rounded-xl bg-[#E85D3F]/14 hover:bg-[#E85D3F]/24 border border-[#E85D3F]/45 text-[10.5px] font-semibold text-[#C84023] flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>2× HD</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Preset Aspect Ratios: Square, Portrait, Landscape, 4K */}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {CANVAS_DIMENSION_PRESETS.map((preset) => {
+                        const isActive =
+                          clampedW === preset.width && clampedH === preset.height;
+                        const maxFrame = 18;
+                        const boxW =
+                          preset.width >= preset.height
+                            ? maxFrame
+                            : Math.max(10, Math.round((preset.width / preset.height) * maxFrame));
+                        const boxH =
+                          preset.height >= preset.width
+                            ? maxFrame
+                            : Math.max(10, Math.round((preset.height / preset.width) * maxFrame));
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => {
+                              setWidthInput(String(preset.width));
+                              setHeightInput(String(preset.height));
+                            }}
+                            className={`px-2 py-2 rounded-xl border text-left flex items-center gap-2 transition active:scale-[0.98] ${
+                              isActive
+                                ? 'bg-[#E85D3F]/12 border-[#E85D3F]/60 text-[#141418]'
+                                : 'bg-white hover:bg-black/[0.03] border-black/10 text-[#141418]'
+                            }`}
+                          >
+                            <span className="w-6 h-6 shrink-0 flex items-center justify-center">
+                              <span
+                                className={`block rounded-[3px] border-[1.5px] ${
+                                  isActive
+                                    ? 'border-[#E85D3F] bg-[#E85D3F]/15'
+                                    : 'border-[#52525E]/60 bg-black/[0.04]'
+                                }`}
+                                style={{ width: `${boxW}px`, height: `${boxH}px` }}
+                              />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-semibold truncate">
+                                  {preset.label}
+                                </span>
+                                <span className="text-[9px] font-mono text-[#646472] shrink-0">
+                                  {preset.ratio}
+                                </span>
+                              </div>
+                              <div className="text-[9.5px] font-mono tabular-nums text-[#646472]">
+                                {preset.width}×{preset.height}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Custom Width & Height Inputs + Swap + Aspect Lock */}
+                    <div className="flex items-center gap-1.5">
+                      <label className="flex-1 min-w-0">
+                        <span className="block text-[9.5px] font-medium text-[#646472] mb-0.5">
+                          Width (px)
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={MIN_CANVAS_DIM}
+                          max={MAX_CANVAS_DIM}
+                          step={1}
+                          value={widthInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setWidthInput(val);
+                            const n = parseInt(val, 10);
+                            if (lockAspect && Number.isFinite(n) && n > 0) {
+                              const syncedH = Math.max(
+                                MIN_CANVAS_DIM,
+                                Math.min(MAX_CANVAS_DIM, Math.round(n / aspectRatio))
+                              );
+                              setHeightInput(String(syncedH));
+                            }
+                          }}
+                          aria-label="Custom canvas width in pixels"
+                          className="w-full h-8 px-2 rounded-lg bg-white border border-black/12 text-[11.5px] font-mono tabular-nums text-[#141418] focus:outline-none focus:border-[#E85D3F]"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWidthInput(heightInput);
+                          setHeightInput(widthInput);
+                        }}
+                        title="Swap width and height"
+                        aria-label="Swap canvas width and height"
+                        className="mt-3.5 w-8 h-8 rounded-lg bg-white hover:bg-black/[0.05] border border-black/10 text-[#52525E] hover:text-[#141418] flex items-center justify-center shrink-0 transition active:scale-95"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                      </button>
+
+                      <label className="flex-1 min-w-0">
+                        <span className="block text-[9.5px] font-medium text-[#646472] mb-0.5">
+                          Height (px)
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={MIN_CANVAS_DIM}
+                          max={MAX_CANVAS_DIM}
+                          step={1}
+                          value={heightInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setHeightInput(val);
+                            const n = parseInt(val, 10);
+                            if (lockAspect && Number.isFinite(n) && n > 0) {
+                              const syncedW = Math.max(
+                                MIN_CANVAS_DIM,
+                                Math.min(MAX_CANVAS_DIM, Math.round(n * aspectRatio))
+                              );
+                              setWidthInput(String(syncedW));
+                            }
+                          }}
+                          aria-label="Custom canvas height in pixels"
+                          className="w-full h-8 px-2 rounded-lg bg-white border border-black/12 text-[11.5px] font-mono tabular-nums text-[#141418] focus:outline-none focus:border-[#E85D3F]"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => setLockAspect((v) => !v)}
+                        aria-pressed={lockAspect}
+                        title={lockAspect ? 'Unlock aspect ratio' : 'Lock aspect ratio'}
+                        aria-label={lockAspect ? 'Unlock aspect ratio' : 'Lock aspect ratio'}
+                        className={`mt-3.5 w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                          lockAspect
+                            ? 'bg-[#141418] border-[#141418] text-white'
+                            : 'bg-white hover:bg-black/[0.05] border-black/10 text-[#52525E]'
+                        }`}
+                      >
+                        {lockAspect ? (
+                          <Lock className="w-3.5 h-3.5" />
+                        ) : (
+                          <Unlock className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {!isValidDims && (
+                      <div className="text-[10px] text-rose-600 font-medium">
+                        Enter dimensions between {MIN_CANVAS_DIM} and {MAX_CANVAS_DIM} px.
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!isValidDims || !isChanged}
+                      onClick={() => {
+                        if (!isValidDims || !isChanged) return;
+                        onResizeCanvas(clampedW, clampedH);
+                        onClose();
+                      }}
+                      className="w-full min-h-[34px] px-3 rounded-xl bg-[#141418] hover:bg-black/85 disabled:opacity-40 text-white text-[11px] font-semibold transition active:scale-[0.98]"
+                    >
+                      {isChanged
+                        ? `Apply ${clampedW} × ${clampedH} px`
+                        : `Current Size (${canvasSize.width} × ${canvasSize.height})`}
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* Export & Resolution */}
               <div className="space-y-2 pt-0.5">
                 <div className="grid grid-cols-2 gap-2">
@@ -980,19 +1238,6 @@ export const CanvasSetupPopover: React.FC<CanvasSetupPopoverProps> = ({
                     · {rasterLayersCount ?? layersCount}/
                     {maxRasterLayers ?? getMaxRasterLayers(canvasSize.width, canvasSize.height)} layers
                   </div>
-                  {canUpscale && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpscaleCanvas2x();
-                        onClose();
-                      }}
-                      className="min-h-[30px] px-2.5 rounded-xl bg-[#E85D3F]/14 hover:bg-[#E85D3F]/24 border border-[#E85D3F]/45 text-[11px] font-semibold text-[#C84023] flex items-center gap-1 whitespace-nowrap shrink-0 transition active:scale-95"
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      <span>2× HD</span>
-                    </button>
-                  )}
                 </div>
               </div>
             </div>

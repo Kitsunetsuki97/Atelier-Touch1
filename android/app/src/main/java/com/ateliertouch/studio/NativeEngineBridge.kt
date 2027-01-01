@@ -440,6 +440,9 @@ class NativeEngineBridge {
     fun setWatercolorFlowPaused(paused: Boolean) {
         if (isAvailable) nativeSetWatercolorFlowPaused(handle, paused)
     }
+    fun setWatercolorPhysics(granulationDensity: Float, wetEdgeBleedRadius: Float) {
+        if (isAvailable) nativeSetWatercolorPhysics(handle, granulationDensity, wetEdgeBleedRadius)
+    }
     fun isWatercolorFlowActive(): Boolean =
         isAvailable && nativeIsWatercolorFlowActive(handle)
     fun hasWatercolorWater(): Boolean =
@@ -731,6 +734,7 @@ class NativeEngineBridge {
         @JvmStatic external fun nativeApplyWatercolorBloom(handle: Long, layerId: Int, wetness: Float): Boolean
         @JvmStatic external fun nativeStepWatercolorSim(handle: Long, substeps: Int): Boolean
         @JvmStatic external fun nativeSetWatercolorFlowPaused(handle: Long, paused: Boolean)
+        @JvmStatic external fun nativeSetWatercolorPhysics(handle: Long, granulationDensity: Float, wetEdgeBleedRadius: Float)
         @JvmStatic external fun nativeIsWatercolorFlowActive(handle: Long): Boolean
         @JvmStatic external fun nativeHasWatercolorWater(handle: Long): Boolean
         @JvmStatic external fun nativeBakeAndDryWatercolor(handle: Long, layerId: Int): Boolean

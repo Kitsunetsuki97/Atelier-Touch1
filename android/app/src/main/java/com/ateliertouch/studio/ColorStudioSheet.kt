@@ -2661,6 +2661,53 @@ private fun PalettesTabContent(
 
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border.copy(alpha = 0.6f)))
 
+        // Export Saved Swatches as Adobe .ACO or .JSON
+        if (savedSwatches.isNotEmpty()) {
+            val exportCtx = LocalContext.current
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Export Swatches",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textSecondary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioChip(
+                        label = "↓ .ACO",
+                        selected = false,
+                        palette = palette,
+                        onClick = {
+                            StudioPaletteExporter.exportAndShare(
+                                context = exportCtx,
+                                paletteName = "Atelier Swatches",
+                                colors = savedSwatches,
+                                asAco = true,
+                            )
+                        },
+                        modifier = Modifier,
+                    )
+                    StudioChip(
+                        label = "↓ .JSON",
+                        selected = false,
+                        palette = palette,
+                        onClick = {
+                            StudioPaletteExporter.exportAndShare(
+                                context = exportCtx,
+                                paletteName = "Atelier Swatches",
+                                colors = savedSwatches,
+                                asAco = false,
+                            )
+                        },
+                        modifier = Modifier,
+                    )
+                }
+            }
+        }
+
         // Curated Palette Strip (Studio | Earth | Ocean | Pastel | Night + Save + 6 swatches, matches 121934!)
         CuratedPaletteStripBar(
             activeArgb = activeColor,
@@ -2671,6 +2718,7 @@ private fun PalettesTabContent(
 
         // Custom Saved Palettes
         if (palettes.isNotEmpty()) {
+            val palExportCtx = LocalContext.current
             Text("My Palettes", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
             palettes.forEach { sp ->
                 Column(
@@ -2688,23 +2736,64 @@ private fun PalettesTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(sp.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = ".ACO",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.panelStrong)
+                                    .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+                                    .clickable(onClick = {
+                                        StudioPaletteExporter.exportAndShare(
+                                            context = palExportCtx,
+                                            paletteName = sp.name,
+                                            colors = sp.colors,
+                                            asAco = true,
+                                        )
+                                    })
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                            Text(
+                                text = ".JSON",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.panelStrong)
+                                    .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+                                    .clickable(onClick = {
+                                        StudioPaletteExporter.exportAndShare(
+                                            context = palExportCtx,
+                                            paletteName = sp.name,
+                                            colors = sp.colors,
+                                            asAco = false,
+                                        )
+                                    })
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
                             Text(
                                 "+",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.accent,
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.clickable(onClick = {
                                     val nextCols = (sp.colors + activeColor).distinct().take(8)
                                     onSavePalette(sp.copy(colors = nextCols))
-                                },
+                                }),
                             )
                             Text(
                                 "×",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textSecondary,
-                                modifier = Modifier.clickable { onDeletePalette(sp.id) },
+                                modifier = Modifier.clickable(onClick = { onDeletePalette(sp.id) }),
                             )
                         }
                     }
@@ -2717,7 +2806,7 @@ private fun PalettesTabContent(
                                     .clip(RoundedCornerShape(7.dp))
                                     .background(Color(c))
                                     .border(if (c == activeColor) 2.dp else 1.dp, if (c == activeColor) palette.accent else palette.border, RoundedCornerShape(7.dp))
-                                    .clickable { onPickColor(c) },
+                                    .clickable(onClick = { onPickColor(c) }),
                             )
                         }
                     }

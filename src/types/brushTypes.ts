@@ -272,6 +272,8 @@ export interface ToolSettings {
   eraserStyle?: EraserStyle; // 'hard' | 'soft' | 'kneaded' | 'textured' for Eraser tool
   bristleSpread?: number; // 0 - 1 bristle fanning / spreading under pressure
   wetness?: number; // 0 - 1 dry brush (0) to wet paint mixing & pooling (1)
+  granulationDensity?: number; // 0 - 1 mineral particle settling density in paper tooth
+  wetEdgeBleedRadius?: number; // 0 - 1 feathered wet-edge capillary halo radius
   mixSpeed?: number; // 0 - 1 how quickly colors start mixing on canvas (defaults to wetness when unset)
   mixDryPaint?: boolean; // when true, picks up & blends dried paint on the active layer as well as wet paint
   pigmentMixing?: boolean; // Kubelka-Munk physically-based spectral pigment mixing (Blue + Yellow = Green)
