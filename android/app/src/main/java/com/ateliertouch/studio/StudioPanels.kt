@@ -953,7 +953,7 @@ fun BrushLibraryModal(
                                 ) {
                                     fam.presets.forEachIndexed { idx, preset ->
                                         val isPresetActive = state.activeVariantId == preset.id ||
-                                            (state.activeVariantId.isBlank() && state.activeBrush.brushId == preset.parentBrushId && preset.id == fam.defaultPresetId)
+                                            (state.activeVariantId.isNullOrBlank() && state.activeBrush.brushId == preset.parentBrushId && preset.id == fam.defaultPresetId)
                                         val isFav = preset.id in state.favoriteBrushIds || preset.parentBrushId in state.favoriteBrushIds
                                         BrushPresetRow(
                                             preset = preset,
@@ -1005,7 +1005,7 @@ fun BrushLibraryModal(
                     } else {
                         items(flatPresets, key = { it.id }) { preset ->
                             val isPresetActive = state.activeVariantId == preset.id ||
-                                (state.activeVariantId.isBlank() && state.activeBrush.brushId == preset.parentBrushId)
+                                (state.activeVariantId.isNullOrBlank() && state.activeBrush.brushId == preset.parentBrushId)
                             val isFav = preset.id in state.favoriteBrushIds || preset.parentBrushId in state.favoriteBrushIds
                             BrushPresetRow(
                                 preset = preset,
@@ -1758,7 +1758,7 @@ internal fun presetToPreviewSpec(preset: BrushVariantPreset): BrushStrokePreview
 
 internal fun tuningToPreviewSpec(
     tuning: BrushTuningState,
-    activeVariantId: String = "",
+    activeVariantId: String? = null,
 ): BrushStrokePreviewSpec {
     val matchedPreset = StudioCatalog.getPreset(activeVariantId)?.takeIf { it.parentBrushId == tuning.brushId }
     val shape = matchedPreset?.previewShape ?: when (tuning.brushId) {

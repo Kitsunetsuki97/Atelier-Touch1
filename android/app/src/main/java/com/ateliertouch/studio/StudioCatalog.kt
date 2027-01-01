@@ -437,7 +437,7 @@ object StudioCatalog {
 
     val PRESET_BY_ID: Map<String, BrushVariantPreset> = ALL_PRESETS.associateBy { it.id }
 
-    fun getPreset(id: String): BrushVariantPreset? = PRESET_BY_ID[id]
+    fun getPreset(id: String?): BrushVariantPreset? = if (id.isNullOrBlank()) null else PRESET_BY_ID[id]
 
     // Derived per-brush map so existing callers of VARIANTS_BY_BRUSH_ID / variantsFor keep working cleanly
     val VARIANTS_BY_BRUSH_ID: Map<String, List<BrushVariantPreset>> =

@@ -518,7 +518,7 @@ private fun QuickSizeRow(
 @Composable
 private fun LiveDynamicsScratchpad(
     tuning: BrushTuningState,
-    activeVariantId: String,
+    activeVariantId: String?,
     colorArgb: Int,
     multiColorEnabled: Boolean,
     multiColorStops: List<Int>,
