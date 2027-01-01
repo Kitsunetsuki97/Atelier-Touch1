@@ -837,57 +837,57 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'watercolorBloom': {
-      // Bold organic multi-lobed wet watercolor wash puddle with natural capillary outer pooling
+      // Luminous translucent wet wash puddle with authentic capillary drying edge rim
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
         const lobes =
-          0.14 * Math.sin(ang * 3 + 0.9) +
-          0.09 * Math.cos(ang * 5 - 0.7) +
-          0.06 * Math.sin(ang * 7 + 1.8);
-        const macroWarp = (periodicFbm(u, v, 4, 4, seed) - 0.5) * 0.32;
-        const fineWarp = (periodicFbm(u, v, 10, 3, seed + 73) - 0.5) * 0.1;
+          0.13 * Math.sin(ang * 3 + 0.9) +
+          0.08 * Math.cos(ang * 5 - 0.7) +
+          0.05 * Math.sin(ang * 7 + 1.8);
+        const macroWarp = (periodicFbm(u, v, 4, 4, seed) - 0.5) * 0.30;
+        const fineWarp = (periodicFbm(u, v, 10, 3, seed + 73) - 0.5) * 0.09;
         const d = Math.hypot(nx / 0.9, ny / 0.84) + lobes + macroWarp + fineWarp;
         if (d > 0.98) return 0;
-        const outerFade = smoothstep(clamp01((0.98 - d) / 0.22));
-        const interiorWash = 0.64 * smoothstep(clamp01((0.96 - d) / 0.55));
-        const wetEdge = Math.exp(-Math.pow((d - 0.78) / 0.16, 2)) * 0.26;
+        const outerFade = smoothstep(clamp01((0.98 - d) / 0.20));
+        const interiorWash = 0.56 * smoothstep(clamp01((0.96 - d) / 0.52));
+        const wetEdge = Math.exp(-Math.pow((d - 0.80) / 0.13, 2)) * 0.38;
         const granNoise = periodicFbm(u, v, 14, 4, seed + 419);
         const cellFloc = 1 - periodicWorley(u, v, 18, seed + 557);
-        const granulation = 0.72 + clamp01(granNoise * 0.54 + cellFloc * 0.46 - 0.14) * 0.38;
+        const granulation = 0.76 + clamp01(granNoise * 0.54 + cellFloc * 0.46 - 0.14) * 0.30;
         return outerFade * clamp01((interiorWash + wetEdge) * granulation);
       });
       break;
     }
 
     case 'wcSoftCloud': {
-      // Airy wet-on-wet cauliflower bloom cloud: feathered billowing asymmetric lobes
+      // Airy wet-on-wet cauliflower bloom cloud: wide feathered billowing radial diffusion
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
-        const petals = 0.16 * Math.cos(ang * 4 - 0.5) + 0.11 * Math.sin(ang * 6 + 1.2);
-        const billow = (periodicFbm(u, v, 3, 4, seed + 211) - 0.5) * 0.36;
+        const petals = 0.18 * Math.cos(ang * 4 - 0.5) + 0.12 * Math.sin(ang * 6 + 1.2);
+        const billow = (periodicFbm(u, v, 3, 4, seed + 211) - 0.5) * 0.38;
         const d = Math.hypot(nx, ny) + petals + billow;
         if (d >= 1.0) return 0;
-        const softFalloff = Math.pow(clamp01(1 - d), 1.45);
-        const cloudDensity = 0.62 + 0.38 * periodicFbm(u, v, 7, 3, seed + 349);
+        const softFalloff = Math.pow(clamp01(1 - d), 1.85);
+        const cloudDensity = 0.54 + 0.46 * periodicFbm(u, v, 6, 3, seed + 349);
         return clamp01(softFalloff * cloudDensity);
       });
       break;
     }
 
     case 'wcGranulationPuddle': {
-      // Sedimentary mineral watercolor wash packed with distinct flocculated pigment grains
+      // Sedimentary mineral watercolor wash packed with distinct flocculated pigment grains in paper valleys
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
-        const ragged = 0.13 * Math.sin(ang * 5 + 0.4) + 0.08 * Math.cos(ang * 8 - 1.3);
+        const ragged = 0.14 * Math.sin(ang * 5 + 0.4) + 0.09 * Math.cos(ang * 8 - 1.3);
         const warp = (periodicFbm(u, v, 5, 4, seed + 127) - 0.5) * 0.34;
         const d = Math.hypot(nx / 0.88, ny / 0.84) + ragged + warp;
         if (d > 0.96) return 0;
-        const outer = smoothstep(clamp01((0.96 - d) / 0.24));
-        const floc = 1 - periodicWorley(u, v, 22, seed + 409);
+        const outer = smoothstep(clamp01((0.96 - d) / 0.22));
+        const floc = 1 - periodicWorley(u, v, 24, seed + 409);
         const macro = periodicFbm(u, v, 8, 3, seed + 521);
-        const speck = periodicValueNoise(u * 38, v * 38, 38, seed + 641);
-        const sediment = clamp01((floc * 0.55 + macro * 0.25 + speck * 0.25 - 0.26) * 2.15);
-        return clamp01(outer * (0.24 + sediment * 0.76));
+        const speck = periodicValueNoise(u * 42, v * 42, 42, seed + 641);
+        const sediment = clamp01((floc * 0.58 + macro * 0.22 + speck * 0.28 - 0.30) * 2.55);
+        return clamp01(outer * (0.16 + sediment * 0.84));
       });
       break;
     }
@@ -2238,11 +2238,12 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             pressureSize: 0.6,
             pressureOpacity: 0.66,
             tiltSize: 0.94,
-            grainDepth: 0.54,
-            grainContrast: 1.34,
-            toothSoftness: 0.42,
+            grainDepth: 0.62,
+            grainContrast: 1.42,
+            toothSoftness: 0.38,
             angleJitter: 0.55,
             sizeJitter: 0.14,
+            velocityToDryBreak: 0.38,
           },
         },
       },
@@ -3004,7 +3005,7 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
         previewShape: 'fade',
         overrides: {
           size: 54,
-          opacity: 0.56,
+          opacity: 0.58,
           taper: 0.18,
           thinness: 0.16,
           streamline: 0.32,
@@ -3013,6 +3014,8 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
           colorRandomness: 0,
           bristleSpread: 0,
           wetness: 0.85,
+          granulationDensity: 0.42,
+          wetEdgeBleedRadius: 0.50,
           mixSpeed: 0.62,
           pigmentMixing: true,
           shader: {
@@ -3021,13 +3024,13 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             grainTextureId: 'coldPressWatercolor',
             spacing: 0.088,
             roundness: 0.92,
-            hardness: 0.54,
+            hardness: 0.48,
             minSize: 0.38,
             pressureSize: 0.62,
             pressureOpacity: 0.52,
             angleJitter: 0.9,
-            grainDepth: 0.38,
-            grainContrast: 1.32,
+            grainDepth: 0.40,
+            grainContrast: 1.34,
             strokeGlazeMode: true,
           },
         },
@@ -3052,6 +3055,8 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
           colorRandomness: 0,
           bristleSpread: 0,
           wetness: 0.96,
+          granulationDensity: 0.30,
+          wetEdgeBleedRadius: 0.88,
           mixSpeed: 0.72,
           pigmentMixing: true,
           shader: {
@@ -3060,13 +3065,13 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             grainTextureId: 'coldPressWatercolor',
             spacing: 0.098,
             roundness: 0.96,
-            hardness: 0.2,
+            hardness: 0.16,
             minSize: 0.44,
             pressureSize: 0.56,
             pressureOpacity: 0.62,
             angleJitter: 1.0,
-            grainDepth: 0.34,
-            grainContrast: 1.28,
+            grainDepth: 0.32,
+            grainContrast: 1.24,
             strokeGlazeMode: true,
           },
         },
@@ -3082,7 +3087,7 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
         previewShape: 'fade',
         overrides: {
           size: 48,
-          opacity: 0.64,
+          opacity: 0.66,
           taper: 0.18,
           thinness: 0.18,
           streamline: 0.3,
@@ -3091,21 +3096,24 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
           colorRandomness: 0,
           bristleSpread: 0,
           wetness: 0.88,
+          granulationDensity: 0.92,
+          wetEdgeBleedRadius: 0.58,
           mixSpeed: 0.58,
           pigmentMixing: true,
           shader: {
             enabled: true,
             proceduralTipId: 'wcGranulationPuddle',
             grainTextureId: 'roughCottonRag',
-            spacing: 0.085,
+            spacing: 0.082,
             roundness: 0.9,
-            hardness: 0.42,
+            hardness: 0.40,
             minSize: 0.42,
             pressureSize: 0.58,
             pressureOpacity: 0.5,
             angleJitter: 0.95,
-            grainDepth: 0.52,
-            grainContrast: 1.38,
+            grainDepth: 0.74,
+            grainContrast: 1.56,
+            toothSoftness: 0.30,
             strokeGlazeMode: true,
           },
         },
@@ -3122,14 +3130,16 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
         overrides: {
           size: 16,
           opacity: 0.86,
-          taper: 0.5,
-          thinness: 0.54,
+          taper: 0.54,
+          thinness: 0.56,
           streamline: 0.46,
           smoothing: 0.46,
           scatterRandomness: 0,
           colorRandomness: 0,
           bristleSpread: 0,
           wetness: 0.38,
+          granulationDensity: 0.18,
+          wetEdgeBleedRadius: 0.14,
           mixSpeed: 0.32,
           pigmentMixing: true,
           shader: {
@@ -3138,9 +3148,9 @@ export const SKETCHES_STROKE_FAMILIES: { id: ToolFamilyId; presets: TayasuiStrok
             grainTextureId: 'coldPressWatercolor',
             spacing: 0.04,
             roundness: 0.96,
-            hardness: 0.78,
-            minSize: 0.26,
-            pressureSize: 0.74,
+            hardness: 0.80,
+            minSize: 0.24,
+            pressureSize: 0.76,
             pressureOpacity: 0.24,
             grainDepth: 0.16,
             grainContrast: 1.18,

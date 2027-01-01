@@ -1,6 +1,9 @@
 package com.ateliertouch.studio
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -33,7 +37,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -160,7 +166,8 @@ fun HoldRepeatIconButton(
 }
 
 /**
- * Collapsible minimal top-center pill shown when the Top Bar is hidden.
+ * Pullable minimal top-center pill shown when the Top Bar head is retracted.
+ * Supports both live downward pull gesture and single tap to expand smoothly.
  */
 @Composable
 fun CollapsedTopBarPill(
@@ -168,24 +175,127 @@ fun CollapsedTopBarPill(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current.density
+    val latestOnExpand by rememberUpdatedState(onExpand)
+    var rawPullPx by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = rawPullPx,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = if (isDragging) Spring.StiffnessHigh else Spring.StiffnessMediumLow,
+        ),
+        label = "collapsedTopBarPull",
+    )
+    val pullFraction = (animatedOffsetPx / (36f * density)).coerceIn(0f, 1f)
+
     Box(
         modifier = modifier
             .displayCutoutPadding()
             .statusBarsPadding()
-            .padding(top = 12.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .padding(top = 8.dp)
+            .graphicsLayer {
+                translationY = animatedOffsetPx
+            }
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onExpand)
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        rawPullPx = 0f
+                    },
+                    onDragEnd = {
+                        val shouldExpand = rawPullPx >= 18f * density
+                        isDragging = false
+                        rawPullPx = 0f
+                        if (shouldExpand) latestOnExpand()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        rawPullPx = 0f
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        rawPullPx = (rawPullPx + dragAmount * 0.85f).coerceIn(-6f * density, 48f * density)
+                    },
+                )
+            }
+            .padding(horizontal = 28.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .width(42.dp)
+                .width((40f + pullFraction * 16f).dp)
                 .height(6.dp)
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
-                .background(if (palette.isDark) Color(0xD8F5F6F8) else Color(0xCC141418))
+                .background(if (palette.isDark) Color(0xE0F5F6F8) else Color(0xD4141418))
                 .border(1.dp, if (palette.isDark) Color(0x44000000) else Color(0xCCFFFFFF), CircleShape),
+        )
+    }
+}
+
+/**
+ * Compact top-center grip handle nested beneath the expanded Top Bar head.
+ * Dragging upward glides the toolbar head up and retracts it; tapping retracts immediately.
+ */
+@Composable
+fun TopBarRetractHandle(
+    palette: StudioPalette,
+    onRetract: () -> Unit,
+    onDragOffsetChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current.density
+    val latestOnRetract by rememberUpdatedState(onRetract)
+    val latestOnDragOffsetChange by rememberUpdatedState(onDragOffsetChange)
+    var rawDragPx by remember { mutableFloatStateOf(0f) }
+    val pullProgress = (-rawDragPx / (48f * density)).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onRetract)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        rawDragPx = 0f
+                        latestOnDragOffsetChange(0f)
+                    },
+                    onDragEnd = {
+                        val shouldRetract = rawDragPx <= -22f * density
+                        rawDragPx = 0f
+                        latestOnDragOffsetChange(0f)
+                        if (shouldRetract) latestOnRetract()
+                    },
+                    onDragCancel = {
+                        rawDragPx = 0f
+                        latestOnDragOffsetChange(0f)
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        rawDragPx = (rawDragPx + dragAmount).coerceIn(-68f * density, 14f * density)
+                        latestOnDragOffsetChange(rawDragPx)
+                    },
+                )
+            }
+            .padding(horizontal = 24.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width((30f + pullProgress * 14f).dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(
+                    if (palette.isDark) Color(0x88F5F6F8) else Color(0x66141418),
+                )
+                .border(
+                    0.8.dp,
+                    if (palette.isDark) Color(0x33000000) else Color(0xAAFFFFFF),
+                    CircleShape,
+                ),
         )
     }
 }

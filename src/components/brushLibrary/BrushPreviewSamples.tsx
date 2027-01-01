@@ -635,8 +635,8 @@ export const HorizontalStrokeSample: React.FC<{
   const grainUrlSig = grainImageUrl ? `${grainImageUrl.length}:${grainImageUrl.slice(-24)}` : '';
   const dualTipUrlSig = dualTipImageUrl ? `${dualTipImageUrl.length}:${dualTipImageUrl.slice(-24)}` : '';
   const shaderSig = sp?.enabled
-    ? `v18:${previewShape ?? ''}:${kritaRole ?? ''}:${sp.clearWaterMode ? 1 : 0}:${sp.waterLiftMode ? 1 : 0}:${sp.sketchesPatternId ?? ''}:${sp.tipShape ?? ''}:${sp.proceduralTipId ?? ''}:${tipUrlSig}:${grainUrlSig}:${sp.dualBrushEnabled ? 1 : 0}:${sp.dualTipId ?? ''}:${dualTipUrlSig}:${sp.grainTextureId ?? ''}:${sp.spacing}:${sp.stippleDotRatio ?? 0}:${sp.roundness}:${sp.hardness}:${sp.minSize ?? ''}:${sp.pressureSize ?? ''}:${sp.pressureCurveGamma ?? 1}:${sp.nibAngleMode ?? ''}:${sp.angle}:${sp.grainDepth}:${sp.grainContrast ?? 1}:${sp.grainBrightness ?? 0}:${sp.toothSoftness ?? 0.35}:${sp.grainScale ?? 1}:${sp.scatter}:${sp.sizeJitter}:${sp.opacityJitter}:${sp.angleJitter}:${sp.strokeGlazeMode ? 1 : 0}:${sp.velocityToDryBreak ?? 0}:${sp.dwellBleed ?? 0}:${sp.entryDwell ?? 0}:${sp.exitDwell ?? 0}:${sp.dilutionFade ?? 0}:${sp.wedgeTaper ?? 0}:${sp.impastoDepth ?? 0}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`
-    : `v18:${previewShape ?? ''}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.bristleSpread ?? 0}`;
+    ? `v19:${previewShape ?? ''}:${kritaRole ?? ''}:${sp.clearWaterMode ? 1 : 0}:${sp.waterLiftMode ? 1 : 0}:${sp.sketchesPatternId ?? ''}:${sp.tipShape ?? ''}:${sp.proceduralTipId ?? ''}:${tipUrlSig}:${grainUrlSig}:${sp.dualBrushEnabled ? 1 : 0}:${sp.dualTipId ?? ''}:${dualTipUrlSig}:${sp.grainTextureId ?? ''}:${sp.spacing}:${sp.stippleDotRatio ?? 0}:${sp.roundness}:${sp.hardness}:${sp.minSize ?? ''}:${sp.pressureSize ?? ''}:${sp.pressureCurveGamma ?? 1}:${sp.nibAngleMode ?? ''}:${sp.angle}:${sp.grainDepth}:${sp.grainContrast ?? 1}:${sp.grainBrightness ?? 0}:${sp.toothSoftness ?? 0.35}:${sp.grainScale ?? 1}:${sp.scatter}:${sp.sizeJitter}:${sp.opacityJitter}:${sp.angleJitter}:${sp.strokeGlazeMode ? 1 : 0}:${sp.velocityToDryBreak ?? 0}:${sp.dwellBleed ?? 0}:${sp.entryDwell ?? 0}:${sp.exitDwell ?? 0}:${sp.dilutionFade ?? 0}:${sp.wedgeTaper ?? 0}:${sp.impastoDepth ?? 0}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.granulationDensity ?? 0.45}:${settings.wetEdgeBleedRadius ?? 0.42}:${settings.bristleSpread ?? 0}`
+    : `v19:${previewShape ?? ''}:${settings.size}:${settings.opacity}:${settings.taper ?? 0}:${settings.thinness ?? 0}:${settings.nozzleMode ?? ''}:${settings.wetness ?? 0}:${settings.granulationDensity ?? 0.45}:${settings.wetEdgeBleedRadius ?? 0.42}:${settings.bristleSpread ?? 0}`;
 
   useLayoutEffect(() => {
     const canvas = ref.current;
@@ -993,21 +993,119 @@ export const HorizontalStrokeSample: React.FC<{
               octx.drawImage(band, 0, 0, w, h, 0, 0, w, h);
             }
           } else if (isClearWater) {
+            // Shimmering transparent clear-water wash with delicate glass specular highlight
             if (typeof octx.filter === 'string') {
-              octx.filter = 'blur(2px)';
+              octx.filter = 'blur(2.4px)';
             }
-            octx.globalAlpha = 0.2;
+            octx.globalAlpha = 0.24;
             octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
             octx.filter = 'none';
             octx.globalAlpha = 0.34;
             octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
-          } else {
-            if (isWetWatercolor && typeof octx.filter === 'string') {
-              octx.filter = 'blur(2.8px)';
-              octx.globalAlpha = Math.min(0.32, passPreviewSettings.opacity * 0.38);
+            // Crisp specular water-glint streak along upper crest
+            octx.save();
+            octx.strokeStyle = isDarkTheme ? 'rgba(224,242,254,0.48)' : 'rgba(255,255,255,0.84)';
+            octx.lineWidth = 1.6;
+            octx.lineCap = 'round';
+            octx.beginPath();
+            for (let k = 0; k <= 24; k++) {
+              const t = 0.1 + (k / 24) * 0.78;
+              const sx = w * (0.06 + t * 0.88);
+              const sy = h * (0.5 + Math.sin(t * Math.PI * 2) * 0.12) - 2.6;
+              if (k === 0) octx.moveTo(sx, sy);
+              else octx.lineTo(sx, sy);
+            }
+            octx.stroke();
+            octx.restore();
+          } else if (isWetWatercolor) {
+            // Physics-matched watercolor preview honoring exact wetEdgeBleedRadius & granulationDensity
+            const bleed = Math.max(0, Math.min(1, curSettings.wetEdgeBleedRadius ?? (sp.proceduralTipId === 'wcSoftCloud' ? 0.86 : 0.48)));
+            const gran = Math.max(0, Math.min(1, curSettings.granulationDensity ?? (sp.proceduralTipId === 'wcGranulationPuddle' ? 0.90 : 0.42)));
+            const isBloomTip = sp.proceduralTipId === 'wcSoftCloud' || bleed >= 0.72;
+            const isGranTip = sp.proceduralTipId === 'wcGranulationPuddle' || gran >= 0.72;
+
+            // 1. Feathered wet-edge bleed halo scaled directly by wetEdgeBleedRadius
+            if (typeof octx.filter === 'string' && bleed > 0.18) {
+              const haloBlur = (1.1 + bleed * 4.4).toFixed(1);
+              octx.filter = `blur(${haloBlur}px)`;
+              octx.globalAlpha = Math.min(isBloomTip ? 0.46 : 0.30, passPreviewSettings.opacity * (0.28 + bleed * 0.48));
               octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
               octx.filter = 'none';
             }
+
+            // 2. Primary translucent pigment body
+            octx.globalAlpha = isBloomTip
+              ? Math.max(0.28, passPreviewSettings.opacity * 0.68)
+              : isGranTip
+              ? Math.max(0.36, passPreviewSettings.opacity * 0.78)
+              : Math.max(0.34, passPreviewSettings.opacity * 0.84);
+            octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+
+            // 3. Delicate capillary drying edge rim (stronger on controlled Wet Wash than diffused Soft Bloom)
+            if (!isBloomTip && bleed >= 0.25) {
+              const rimScratch = document.createElement('canvas');
+              rimScratch.width = w;
+              rimScratch.height = h;
+              const rctx = rimScratch.getContext('2d');
+              if (rctx) {
+                rctx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+                rctx.globalCompositeOperation = 'destination-out';
+                if (typeof rctx.filter === 'string') rctx.filter = 'blur(1.4px)';
+                rctx.globalAlpha = 0.78;
+                rctx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+                rctx.filter = 'none';
+                octx.globalAlpha = Math.min(0.46, (0.22 + (1 - bleed * 0.45) * 0.26) * passPreviewSettings.opacity);
+                octx.drawImage(rimScratch, 0, 0);
+              }
+              rimScratch.width = 0;
+              rimScratch.height = 0;
+            }
+
+            // 4. Sedimentary mineral granulation flocculation clipped cleanly inside stroke alpha
+            if (gran > 0.46) {
+              const granScratch = document.createElement('canvas');
+              granScratch.width = w;
+              granScratch.height = h;
+              const gctx = granScratch.getContext('2d');
+              if (gctx) {
+                gctx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+                gctx.globalCompositeOperation = 'source-in';
+                let gRng = ((curveSeed * 1664525 + 1013904223) >>> 0) || 1;
+                const nextG = () => {
+                  gRng = (gRng * 1664525 + 1013904223) >>> 0;
+                  return gRng / 4294967296;
+                };
+                const specks = Math.round(45 + gran * 135);
+                gctx.fillStyle = previewHex;
+                for (let s = 0; s < specks; s++) {
+                  const t = nextG();
+                  const sx = w * (0.06 + t * 0.88) + (nextG() - 0.5) * 5;
+                  const sy = h * (0.5 + Math.sin(t * Math.PI * 2) * 0.12) + (nextG() - 0.5) * (h * 0.44);
+                  const sr = 0.65 + nextG() * (isGranTip ? 1.85 : 1.15);
+                  gctx.globalAlpha = (0.22 + nextG() * 0.62) * (isGranTip ? 0.95 : 0.55);
+                  gctx.beginPath();
+                  gctx.arc(sx, sy, sr, 0, Math.PI * 2);
+                  gctx.fill();
+                }
+                octx.globalAlpha = Math.min(0.85, (gran - 0.35) * 1.15);
+                octx.drawImage(granScratch, 0, 0);
+              }
+              granScratch.width = 0;
+              granScratch.height = 0;
+            }
+          } else if (brush === 'marker') {
+            // Translucent Copic alcohol-dye stroke with authentic darker double-pass overlap crease
+            octx.globalAlpha = passPreviewSettings.opacity;
+            octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+            octx.save();
+            octx.globalCompositeOperation = 'multiply';
+            octx.globalAlpha = Math.min(0.42, passPreviewSettings.opacity * 0.52);
+            octx.beginPath();
+            octx.rect(w * 0.52, 0, w * 0.24, h);
+            octx.clip();
+            octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
+            octx.restore();
+          } else {
             octx.globalAlpha = passPreviewSettings.opacity;
             octx.drawImage(buf, 0, 0, w, h, 0, 0, w, h);
           }
@@ -1117,7 +1215,9 @@ export const HorizontalStrokeSample: React.FC<{
               tiltX = 18;
               tiltY = 10;
             }
-            pts.push({ x, y, pressure, dt: 14, tiltX, tiltY });
+            const hasDryVelBreak = (sp.velocityToDryBreak ?? 0) > 0.18;
+            const stepDt = hasDryVelBreak ? Math.max(4, Math.round(14 - t * 9.5)) : 14;
+            pts.push({ x, y, pressure, dt: stepDt, tiltX, tiltY });
           }
           renderCurve(pts, seed);
         }

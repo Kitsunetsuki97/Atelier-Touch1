@@ -684,189 +684,241 @@ fun StudioOverlay(
             }
         }
 
-        // --- COLLAPSIBLE TOP EDGE BAR + FLOATING ••• DROPDOWN (matches web TopFloatingMenu) ---
-        if (!state.fullscreenUiHidden) {
-        if (state.topBarCollapsed) {
+        // --- PULLABLE & RETRACTABLE TOP EDGE BAR + FLOATING ••• DROPDOWN ---
+        var topBarDragOffsetPx by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(state.topBarCollapsed, state.fullscreenUiHidden) {
+            topBarDragOffsetPx = 0f
+        }
+        val animatedTopBarDragPx by animateFloatAsState(
+            targetValue = topBarDragOffsetPx,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = if (topBarDragOffsetPx != 0f) Spring.StiffnessHigh else Spring.StiffnessMediumLow,
+            ),
+            label = "topBarDragOffset",
+        )
+        val topBarDragAlpha = (1f - ((-animatedTopBarDragPx) / (68f * LocalDensity.current.density)).coerceIn(0f, 0.45f))
+
+        AnimatedVisibility(
+            visible = !state.fullscreenUiHidden && state.topBarCollapsed,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 480f),
+            ) { -it } + fadeIn(tween(150)),
+            exit = slideOutVertically(animationSpec = tween(120)) { -it } + fadeOut(tween(110)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .graphicsLayer { alpha = chromeFadeAlpha },
+        ) {
             CollapsedTopBarPill(
                 palette = palette,
                 onExpand = ext.onToggleTopBarCollapsed,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .graphicsLayer { alpha = chromeFadeAlpha },
+                modifier = Modifier,
             )
-        } else {
+        }
+
+        AnimatedVisibility(
+            visible = !state.fullscreenUiHidden && !state.topBarCollapsed,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            ) { -it } + fadeIn(tween(160)),
+            exit = slideOutVertically(animationSpec = tween(140)) { -it } + fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    alpha = chromeFadeAlpha * topBarDragAlpha
+                    translationY = animatedTopBarDragPx
+                },
+        ) {
             val topGuidesActive = state.snapshot.symmetryMode != NativeEngineBridge.SYMMETRY_OFF ||
                 state.perspectiveMode != NativeEngineBridge.PERSPECTIVE_OFF ||
                 state.showRulers ||
                 state.proportionGrid != ProportionGridMode.OFF ||
                 state.precisionDrafting.mode != PrecisionDraftingMode.OFF
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { alpha = chromeFadeAlpha }
                     .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(start = 12.dp, end = 12.dp, top = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Left: Hold-to-repeat Undo + Redo bare crisp icons + inline rotation reset chip
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    HoldRepeatIconButton(
-                        enabled = state.snapshot.undoCount > 0,
-                        onStep = onUndo,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape),
+                    // Left: Hold-to-repeat Undo + Redo bare crisp icons + inline rotation reset chip
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        UndoRedoGlyph(
-                            isRedo = false,
-                            color = if (state.snapshot.undoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
-                        )
-                    }
-                    HoldRepeatIconButton(
-                        enabled = state.snapshot.redoCount > 0,
-                        onStep = onRedo,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape),
-                    ) {
-                        UndoRedoGlyph(
-                            isRedo = true,
-                            color = if (state.snapshot.redoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
-                        )
-                    }
-                    val rotDegInt = state.canvasRotationDeg.roundToInt()
-                    if (rotDegInt != 0) {
-                        Box(
+                        HoldRepeatIconButton(
+                            enabled = state.snapshot.undoCount > 0,
+                            onStep = onUndo,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onResetRotation)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .size(40.dp)
+                                .clip(CircleShape),
                         ) {
-                            Text(
-                                text = "↺ ${rotDegInt}°",
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary.copy(alpha = 0.84f),
+                            UndoRedoGlyph(
+                                isRedo = false,
+                                color = if (state.snapshot.undoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
                             )
                         }
-                    }
-                }
-
-                // Center: Drawn 3-dot ••• menu (switches to coral X circle when Top Dropdown or Actions is open)
-                val centerOpen = state.showTopMenuDrop || state.activeModal == ActiveModal.ACTIONS
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .then(
-                            if (centerOpen) {
-                                Modifier
-                                    .shadow(6.dp, CircleShape)
-                                    .clip(CircleShape)
-                                    .background(palette.accent)
-                            } else {
-                                Modifier.clip(CircleShape)
-                            }
-                        )
-                        .clickable {
-                            if (state.activeModal == ActiveModal.ACTIONS) {
-                                onSetModal(ActiveModal.NONE)
-                            } else {
-                                ext.onToggleTopDropdown()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (centerOpen) {
-                        CloseGlyph(Color.White, Modifier.size(16.dp))
-                    } else {
-                        MoreDotsGlyph(palette.textPrimary)
-                    }
-                    if (!centerOpen && (state.availableUpdate != null || topGuidesActive || state.collabRoom.session.isActive)) {
-                        Box(
+                        HoldRepeatIconButton(
+                            enabled = state.snapshot.redoCount > 0,
+                            onStep = onRedo,
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = (-6).dp, y = 7.dp)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        state.collabRoom.session.isConnected -> Color(0xFF10B981)
-                                        state.collabRoom.session.isReconnecting -> Color(0xFFF59E0B)
-                                        state.collabRoom.session.isActive -> Color(0xFF38BDF8)
-                                        topGuidesActive -> if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
-                                        else -> palette.accent
-                                    }
+                                .size(40.dp)
+                                .clip(CircleShape),
+                        ) {
+                            UndoRedoGlyph(
+                                isRedo = true,
+                                color = if (state.snapshot.redoCount > 0) palette.textPrimary else palette.textPrimary.copy(alpha = 0.28f),
+                            )
+                        }
+                        val rotDegInt = state.canvasRotationDeg.roundToInt()
+                        if (rotDegInt != 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onResetRotation)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "↺ ${rotDegInt}°",
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary.copy(alpha = 0.84f),
                                 )
-                                .border(1.2.dp, palette.panelStrong, CircleShape),
-                        )
+                            }
+                        }
                     }
-                }
 
-                // Right: Gallery (2x2 grid) + Layers (stack with crisp ringed count badge & terracotta halo when open)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                    // Center: Drawn 3-dot ••• menu (switches to coral X circle when Top Dropdown or Actions is open)
+                    val centerOpen = state.showTopMenuDrop || state.activeModal == ActiveModal.ACTIONS
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable { onSetModal(ActiveModal.GALLERY) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        GridGlyph(palette.textPrimary)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
                             .then(
-                                if (state.showRightDrawer) {
+                                if (centerOpen) {
                                     Modifier
                                         .shadow(6.dp, CircleShape)
                                         .clip(CircleShape)
-                                        .background(palette.panelStrong)
-                                        .border(1.8.dp, palette.accent.copy(alpha = 0.72f), CircleShape)
+                                        .background(palette.accent)
                                 } else {
                                     Modifier.clip(CircleShape)
                                 }
                             )
-                            .clickable(onClick = onToggleRightDrawer),
+                            .clickable(
+                                onClick = {
+                                    if (state.activeModal == ActiveModal.ACTIONS) {
+                                        onSetModal(ActiveModal.NONE)
+                                    } else {
+                                        ext.onToggleTopDropdown()
+                                    }
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        LayersGlyph(palette.textPrimary)
-                        // Circular layer count badge (top-right corner matching 121950)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = (-1).dp, y = 2.dp)
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (state.showRightDrawer) palette.accent
-                                    else if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
-                                )
-                                .border(1.5.dp, palette.panelStrong, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "${state.layers.size}",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (state.showRightDrawer) Color.White else if (palette.isDark) Color(0xFF141418) else Color.White,
+                        if (centerOpen) {
+                            CloseGlyph(Color.White, Modifier.size(16.dp))
+                        } else {
+                            MoreDotsGlyph(palette.textPrimary)
+                        }
+                        if (!centerOpen && (state.availableUpdate != null || topGuidesActive || state.collabRoom.session.isActive)) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-6).dp, y = 7.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            state.collabRoom.session.isConnected -> Color(0xFF10B981)
+                                            state.collabRoom.session.isReconnecting -> Color(0xFFF59E0B)
+                                            state.collabRoom.session.isActive -> Color(0xFF38BDF8)
+                                            topGuidesActive -> if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
+                                            else -> palette.accent
+                                        }
+                                    )
+                                    .border(1.2.dp, palette.panelStrong, CircleShape),
                             )
                         }
                     }
+
+                    // Right: Gallery (2x2 grid) + Layers (stack with crisp ringed count badge & terracotta halo when open)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = { onSetModal(ActiveModal.GALLERY) }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            GridGlyph(palette.textPrimary)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .then(
+                                    if (state.showRightDrawer) {
+                                        Modifier
+                                            .shadow(6.dp, CircleShape)
+                                            .clip(CircleShape)
+                                            .background(palette.panelStrong)
+                                            .border(1.8.dp, palette.accent.copy(alpha = 0.72f), CircleShape)
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
+                                )
+                                .clickable(onClick = onToggleRightDrawer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LayersGlyph(palette.textPrimary)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-1).dp, y = 2.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (state.showRightDrawer) palette.accent
+                                        else if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418)
+                                    )
+                                    .border(1.5.dp, palette.panelStrong, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${state.layers.size}",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (state.showRightDrawer) Color.White else if (palette.isDark) Color(0xFF141418) else Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Sleek centered drag-up / tap handle to retract the toolbar head
+                if (!state.showTopMenuDrop) {
+                    TopBarRetractHandle(
+                        palette = palette,
+                        onRetract = {
+                            if (state.showTopMenuDrop) ext.onDismissTopDropdown()
+                            ext.onToggleTopBarCollapsed()
+                        },
+                        onDragOffsetChange = { offsetPx -> topBarDragOffsetPx = offsetPx },
+                        modifier = Modifier.offset(y = (-4).dp),
+                    )
                 }
             }
         }
-        } // end !state.fullscreenUiHidden (top bar)
 
         // --- FLOATING CENTER ••• DROPDOWN CARD + TAP-OUTSIDE SCRIM ---
         if (state.showTopMenuDrop && !state.topBarCollapsed) {

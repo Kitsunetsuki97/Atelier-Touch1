@@ -343,7 +343,7 @@ object StudioCatalog {
                 BrushVariantPreset("pen_03", "pen", "Technical 0.3", sizeScale = 0.72f, opacity = 0.99f, hardness = 0.96f, spacing = 0.032f, grain = 0.0f, taper = 0.06f, roundness = 1.0f, glyphKind = "filledDot", previewShape = "sCurve"),
                 BrushVariantPreset("pen_08", "pen", "Sketch Fineliner", sizeScale = 1.35f, opacity = 0.98f, hardness = 0.92f, spacing = 0.036f, grain = 0.08f, taper = 0.14f, roundness = 1.0f, glyphKind = "smallCircle", previewShape = "sCurve"),
                 BrushVariantPreset("pen_ballpoint", "pen", "Ballpoint Pen", sizeScale = 1.05f, opacity = 0.84f, hardness = 0.86f, spacing = 0.042f, grain = 0.22f, taper = 0.32f, roundness = 0.96f, glyphKind = "mediumCircle", previewShape = "doubleTaper"),
-                BrushVariantPreset("sketch_charcoal", "charcoal", "Gesture Charcoal", sizeScale = 0.80f, opacity = 0.82f, hardness = 0.56f, spacing = 0.058f, grain = 0.68f, taper = 0.28f, roundness = 0.80f, angleJitter = 0.58f, glyphKind = "chamferSquare", previewShape = "sCurve"),
+                BrushVariantPreset("sketch_charcoal", "charcoal", "Gesture Charcoal", sizeScale = 0.80f, opacity = 0.84f, hardness = 0.54f, spacing = 0.056f, grain = 0.72f, taper = 0.28f, roundness = 0.80f, angleJitter = 0.58f, glyphKind = "chamferSquare", previewShape = "charcoal"),
             ),
         ),
         StudioBrushFamily(
@@ -352,10 +352,10 @@ object StudioCatalog {
             iconKind = "pastel",
             defaultPresetId = "pastel_soft",
             presets = listOf(
-                BrushVariantPreset("pastel_soft", "pastel", "Soft Pastel", sizeScale = 1.35f, opacity = 0.80f, hardness = 0.44f, spacing = 0.062f, scatter = 0.04f, grain = 0.64f, taper = 0.16f, roundness = 0.94f, angleJitter = 0.24f, glyphKind = "largeCircle", previewShape = "sCurve"),
-                BrushVariantPreset("pastel_oil", "pastel", "Oil Pastel", sizeScale = 1.05f, opacity = 0.96f, hardness = 0.78f, spacing = 0.056f, grain = 0.48f, taper = 0.10f, defaultWetMix = 0.16f, defaultKmMix = true, roundness = 0.86f, angleJitter = 0.28f, glyphKind = "octagon", previewShape = "sCurve"),
-                BrushVariantPreset("charcoal_vine", "charcoal", "Vine Charcoal", sizeScale = 1.15f, opacity = 0.82f, hardness = 0.50f, spacing = 0.064f, scatter = 0.05f, grain = 0.68f, taper = 0.22f, roundness = 0.84f, angleJitter = 0.55f, glyphKind = "scallopedCircle", previewShape = "sCurve"),
-                BrushVariantPreset("pastel_conte", "crayon", "Conté Crayon", sizeScale = 0.95f, opacity = 0.90f, hardness = 0.76f, spacing = 0.054f, grain = 0.58f, taper = 0.12f, roundness = 0.48f, angleDeg = -28f, glyphKind = "smallChisel", previewShape = "flatChisel"),
+                BrushVariantPreset("pastel_soft", "pastel", "Soft Pastel", sizeScale = 1.35f, opacity = 0.82f, hardness = 0.42f, spacing = 0.060f, scatter = 0.04f, grain = 0.68f, taper = 0.16f, roundness = 0.94f, angleJitter = 0.24f, glyphKind = "largeCircle", previewShape = "pastel"),
+                BrushVariantPreset("pastel_oil", "pastel", "Oil Pastel", sizeScale = 1.05f, opacity = 0.96f, hardness = 0.80f, spacing = 0.054f, grain = 0.52f, taper = 0.10f, defaultWetMix = 0.16f, defaultKmMix = true, roundness = 0.86f, angleJitter = 0.28f, glyphKind = "octagon", previewShape = "pastel"),
+                BrushVariantPreset("charcoal_vine", "charcoal", "Vine Charcoal", sizeScale = 1.15f, opacity = 0.84f, hardness = 0.48f, spacing = 0.062f, scatter = 0.05f, grain = 0.74f, taper = 0.22f, roundness = 0.84f, angleJitter = 0.55f, glyphKind = "scallopedCircle", previewShape = "charcoal"),
+                BrushVariantPreset("pastel_conte", "crayon", "Conté Crayon", sizeScale = 0.95f, opacity = 0.90f, hardness = 0.78f, spacing = 0.052f, grain = 0.62f, taper = 0.12f, roundness = 0.48f, angleDeg = -28f, glyphKind = "smallChisel", previewShape = "flatChisel"),
             ),
         ),
         StudioBrushFamily(
@@ -367,7 +367,7 @@ object StudioCatalog {
                 BrushVariantPreset("ink_gpen", "ink", "G-Pen Dip", sizeScale = 0.78f, opacity = 1.0f, hardness = 0.96f, spacing = 0.028f, grain = 0.0f, taper = 0.82f, roundness = 0.96f, glyphKind = "taperedDrop", previewShape = "doubleTaper"),
                 BrushVariantPreset("ink_brush", "ink", "Brush Pen", sizeScale = 1.15f, opacity = 1.0f, hardness = 0.92f, spacing = 0.030f, grain = 0.0f, taper = 0.86f, roundness = 0.94f, glyphKind = "wideDrop", previewShape = "doubleTaper"),
                 BrushVariantPreset("ink_calligraphy", "ink", "Calligraphy Nib", sizeScale = 1.25f, opacity = 1.0f, hardness = 0.96f, spacing = 0.026f, grain = 0.0f, taper = 0.24f, roundness = 0.28f, angleDeg = -38f, glyphKind = "broadChisel", previewShape = "flatChisel"),
-                BrushVariantPreset("ink_sumi", "ink", "Dry Sumi", sizeScale = 1.40f, opacity = 0.92f, hardness = 0.80f, spacing = 0.044f, grain = 0.54f, taper = 0.74f, roundness = 0.88f, glyphKind = "diagonalHatch", previewShape = "dryBrush"),
+                BrushVariantPreset("ink_sumi", "ink", "Dry Sumi", sizeScale = 1.40f, opacity = 0.94f, hardness = 0.82f, spacing = 0.044f, grain = 0.58f, taper = 0.76f, roundness = 0.88f, glyphKind = "diagonalHatch", previewShape = "dryBrush"),
             ),
         ),
         StudioBrushFamily(
@@ -376,9 +376,9 @@ object StudioCatalog {
             iconKind = "marker",
             defaultPresetId = "marker_chisel",
             presets = listOf(
-                BrushVariantPreset("marker_chisel", "marker", "Chisel Marker", sizeScale = 1.15f, opacity = 0.66f, hardness = 0.90f, spacing = 0.038f, flow = 0.82f, grain = 0.06f, taper = 0.04f, roundness = 0.36f, angleDeg = -34f, glyphKind = "broadChisel", previewShape = "flatChisel"),
-                BrushVariantPreset("marker_bullet", "marker", "Bullet Marker", sizeScale = 0.78f, opacity = 0.78f, hardness = 0.88f, spacing = 0.040f, flow = 0.86f, grain = 0.04f, taper = 0.08f, roundness = 0.96f, angleDeg = 0f, glyphKind = "mediumCircle", previewShape = "sCurve"),
-                BrushVariantPreset("marker_highlight", "marker", "Highlighter", sizeScale = 1.70f, opacity = 0.34f, hardness = 0.94f, spacing = 0.040f, flow = 0.70f, grain = 0.0f, taper = 0.0f, roundness = 0.32f, angleDeg = -16f, glyphKind = "smallChisel", previewShape = "flatChisel"),
+                BrushVariantPreset("marker_chisel", "marker", "Chisel Marker", sizeScale = 1.15f, opacity = 0.66f, hardness = 0.92f, spacing = 0.036f, flow = 0.82f, grain = 0.06f, taper = 0.04f, roundness = 0.36f, angleDeg = -34f, glyphKind = "broadChisel", previewShape = "markerChisel"),
+                BrushVariantPreset("marker_bullet", "marker", "Bullet Marker", sizeScale = 0.78f, opacity = 0.78f, hardness = 0.88f, spacing = 0.040f, flow = 0.86f, grain = 0.04f, taper = 0.08f, roundness = 0.96f, angleDeg = 0f, glyphKind = "mediumCircle", previewShape = "markerBullet"),
+                BrushVariantPreset("marker_highlight", "marker", "Highlighter", sizeScale = 1.70f, opacity = 0.34f, hardness = 0.94f, spacing = 0.038f, flow = 0.72f, grain = 0.0f, taper = 0.0f, roundness = 0.32f, angleDeg = -16f, glyphKind = "smallChisel", previewShape = "markerChisel"),
             ),
         ),
         StudioBrushFamily(
@@ -392,8 +392,8 @@ object StudioCatalog {
                 BrushVariantPreset("oil_bristle", "oil", "Oil Filbert", sizeScale = 1.10f, opacity = 0.95f, hardness = 0.80f, spacing = 0.048f, flow = 0.90f, grain = 0.28f, taper = 0.18f, defaultWetMix = 0.72f, defaultKmMix = true, roundness = 0.82f, glyphKind = "leafEye", previewShape = "bristle"),
                 BrushVariantPreset("oil_impasto", "oil", "Impasto Bristle", sizeScale = 1.35f, opacity = 0.98f, hardness = 0.88f, spacing = 0.044f, flow = 0.96f, grain = 0.36f, taper = 0.14f, defaultWetMix = 0.78f, defaultKmMix = true, roundness = 0.66f, glyphKind = "doubleSquares", previewShape = "bristle"),
                 BrushVariantPreset("oil_glaze", "oil", "Oil Glaze", sizeScale = 1.45f, opacity = 0.44f, hardness = 0.60f, spacing = 0.048f, flow = 0.48f, grain = 0.22f, taper = 0.22f, defaultWetMix = 0.58f, defaultKmMix = true, roundness = 0.92f, glyphKind = "leafEye", previewShape = "fade"),
-                BrushVariantPreset("acrylic_dry", "acrylic", "Dry Brush", sizeScale = 1.25f, opacity = 0.92f, hardness = 0.90f, spacing = 0.052f, flow = 0.82f, grain = 0.56f, taper = 0.18f, defaultWetMix = 0.04f, defaultKmMix = true, roundness = 0.74f, glyphKind = "diagonalHatch", previewShape = "dryBrush"),
-                BrushVariantPreset("paint_knife", "paletteKnife", "Palette Knife", sizeScale = 1.05f, opacity = 0.98f, hardness = 0.95f, spacing = 0.032f, flow = 0.94f, grain = 0.24f, taper = 0.06f, defaultWetMix = 0.44f, defaultKmMix = true, roundness = 0.36f, angleDeg = 14f, glyphKind = "wedgeTriangle", previewShape = "flatChisel"),
+                BrushVariantPreset("acrylic_dry", "acrylic", "Dry Brush", sizeScale = 1.25f, opacity = 0.92f, hardness = 0.90f, spacing = 0.052f, flow = 0.82f, grain = 0.60f, taper = 0.18f, defaultWetMix = 0.04f, defaultKmMix = true, roundness = 0.74f, glyphKind = "diagonalHatch", previewShape = "dryBrush"),
+                BrushVariantPreset("paint_knife", "paletteKnife", "Palette Knife", sizeScale = 1.05f, opacity = 0.98f, hardness = 0.95f, spacing = 0.032f, flow = 0.94f, grain = 0.26f, taper = 0.06f, defaultWetMix = 0.44f, defaultKmMix = true, roundness = 0.36f, angleDeg = 14f, glyphKind = "wedgeTriangle", previewShape = "paletteKnife"),
             ),
         ),
         StudioBrushFamily(
@@ -404,10 +404,10 @@ object StudioCatalog {
             presets = listOf(
                 BrushVariantPreset("water_clear", "clear_water", "Clear Water", sizeScale = 1.08f, opacity = 0.74f, hardness = 0.24f, spacing = 0.072f, flow = 0.74f, grain = 0.24f, taper = 0.14f, defaultWetMix = 0.96f, defaultKmMix = false, roundness = 0.96f, angleJitter = 1.0f, glyphKind = "tallDroplet", previewShape = "clearWater"),
                 BrushVariantPreset("water_lift_soft", "water_lift", "Water Lift", sizeScale = 1.0f, opacity = 0.68f, hardness = 0.30f, spacing = 0.072f, flow = 0.68f, grain = 0.36f, taper = 0.22f, defaultWetMix = 0.72f, defaultKmMix = false, roundness = 0.94f, angleJitter = 0.95f, glyphKind = "tallDroplet", previewShape = "waterLift"),
-                BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.16f, opacity = 0.58f, hardness = 0.36f, spacing = 0.066f, flow = 0.62f, grain = 0.42f, taper = 0.20f, defaultWetMix = 0.84f, defaultKmMix = true, roundness = 0.94f, angleJitter = 0.90f, granulationDensity = 0.46f, wetEdgeBleedRadius = 0.52f, glyphKind = "droplet", previewShape = "watercolorWash"),
-                BrushVariantPreset("water_bloom", "water", "Soft Bloom", sizeScale = 1.58f, opacity = 0.48f, hardness = 0.18f, spacing = 0.074f, flow = 0.54f, grain = 0.32f, taper = 0.16f, defaultWetMix = 0.96f, defaultKmMix = true, roundness = 0.96f, angleJitter = 1.0f, granulationDensity = 0.36f, wetEdgeBleedRadius = 0.86f, glyphKind = "tallDroplet", previewShape = "watercolorWash"),
-                BrushVariantPreset("water_gran", "water", "Granulation", sizeScale = 1.04f, opacity = 0.66f, hardness = 0.38f, spacing = 0.064f, flow = 0.68f, grain = 0.86f, taper = 0.18f, defaultWetMix = 0.86f, defaultKmMix = true, roundness = 0.90f, angleJitter = 0.95f, granulationDensity = 0.90f, wetEdgeBleedRadius = 0.58f, glyphKind = "dottedCluster", previewShape = "watercolorGran"),
-                BrushVariantPreset("water_liner", "water", "Detail Liner", sizeScale = 0.36f, opacity = 0.84f, hardness = 0.74f, spacing = 0.042f, flow = 0.82f, grain = 0.20f, taper = 0.54f, defaultWetMix = 0.42f, defaultKmMix = true, roundness = 0.96f, granulationDensity = 0.22f, wetEdgeBleedRadius = 0.14f, glyphKind = "wideDropRight", previewShape = "doubleTaper"),
+                BrushVariantPreset("water_wash", "water", "Wet Wash", sizeScale = 1.16f, opacity = 0.58f, hardness = 0.38f, spacing = 0.066f, flow = 0.62f, grain = 0.40f, taper = 0.20f, defaultWetMix = 0.84f, defaultKmMix = true, roundness = 0.94f, angleJitter = 0.90f, granulationDensity = 0.42f, wetEdgeBleedRadius = 0.50f, glyphKind = "droplet", previewShape = "watercolorWash"),
+                BrushVariantPreset("water_bloom", "water", "Soft Bloom", sizeScale = 1.58f, opacity = 0.46f, hardness = 0.16f, spacing = 0.074f, flow = 0.54f, grain = 0.30f, taper = 0.16f, defaultWetMix = 0.96f, defaultKmMix = true, roundness = 0.96f, angleJitter = 1.0f, granulationDensity = 0.32f, wetEdgeBleedRadius = 0.88f, glyphKind = "tallDroplet", previewShape = "watercolorBloom"),
+                BrushVariantPreset("water_gran", "water", "Granulation", sizeScale = 1.04f, opacity = 0.66f, hardness = 0.38f, spacing = 0.064f, flow = 0.68f, grain = 0.88f, taper = 0.18f, defaultWetMix = 0.86f, defaultKmMix = true, roundness = 0.90f, angleJitter = 0.95f, granulationDensity = 0.92f, wetEdgeBleedRadius = 0.58f, glyphKind = "dottedCluster", previewShape = "watercolorGran"),
+                BrushVariantPreset("water_liner", "water", "Detail Liner", sizeScale = 0.36f, opacity = 0.86f, hardness = 0.78f, spacing = 0.042f, flow = 0.84f, grain = 0.18f, taper = 0.58f, defaultWetMix = 0.40f, defaultKmMix = true, roundness = 0.96f, granulationDensity = 0.18f, wetEdgeBleedRadius = 0.14f, glyphKind = "wideDropRight", previewShape = "watercolorLiner"),
             ),
         ),
         StudioBrushFamily(

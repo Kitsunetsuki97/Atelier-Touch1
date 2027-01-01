@@ -1118,6 +1118,18 @@ void AtelierEngine::stampDabLocked(
     }
 
     const float effAlpha = clampf(alpha * clampf(brushParams_.flow, 0.05f, 1.0f) * spacingFlow, 0.004f, 1.0f);
+    // Velocity-aware dry-brush starvation (0..1) computed once per dab (zero hot-path allocations)
+    const float velNorm = clampf(stroke_.smoothedVel * 0.045f, 0.0f, 1.0f);
+    const bool isDryBreakMedium =
+        (mode == BrushMode::Acrylic && brushParams_.wetMix < 0.16f && brushParams_.grainAmount > 0.35f) ||
+        (mode == BrushMode::Charcoal) ||
+        (mode == BrushMode::Rotring && brushParams_.grainAmount > 0.35f) ||
+        (brushParams_.kernel == StampKernel::CalligraphyNib && brushParams_.grainAmount > 0.35f);
+    const float dryVelShift = isDryBreakMedium ? (velNorm * 0.24f) : (isGraphiteMedium ? velNorm * 0.12f : 0.0f);
+    const float wcBleed = clampf(brushParams_.wetEdgeBleedRadius, 0.0f, 1.0f);
+    const float wcGran = clampf(brushParams_.granulationDensity, 0.0f, 1.0f);
+    const bool useImpastoHighlight =
+        (mode == BrushMode::Oil || brushParams_.kernel == StampKernel::PaletteKnife) && radius >= 4.0f;
     // Zero-allocation per-stroke opacity ceiling via pendingStrokeDeltas_ beforePixels!
     // Prevents overlapping dabs in a single stroke from self-darkening past the chosen Opacity slider.
     const bool capStrokeOpacity = !layer.alphaLock &&
@@ -1209,10 +1221,16 @@ void AtelierEngine::stampDabLocked(
                         falloff = 1.0f - smoothstep(innerEdge, 1.0f, normDist);
                     }
 
-                    // Gentle watercolor capillary edge bloom for low-wetness dry-glaze strokes
+                    // Watercolor capillary rim & feathered wet-edge halo honoring wetEdgeBleedRadius
                     if (mode == BrushMode::Watercolor) {
-                        const float edgeRing = 1.0f + 0.14f * smoothstep(0.64f, 0.88f, normDist) * (1.0f - smoothstep(0.88f, 1.0f, normDist));
-                        falloff *= edgeRing;
+                        const float rimStart = clampf(0.56f - wcBleed * 0.14f, 0.36f, 0.72f);
+                        const float rimPeak = clampf(0.82f + wcBleed * 0.08f, 0.76f, 0.92f);
+                        const float edgeRing = 1.0f + (0.08f + wcBleed * 0.22f) *
+                            smoothstep(rimStart, rimPeak, normDist) * (1.0f - smoothstep(rimPeak, 1.0f, normDist));
+                        const float softBleedFade = wcBleed > 0.55f
+                            ? (1.0f - smoothstep(clampf(0.88f - wcBleed * 0.28f, 0.42f, 0.88f), 1.0f, normDist) * (wcBleed - 0.55f) * 0.45f)
+                            : 1.0f;
+                        falloff *= edgeRing * softBleedFade;
                     }
                     // Multi-Bristle Reservoir modulation for Oil, Acrylic & Bristle Spread fan
                     int32_t bristleIdx = -1;
@@ -1228,10 +1246,10 @@ void AtelierEngine::stampDabLocked(
                             const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(perp * freq));
                             falloff *= streak * (0.45f + 0.55f * bLoad);
                         } else {
-                            falloff *= (0.55f + 0.45f * bLoad);
+                            falloff *= (0.52f + 0.48f * bLoad);
                         }
                     }
-                    // Custom Bitmap Grain or Paper Tooth interaction
+                    // Custom Bitmap Grain or Paper Tooth interaction (with velocity dry-break & watercolor valley settling)
                     if (customGrainW_ > 0 && customGrainH_ > 0 && !customGrainAlpha_.empty()) {
                         const int32_t gx = ((px % customGrainW_) + customGrainW_) % customGrainW_;
                         const int32_t gy = ((py % customGrainH_) + customGrainH_) % customGrainH_;
@@ -1240,16 +1258,27 @@ void AtelierEngine::stampDabLocked(
                         falloff *= (1.0f - gMix) + gVal * gMix;
                     } else if (useGrain || brushParams_.grainAmount > 0.05f) {
                         const float tooth = samplePaperTooth(paperPreset_, px, py);
-                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.52f;
+                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.54f;
                         // Tilting dry media lifts graphite/charcoal/pastel onto the paper's upper tooth ridges
-                        const float tiltToothShift = tilt * 0.22f;
-                        const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
-                            ? clampf(0.24f + 0.34f * pressLift + tiltToothShift, 0.10f, 0.72f)
-                            : (mode == BrushMode::Pencil ? clampf(0.18f + 0.30f * pressLift + tiltToothShift, 0.08f, 0.70f) : 0.0f);
-                        const float gMask = mode == BrushMode::Watercolor
-                            ? (0.74f + 0.34f * tooth)
-                            : clampf((tooth - threshold) / std::max(0.10f, 1.0f - threshold), 0.06f, 1.0f);
-                        const float gMix = clampf(brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : (useGrain ? 0.65f : 0.0f), 0.0f, 1.0f);
+                        const float tiltToothShift = tilt * 0.24f;
+                        float gMask = 1.0f;
+                        if (mode == BrushMode::Watercolor) {
+                            // Sedimentary mineral pigment settles into concave cotton valleys (1 - tooth)
+                            const float valley = 1.0f - tooth;
+                            const float granSettle = clampf(0.68f - wcGran * 0.36f + valley * (0.34f + wcGran * 0.68f), 0.16f, 1.24f);
+                            gMask = granSettle;
+                        } else {
+                            const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
+                                ? clampf(0.24f + 0.34f * pressLift + tiltToothShift + dryVelShift, 0.10f, 0.78f)
+                                : (mode == BrushMode::Pencil
+                                    ? clampf(0.18f + 0.32f * pressLift + tiltToothShift + dryVelShift, 0.08f, 0.76f)
+                                    : clampf(dryVelShift * 1.15f, 0.0f, 0.68f));
+                            gMask = clampf((tooth - threshold) / std::max(0.10f, 1.0f - threshold), 0.04f, 1.0f);
+                        }
+                        const float baseGrainMix = (mode == BrushMode::Watercolor)
+                            ? std::max(brushParams_.grainAmount, wcGran * 0.85f)
+                            : (brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : (useGrain ? 0.65f : 0.0f));
+                        const float gMix = clampf(baseGrainMix + dryVelShift * 0.45f, 0.0f, 1.0f);
                         falloff *= (1.0f - gMix) + gMask * gMix;
                     }
 
@@ -1273,6 +1302,20 @@ void AtelierEngine::stampDabLocked(
                         pixSrcR = floatToByte(pixSrcRf);
                         pixSrcG = floatToByte(pixSrcGf);
                         pixSrcB = floatToByte(pixSrcBf);
+                    }
+                    // Subtle sculptural top-left gallery light ridge on impasto Oil / Palette Knife strokes
+                    if (useImpastoHighlight) {
+                        const float lit = clampf((-dx - dy) * invR * 0.707f, -1.0f, 1.0f);
+                        const float ridgeBand = smoothstep(0.55f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
+                        const float sheen = lit * ridgeBand * 0.085f;
+                        if (std::fabs(sheen) > 0.004f) {
+                            pixSrcRf = clampf(pixSrcRf + sheen, 0.0f, 1.0f);
+                            pixSrcGf = clampf(pixSrcGf + sheen * 0.95f, 0.0f, 1.0f);
+                            pixSrcBf = clampf(pixSrcBf + sheen * 0.88f, 0.0f, 1.0f);
+                            pixSrcR = floatToByte(pixSrcRf);
+                            pixSrcG = floatToByte(pixSrcGf);
+                            pixSrcB = floatToByte(pixSrcBf);
+                        }
                     }
 
                     // Non-destructive Layer Mask Painting (when maskEditing is active on this layer)
@@ -1374,6 +1417,27 @@ void AtelierEngine::stampDabLocked(
                             p[2] = floatToByte((smudgeB * targetA) * blend + dB * invBlend);
                             p[3] = floatToByte(nextA);
                         }
+                    } else if (mode == BrushMode::Marker && dA > 0.005f) {
+                        // Authentic Copic alcohol-dye overprint: translucent multiplicative glazing on overlapping strokes
+                        const float invDA = 1.0f / dA;
+                        const float uR = clampf((static_cast<float>(p[0]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f);
+                        const float uG = clampf((static_cast<float>(p[1]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f);
+                        const float uB = clampf((static_cast<float>(p[2]) * (1.0f / 255.0f)) * invDA, 0.0f, 1.0f);
+                        const float outA = layer.alphaLock ? dA : (a + dA * invA);
+                        // Blend 68% multiplicative dye filter + 32% translucent pigment overprint
+                        const float mulR = uR * (1.0f - a * 0.72f + a * 0.72f * pixSrcRf);
+                        const float mulG = uG * (1.0f - a * 0.72f + a * 0.72f * pixSrcGf);
+                        const float mulB = uB * (1.0f - a * 0.72f + a * 0.72f * pixSrcBf);
+                        const float overR = pixSrcRf * a + uR * invA;
+                        const float overG = pixSrcGf * a + uG * invA;
+                        const float overB = pixSrcBf * a + uB * invA;
+                        const float resR = clampf(mulR * 0.68f + overR * 0.32f, 0.0f, 1.0f);
+                        const float resG = clampf(mulG * 0.68f + overG * 0.32f, 0.0f, 1.0f);
+                        const float resB = clampf(mulB * 0.68f + overB * 0.32f, 0.0f, 1.0f);
+                        p[0] = floatToByte(resR * outA);
+                        p[1] = floatToByte(resG * outA);
+                        p[2] = floatToByte(resB * outA);
+                        p[3] = floatToByte(outA);
                     } else if (useKM) {
                         if (dA <= 0.005f) {
                             p[0] = floatToByte(pixSrcRf * a);

@@ -137,7 +137,18 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
     if (onToggleCollapsed) onToggleCollapsed(next);
     else setLocalCollapsed(next);
   };
-  const pullTabYRef = useRef<number | null>(null);
+  // Live vertical drag state for the pullable/retractable toolbar head
+  const [headDragY, setHeadDragY] = useState(0);
+  const [isHeadDragging, setIsHeadDragging] = useState(false);
+  const headDragStartYRef = useRef<number | null>(null);
+  const headDragStartTimeRef = useRef<number>(0);
+  const headDragMovedRef = useRef(false);
+
+  const [pullDragY, setPullDragY] = useState(0);
+  const [isPullDragging, setIsPullDragging] = useState(false);
+  const pullStartYRef = useRef<number | null>(null);
+  const pullStartTimeRef = useRef<number>(0);
+  const pullMovedRef = useRef(false);
 
   // Press-and-hold rapid history stepping for Undo & Redo
   const repeatTimeoutRef = useRef<number | null>(null);
@@ -169,6 +180,13 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
     }
   }, [menuOpen]);
 
+  useEffect(() => {
+    setHeadDragY(0);
+    setIsHeadDragging(false);
+    setPullDragY(0);
+    setIsPullDragging(false);
+  }, [toolbarCollapsed]);
+
   const startHistoryPress = (dir: 'undo' | 'redo') => {
     stopHistoryRepeat();
     if (dir === 'undo') undoCbRef.current();
@@ -192,52 +210,137 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
     if (menuOpen) onToggleMenu();
   };
 
-  // Collapsed pull-down tab
-  if (toolbarCollapsed) {
-    return (
-      <div
-        data-studio-toolbar=""
-        className="fixed top-0 left-1/2 -translate-x-1/2 z-30 pt-[env(safe-area-inset-top)] pointer-events-auto"
-        style={
-          insetLeft > 0 || insetRight > 0
-            ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
-            : undefined
-        }
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onClick={() => setToolbarCollapsed(false)}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            pullTabYRef.current = e.clientY;
-          }}
-          onPointerUp={(e) => {
-            if (pullTabYRef.current !== null && e.clientY - pullTabYRef.current > 14) {
-              setToolbarCollapsed(false);
-            }
-            pullTabYRef.current = null;
-          }}
-          onPointerCancel={() => {
-            pullTabYRef.current = null;
-          }}
-          aria-label="Show top toolbar (tap or swipe down)"
-          title="Tap or swipe down to show top toolbar"
-          className="px-6 py-2.5 flex flex-col items-center gap-1 active:scale-95 transition touch-none"
-        >
-          <span
-            className="w-9 h-1.5 rounded-full bg-[#141418] border border-white/90 shadow-[0_2px_6px_rgba(20,20,24,0.25)]"
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-    );
-  }
+  const retractToolbarHead = () => {
+    closeMenu();
+    setHeadDragY(0);
+    setIsHeadDragging(false);
+    setToolbarCollapsed(true);
+  };
+
+  const expandToolbarHead = () => {
+    setPullDragY(0);
+    setIsPullDragging(false);
+    setToolbarCollapsed(false);
+  };
+
+  // Pointer-captured vertical pull-down gesture on the retracted top pull-tab
+  const handlePullTabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+    pullStartYRef.current = e.clientY;
+    pullStartTimeRef.current = performance.now();
+    pullMovedRef.current = false;
+    setIsPullDragging(true);
+    setPullDragY(0);
+  };
+
+  const handlePullTabPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pullStartYRef.current === null) return;
+    e.stopPropagation();
+    const dy = e.clientY - pullStartYRef.current;
+    if (Math.abs(dy) > 5) pullMovedRef.current = true;
+    const damped =
+      dy >= 0 ? Math.min(46, dy * 0.85) : Math.max(-6, dy * 0.25);
+    setPullDragY(damped);
+  };
+
+  const handlePullTabPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pullStartYRef.current === null) return;
+    e.stopPropagation();
+    const dy = e.clientY - pullStartYRef.current;
+    const dt = Math.max(16, performance.now() - pullStartTimeRef.current);
+    const velocity = dy / dt; // px/ms
+    const moved = pullMovedRef.current;
+    pullStartYRef.current = null;
+    pullMovedRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setIsPullDragging(false);
+    setPullDragY(0);
+    if (!moved || dy >= 18 || (dy > 8 && velocity > 0.35)) {
+      expandToolbarHead();
+    }
+  };
+
+  const handlePullTabPointerCancel = () => {
+    pullStartYRef.current = null;
+    pullMovedRef.current = false;
+    setIsPullDragging(false);
+    setPullDragY(0);
+  };
+
+  // Pointer-captured vertical drag-up gesture on the expanded top bar retract handle
+  const handleRetractHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    headDragStartYRef.current = e.clientY;
+    headDragStartTimeRef.current = performance.now();
+    headDragMovedRef.current = false;
+    setIsHeadDragging(true);
+    setHeadDragY(0);
+  };
+
+  const handleRetractHandlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (headDragStartYRef.current === null) return;
+    e.stopPropagation();
+    const dy = e.clientY - headDragStartYRef.current;
+    if (Math.abs(dy) > 5) headDragMovedRef.current = true;
+    const clamped =
+      dy <= 0 ? Math.max(-64, dy) : Math.min(12, dy * 0.22);
+    setHeadDragY(clamped);
+  };
+
+  const handleRetractHandlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (headDragStartYRef.current === null) return;
+    e.stopPropagation();
+    const dy = e.clientY - headDragStartYRef.current;
+    const dt = Math.max(16, performance.now() - headDragStartTimeRef.current);
+    const velocity = dy / dt;
+    const moved = headDragMovedRef.current;
+    headDragStartYRef.current = null;
+    headDragMovedRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setIsHeadDragging(false);
+    setHeadDragY(0);
+    if (!moved || dy <= -22 || (dy < -10 && velocity < -0.35)) {
+      retractToolbarHead();
+    }
+  };
+
+  const handleRetractHandlePointerCancel = () => {
+    headDragStartYRef.current = null;
+    headDragMovedRef.current = false;
+    setIsHeadDragging(false);
+    setHeadDragY(0);
+  };
+
+  const headPullProgress = Math.max(0, Math.min(1, -headDragY / 56));
+  const tabPullProgress = Math.max(0, Math.min(1, pullDragY / 36));
+  const safeTopScale = Math.min(phoneUnifiedControls ? 1.32 : 1.45, Math.max(0.75, uiScale));
+  const clusterScaleStyle = (origin: string): React.CSSProperties | undefined =>
+    safeTopScale !== 1
+      ? { transform: `scale(${safeTopScale})`, transformOrigin: origin }
+      : undefined;
 
   return (
     <>
       {/* Subtle tap-outside backdrop while floating bubbles are open */}
-      {menuOpen && (
+      {menuOpen && !toolbarCollapsed && (
         <div
           className="fixed inset-0 z-[35] bg-black/10"
           onPointerDown={(e) => {
@@ -247,203 +350,306 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
         />
       )}
 
-      {/* Minimal Top Bar: Undo & Redo on Left · Three-Dot Menu & Gallery on Right */}
-      {(() => {
-        const safeTopScale = Math.min(phoneUnifiedControls ? 1.32 : 1.45, Math.max(0.75, uiScale));
-        const clusterScaleStyle = (origin: string): React.CSSProperties | undefined =>
-          safeTopScale !== 1
-            ? { transform: `scale(${safeTopScale})`, transformOrigin: origin }
-            : undefined;
-        return (
-      <header
-        data-studio-toolbar=""
-        className={`fixed ${isLandscapePhone ? 'top-1' : 'top-2 min-[400px]:top-2.5'} inset-x-0 ${
-          menuOpen ? 'z-40' : 'z-30'
-        } flex items-center justify-between gap-1 pt-[env(safe-area-inset-top)] pointer-events-none`}
-        style={{
-          paddingLeft: `calc(env(safe-area-inset-left, 0px) + ${(headerLeftTaken ? 58 : 8) + insetLeft}px)`,
-          paddingRight: `calc(env(safe-area-inset-right, 0px) + ${(headerRightTaken ? 58 : 8) + insetRight}px)`,
-        }}
-      >
-        {/* Left: Undo / Redo / Rotation Reset */}
-        <div
-          className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 shrink-0"
-          style={clusterScaleStyle('left center')}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            disabled={!canUndo}
-            aria-label="Undo last stroke (hold for rapid undo)"
-            title="Undo (Ctrl+Z)"
-            onClick={(e) => {
-              if (e.detail === 0 && canUndo) onUndo();
+      {/* Retracted Pull-Down Tab (pull down or tap to reveal toolbar head) */}
+      <AnimatePresence>
+        {toolbarCollapsed && (
+          <motion.div
+            key="top-toolbar-pull-tab"
+            data-studio-toolbar=""
+            initial={{ opacity: 0, y: -18 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: prefersReducedMotion
+                ? { duration: 0.08 }
+                : { type: 'spring', stiffness: 480, damping: 32, mass: 0.7 },
             }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              if (!canUndo) return;
-              startHistoryPress('undo');
+            exit={{
+              opacity: 0,
+              y: -14,
+              transition: { duration: 0.12 },
             }}
-            onPointerUp={stopHistoryRepeat}
-            onPointerLeave={stopHistoryRepeat}
-            onPointerCancel={stopHistoryRepeat}
-            className={`w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
+            className="fixed top-0 left-1/2 -translate-x-1/2 z-30 pt-[env(safe-area-inset-top)] pointer-events-auto"
+            style={
+              insetLeft > 0 || insetRight > 0
+                ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
+                : undefined
+            }
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <Undo2 className="w-[21px] h-[21px] min-[400px]:w-[22px] min-[400px]:h-[22px]" />
-          </button>
-
-          <button
-            type="button"
-            disabled={!canRedo}
-            aria-label="Redo last stroke (hold for rapid redo)"
-            title="Redo (Ctrl+Shift+Z)"
-            onClick={(e) => {
-              if (e.detail === 0 && canRedo) onRedo();
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              if (!canRedo) return;
-              startHistoryPress('redo');
-            }}
-            onPointerUp={stopHistoryRepeat}
-            onPointerLeave={stopHistoryRepeat}
-            onPointerCancel={stopHistoryRepeat}
-            className={`w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
-          >
-            <Redo2 className="w-[21px] h-[21px] min-[400px]:w-[22px] min-[400px]:h-[22px]" />
-          </button>
-
-          {rotationDeg !== 0 && (
             <button
               type="button"
-              onClick={onResetRotation}
-              aria-label={`Reset canvas rotation from ${rotationDeg} degrees to 0 degrees`}
-              title="Reset canvas rotation to 0°"
-              className={`h-10 px-1.5 flex items-center gap-1 text-[11px] font-mono tabular-nums font-semibold text-[#141418] hover:scale-105 active:scale-90 transition whitespace-nowrap ${MONO_DROP}`}
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>{rotationDeg}°</span>
-            </button>
-          )}
-        </div>
-
-        {/* Center: Three-Dot Arc Menu Button */}
-        <div
-          className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-0 flex items-center pt-[env(safe-area-inset-top)]"
-          style={{
-            ...(insetLeft > 0 || insetRight > 0
-              ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
-              : {}),
-            ...(safeTopScale !== 1
-              ? { transform: `translateX(-50%) scale(${safeTopScale})`, transformOrigin: 'center center' }
-              : {}),
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setStudioToolsExpanded(false);
-              setExportExpanded(false);
-              onToggleMenu();
-            }}
-            aria-label={
-              menuOpen
-                ? 'Close menu'
-                : cleanMode
-                ? 'Open menu (Export, Share, Guides, Settings)'
-                : 'Open menu (Social, Guides, Paste, Settings, Help)'
-            }
-            aria-expanded={menuOpen}
-            title={
-              cleanMode
-                ? 'Export, Share, Guides & Settings'
-                : 'Social, Guides, Paste, Settings & Help'
-            }
-            className={`relative w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${
-              isLandscapePhone ? '!h-9' : ''
-            } rounded-full flex items-center justify-center transition active:scale-90 shrink-0 ${
-              menuOpen
-                ? 'bg-[#E85D3F] text-white shadow-[0_6px_18px_rgba(232,93,63,0.4)]'
-                : `text-[#141418] hover:scale-110 ${MONO_DROP}`
-            }`}
-          >
-            {menuOpen ? (
-              <X className="w-[20px] h-[20px]" />
-            ) : (
-              <MoreHorizontal className="w-[23px] h-[23px]" />
-            )}
-            {hasActiveBadge && !menuOpen && (
-              <span
-                aria-hidden="true"
-                className={`absolute top-2 right-1.5 w-2 h-2 rounded-full border-[1.5px] border-white ${
-                  socialLive ? 'bg-[#E85D3F]' : 'bg-[#141418]'
-                }`}
-              />
-            )}
-          </button>
-        </div>
-
-        {/* Right: Gallery (+ unified compact Layers & Color on phone to eliminate 4-edge clutter) */}
-        <div
-          className="pointer-events-auto flex items-center gap-1 shrink-0"
-          style={clusterScaleStyle('right center')}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              closeMenu();
-              onOpenGallery();
-            }}
-            aria-label="Open Gallery — create, switch, and organize artworks"
-            title="Gallery"
-            className={`${
-              phoneUnifiedControls
-                ? 'w-9 h-9 min-[400px]:w-10 min-[400px]:h-10'
-                : 'w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 sm:w-auto sm:px-2'
-            } ${
-              isLandscapePhone ? '!h-9' : ''
-            } flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
-          >
-            <LayoutGrid className="w-[20px] h-[20px] min-[400px]:w-[21px] min-[400px]:h-[21px] shrink-0" />
-            {!phoneUnifiedControls && <span className="hidden sm:inline">Gallery</span>}
-          </button>
-
-          {phoneUnifiedControls && (
-            <button
-              type="button"
-              onClick={() => {
-                closeMenu();
-                phoneUnifiedControls.onToggleLayers();
+              onClick={(e) => {
+                // Keyboard activation fallback; pointer activation is handled in pointerUp
+                if (e.detail === 0) expandToolbarHead();
               }}
-              aria-label={`Layers panel (${phoneUnifiedControls.layersCount} layers)`}
-              aria-expanded={phoneUnifiedControls.layersOpen}
-              title={`Layers (${phoneUnifiedControls.layersCount})`}
-              className={`relative w-9 h-9 min-[400px]:w-10 min-[400px]:h-10 ${
-                isLandscapePhone ? '!h-9' : ''
-              } rounded-full flex items-center justify-center transition active:scale-90 shrink-0 ${
-                phoneUnifiedControls.layersOpen
-                  ? 'bg-white/95 ring-2 ring-[#E85D3F]/70 text-[#141418] shadow-sm'
-                  : `text-[#141418] hover:scale-108 ${MONO_DROP}`
-              }`}
+              onPointerDown={handlePullTabPointerDown}
+              onPointerMove={handlePullTabPointerMove}
+              onPointerUp={handlePullTabPointerUp}
+              onPointerCancel={handlePullTabPointerCancel}
+              aria-label="Pull down or tap to show top toolbar"
+              title="Pull down or tap to show top toolbar"
+              className="px-7 pt-2 pb-3 flex flex-col items-center gap-1 touch-none cursor-ns-resize select-none"
+              style={{
+                transform: `translateY(${pullDragY}px)`,
+                transition: isPullDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
             >
-              <LayersIcon className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px]" />
               <span
-                className={`absolute top-0.5 right-0 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
-                  phoneUnifiedControls.layersOpen
-                    ? 'bg-[#E85D3F] text-white ring-1 ring-white'
-                    : 'bg-[#141418] text-white ring-1 ring-white/90'
-                }`}
-              >
-                {phoneUnifiedControls.layersCount}
-              </span>
+                className="h-1.5 rounded-full bg-[#141418] border border-white/90 shadow-[0_2px_8px_rgba(20,20,24,0.28)]"
+                style={{
+                  width: `${38 + Math.round(tabPullProgress * 16)}px`,
+                  transition: isPullDragging ? 'none' : 'width 180ms ease-out',
+                }}
+                aria-hidden="true"
+              />
             </button>
-          )}
-        </div>
-      </header>
-        );
-      })()}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Expanded Pullable & Retractable Top Bar Head */}
+      <AnimatePresence>
+        {!toolbarCollapsed && (
+          <motion.header
+            key="top-toolbar-head"
+            data-studio-toolbar=""
+            initial={{ opacity: 0, y: -56 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: prefersReducedMotion
+                ? { duration: 0.08 }
+                : { type: 'spring', stiffness: 460, damping: 32, mass: 0.72 },
+            }}
+            exit={{
+              opacity: 0,
+              y: -52,
+              transition: { duration: 0.14, ease: [0.4, 0, 1, 1] },
+            }}
+            className={`fixed ${isLandscapePhone ? 'top-1' : 'top-2 min-[400px]:top-2.5'} inset-x-0 ${
+              menuOpen ? 'z-40' : 'z-30'
+            } flex flex-col pt-[env(safe-area-inset-top)] pointer-events-none`}
+            style={{
+              paddingLeft: `calc(env(safe-area-inset-left, 0px) + ${(headerLeftTaken ? 58 : 8) + insetLeft}px)`,
+              paddingRight: `calc(env(safe-area-inset-right, 0px) + ${(headerRightTaken ? 58 : 8) + insetRight}px)`,
+            }}
+          >
+            <div
+              className="relative w-full flex items-center justify-between gap-1"
+              style={{
+                transform: `translateY(${headDragY}px)`,
+                opacity: 1 - headPullProgress * 0.45,
+                transition: isHeadDragging
+                  ? 'none'
+                  : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
+              }}
+            >
+              {/* Left: Undo / Redo / Rotation Reset */}
+              <div
+                className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 shrink-0"
+                style={clusterScaleStyle('left center')}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  aria-label="Undo last stroke (hold for rapid undo)"
+                  title="Undo (Ctrl+Z)"
+                  onClick={(e) => {
+                    if (e.detail === 0 && canUndo) onUndo();
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (!canUndo) return;
+                    startHistoryPress('undo');
+                  }}
+                  onPointerUp={stopHistoryRepeat}
+                  onPointerLeave={stopHistoryRepeat}
+                  onPointerCancel={stopHistoryRepeat}
+                  className={`w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
+                >
+                  <Undo2 className="w-[21px] h-[21px] min-[400px]:w-[22px] min-[400px]:h-[22px]" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  aria-label="Redo last stroke (hold for rapid redo)"
+                  title="Redo (Ctrl+Shift+Z)"
+                  onClick={(e) => {
+                    if (e.detail === 0 && canRedo) onRedo();
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (!canRedo) return;
+                    startHistoryPress('redo');
+                  }}
+                  onPointerUp={stopHistoryRepeat}
+                  onPointerLeave={stopHistoryRepeat}
+                  onPointerCancel={stopHistoryRepeat}
+                  className={`w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${isLandscapePhone ? '!h-9' : ''} flex items-center justify-center text-[#141418] hover:scale-110 disabled:opacity-30 active:scale-90 transition ${MONO_DROP}`}
+                >
+                  <Redo2 className="w-[21px] h-[21px] min-[400px]:w-[22px] min-[400px]:h-[22px]" />
+                </button>
+
+                {rotationDeg !== 0 && (
+                  <button
+                    type="button"
+                    onClick={onResetRotation}
+                    aria-label={`Reset canvas rotation from ${rotationDeg} degrees to 0 degrees`}
+                    title="Reset canvas rotation to 0°"
+                    className={`h-10 px-1.5 flex items-center gap-1 text-[11px] font-mono tabular-nums font-semibold text-[#141418] hover:scale-105 active:scale-90 transition whitespace-nowrap ${MONO_DROP}`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span>{rotationDeg}°</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Center: Three-Dot Arc Menu Button + Sleek Pull-Up Retract Pill */}
+              <div
+                className="pointer-events-auto absolute left-1/2 -translate-x-1/2 top-0 flex flex-col items-center"
+                style={{
+                  ...(insetLeft > 0 || insetRight > 0
+                    ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
+                    : {}),
+                  ...(safeTopScale !== 1
+                    ? { transform: `translateX(-50%) scale(${safeTopScale})`, transformOrigin: 'center top' }
+                    : {}),
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioToolsExpanded(false);
+                    setExportExpanded(false);
+                    onToggleMenu();
+                  }}
+                  aria-label={
+                    menuOpen
+                      ? 'Close menu'
+                      : cleanMode
+                      ? 'Open menu (Export, Share, Guides, Settings)'
+                      : 'Open menu (Social, Guides, Paste, Settings, Help)'
+                  }
+                  aria-expanded={menuOpen}
+                  title={
+                    cleanMode
+                      ? 'Export, Share, Guides & Settings'
+                      : 'Social, Guides, Paste, Settings & Help'
+                  }
+                  className={`relative w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 ${
+                    isLandscapePhone ? '!h-9' : ''
+                  } rounded-full flex items-center justify-center transition active:scale-90 shrink-0 ${
+                    menuOpen
+                      ? 'bg-[#E85D3F] text-white shadow-[0_6px_18px_rgba(232,93,63,0.4)]'
+                      : `text-[#141418] hover:scale-110 ${MONO_DROP}`
+                  }`}
+                >
+                  {menuOpen ? (
+                    <X className="w-[20px] h-[20px]" />
+                  ) : (
+                    <MoreHorizontal className="w-[23px] h-[23px]" />
+                  )}
+                  {hasActiveBadge && !menuOpen && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute top-2 right-1.5 w-2 h-2 rounded-full border-[1.5px] border-white ${
+                        socialLive ? 'bg-[#E85D3F]' : 'bg-[#141418]'
+                      }`}
+                    />
+                  )}
+                </button>
+
+                {/* Pull-up / Tap Handle to retract toolbar head */}
+                {!menuOpen && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      if (e.detail === 0) retractToolbarHead();
+                    }}
+                    onPointerDown={handleRetractHandlePointerDown}
+                    onPointerMove={handleRetractHandlePointerMove}
+                    onPointerUp={handleRetractHandlePointerUp}
+                    onPointerCancel={handleRetractHandlePointerCancel}
+                    aria-label="Drag up or tap to retract top toolbar"
+                    title="Drag up or tap to hide top toolbar"
+                    className="-mt-1.5 px-5 pt-1 pb-2 flex items-center justify-center touch-none cursor-ns-resize select-none group"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-[3.5px] rounded-full bg-[#141418]/40 group-hover:bg-[#141418]/75 border border-white/85 shadow-[0_1px_4px_rgba(20,20,24,0.18)] transition-all"
+                      style={{
+                        width: `${28 + Math.round(headPullProgress * 12)}px`,
+                      }}
+                    />
+                  </button>
+                )}
+              </div>
+
+              {/* Right: Gallery (+ unified compact Layers & Color on phone to eliminate 4-edge clutter) */}
+              <div
+                className="pointer-events-auto flex items-center gap-1 shrink-0"
+                style={clusterScaleStyle('right center')}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    onOpenGallery();
+                  }}
+                  aria-label="Open Gallery — create, switch, and organize artworks"
+                  title="Gallery"
+                  className={`${
+                    phoneUnifiedControls
+                      ? 'w-9 h-9 min-[400px]:w-10 min-[400px]:h-10'
+                      : 'w-10 h-10 min-[400px]:w-11 min-[400px]:h-11 sm:w-auto sm:px-2'
+                  } ${
+                    isLandscapePhone ? '!h-9' : ''
+                  } flex items-center justify-center gap-1.5 text-xs font-semibold text-[#141418] hover:scale-108 active:scale-90 transition whitespace-nowrap shrink-0 ${MONO_DROP}`}
+                >
+                  <LayoutGrid className="w-[20px] h-[20px] min-[400px]:w-[21px] min-[400px]:h-[21px] shrink-0" />
+                  {!phoneUnifiedControls && <span className="hidden sm:inline">Gallery</span>}
+                </button>
+
+                {phoneUnifiedControls && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenu();
+                      phoneUnifiedControls.onToggleLayers();
+                    }}
+                    aria-label={`Layers panel (${phoneUnifiedControls.layersCount} layers)`}
+                    aria-expanded={phoneUnifiedControls.layersOpen}
+                    title={`Layers (${phoneUnifiedControls.layersCount})`}
+                    className={`relative w-9 h-9 min-[400px]:w-10 min-[400px]:h-10 ${
+                      isLandscapePhone ? '!h-9' : ''
+                    } rounded-full flex items-center justify-center transition active:scale-90 shrink-0 ${
+                      phoneUnifiedControls.layersOpen
+                        ? 'bg-white/95 ring-2 ring-[#E85D3F]/70 text-[#141418] shadow-sm'
+                        : `text-[#141418] hover:scale-108 ${MONO_DROP}`
+                    }`}
+                  >
+                    <LayersIcon className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px]" />
+                    <span
+                      className={`absolute top-0.5 right-0 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow ${
+                        phoneUnifiedControls.layersOpen
+                          ? 'bg-[#E85D3F] text-white ring-1 ring-white'
+                          : 'bg-[#141418] text-white ring-1 ring-white/90'
+                      }`}
+                    >
+                      {phoneUnifiedControls.layersCount}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </motion.header>
+        )}
+      </AnimatePresence>
 
       {/* Streamlined Compact Top Menu with Collapsible Studio Tools Drawer */}
       <AnimatePresence>

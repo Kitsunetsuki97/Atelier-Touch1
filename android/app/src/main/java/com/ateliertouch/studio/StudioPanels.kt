@@ -1734,6 +1734,8 @@ internal data class BrushStrokePreviewSpec(
     val angleDeg: Float = 0f,
     val scatter: Float = 0f,
     val wetMix: Float = 0f,
+    val granulationDensity: Float = 0.45f,
+    val wetEdgeBleedRadius: Float = 0.42f,
     val seed: Int = 17,
 )
 
@@ -1752,6 +1754,8 @@ internal fun presetToPreviewSpec(preset: BrushVariantPreset): BrushStrokePreview
         angleDeg = preset.angleDeg ?: base.defaultAngleDeg,
         scatter = preset.scatter ?: base.defaultScatter,
         wetMix = preset.defaultWetMix,
+        granulationDensity = preset.granulationDensity,
+        wetEdgeBleedRadius = preset.wetEdgeBleedRadius,
         seed = preset.id.hashCode(),
     )
 }
@@ -1762,13 +1766,21 @@ internal fun tuningToPreviewSpec(
 ): BrushStrokePreviewSpec {
     val matchedPreset = StudioCatalog.getPreset(activeVariantId)?.takeIf { it.parentBrushId == tuning.brushId }
     val shape = matchedPreset?.previewShape ?: when (tuning.brushId) {
-        "water" -> if (tuning.grainAmount > 0.62f) "watercolorGran" else "watercolorWash"
+        "water" -> when {
+            tuning.granulationDensity > 0.68f || tuning.grainAmount > 0.65f -> "watercolorGran"
+            tuning.wetEdgeBleedRadius > 0.70f -> "watercolorBloom"
+            tuning.wetEdgeBleedRadius < 0.24f && tuning.taper > 0.40f -> "watercolorLiner"
+            else -> "watercolorWash"
+        }
         "clear_water" -> "clearWater"
         "water_lift" -> "waterLift"
         "airbrush" -> "fade"
         "splatter" -> "stipple"
         "acrylic", "oil" -> if (tuning.grainAmount > 0.48f && tuning.wetMix < 0.15f) "dryBrush" else "bristle"
-        "marker", "paletteKnife" -> "flatChisel"
+        "paletteKnife" -> "paletteKnife"
+        "marker" -> if (tuning.roundness < 0.62f) "markerChisel" else "markerBullet"
+        "charcoal" -> "charcoal"
+        "pastel" -> "pastel"
         "ink" -> if (tuning.roundness < 0.55f) "flatChisel" else "doubleTaper"
         "brush" -> "doubleTaper"
         "blend" -> "smudge"
@@ -1787,6 +1799,8 @@ internal fun tuningToPreviewSpec(
         angleDeg = tuning.angleDeg,
         scatter = tuning.scatter,
         wetMix = tuning.wetMix,
+        granulationDensity = tuning.granulationDensity,
+        wetEdgeBleedRadius = tuning.wetEdgeBleedRadius,
         seed = tuning.brushId.hashCode() * 31 + shape.hashCode(),
     )
 }
@@ -1800,7 +1814,7 @@ private fun previewHash01(seed: Int, idx: Int): Float {
 
 /**
  * Parameter-driven Compose Canvas brush stroke preview renderer.
- * Every brush preset renders an authentic, distinct signature stroke matching its real engine feel.
+ * Every brush preset renders an authentic, distinct signature stroke matching its real C++20 stamp kernel.
  */
 @Composable
 internal fun RealisticBrushStrokePreview(
@@ -1825,62 +1839,110 @@ internal fun RealisticBrushStrokePreview(
         fun waveY(t: Float) = midY + sin(t * 2.0 * PI).toFloat() * ampY
 
         when (spec.previewShape) {
-            "watercolorWash", "watercolorGran" -> {
+            "watercolorWash", "watercolorBloom", "watercolorGran" -> {
                 val washBase = accentColor ?: Color(0xFF6B9BE8)
                 val washDeep = accentColor?.copy(
-                    red = (accentColor.red * 0.78f).coerceIn(0f, 1f),
-                    green = (accentColor.green * 0.78f).coerceIn(0f, 1f),
-                    blue = (accentColor.blue * 0.85f).coerceIn(0f, 1f),
-                ) ?: Color(0xFF4F7FD6)
-                val steps = 30
-                // Soft outer bleed halo
+                    red = (accentColor.red * 0.72f).coerceIn(0f, 1f),
+                    green = (accentColor.green * 0.72f).coerceIn(0f, 1f),
+                    blue = (accentColor.blue * 0.84f).coerceIn(0f, 1f),
+                ) ?: Color(0xFF426EC7)
+                val isBloom = spec.previewShape == "watercolorBloom"
+                val isGran = spec.previewShape == "watercolorGran"
+                val bleed = spec.wetEdgeBleedRadius.coerceIn(0f, 1f)
+                val gran = spec.granulationDensity.coerceIn(0f, 1f)
+                val steps = 34
+
+                // 1. Feathered outer wet-edge bleed halo scaled by wetEdgeBleedRadius
+                val haloScale = if (isBloom) (1.42f + bleed * 0.58f) else (1.12f + bleed * 0.34f)
+                val haloAlpha = if (isBloom) (0.06f + bleed * 0.08f) else (0.05f + bleed * 0.05f)
                 for (i in 0..steps) {
                     val t = i.toFloat() / steps
                     val x = waveX(t)
                     val y = waveY(t)
-                    val env = 0.65f + 0.35f * sin(t * PI).toFloat()
-                    val r = maxStrokeR * (1.28f * env)
-                    drawCircle(washBase.copy(alpha = 0.10f), r, Offset(x, y))
+                    val env = 0.60f + 0.40f * sin(t * PI).toFloat()
+                    val r = maxStrokeR * haloScale * env
+                    drawCircle(washBase.copy(alpha = haloAlpha * 0.55f), r * 1.18f, Offset(x, y))
+                    drawCircle(washBase.copy(alpha = haloAlpha), r, Offset(x, y))
                 }
-                // Translucent layered pigment clouds
+
+                // 2. Translucent layered pigment body (softer & airier for Soft Bloom, denser for Wet Wash)
+                val bodyAlpha = when {
+                    isBloom -> (0.08f + spec.opacity * 0.10f).coerceIn(0.06f, 0.22f)
+                    isGran -> (0.10f + spec.opacity * 0.14f).coerceIn(0.08f, 0.26f)
+                    else -> (0.14f + spec.opacity * 0.18f).coerceIn(0.10f, 0.34f)
+                }
                 for (i in 0..steps) {
                     val t = i.toFloat() / steps
                     val x = waveX(t)
                     val y = waveY(t)
                     val env = 0.62f + 0.38f * sin(t * PI).toFloat()
-                    val jitterY = (previewHash01(spec.seed, i * 3) - 0.5f) * h * 0.12f
-                    val r = maxStrokeR * (0.94f * env)
-                    drawCircle(washBase.copy(alpha = (0.14f + spec.opacity * 0.16f).coerceIn(0.10f, 0.34f)), r, Offset(x, y + jitterY))
+                    val jitterY = (previewHash01(spec.seed, i * 3) - 0.5f) * h * (if (isBloom) 0.16f else 0.10f)
+                    val r = maxStrokeR * ((if (isBloom) 1.08f else 0.88f) * env)
+                    drawCircle(washBase.copy(alpha = bodyAlpha), r, Offset(x, y + jitterY))
                 }
-                // Capillary darker wet rim (classic watercolor backrun border)
-                val topRim = Path()
-                val botRim = Path()
+
+                // 3. Capillary drying rim (distinct crisp backrun edge on Wet Wash; faint diffused aura on Soft Bloom)
+                if (!isBloom) {
+                    val topRim = Path()
+                    val botRim = Path()
+                    for (i in 0..steps) {
+                        val t = i.toFloat() / steps
+                        val x = waveX(t)
+                        val y = waveY(t)
+                        val r = maxStrokeR * (0.68f + 0.30f * sin(t * PI).toFloat())
+                        val wobble = (previewHash01(spec.seed, i + 77) - 0.5f) * 1.4.dp.toPx()
+                        if (i == 0) {
+                            topRim.moveTo(x, (y - r + wobble).coerceIn(1f, h - 1f))
+                            botRim.moveTo(x, (y + r - wobble).coerceIn(1f, h - 1f))
+                        } else {
+                            topRim.lineTo(x, (y - r + wobble).coerceIn(1f, h - 1f))
+                            botRim.lineTo(x, (y + r - wobble).coerceIn(1f, h - 1f))
+                        }
+                    }
+                    val rimAlpha = if (isGran) 0.30f else 0.48f
+                    drawPath(topRim, washDeep.copy(alpha = rimAlpha), style = Stroke(1.15.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(botRim, washDeep.copy(alpha = rimAlpha * 0.88f), style = Stroke(1.15.dp.toPx(), cap = StrokeCap.Round))
+                } else {
+                    // Billowing cauliflower tendrils radiating organically around Soft Bloom
+                    for (i in 0..16) {
+                        val t = previewHash01(spec.seed, i * 7 + 3)
+                        val x = waveX(t)
+                        val spread = (previewHash01(spec.seed, i * 7 + 4) - 0.5f) * maxStrokeR * 2.1f
+                        val y = (waveY(t) + spread).coerceIn(2f, h - 2f)
+                        val puffR = maxStrokeR * (0.35f + previewHash01(spec.seed, i * 7 + 5) * 0.45f)
+                        drawCircle(washBase.copy(alpha = 0.08f + bleed * 0.07f), puffR, Offset(x, y))
+                    }
+                }
+
+                // 4. Sedimentary mineral pigment granulation clusters scaled by granulationDensity
+                if (isGran || gran > 0.52f || spec.grain > 0.62f) {
+                    val speckCount = if (isGran) 86 else (24 + (gran * 46).toInt())
+                    for (i in 0 until speckCount) {
+                        val t = previewHash01(spec.seed, i * 5 + 1)
+                        val x = waveX(t)
+                        val spread = (previewHash01(spec.seed, i * 5 + 2) - 0.5f) * maxStrokeR * 1.55f
+                        val y = (waveY(t) + spread).coerceIn(2f, h - 2f)
+                        val dotR = (0.50f + previewHash01(spec.seed, i * 5 + 3) * (if (isGran) 1.25f else 0.80f)).dp.toPx()
+                        val dotA = (0.28f + gran * 0.46f) * (0.55f + 0.45f * previewHash01(spec.seed, i * 5 + 4))
+                        drawCircle(washDeep.copy(alpha = dotA.coerceIn(0.18f, 0.78f)), dotR, Offset(x, y))
+                    }
+                }
+            }
+
+            "watercolorLiner" -> {
+                // Damp pointed sable liner: crisp tapered ink-fine watercolor line with delicate moist halo
+                val washCol = accentColor ?: baseInk
+                val steps = 50
+                val taperPow = (0.85f + spec.taper * 1.05f).toDouble()
                 for (i in 0..steps) {
                     val t = i.toFloat() / steps
                     val x = waveX(t)
                     val y = waveY(t)
-                    val r = maxStrokeR * (0.72f + 0.28f * sin(t * PI).toFloat())
-                    val wobble = (previewHash01(spec.seed, i + 77) - 0.5f) * 1.4.dp.toPx()
-                    if (i == 0) {
-                        topRim.moveTo(x, (y - r + wobble).coerceIn(1f, h - 1f))
-                        botRim.moveTo(x, (y + r - wobble).coerceIn(1f, h - 1f))
-                    } else {
-                        topRim.lineTo(x, (y - r + wobble).coerceIn(1f, h - 1f))
-                        botRim.lineTo(x, (y + r - wobble).coerceIn(1f, h - 1f))
-                    }
-                }
-                drawPath(topRim, washDeep.copy(alpha = 0.42f), style = Stroke(1.1.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(botRim, washDeep.copy(alpha = 0.38f), style = Stroke(1.1.dp.toPx(), cap = StrokeCap.Round))
-                // Granulation mineral pigment speckles
-                if (spec.previewShape == "watercolorGran" || spec.grain > 0.55f) {
-                    for (i in 0..48) {
-                        val t = previewHash01(spec.seed, i * 5 + 1)
-                        val x = waveX(t)
-                        val spread = (previewHash01(spec.seed, i * 5 + 2) - 0.5f) * maxStrokeR * 1.6f
-                        val y = (waveY(t) + spread).coerceIn(2f, h - 2f)
-                        val dotR = (0.55f + previewHash01(spec.seed, i * 5 + 3) * 0.95f).dp.toPx()
-                        drawCircle(washDeep.copy(alpha = 0.52f), dotR, Offset(x, y))
-                    }
+                    val swell = sin(t * PI).pow(taperPow).toFloat()
+                    val r = (maxStrokeR * (0.12f + 0.88f * swell)).coerceAtLeast(0.55.dp.toPx())
+                    // Subtle moist halo proportional to wetEdgeBleedRadius
+                    drawCircle(washCol.copy(alpha = 0.12f + spec.wetEdgeBleedRadius * 0.16f), r * (1.28f + spec.wetEdgeBleedRadius * 0.35f), Offset(x, y))
+                    drawCircle(washCol.copy(alpha = (spec.opacity * 0.92f).coerceIn(0.35f, 0.96f)), r, Offset(x, y))
                 }
             }
 
@@ -1934,6 +1996,107 @@ internal fun RealisticBrushStrokePreview(
                 }
                 drawPath(liftPath, paperBg.copy(alpha = 0.55f), style = Stroke(maxStrokeR * 1.65f, cap = StrokeCap.Round))
                 drawPath(liftPath, paperBg.copy(alpha = 0.90f), style = Stroke(maxStrokeR * 0.95f, cap = StrokeCap.Round))
+            }
+
+            "markerChisel", "markerBullet" -> {
+                // Translucent Copic alcohol-dye stroke with crisp felt bevel & authentic darker overlap band
+                val isChisel = spec.previewShape == "markerChisel"
+                val steps = 46
+                val nibW = maxStrokeR * (if (isChisel) 2.25f else 1.80f)
+                val nibH = if (isChisel) {
+                    (maxStrokeR * 2.1f * spec.roundness.coerceIn(0.22f, 0.52f)).coerceAtLeast(1.3.dp.toPx())
+                } else {
+                    nibW * 0.94f
+                }
+                val angle = if (isChisel) (if (abs(spec.angleDeg) > 1f) spec.angleDeg else -34f) else 0f
+                val dyeAlpha = (spec.opacity * 0.24f).coerceIn(0.08f, 0.34f)
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val inOverlap = t in 0.52f..0.74f
+                    val passAlpha = if (inOverlap) (dyeAlpha * 1.55f).coerceAtMost(0.56f) else dyeAlpha
+                    rotate(angle, Offset(x, y)) {
+                        if (isChisel) {
+                            drawRoundRect(
+                                color = baseInk.copy(alpha = passAlpha),
+                                topLeft = Offset(x - nibW * 0.5f, y - nibH * 0.5f),
+                                size = Size(nibW, nibH),
+                                cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+                            )
+                        } else {
+                            drawCircle(baseInk.copy(alpha = passAlpha), nibW * 0.5f, Offset(x, y))
+                        }
+                    }
+                }
+            }
+
+            "charcoal", "pastel" -> {
+                // Fractured dusty charcoal stick or rich tooth-grabbing chalk/oil pastel ribbon
+                val isCharcoal = spec.previewShape == "charcoal"
+                val steps = 50
+                val bgCut = if (isDark) Color(0xFF191C24) else Color(0xFFFCFCFD)
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val endEnv = 1f - spec.taper * 0.58f * (abs(t - 0.5f) * 2f).pow(1.5f)
+                    val r = (maxStrokeR * (if (isCharcoal) 1.06f else 1.15f) * endEnv).coerceAtLeast(1.1.dp.toPx())
+                    // Smoky outer dust halo for charcoal / soft chalky edge for pastel
+                    drawCircle(
+                        baseInk.copy(alpha = spec.opacity * (if (isCharcoal) 0.14f else 0.10f)),
+                        r * (if (isCharcoal) 1.52f else 1.26f),
+                        Offset(x, y),
+                    )
+                    val coreA = (spec.opacity * (if (isCharcoal) 0.42f else 0.62f) +
+                        0.32f * previewHash01(spec.seed, i * 3)).coerceIn(0.24f, 0.96f)
+                    drawCircle(baseInk.copy(alpha = coreA), r * 0.92f, Offset(x, y))
+                }
+                // Pronounced paper-tooth voids & fractured dust specks
+                val specks = if (isCharcoal) 96 else 74
+                for (i in 0 until specks) {
+                    val t = previewHash01(spec.seed, i * 5 + 17)
+                    val x = waveX(t)
+                    val spread = (previewHash01(spec.seed, i * 5 + 18) - 0.5f) * maxStrokeR * (if (isCharcoal) 2.55f else 2.10f)
+                    val y = (waveY(t) + spread).coerceIn(1.5f, h - 1.5f)
+                    val isVoid = i % 2 == 0
+                    val dotR = (0.55f + previewHash01(spec.seed, i * 5 + 19) * (if (isCharcoal) 1.15f else 0.95f)).dp.toPx()
+                    drawCircle(
+                        color = if (isVoid) bgCut.copy(alpha = spec.grain * 0.68f) else baseInk.copy(alpha = spec.opacity * 0.64f),
+                        radius = dotR,
+                        center = Offset(x, y),
+                    )
+                }
+            }
+
+            "paletteKnife" -> {
+                // Crisp beveled steel trowel scrape with sculpted impasto highlight lip & drag notches
+                val steps = 46
+                val bladeW = maxStrokeR * 2.35f
+                val bladeH = (maxStrokeR * 0.72f).coerceAtLeast(1.4.dp.toPx())
+                val angle = if (abs(spec.angleDeg) > 1f) spec.angleDeg else 14f
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = waveX(t)
+                    val y = waveY(t)
+                    val notchSkip = previewHash01(spec.seed, i * 7) > 0.86f
+                    val a = if (notchSkip) spec.opacity * 0.36f else spec.opacity * 0.72f
+                    rotate(angle, Offset(x, y)) {
+                        drawRect(
+                            color = baseInk.copy(alpha = a.coerceIn(0.22f, 0.92f)),
+                            topLeft = Offset(x - bladeW * 0.5f, y - bladeH * 0.5f),
+                            size = Size(bladeW, bladeH),
+                        )
+                    }
+                }
+                val lip = Path().apply {
+                    moveTo(waveX(0.08f), waveY(0.08f) - maxStrokeR * 0.42f)
+                    for (i in 3..25) {
+                        val t = i / 28f
+                        lineTo(waveX(t), waveY(t) - maxStrokeR * 0.42f)
+                    }
+                }
+                drawPath(lip, Color.White.copy(alpha = if (isDark) 0.24f else 0.44f), style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Round))
             }
 
             "doubleTaper" -> {
@@ -2137,7 +2300,7 @@ internal fun RealisticBrushStrokePreview(
             }
 
             else -> {
-                // "sCurve": Authentic pencil / charcoal / pastel / technical pen / bullet marker
+                // "sCurve": Authentic pencil / technical fineliner / ballpoint
                 val steps = 54
                 val isPaperTooth = spec.grain > 0.30f
                 val bgCut = if (isDark) Color(0xFF191C24) else Color(0xFFFCFCFD)
@@ -2158,7 +2321,7 @@ internal fun RealisticBrushStrokePreview(
                     }
                     drawCircle(baseInk.copy(alpha = coreAlpha), r, Offset(x, y))
                 }
-                // Paper tooth texture & dusty charcoal/graphite edge grains
+                // Paper tooth texture & crystalline graphite edge grains
                 if (isPaperTooth) {
                     val speckCount = (28 + (spec.grain * 42).toInt()).coerceAtMost(70)
                     for (i in 0 until speckCount) {

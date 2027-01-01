@@ -1146,6 +1146,8 @@ export function createStrokeSession(
     colorRandomness: clamp(settings.colorRandomness ?? 0, 0, 1),
     bristleSpread: clamp(settings.bristleSpread ?? 0, 0, 1),
     wetness: clamp(settings.wetness ?? 0, 0, 1),
+    granulationDensity: clamp(settings.granulationDensity ?? 0.45, 0, 1),
+    wetEdgeBleedRadius: clamp(settings.wetEdgeBleedRadius ?? 0.42, 0, 1),
     mixSpeed: clamp(settings.mixSpeed ?? 0, 0, 1),
     mixDryPaint: Boolean(settings.mixDryPaint),
     pigmentMixing: Boolean(settings.pigmentMixing),
@@ -1774,7 +1776,14 @@ function renderDab(
   if (session.tool === 'water' && !session.clearWaterMode && !session.waterLiftMode && session.samplePaperMoisture) {
     paperWet = clamp(session.samplePaperMoisture(x, y), 0, 1);
   }
-  const radius = paperWet > 0.08 ? Math.max(0.3, rawRadius * (1 + paperWet * 0.28)) : rawRadius;
+  const wcBleedBoost =
+    session.tool === 'water' && !session.clearWaterMode && !session.waterLiftMode
+      ? clamp((session.wetEdgeBleedRadius - 0.42) * 0.24, -0.06, 0.16)
+      : 0;
+  const radius =
+    paperWet > 0.08
+      ? Math.max(0.3, rawRadius * (1 + paperWet * (0.24 + session.wetEdgeBleedRadius * 0.18) + wcBleedBoost))
+      : Math.max(0.3, rawRadius * (1 + wcBleedBoost));
 
   const isKneadedEraser = isEraser && session.eraserStyle === 'kneaded';
   const isTexturedEraser = isEraser && session.eraserStyle === 'textured';
@@ -1803,9 +1812,10 @@ function renderDab(
       ? clamp(Math.pow(Math.max(0, 1 - (distance / Math.max(120, session.size * 18)) * dilutionFade), 1.3), 0.06, 1)
       : 1;
   const velDryBreak = clamp(sp.velocityToDryBreak ?? 0, 0, 1);
+  // Smooth organic velocity starvation (instead of harsh binary dab dropping) paired with tooth-peak skimming below
   const drySkipAtten =
-    velDryBreak > 0.01 && velNorm > 0.25 && nextRand(session) < velDryBreak * (velNorm - 0.25) * 0.55
-      ? 0.28
+    velDryBreak > 0.01 && velNorm > 0.16
+      ? clamp(1 - velDryBreak * (velNorm - 0.16) * (0.36 + nextRand(session) * 0.22), 0.34, 1)
       : 1;
 
   // Calibrated per-dab buildup flow (compensates when getStepSpacing clamps to 0.5px at tiny sizes
@@ -1990,11 +2000,19 @@ function renderDab(
   const grainId: SeamlessGrainId | undefined = isPaperToothEraser
     ? canvasPaperGrain ?? (isKneadedEraser ? 'fluffySketchTooth' : 'roughCottonRag')
     : canvasPaperGrain ?? sp.grainTextureId;
+  const isWatercolorPigment =
+    session.tool === 'water' && !session.clearWaterMode && !session.waterLiftMode;
   const grainDepth = isPaperToothEraser
     ? isKneadedEraser
       ? 0.58
       : 0.78
-    : clamp((sp.grainDepth ?? 0) + (isGraphiteMedium ? tiltMag * 0.24 : 0), 0, 1);
+    : clamp(
+        (sp.grainDepth ?? 0) +
+          (isGraphiteMedium ? tiltMag * 0.24 : 0) +
+          (isWatercolorPigment ? (session.granulationDensity - 0.42) * 0.42 : 0),
+        0,
+        1
+      );
   const useGrain = Boolean(grainId || customGrainUrl) && grainDepth > 0.04;
   const useDual = !isEraser && Boolean(sp.dualBrushEnabled) && Boolean(sp.dualTipId || sp.dualTipImageDataUrl);
 

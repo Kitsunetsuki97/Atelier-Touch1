@@ -139,6 +139,8 @@ export interface ActiveStrokeSession {
   colorRandomness: number;
   bristleSpread: number;
   wetness: number;
+  granulationDensity: number;
+  wetEdgeBleedRadius: number;
   mixSpeed: number;
   mixDryPaint: boolean;
   pigmentMixing: boolean;
