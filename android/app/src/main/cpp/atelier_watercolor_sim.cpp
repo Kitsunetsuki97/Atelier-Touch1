@@ -698,25 +698,40 @@ void WatercolorFluidSim::liftPigmentDab(float docX, float docY, float docRadius,
 
             const std::size_t idx = static_cast<std::size_t>(y) * w_ + x;
             const float ph = paperHeight_[idx];
-            const float soft = 1.0f - smoothstepF(0.0f, 1.0f, d);
-            // Paper peaks release pigment faster than deep valleys (authentic watercolor lifting)
-            const float peakFactor = 0.58f + 0.68f * ph;
-            const float keepMobile = clampF(1.0f - strength * soft * peakFactor * 0.72f, 0.08f, 1.0f);
-            const float keepSettled = clampF(1.0f - strength * soft * peakFactor * 0.48f, 0.16f, 1.0f);
+            const float rawSoft = 1.0f - smoothstepF(0.0f, 1.0f, d);
+            const float soft = rawSoft * std::sqrt(std::max(0.0f, rawSoft));
+            // Paper peaks release pigment faster than deep valleys while preserving a translucent stain floor
+            const float peakFactor = 0.42f + 0.88f * ph;
+            const float valleyFloor = 0.20f + (1.0f - ph) * 0.24f;
+            const float keepMobile = clampF(1.0f - strength * soft * peakFactor * 0.64f, 0.14f, 1.0f);
+            const float keepSettled = clampF(1.0f - strength * soft * peakFactor * 0.44f, valleyFloor, 1.0f);
 
             mR_[idx] *= keepMobile; mG_[idx] *= keepMobile; mB_[idx] *= keepMobile; mA_[idx] *= keepMobile;
             sR_[idx] *= keepSettled; sG_[idx] *= keepSettled; sB_[idx] *= keepSettled; sA_[idx] *= keepSettled;
-            edgePin_[idx] *= keepMobile * 0.85f;
+            edgePin_[idx] *= keepMobile * 0.82f;
             poolAccum_[idx] *= keepSettled;
+
+            // Gently re-mobilize damp rim pigment along lift halo so edges feather instead of hard alpha clipping
+            if (d > 0.36f && sA_[idx] > 0.002f) {
+                const float rimWake = clampF(strength * (1.0f - smoothstepF(0.36f, 0.98f, d)) * 0.18f, 0.0f, 0.22f);
+                const float wr = sR_[idx] * rimWake;
+                const float wg = sG_[idx] * rimWake;
+                const float wb = sB_[idx] * rimWake;
+                const float wa = sA_[idx] * rimWake;
+                sR_[idx] -= wr; sG_[idx] -= wg; sB_[idx] -= wb; sA_[idx] -= wa;
+                mR_[idx] += wr; mG_[idx] += wg; mB_[idx] += wb; mA_[idx] += wa;
+            }
             // Leave gentle dampness so remaining edge pigment feathers softly into the lifted highlight
             const float curW = water_[idx];
-            water_[idx] = clampF(curW + strength * soft * 0.20f * (1.0f - curW * 0.5f), 0.0f, 0.82f);
+            water_[idx] = clampF(curW + strength * soft * 0.24f * (1.0f - curW * 0.45f), 0.0f, 0.84f);
         }
     }
 
-    expandActiveBounds(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    expandActiveBounds(x0 - 2, y0 - 2, x1 + 2, y1 + 2);
     markOverlayDirty(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    waterLevelTicks_ = std::max(waterLevelTicks_, 8);
     hasWater_ = true;
+    hasActiveFlow_ = true;
     ++overlayVersion_;
 }
 
@@ -997,9 +1012,9 @@ void WatercolorFluidSim::stepOnce() {
             const float headI = hi * headElevScale + wi * 0.44f;
 
             // Smooth contact-line retention along feathering margins (relaxes cleanly at wider bleed radius)
-            const float rimRetention = 1.0f - smoothstepF(0.32f, 0.82f, epI) * (0.54f - wetEdgeBleedRadius_ * 0.22f);
-            const float wetConductHi = 0.46f - wetEdgeBleedRadius_ * 0.14f;
-            const float capBleedScale = 0.55f + wetEdgeBleedRadius_ * 0.95f;
+            const float rimRetention = 1.0f - smoothstepF(0.28f, 0.82f, epI) * (0.50f - wetEdgeBleedRadius_ * 0.24f);
+            const float wetConductHi = 0.42f - wetEdgeBleedRadius_ * 0.15f;
+            const float capBleedScale = 0.68f + wetEdgeBleedRadius_ * 1.12f;
             const float granBasinWeight = 0.42f + granulationDensity_ * 1.05f + paperRoughness_ * 0.64f;
 
             float sumC = 0.0f;
@@ -1120,10 +1135,10 @@ void WatercolorFluidSim::stepOnce() {
             const float basinI = basinField_[i];
             const float valleyDepth = 1.0f - paperHeight_[i];
 
-            // Smooth contact-line settling along drying margins (zero sharp cliff!)
-            const float rimBand = smoothstepF(0.24f, 0.78f, epI);
-            const float dryRamp = smoothstepF(0.28f, dryLo, wi);
-            const float edgeDryBoost = rimBand * 0.056f + dryRamp * 0.042f;
+            // Smooth contact-line settling along damp drying margins (pigment settles organically at damp borders)
+            const float rimBand = smoothstepF(0.20f, 0.78f, epI);
+            const float dampBorder = smoothstepF(0.34f, dryLo, wi);
+            const float edgeDryBoost = rimBand * 0.068f + dampBorder * 0.052f;
 
             // Velvety basin pooling & mineral flocculation inside concave paper troughs (driven by granulationDensity_)
             const float granSettleScale = 0.48f + granulationDensity_ * 1.18f;
@@ -1134,7 +1149,7 @@ void WatercolorFluidSim::stepOnce() {
             const float settleRate =
                 na < kSettleSnapEps
                     ? 1.0f
-                    : clampF(0.012f + valleySettle + basinSettle + edgeDryBoost, 0.012f, 0.24f);
+                    : clampF(0.012f + valleySettle + basinSettle + edgeDryBoost, 0.012f, 0.26f);
 
             const float srAdd = nr * settleRate;
             const float sgAdd = ng * settleRate;
@@ -1146,9 +1161,10 @@ void WatercolorFluidSim::stepOnce() {
             sB_[i] += sbAdd;
             sA_[i] += saAdd;
 
-            // Delicate, smooth rim pinning & mineral basin pooling deposits
-            if (rimBand > 0.02f) {
-                edgePin_[i] = std::min(0.85f, edgePin_[i] + saAdd * rimBand * (0.62f + wetEdgeBleedRadius_ * 0.30f));
+            // Organic damp-border rim pinning & mineral basin pooling deposits
+            if (rimBand > 0.02f || dampBorder > 0.15f) {
+                const float borderWeight = std::max(rimBand, dampBorder * 0.65f);
+                edgePin_[i] = std::min(0.92f, edgePin_[i] + saAdd * borderWeight * (0.72f + wetEdgeBleedRadius_ * 0.36f));
             }
             if (basinI > 0.16f) {
                 poolAccum_[i] = std::min(1.55f, poolAccum_[i] + saAdd * (basinI - 0.14f) * (0.55f + granulationDensity_ * 1.45f));
@@ -1218,9 +1234,9 @@ bool WatercolorFluidSim::evalOpticalPigment(
     float g = clampF((mG_[i] + sG_[i]) * invA, 0.0f, 1.0f);
     float b = clampF((mB_[i] + sB_[i]) * invA, 0.0f, 1.0f);
 
-    // Smooth continuous rim & velvety paper-basin pooling (zero discrete 1-cell neighbor jumps!)
-    const float organicRimMod = 0.86f + 0.28f * microJitter_[i];
-    const float rimFactor = clampF(edgePin_[i] * 0.28f * organicRimMod, 0.0f, 0.30f);
+    // Smooth continuous damp-border rim & velvety paper-basin pooling (zero discrete 1-cell neighbor jumps!)
+    const float organicRimMod = 0.84f + 0.32f * microJitter_[i];
+    const float rimFactor = clampF(edgePin_[i] * 0.34f * organicRimMod, 0.0f, 0.36f);
 
     const float settledFrac = sA_[i] * invA;
     const float granGain = 0.30f + granulationDensity_ * 1.35f;

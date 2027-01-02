@@ -862,13 +862,13 @@ void AtelierEngine::stampDabLocked(
     // when the S Pen is tilted past the deadzone, gently respond to barrel azimuth so physical tilt shading feels authentic.
     const bool isFixedNib = (std::fabs(brushParams_.angleDeg) > 0.5f);
     const float baseRoundness = clampf(brushParams_.roundness, 0.14f, 1.0f);
-    // Side-shading tilt flattens graphite/charcoal/pastel lead organically into an elliptical shading edge
-    // and gently broadens wet/bristle bellies along the barrel axis (matches webapp brushEngine.ts)
+    // Continuous C1 smoothstep tilt shading: flattens graphite/charcoal/pastel lead seamlessly with zero threshold cliff
+    const float tiltSmooth = smoothstep(0.02f, 0.92f, tilt);
     float nibRoundness = baseRoundness;
-    if (isGraphiteMedium && tilt > 0.04f) {
-        nibRoundness = clampf(baseRoundness * (1.0f - tilt * 0.54f), 0.30f, 1.0f);
-    } else if (isWetOrBroadMedium && tilt > 0.08f) {
-        nibRoundness = clampf(baseRoundness * (1.0f - tilt * 0.22f), 0.42f, 1.0f);
+    if (isGraphiteMedium) {
+        nibRoundness = clampf(baseRoundness * (1.0f - tiltSmooth * 0.56f), 0.28f, 1.0f);
+    } else if (isWetOrBroadMedium) {
+        nibRoundness = clampf(baseRoundness * (1.0f - tiltSmooth * 0.22f), 0.42f, 1.0f);
     }
     const float angleOffsetRad = brushParams_.angleDeg * (kPi / 180.0f) +
         (!isFixedNib && brushParams_.angleJitter > 0.005f
@@ -903,10 +903,14 @@ void AtelierEngine::stampDabLocked(
         else if (brushParams_.eraserStyle == 2) effectiveHardness = 0.25f;
         else if (brushParams_.eraserStyle == 3) effectiveHardness = 0.45f;
     }
-    // Guarantee >= ~1.45px anti-aliased smoothstep rim on ALL brushes & sizes so small hard brushes NEVER pixelate
-    const float maxAaInnerEdge = 1.0f - clampf(1.45f / std::max(1.45f, radius), 0.025f, 0.48f);
+    // Crisp ~1.05px AA rim for sharp Ink/Fineliner/Calligraphy pens; silky ~1.45px AA rim for soft/painterly brushes
+    const bool isSharpInk = (mode == BrushMode::Rotring || mode == BrushMode::Calligraphy);
+    const float aaPxWidth = isSharpInk ? 1.05f : 1.45f;
+    const float maxAaInnerEdge = 1.0f - clampf(aaPxWidth / std::max(aaPxWidth, radius), 0.018f, 0.44f);
     const float rawInnerEdge = clampf(
-        mode == BrushMode::Airbrush ? 0.0f : (mode == BrushMode::Rotring ? 0.94f : effectiveHardness),
+        mode == BrushMode::Airbrush ? 0.0f
+            : (mode == BrushMode::Rotring ? 0.96f
+            : (mode == BrushMode::Calligraphy ? std::max(0.88f, effectiveHardness) : effectiveHardness)),
         0.0f,
         0.99f
     );
@@ -924,11 +928,14 @@ void AtelierEngine::stampDabLocked(
     const bool useKM = brushParams_.kmMix || (mode == BrushMode::PigmentKM || mode == BrushMode::Oil || mode == BrushMode::Watercolor);
 
     // Initialize or update 10-filament Multi-Bristle Reservoir for Oil / Acrylic / Bristle brushes
+    // Samples 3 perpendicular fan bands (left / center / right) so individual bristles drag distinct KM wet ribbons!
+    const float perpDirX = -std::sin(dirAngle);
+    const float perpDirY = std::cos(dirAngle);
     if (useBristleReservoir) {
-        const float loadRate = clampf(brushParams_.paintLoad, 0.08f, 1.0f);
+        const float loadRate = clampf(brushParams_.paintLoad, 0.12f, 1.0f);
         if (!stroke_.bristlesInitialized) {
             for (int32_t b = 0; b < StrokeState::kBristleCount; ++b) {
-                stroke_.bristleLoad[b] = clampf(loadRate * (0.78f + 0.34f * nextRandLocked()), 0.15f, 1.0f);
+                stroke_.bristleLoad[b] = clampf(loadRate * (0.86f + 0.24f * nextRandLocked()), 0.26f, 1.0f);
                 stroke_.bristleCarryR[b] = static_cast<float>(srcR) * (1.0f / 255.0f);
                 stroke_.bristleCarryG[b] = static_cast<float>(srcG) * (1.0f / 255.0f);
                 stroke_.bristleCarryB[b] = static_cast<float>(srcB) * (1.0f / 255.0f);
@@ -936,32 +943,52 @@ void AtelierEngine::stampDabLocked(
             }
             stroke_.bristlesInitialized = true;
         } else {
-            // Gently deplete bristle paint load along stroke distance & blend wet underlying pigment into bristles
-            const float deplete = (mode == BrushMode::Oil) ? (0.0018f / std::max(0.20f, loadRate)) : (0.0011f / std::max(0.20f, loadRate));
-            float underR = 0.0f, underG = 0.0f, underB = 0.0f, underA = 0.0f;
-            const bool wetPickup = (mode == BrushMode::Oil && brushParams_.wetMix > 0.05f) ||
-                                   (mode == BrushMode::Acrylic && brushParams_.wetMix > 0.15f);
+            // Higher viscosity / paint load retention: thick oil body drags cleanly before gently depleting
+            const float deplete = (mode == BrushMode::Oil)
+                ? (0.0011f / std::max(0.24f, loadRate))
+                : (0.0009f / std::max(0.24f, loadRate));
+            const bool wetPickup = (mode == BrushMode::Oil && brushParams_.wetMix > 0.04f) ||
+                                   (mode == BrushMode::Acrylic && brushParams_.wetMix > 0.14f);
+            float bandR[3] = {0.0f, 0.0f, 0.0f};
+            float bandG[3] = {0.0f, 0.0f, 0.0f};
+            float bandB[3] = {0.0f, 0.0f, 0.0f};
+            float bandA[3] = {0.0f, 0.0f, 0.0f};
             if (wetPickup) {
-                sampleRegionLocked(layer, cx, cy, std::max(2.0f, radius * 0.6f), underR, underG, underB, underA);
+                const float bandOffset = radius * 0.56f;
+                const float bandSampleR = std::max(1.8f, radius * 0.38f);
+                sampleRegionLocked(layer, cx - perpDirX * bandOffset, cy - perpDirY * bandOffset, bandSampleR, bandR[0], bandG[0], bandB[0], bandA[0]);
+                sampleRegionLocked(layer, cx, cy, bandSampleR, bandR[1], bandG[1], bandB[1], bandA[1]);
+                sampleRegionLocked(layer, cx + perpDirX * bandOffset, cy + perpDirY * bandOffset, bandSampleR, bandR[2], bandG[2], bandB[2], bandA[2]);
             }
             for (int32_t b = 0; b < StrokeState::kBristleCount; ++b) {
-                stroke_.bristleLoad[b] = std::max(0.14f, stroke_.bristleLoad[b] - deplete * (0.75f + 0.5f * ((b * 37) % 10) * 0.1f));
-                if (underA > 0.05f && wetPickup) {
-                    const float invU = 1.0f / underA;
-                    const uint8_t uR = floatToByte(linearToSrgb(underR * invU));
-                    const uint8_t uG = floatToByte(linearToSrgb(underG * invU));
-                    const uint8_t uB = floatToByte(linearToSrgb(underB * invU));
-                    const uint8_t cR = floatToByte(stroke_.bristleCarryR[b]);
-                    const uint8_t cG = floatToByte(stroke_.bristleCarryG[b]);
-                    const uint8_t cB = floatToByte(stroke_.bristleCarryB[b]);
-                    uint8_t mR = cR, mG = cG, mB = cB;
-                    const float wetW = (mode == BrushMode::Oil)
-                        ? clampf(brushParams_.wetMix * 0.16f, 0.02f, 0.24f)
-                        : clampf(brushParams_.wetMix * 0.10f, 0.02f, 0.14f);
-                    mixKubelkaMunk7BandRgb(cR, cG, cB, uR, uG, uB, wetW, mR, mG, mB);
-                    stroke_.bristleCarryR[b] = static_cast<float>(mR) * (1.0f / 255.0f);
-                    stroke_.bristleCarryG[b] = static_cast<float>(mG) * (1.0f / 255.0f);
-                    stroke_.bristleCarryB[b] = static_cast<float>(mB) * (1.0f / 255.0f);
+                stroke_.bristleLoad[b] = std::max(0.24f, stroke_.bristleLoad[b] - deplete * (0.72f + 0.52f * ((b * 37) % 10) * 0.1f));
+                if (wetPickup) {
+                    const float uBand = static_cast<float>(b) / static_cast<float>(StrokeState::kBristleCount - 1) * 2.0f;
+                    const int32_t b0 = (uBand < 1.0f) ? 0 : 1;
+                    const float frac = clampf(uBand - static_cast<float>(b0), 0.0f, 1.0f);
+                    const float underA = bandA[b0] * (1.0f - frac) + bandA[b0 + 1] * frac;
+                    if (underA > 0.04f) {
+                        const float underR = bandR[b0] * (1.0f - frac) + bandR[b0 + 1] * frac;
+                        const float underG = bandG[b0] * (1.0f - frac) + bandG[b0 + 1] * frac;
+                        const float underB = bandB[b0] * (1.0f - frac) + bandB[b0 + 1] * frac;
+                        const float invU = 1.0f / underA;
+                        const uint8_t uR = floatToByte(linearToSrgb(underR * invU));
+                        const uint8_t uG = floatToByte(linearToSrgb(underG * invU));
+                        const uint8_t uB = floatToByte(linearToSrgb(underB * invU));
+                        const uint8_t cR = floatToByte(stroke_.bristleCarryR[b]);
+                        const uint8_t cG = floatToByte(stroke_.bristleCarryG[b]);
+                        const uint8_t cB = floatToByte(stroke_.bristleCarryB[b]);
+                        uint8_t mR = cR, mG = cG, mB = cB;
+                        // Viscous Kubelka-Munk pigment drag: stronger pickup as bristle load thins or wetMix rises
+                        const float viscFactor = 0.65f + 0.55f * (1.0f - stroke_.bristleLoad[b] * 0.5f);
+                        const float wetW = (mode == BrushMode::Oil)
+                            ? clampf(brushParams_.wetMix * 0.22f * viscFactor, 0.03f, 0.34f)
+                            : clampf(brushParams_.wetMix * 0.12f * viscFactor, 0.02f, 0.18f);
+                        mixKubelkaMunk7BandRgb(cR, cG, cB, uR, uG, uB, wetW, mR, mG, mB);
+                        stroke_.bristleCarryR[b] = static_cast<float>(mR) * (1.0f / 255.0f);
+                        stroke_.bristleCarryG[b] = static_cast<float>(mG) * (1.0f / 255.0f);
+                        stroke_.bristleCarryB[b] = static_cast<float>(mB) * (1.0f / 255.0f);
+                    }
                 }
             }
         }
@@ -1234,23 +1261,25 @@ void AtelierEngine::stampDabLocked(
                     }
                     // Multi-Bristle Reservoir modulation for Oil, Acrylic & Bristle Spread fan
                     int32_t bristleIdx = -1;
+                    float bristlePerp = 0.0f;
+                    float bristleLoadVal = 1.0f;
                     if (useBristle && customTipAlpha_.empty()) {
-                        const float perp = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
-                        const float uPerp = clampf((perp * invR) * 0.5f + 0.5f, 0.0f, 0.999f);
+                        bristlePerp = dx * perpDirX + dy * perpDirY;
+                        const float uPerp = clampf((bristlePerp * invR) * 0.5f + 0.5f, 0.0f, 0.999f);
                         bristleIdx = clampi(static_cast<int32_t>(uPerp * StrokeState::kBristleCount), 0, StrokeState::kBristleCount - 1);
-                        const float bLoad = useBristleReservoir ? stroke_.bristleLoad[bristleIdx] : 1.0f;
+                        bristleLoadVal = useBristleReservoir ? stroke_.bristleLoad[bristleIdx] : 1.0f;
                         if (!hasCustomKernel) {
                             const float spread = std::max(0.38f, brushParams_.bristleSpread);
                             const float freq = 1.35f + spread * 1.55f;
                             const float depth = 0.42f + spread * 0.44f;
-                            const float wave = 0.5f + 0.5f * std::sin(perp * freq);
+                            const float wave = 0.5f + 0.5f * std::sin(bristlePerp * freq);
                             const float streak = (1.0f - depth) + depth * (wave * wave);
-                            falloff *= streak * (0.24f + 0.76f * bLoad);
+                            falloff *= streak * (0.28f + 0.72f * bristleLoadVal);
                         } else {
-                            falloff *= (0.30f + 0.70f * bLoad);
+                            falloff *= (0.34f + 0.66f * bristleLoadVal);
                         }
                     }
-                    // Custom Bitmap Grain or Paper Tooth interaction (with velocity dry-break & watercolor valley settling)
+                    // Custom Bitmap Grain or World-Space Paper Tooth interaction (dry-edge breakup at low pressure + smooth tilt)
                     if (customGrainW_ > 0 && customGrainH_ > 0 && !customGrainAlpha_.empty()) {
                         const int32_t gx = ((px % customGrainW_) + customGrainW_) % customGrainW_;
                         const int32_t gy = ((py % customGrainH_) + customGrainH_) % customGrainH_;
@@ -1259,9 +1288,13 @@ void AtelierEngine::stampDabLocked(
                         falloff *= (1.0f - gMix) + gVal * gMix;
                     } else if (useGrain || brushParams_.grainAmount > 0.05f) {
                         const float tooth = samplePaperTooth(paperPreset_, px, py);
-                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.56f;
-                        // Tilting dry media lifts graphite/charcoal/pastel onto the paper's upper tooth ridges
-                        const float tiltToothShift = tilt * 0.26f;
+                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.62f;
+                        // Smooth tilt lifts graphite/charcoal/pastel onto upper world-space paper tooth ridges
+                        const float tiltToothShift = tiltSmooth * 0.28f;
+                        // Radial dry-edge breakup: outer rim breaks up over tooth peaks at low pressure & side tilt
+                        const float edgeBreak = isGraphiteMedium
+                            ? (smoothstep(0.42f, 0.98f, normDist) * (0.12f + 0.34f * pressLift + tiltSmooth * 0.20f))
+                            : 0.0f;
                         float gMask = 1.0f;
                         if (mode == BrushMode::Watercolor) {
                             // Sedimentary mineral pigment settles into concave cotton valleys (1 - tooth)
@@ -1271,12 +1304,12 @@ void AtelierEngine::stampDabLocked(
                             gMask = granSettle;
                         } else {
                             const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
-                                ? clampf(0.28f + 0.36f * pressLift + tiltToothShift + dryVelShift, 0.14f, 0.80f)
+                                ? clampf(0.24f + 0.38f * pressLift + tiltToothShift + edgeBreak + dryVelShift, 0.12f, 0.86f)
                                 : (mode == BrushMode::Pencil
-                                    ? clampf(0.22f + 0.34f * pressLift + tiltToothShift + dryVelShift, 0.10f, 0.78f)
+                                    ? clampf(0.18f + 0.36f * pressLift + tiltToothShift + edgeBreak + dryVelShift, 0.08f, 0.84f)
                                     : clampf(dryVelShift * 1.18f, 0.0f, 0.70f));
-                            const float rawCarve = clampf((tooth - threshold) / std::max(0.09f, 1.0f - threshold), 0.0f, 1.0f);
-                            gMask = rawCarve * (0.25f + 0.75f * rawCarve);
+                            const float rawCarve = clampf((tooth - threshold) / std::max(0.08f, 1.0f - threshold), 0.0f, 1.0f);
+                            gMask = rawCarve * (0.24f + 0.76f * rawCarve);
                         }
                         const float baseGrainMix = (mode == BrushMode::Watercolor)
                             ? std::max(brushParams_.grainAmount, wcGran * 0.90f)
@@ -1292,7 +1325,7 @@ void AtelierEngine::stampDabLocked(
                     uint8_t pixSrcR = srcR, pixSrcG = srcG, pixSrcB = srcB;
                     float pixSrcRf = srcRf, pixSrcGf = srcGf, pixSrcBf = srcBf;
                     if (multiRibbon) {
-                        const float perp = dx * -std::sin(dirAngle) + dy * std::cos(dirAngle);
+                        const float perp = dx * perpDirX + dy * perpDirY;
                         const float uRibbon = clampf((perp * invR) * 0.5f + 0.5f, 0.0f, 1.0f);
                         sampleMultiColorKmLocked(uRibbon, pixSrcR, pixSrcG, pixSrcB);
                         pixSrcRf = static_cast<float>(pixSrcR) * (1.0f / 255.0f);
@@ -1306,15 +1339,25 @@ void AtelierEngine::stampDabLocked(
                         pixSrcG = floatToByte(pixSrcGf);
                         pixSrcB = floatToByte(pixSrcBf);
                     }
-                    // Subtle sculptural top-left gallery light ridge on impasto Oil / Palette Knife strokes
+                    // Bristle-fan directional normal & impasto paint-push edge ridges (luminance-adaptive so dark oils stay deep)
                     if (useImpastoHighlight) {
-                        const float lit = clampf((-dx - dy) * invR * 0.707f, -1.0f, 1.0f);
-                        const float ridgeBand = smoothstep(0.55f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
-                        const float sheen = lit * ridgeBand * 0.085f;
-                        if (std::fabs(sheen) > 0.004f) {
-                            pixSrcRf = clampf(pixSrcRf + sheen, 0.0f, 1.0f);
-                            pixSrcGf = clampf(pixSrcGf + sheen * 0.95f, 0.0f, 1.0f);
-                            pixSrcBf = clampf(pixSrcBf + sheen * 0.88f, 0.0f, 1.0f);
+                        // Top-left gallery light direction (-0.707, -0.707) dotted with perpendicular bristle-ridge normal
+                        const float perpLight = (perpDirX * -0.707f + perpDirY * -0.707f);
+                        const float ridgeFreq = (brushParams_.kernel == StampKernel::PaletteKnife) ? (10.0f * invR) : (24.0f * invR);
+                        const float bristleSlope = std::cos(bristlePerp * ridgeFreq) * perpLight * (1.0f - smoothstep(0.74f, 1.0f, normDist));
+                        const float edgeLit = clampf((-dx - dy) * invR * 0.707f, -1.0f, 1.0f);
+                        const float edgeRidge = smoothstep(0.58f, 0.90f, normDist) * (1.0f - smoothstep(0.90f, 1.0f, normDist));
+                        const float bodyLoad = 0.48f + 0.52f * bristleLoadVal * clampf(brushParams_.paintLoad, 0.2f, 1.0f);
+                        const float rawRelief = (bristleSlope * 0.055f + edgeLit * edgeRidge * 0.115f) * bodyLoad;
+                        if (std::fabs(rawRelief) > 0.004f) {
+                            const float lum = 0.299f * pixSrcRf + 0.587f * pixSrcGf + 0.114f * pixSrcBf;
+                            // Adapt specular highlight by pigment luminance so blacks/deep oils never wash grey
+                            const float relief = (rawRelief > 0.0f)
+                                ? (rawRelief * (0.28f + 0.72f * lum))
+                                : (rawRelief * (0.45f + 0.55f * (1.0f - lum * 0.5f)));
+                            pixSrcRf = clampf(pixSrcRf + relief, 0.0f, 1.0f);
+                            pixSrcGf = clampf(pixSrcGf + relief * 0.96f, 0.0f, 1.0f);
+                            pixSrcBf = clampf(pixSrcBf + relief * 0.90f, 0.0f, 1.0f);
                             pixSrcR = floatToByte(pixSrcRf);
                             pixSrcG = floatToByte(pixSrcGf);
                             pixSrcB = floatToByte(pixSrcBf);
@@ -1360,7 +1403,19 @@ void AtelierEngine::stampDabLocked(
                         if (layer.alphaLock) continue;
                         float liftFactor = a;
                         if (mode == BrushMode::WaterLift) {
-                            liftFactor = clampf(a * (0.28f + 0.42f * samplePaperTooth(paperPreset_, px, py)), 0.0f, 0.72f);
+                            // Translucent peak-first watercolor lift-back: preserves soft valley glaze instead of hard alpha clipping
+                            const float tooth = samplePaperTooth(paperPreset_, px, py);
+                            const float softBell = 1.0f - smoothstep(0.0f, 1.0f, normDist);
+                            const float peakLift = clampf(a * softBell * (0.20f + 0.48f * tooth), 0.0f, 0.56f);
+                            const float minStainA = dA * (0.22f + (1.0f - tooth) * 0.24f);
+                            const float nextA = std::max(minStainA, dA * (1.0f - peakLift));
+                            const float keep = (dA > 0.001f) ? clampf(nextA / dA, 0.20f, 1.0f) : 1.0f;
+                            p[0] = floatToByte((static_cast<float>(p[0]) * (1.0f / 255.0f)) * keep);
+                            p[1] = floatToByte((static_cast<float>(p[1]) * (1.0f / 255.0f)) * keep);
+                            p[2] = floatToByte((static_cast<float>(p[2]) * (1.0f / 255.0f)) * keep);
+                            p[3] = floatToByte(nextA);
+                            modified = true;
+                            continue;
                         } else if (brushParams_.eraserStyle == 2) {
                             // Kneaded Rubber: gentle pressure-sensitive graphite lifting
                             liftFactor = clampf(a * (0.18f + 0.44f * stroke_.smoothedPressure), 0.0f, 0.68f);
@@ -1561,8 +1616,8 @@ bool AtelierEngine::beginStrokeEx(
     float sizeP = 0.30f + 0.70f * p;
     float opP = 0.65f + 0.35f * p;
     switch (mode) {
-        case BrushMode::Rotring:     sizeP = 0.84f + 0.16f * p; opP = 0.92f + 0.08f * p; break;
-        case BrushMode::Calligraphy: sizeP = 0.14f + 0.86f * p; opP = 0.88f + 0.12f * p; break;
+        case BrushMode::Rotring:     sizeP = 0.84f + 0.16f * p; opP = 0.94f + 0.06f * p; break;
+        case BrushMode::Calligraphy: sizeP = 0.10f + 0.90f * std::pow(p, 0.92f); opP = 0.90f + 0.10f * p; break;
         case BrushMode::Marker:      sizeP = 0.86f + 0.14f * p; opP = 0.84f + 0.16f * p; break;
         case BrushMode::Pencil:
         case BrushMode::Charcoal:
@@ -1576,12 +1631,13 @@ bool AtelierEngine::beginStrokeEx(
     }
     const bool isDryShading = (mode == BrushMode::Pencil || mode == BrushMode::Charcoal || mode == BrushMode::Pastel);
     const bool isWetShading = (mode == BrushMode::Watercolor || mode == BrushMode::Oil || mode == BrushMode::Acrylic);
+    const float tiltEnv = smoothstep(0.02f, 0.92f, stroke_.lastTilt);
     const float tiltBoost = isDryShading
-        ? (1.0f + stroke_.lastTilt * 1.45f)
-        : (isWetShading ? (1.0f + stroke_.lastTilt * 0.45f) : (1.0f + stroke_.lastTilt * 0.32f));
+        ? (1.0f + tiltEnv * 1.50f)
+        : (isWetShading ? (1.0f + tiltEnv * 0.45f) : (1.0f + tiltEnv * 0.32f));
     const float tiltOpScale = isDryShading
-        ? (1.0f - stroke_.lastTilt * 0.36f)
-        : (isWetShading ? (1.0f - stroke_.lastTilt * 0.14f) : 1.0f);
+        ? (1.0f - tiltEnv * 0.38f)
+        : (isWetShading ? (1.0f - tiltEnv * 0.14f) : 1.0f);
     const float startTaper = 1.0f - clampf(brushParams_.taper * 0.42f, 0.0f, 0.42f);
     const float radius = std::max(0.35f, stroke_.baseSize * 0.5f * sizeP * tiltBoost * startTaper);
     const float dabOpacity = clampf(stroke_.baseOpacity * opP * tiltOpScale, 0.015f, 1.0f);
@@ -1644,7 +1700,12 @@ int32_t AtelierEngine::moveStroke(
 
     const float rawP = clampf(pressure > 0.0f ? pressure : stroke_.smoothedPressure, 0.02f, 1.0f);
     const float pTarget = std::pow(rawP, pressureGamma_);
-    const float pLerp = clampf(1.0f - std::exp(-dt / 10.0f), 0.15f, 0.92f);
+    // Fast asymmetric pressure attack/release for Ink & Calligraphy pens so thick-to-thin swells feel instantaneous
+    const bool isFastInk = (stroke_.mode == BrushMode::Calligraphy || stroke_.mode == BrushMode::Rotring);
+    const float pTau = isFastInk
+        ? ((pTarget >= stroke_.smoothedPressure) ? 4.2f : 5.4f)
+        : 10.0f;
+    const float pLerp = clampf(1.0f - std::exp(-dt / pTau), isFastInk ? 0.32f : 0.15f, 0.96f);
     const float nextP = stroke_.smoothedPressure + (pTarget - stroke_.smoothedPressure) * pLerp;
     // Smooth S Pen tilt & azimuth via short exponential filter to eliminate 1-frame EMR sensor jitter
     const float rawTilt = clampf(tilt, 0.0f, 1.0f);
@@ -1679,10 +1740,13 @@ int32_t AtelierEngine::moveStroke(
     const float aspectStepScale = (!isStampSpacing && brushParams_.roundness < 0.85f)
         ? clampf(brushParams_.roundness, 0.35f, 1.0f)
         : 1.0f;
-    const float baseStep = std::max(0.45f, stroke_.baseSize * stroke_.spacing * aspectStepScale);
+    const float baseStep = std::max(0.38f, stroke_.baseSize * stroke_.spacing * aspectStepScale);
+    const float maxContStep = isFastInk
+        ? std::max(0.38f, stroke_.baseSize * 0.085f * aspectStepScale)
+        : std::max(0.55f, stroke_.baseSize * 0.16f * aspectStepScale);
     const float stepDist = isStampSpacing
         ? std::max(2.0f, stroke_.baseSize * stroke_.spacing)
-        : std::min(baseStep, std::max(0.55f, stroke_.baseSize * 0.16f * aspectStepScale));
+        : std::min(baseStep, maxContStep);
 
     // Exact physical distance-remainder accumulator: prevents 120Hz/240Hz slow S-Pen strokes from over-stamping!
     const float availDist = stroke_.spacingResidual + dist;
@@ -1712,22 +1776,29 @@ int32_t AtelierEngine::moveStroke(
             (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
     };
 
-    const bool useSpline = (stroke_.histCount >= 4);
-    const float p1x = stroke_.histX[1], p2x = stroke_.histX[2], p3x = stroke_.histX[3];
-    const float p1y = stroke_.histY[1], p2y = stroke_.histY[2], p3y = stroke_.histY[3];
-    // Corner-angle guard: keep sharp corners & rapid zig-zag hatching crisp instead of looping outward
+    const bool useCatmull = (stroke_.histCount >= 4);
+    const bool useQuadFallback = (stroke_.histCount == 3);
+    const int32_t hLast = stroke_.histCount - 1;
+    const float p1x = useCatmull ? stroke_.histX[1] : stroke_.histX[0];
+    const float p2x = useCatmull ? stroke_.histX[2] : stroke_.histX[std::max(0, hLast - 1)];
+    const float p3x = stroke_.histX[std::max(0, hLast)];
+    const float p1y = useCatmull ? stroke_.histY[1] : stroke_.histY[0];
+    const float p2y = useCatmull ? stroke_.histY[2] : stroke_.histY[std::max(0, hLast - 1)];
+    const float p3y = stroke_.histY[std::max(0, hLast)];
+    // Corner-angle guard: silky C1/C2 curves (up to 0.94 spline weight, zero polygonal cornering) while keeping sharp zig-zags crisp
     float splineWeight = 0.0f;
-    if (useSpline) {
+    if (useCatmull || useQuadFallback) {
         const float prevDx = p2x - p1x;
         const float prevDy = p2y - p1y;
         const float curDx = p3x - p2x;
         const float curDy = p3y - p2y;
         const float prevLen = std::hypot(prevDx, prevDy);
         const float curLen = std::hypot(curDx, curDy);
-        if (prevLen > 0.25f && curLen > 0.25f) {
+        if (prevLen > 0.20f && curLen > 0.20f) {
             const float align = (prevDx * curDx + prevDy * curDy) / (prevLen * curLen);
             if (align > 0.12f) {
-                splineWeight = clampf((align - 0.12f) / 0.72f, 0.0f, 1.0f) * 0.60f;
+                const float smoothAlign = smoothstep(0.12f, 0.78f, align);
+                splineWeight = smoothAlign * (isFastInk ? 0.94f : 0.86f);
             }
         }
     }
@@ -1750,7 +1821,7 @@ int32_t AtelierEngine::moveStroke(
         float px = startX + dx * t;
         float py = startY + dy * t;
         if (splineWeight > 0.01f) {
-            // Blend Catmull-Rom curve over smooth spans only (0 weight on sharp turns)
+            // Blend Catmull-Rom / quadratic spline over smooth spans only (0 weight on sharp turns)
             const float ghostX = p3x + (p3x - p2x);
             const float ghostY = p3y + (p3y - p2y);
             const float crX = evalCatmullRom(p1x, p2x, p3x, ghostX, t);
@@ -1764,8 +1835,8 @@ int32_t AtelierEngine::moveStroke(
         float sizeP = 0.30f + 0.70f * pp;
         float opP = 0.65f + 0.35f * pp;
         switch (stroke_.mode) {
-            case BrushMode::Rotring:     sizeP = 0.84f + 0.16f * pp; opP = 0.92f + 0.08f * pp; break;
-            case BrushMode::Calligraphy: sizeP = 0.14f + 0.86f * pp; opP = 0.88f + 0.12f * pp; break;
+            case BrushMode::Rotring:     sizeP = 0.84f + 0.16f * pp; opP = 0.94f + 0.06f * pp; break;
+            case BrushMode::Calligraphy: sizeP = 0.10f + 0.90f * std::pow(pp, 0.92f); opP = 0.90f + 0.10f * pp; break;
             case BrushMode::Marker:      sizeP = 0.86f + 0.14f * pp; opP = 0.84f + 0.16f * pp; break;
             case BrushMode::Pencil:
             case BrushMode::Charcoal:
@@ -1777,18 +1848,19 @@ int32_t AtelierEngine::moveStroke(
             case BrushMode::Eraser:      sizeP = 0.40f + 0.60f * pp; opP = 0.50f + 0.50f * pp; break;
             default: break;
         }
+        const float tiltEnv = smoothstep(0.02f, 0.92f, tt);
         const float tiltBoost = isDryShading
-            ? (1.0f + tt * 1.45f)
-            : (isWetShading ? (1.0f + tt * 0.45f) : (1.0f + tt * 0.32f));
+            ? (1.0f + tiltEnv * 1.50f)
+            : (isWetShading ? (1.0f + tiltEnv * 0.45f) : (1.0f + tiltEnv * 0.32f));
         const float tiltOpScale = isDryShading
-            ? (1.0f - tt * 0.36f)
-            : (isWetShading ? (1.0f - tt * 0.14f) : 1.0f);
-        // Align side-of-lead shading footprint & tilted nibs with physical S Pen barrel azimuth
+            ? (1.0f - tiltEnv * 0.38f)
+            : (isWetShading ? (1.0f - tiltEnv * 0.14f) : 1.0f);
+        // Align side-of-lead shading footprint & tilted nibs smoothly with physical S Pen barrel azimuth
         float dabAngle = dirAngle;
-        if (tt > 0.05f && (isDryShading || isWetShading || stroke_.mode == BrushMode::Calligraphy || stroke_.mode == BrushMode::Marker)) {
+        if (tt > 0.03f && (isDryShading || isWetShading || stroke_.mode == BrushMode::Calligraphy || stroke_.mode == BrushMode::Marker)) {
             const float azWeight = isDryShading
-                ? clampf((tt - 0.04f) * 3.4f, 0.0f, 1.0f)
-                : clampf((tt - 0.12f) * 2.2f, 0.0f, 0.88f);
+                ? smoothstep(0.03f, 0.34f, tt)
+                : smoothstep(0.10f, 0.52f, tt) * 0.88f;
             const float dAng = std::atan2(std::sin(aa - dirAngle), std::cos(aa - dirAngle));
             dabAngle = dirAngle + dAng * azWeight;
         }
@@ -1840,16 +1912,17 @@ void AtelierEngine::endStroke() {
             const uint8_t srcB = static_cast<uint8_t>(stroke_.argb & 0xFFu);
             const float pp = stroke_.smoothedPressure;
             const float sizeP = (stroke_.mode == BrushMode::Rotring) ? (0.84f + 0.16f * pp)
-                : (stroke_.mode == BrushMode::Calligraphy ? (0.14f + 0.86f * pp)
+                : (stroke_.mode == BrushMode::Calligraphy ? (0.10f + 0.90f * std::pow(pp, 0.92f))
                 : (stroke_.mode == BrushMode::Marker ? (0.86f + 0.14f * pp) : (0.34f + 0.66f * pp)));
             const bool isDryTail = (stroke_.mode == BrushMode::Pencil || stroke_.mode == BrushMode::Charcoal || stroke_.mode == BrushMode::Pastel);
             const bool isWetTail = (stroke_.mode == BrushMode::Watercolor || stroke_.mode == BrushMode::Oil || stroke_.mode == BrushMode::Acrylic);
+            const float tailTiltEnv = smoothstep(0.02f, 0.92f, stroke_.lastTilt);
             const float tailTiltBoost = isDryTail
-                ? (1.0f + stroke_.lastTilt * 1.45f)
-                : (isWetTail ? (1.0f + stroke_.lastTilt * 0.45f) : (1.0f + stroke_.lastTilt * 0.32f));
+                ? (1.0f + tailTiltEnv * 1.50f)
+                : (isWetTail ? (1.0f + tailTiltEnv * 0.45f) : (1.0f + tailTiltEnv * 0.32f));
             const float tailTiltOp = isDryTail
-                ? (1.0f - stroke_.lastTilt * 0.36f)
-                : (isWetTail ? (1.0f - stroke_.lastTilt * 0.14f) : 1.0f);
+                ? (1.0f - tailTiltEnv * 0.38f)
+                : (isWetTail ? (1.0f - tailTiltEnv * 0.14f) : 1.0f);
             const float tailAngle = (isDryTail && stroke_.lastTilt > 0.12f) ? stroke_.lastAzimuth : stroke_.lastDirAngle;
             const float baseR = std::max(0.45f, stroke_.baseSize * 0.5f * sizeP * tailTiltBoost);
             for (int32_t i = 1; i <= tailSteps; ++i) {
