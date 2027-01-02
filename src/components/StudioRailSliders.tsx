@@ -258,18 +258,32 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
   const isOnSavedSizeNotch = savedSizeNotches.some((n) => Math.abs(n - size) <= sizeMatchEps);
   const isOnSavedOpacityNotch = savedOpacityNotches.some((n) => Math.abs(n - opacityPctInt) <= 1);
 
-  const togglePinCurrentSize = () => {
+  const [presetFlash, setPresetFlash] = useState<{ kind: 'size' | 'opacity'; text: string } | null>(null);
+  const presetFlashTimerRef = useRef<number | null>(null);
+  const flashPresetStatus = (kind: 'size' | 'opacity', text: string) => {
+    setPresetFlash({ kind, text });
+    if (presetFlashTimerRef.current !== null) window.clearTimeout(presetFlashTimerRef.current);
+    presetFlashTimerRef.current = window.setTimeout(() => {
+      setPresetFlash(null);
+      presetFlashTimerRef.current = null;
+    }, 1500);
+  };
+
+  const togglePinSizeAt = (targetVal: number) => {
     if (tool === 'fill') return;
-    const clamped = clamp(size, activeMinSize, activeMaxSize);
+    const clamped = clamp(targetVal, activeMinSize, activeMaxSize);
     const rounded = clamped < 10 ? Math.round(clamped * 10) / 10 : Math.round(clamped);
+    const eps = rounded < 10 ? 0.15 : 0.6;
     const currentList = savedSizeNotches;
-    const existingIdx = currentList.findIndex((n) => Math.abs(n - rounded) <= sizeMatchEps);
+    const existingIdx = currentList.findIndex((n) => Math.abs(n - rounded) <= eps);
     let next: number[];
     if (existingIdx >= 0) {
       next = currentList.filter((_, idx) => idx !== existingIdx);
+      flashPresetStatus('size', 'Removed');
     } else {
       const base = currentList.length >= 4 ? currentList.slice(1) : currentList;
       next = [...base, rounded].sort((a, b) => a - b);
+      flashPresetStatus('size', 'Pinned');
     }
     const nextMap = { ...variantNotchMap, [notchScopeKey]: next };
     setVariantNotchMap(nextMap);
@@ -278,23 +292,42 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
       setSavedGlobalNotches(next);
       saveSavedSizeNotches(next);
     }
-    scheduleCalloutHide(3200);
+    try {
+      navigator.vibrate?.(10);
+    } catch {
+      // Ignore unsupported haptic APIs
+    }
+    setCalloutKind('size');
+    scheduleCalloutHide(3400);
   };
 
-  const togglePinCurrentOpacity = () => {
-    const existingIdx = savedOpacityNotches.findIndex((n) => Math.abs(n - opacityPctInt) <= 1);
+  const togglePinCurrentSize = () => togglePinSizeAt(size);
+
+  const togglePinOpacityAt = (targetPct: number) => {
+    const pct = clamp(Math.round(targetPct), 1, 100);
+    const existingIdx = savedOpacityNotches.findIndex((n) => Math.abs(n - pct) <= 1);
     let next: number[];
     if (existingIdx >= 0) {
       next = savedOpacityNotches.filter((_, idx) => idx !== existingIdx);
+      flashPresetStatus('opacity', 'Removed');
     } else {
       const base =
         savedOpacityNotches.length >= 4 ? savedOpacityNotches.slice(1) : savedOpacityNotches;
-      next = [...base, opacityPctInt].sort((a, b) => a - b);
+      next = [...base, pct].sort((a, b) => a - b);
+      flashPresetStatus('opacity', 'Pinned');
     }
     setSavedOpacityNotches(next);
     saveSavedOpacityNotches(next);
-    scheduleCalloutHide(3200);
+    try {
+      navigator.vibrate?.(10);
+    } catch {
+      // Ignore unsupported haptic APIs
+    }
+    setCalloutKind('opacity');
+    scheduleCalloutHide(3400);
   };
+
+  const togglePinCurrentOpacity = () => togglePinOpacityAt(opacityPctInt);
 
   const startSliderDrag = (
     kind: 'size' | 'opacity',
@@ -687,25 +720,46 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 />
               </div>
 
-              {/* Saved Size Memory Tick Marks */}
+              {/* Saved Size Memory Tick Marks — directly tappable to jump or remove */}
               {savedSizeNotches.map((notch) => {
                 const pct = sizeToNormalized(notch) * 100;
                 const matched = Math.abs(notch - size) <= sizeMatchEps;
                 return (
-                  <span
+                  <button
                     key={notch}
-                    aria-hidden="true"
-                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
-                      matched ? 'w-5 bg-[#141418]' : 'w-3.5 bg-[#141418]/55'
-                    }`}
+                    type="button"
+                    aria-label={matched ? `Remove ${formatRailSize(notch)}px preset` : `Jump to ${formatRailSize(notch)}px preset`}
+                    title={matched ? `Tap to remove ${formatRailSize(notch)} px preset` : `Tap to jump to ${formatRailSize(notch)} px (tap again to remove)`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (matched) {
+                        togglePinSizeAt(notch);
+                      } else {
+                        onChangeSize(notch);
+                        setCalloutKind('size');
+                        scheduleCalloutHide(3600);
+                      }
+                    }}
+                    className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 z-10 w-8 h-4 flex items-center justify-center cursor-pointer group"
                     style={{ bottom: `${pct}%` }}
-                  />
+                  >
+                    <span
+                      className={`block rounded-full transition-all duration-150 ${
+                        matched
+                          ? 'w-5 h-[3px] bg-[#E85D3F] shadow-[0_0_0_1px_rgba(255,255,255,0.9)]'
+                          : 'w-4 h-[2.5px] bg-[#141418]/70 group-hover:w-5 group-hover:bg-[#E85D3F]'
+                      }`}
+                    />
+                  </button>
                 );
               })}
 
               {/* Minimal Round Thumb (tap directly to save or remove this size) */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.75px] shadow-[0_1px_6px_rgba(20,20,24,0.24)] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 z-20 rounded-full pointer-events-none border-[1.75px] shadow-[0_1px_6px_rgba(20,20,24,0.24)] motion-reduce:transition-none ${
                   dragging === 'size' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'transition-[bottom,width,height,background-color] duration-75 ease-out'
@@ -713,28 +767,51 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                     : 'transition-[bottom,width,height,background-color] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'size'
-                    ? 'w-[20px] h-[20px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
+                    ? 'w-[20px] h-[20px] bg-[#E85D3F] border-white ring-2 ring-[#E85D3F]/30'
                     : dragging === 'size'
                     ? 'w-[20px] h-[20px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
                     : isOnSavedSizeNotch
-                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
+                    ? 'w-[18px] h-[18px] bg-[#E85D3F] border-white ring-1 ring-[#E85D3F]/40'
                     : 'w-[17px] h-[17px] min-[400px]:w-[18px] min-[400px]:h-[18px] bg-white border-[#141418]'
                 }`}
                 style={{ bottom: `${clamp(sizePct, 4, 96)}%` }}
               />
             </div>
 
-            {/* Borderless Floating Size Value Readout */}
+            {/* Interactive Floating Size Readout + One-Tap Pin / Remove Preset Button */}
             {calloutKind === 'size' && tool !== 'fill' && (
-              <span
-                className={`pointer-events-none absolute ${calloutSideClass} z-40 whitespace-nowrap text-[12px] font-mono tabular-nums font-bold text-[#141418] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.95)] select-none`}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className={`pointer-events-auto absolute ${calloutSideClass} z-40 flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-[#141418]/92 text-white shadow-lg border border-white/15 whitespace-nowrap select-none`}
                 style={{
                   bottom: `${clamp(sizePct, 8, 92)}%`,
                   transform: 'translateY(50%)',
                 }}
               >
-                {formatRailSize(size)} px
-              </span>
+                <span className="text-[11.5px] font-mono tabular-nums font-bold">
+                  {formatRailSize(size)} px
+                </span>
+                {presetFlash?.kind === 'size' ? (
+                  <span className="text-[10px] font-semibold text-[#FFB4A2] px-1.5">
+                    {presetFlash.text}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePinCurrentSize();
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition active:scale-95 ${
+                      isOnSavedSizeNotch
+                        ? 'bg-red-500/25 text-red-200 hover:bg-red-500/40'
+                        : 'bg-[#E85D3F]/30 text-[#FFD0C4] hover:bg-[#E85D3F]/45'
+                    }`}
+                  >
+                    {isOnSavedSizeNotch ? '× Remove' : '+ Pin'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -802,7 +879,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
               tabIndex={0}
               aria-label="Drag up or down to reposition brush sidebar"
               title="Drag to move sidebar up or down"
-              className="w-9 h-5 flex items-center justify-center cursor-ns-resize touch-none group"
+              className="w-10 h-6 flex items-center justify-center cursor-ns-resize touch-none group"
               onKeyDown={(e) => {
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
@@ -848,7 +925,7 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 repoDragRef.current = null;
               }}
             >
-              <span className="w-4 h-[3.5px] rounded-full bg-[#141418]/28 group-hover:bg-[#141418]/60 group-active:bg-[#E85D3F] transition" />
+              <span className="w-5 h-[4.5px] rounded-full bg-[#141418]/45 border border-white/80 shadow-xs group-hover:bg-[#141418]/75 group-active:bg-[#E85D3F] transition" />
             </div>
           </div>
 
@@ -891,24 +968,45 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                 />
               </div>
 
-              {/* Saved Opacity Memory Tick Marks */}
+              {/* Saved Opacity Memory Tick Marks — directly tappable to jump or remove */}
               {savedOpacityNotches.map((notch) => {
                 const matched = Math.abs(notch - opacityPctInt) <= 1;
                 return (
-                  <span
+                  <button
                     key={notch}
-                    aria-hidden="true"
-                    className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 h-[2px] rounded-full pointer-events-none transition-[width] duration-150 ${
-                      matched ? 'w-5 bg-[#141418]' : 'w-3.5 bg-[#141418]/55'
-                    }`}
+                    type="button"
+                    aria-label={matched ? `Remove ${notch}% preset` : `Jump to ${notch}% preset`}
+                    title={matched ? `Tap to remove ${notch}% preset` : `Tap to jump to ${notch}% (tap again to remove)`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (matched) {
+                        togglePinOpacityAt(notch);
+                      } else {
+                        onChangeOpacity(clamp(notch / 100, 0.01, 1));
+                        setCalloutKind('opacity');
+                        scheduleCalloutHide(3600);
+                      }
+                    }}
+                    className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 z-10 w-8 h-4 flex items-center justify-center cursor-pointer group"
                     style={{ bottom: `${notch}%` }}
-                  />
+                  >
+                    <span
+                      className={`block rounded-full transition-all duration-150 ${
+                        matched
+                          ? 'w-5 h-[3px] bg-[#E85D3F] shadow-[0_0_0_1px_rgba(255,255,255,0.9)]'
+                          : 'w-4 h-[2.5px] bg-[#141418]/70 group-hover:w-5 group-hover:bg-[#E85D3F]'
+                      }`}
+                    />
+                  </button>
                 );
               })}
 
               {/* Minimal Round Thumb (tap directly to save or remove this opacity) */}
               <div
-                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full pointer-events-none border-[1.75px] shadow-[0_1px_6px_rgba(20,20,24,0.24)] motion-reduce:transition-none ${
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 z-20 rounded-full pointer-events-none border-[1.75px] shadow-[0_1px_6px_rgba(20,20,24,0.24)] motion-reduce:transition-none ${
                   dragging === 'opacity' && isContinuousDrag
                     ? snappedNotch !== null
                       ? 'transition-[bottom,width,height,background-color] duration-75 ease-out'
@@ -916,28 +1014,51 @@ export const StudioRailSliders: React.FC<StudioRailSlidersProps> = ({
                     : 'transition-[bottom,width,height,background-color] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                 } ${
                   snappedNotch !== null && dragging === 'opacity'
-                    ? 'w-[20px] h-[20px] bg-[#141418] border-white ring-2 ring-[#141418]/25'
+                    ? 'w-[20px] h-[20px] bg-[#E85D3F] border-white ring-2 ring-[#E85D3F]/30'
                     : dragging === 'opacity'
                     ? 'w-[20px] h-[20px] bg-white border-[#141418] ring-2 ring-[#141418]/18'
                     : isOnSavedOpacityNotch
-                    ? 'w-[18px] h-[18px] bg-[#141418] border-white ring-1 ring-[#141418]/35'
+                    ? 'w-[18px] h-[18px] bg-[#E85D3F] border-white ring-1 ring-[#E85D3F]/40'
                     : 'w-[17px] h-[17px] min-[400px]:w-[18px] min-[400px]:h-[18px] bg-white border-[#141418]'
                 }`}
                 style={{ bottom: `${clamp(opacityPct, 4, 96)}%` }}
               />
             </div>
 
-            {/* Borderless Floating Opacity Value Readout */}
+            {/* Interactive Floating Opacity Readout + One-Tap Pin / Remove Preset Button */}
             {calloutKind === 'opacity' && (
-              <span
-                className={`pointer-events-none absolute ${calloutSideClass} z-40 whitespace-nowrap text-[12px] font-mono tabular-nums font-bold text-[#141418] drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] drop-shadow-[0_1px_3px_rgba(255,255,255,0.95)] select-none`}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className={`pointer-events-auto absolute ${calloutSideClass} z-40 flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-[#141418]/92 text-white shadow-lg border border-white/15 whitespace-nowrap select-none`}
                 style={{
                   bottom: `${clamp(opacityPct, 8, 92)}%`,
                   transform: 'translateY(50%)',
                 }}
               >
-                {opacityPctInt}%
-              </span>
+                <span className="text-[11.5px] font-mono tabular-nums font-bold">
+                  {opacityPctInt}%
+                </span>
+                {presetFlash?.kind === 'opacity' ? (
+                  <span className="text-[10px] font-semibold text-[#FFB4A2] px-1.5">
+                    {presetFlash.text}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePinCurrentOpacity();
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition active:scale-95 ${
+                      isOnSavedOpacityNotch
+                        ? 'bg-red-500/25 text-red-200 hover:bg-red-500/40'
+                        : 'bg-[#E85D3F]/30 text-[#FFD0C4] hover:bg-[#E85D3F]/45'
+                    }`}
+                  >
+                    {isOnSavedOpacityNotch ? '× Remove' : '+ Pin'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>

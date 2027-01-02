@@ -1239,14 +1239,17 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     active: boolean;
     prevMidX: number;
     prevMidY: number;
+    startMidX: number;
+    startMidY: number;
     prevDist: number;
     startDist: number;
     prevAngle: number;
     startAngle: number;
     rawScale: number;
     rawRotation: number;
-    snappedRotationZero: boolean;
+    snappedCardinalDeg: number | null;
     snappedZoomTarget: '100' | 'fit' | null;
+    scaleUnlocked: boolean;
     rotationUnlocked: boolean;
     startTime: number;
     snappedFit: boolean;
@@ -1258,14 +1261,17 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     active: false,
     prevMidX: 0,
     prevMidY: 0,
+    startMidX: 0,
+    startMidY: 0,
     prevDist: 0,
     startDist: 0,
     prevAngle: 0,
     startAngle: 0,
     rawScale: 1,
     rawRotation: 0,
-    snappedRotationZero: false,
+    snappedCardinalDeg: null,
     snappedZoomTarget: null,
+    scaleUnlocked: false,
     rotationUnlocked: false,
     startTime: 0,
     snappedFit: false,
@@ -1286,6 +1292,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     startTime: number;
     maxMove: number;
     wasPinchOrMulti: boolean;
+    wasTransformed: boolean;
     threeStartMidX: number;
     threeStartMidY: number;
     threeLastX: number;
@@ -1299,6 +1306,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
     startTime: 0,
     maxMove: 0,
     wasPinchOrMulti: false,
+    wasTransformed: false,
     threeStartMidX: 0,
     threeStartMidY: 0,
     threeLastX: 0,
@@ -7062,6 +7070,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           startTime: now,
           maxMove: 0,
           wasPinchOrMulti: false,
+          wasTransformed: false,
           threeStartMidX: 0,
           threeStartMidY: 0,
           threeLastX: 0,
@@ -7861,14 +7870,17 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             active: true,
             prevMidX: midX,
             prevMidY: midY,
+            startMidX: midX,
+            startMidY: midY,
             prevDist: dist,
             startDist: dist,
             prevAngle: angle,
             startAngle: angle,
             rawScale: initVp.scale,
             rawRotation: initVp.rotation || 0,
-            snappedRotationZero: Math.abs(initVp.rotation || 0) < 0.005,
+            snappedCardinalDeg: Math.abs(initVp.rotation || 0) < 0.005 ? 0 : null,
             snappedZoomTarget: null,
+            scaleUnlocked: false,
             rotationUnlocked: false,
             startTime: now,
             snappedFit: false,
@@ -7886,7 +7898,8 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             rapidHistoryRef.current.timerId = window.setTimeout(() => {
               if (
                 activePointersRef.current.size === 2 &&
-                gestureMetaRef.current.maxMove < 22 &&
+                gestureMetaRef.current.maxMove < 14 &&
+                !gestureMetaRef.current.wasTransformed &&
                 !pinchStateRef.current.snappedFit
               ) {
                 gestureMetaRef.current.rapidTriggered = true;
@@ -8302,13 +8315,42 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             : { left: 0, top: 0 };
 
         const scaleRatio = dist / prev.prevDist;
-        let rawScale = vp.scale;
-        let nextScale = vp.scale;
-        let snappedZoomTarget: '100' | 'fit' | null = null;
+        const totalPanDist = Math.hypot(midX - prev.startMidX, midY - prev.startMidY);
+        const totalScaleDrift = Math.abs(dist - prev.startDist) / Math.max(1, prev.startDist);
+        const totalDistPx = Math.abs(dist - prev.startDist);
+        const totalTwist = Math.abs(normalizeAngleRad(angle - prev.startAngle));
 
-        if (!zoomLocked) {
-          rawScale = clamp((prev.rawScale || vp.scale) * scaleRatio, MIN_SCALE, MAX_SCALE);
+        // Immediately cancel Undo/Redo tap candidate as soon as deliberate 2-finger pan/zoom/twist begins
+        if (totalPanDist > 10 || totalScaleDrift > 0.035 || totalDistPx > 10 || totalTwist > 0.085) {
+          gestureMetaRef.current.wasTransformed = true;
+          cancelRapidHistory();
+        }
+
+        // Independent Scale vs Rotate deadzones so pinching never tilts and rotating never zooms accidentally
+        let scaleUnlocked = prev.scaleUnlocked;
+        let rotationUnlocked = prev.rotationUnlocked;
+        const scaleDeadzoneRatio = rotationUnlocked ? 0.11 : 0.045;
+        const scaleDeadzonePx = rotationUnlocked ? 18 : 9;
+        if (!zoomLocked && !scaleUnlocked && (totalScaleDrift > scaleDeadzoneRatio || totalDistPx > scaleDeadzonePx)) {
+          scaleUnlocked = true;
+          gestureMetaRef.current.wasTransformed = true;
+        }
+        const rotDeadzoneRad = scaleUnlocked ? 0.31 : 0.23; // ~18° while zooming, ~13.2° standalone
+        let justUnlockedRotation = false;
+        if (interfacePrefsRef.current.rotateWithPinch && !rotationUnlocked && totalTwist > rotDeadzoneRad) {
+          rotationUnlocked = true;
+          justUnlockedRotation = true;
+          gestureMetaRef.current.wasTransformed = true;
+        }
+
+        let rawScale = prev.rawScale || vp.scale;
+        let nextScale = vp.scale;
+        let snappedZoomTarget: '100' | 'fit' | null = prev.snappedZoomTarget;
+
+        if (!zoomLocked && scaleUnlocked) {
+          rawScale = clamp(rawScale * scaleRatio, MIN_SCALE, MAX_SCALE);
           nextScale = rawScale;
+          snappedZoomTarget = null;
 
           // Gentle magnetic snap for Zoom near 100% or Fit Screen (uses cached fitScale)
           const fitScale = prev.fitScale;
@@ -8334,35 +8376,38 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
         }
 
-        // Pinch-Twist Rotation with small deadzone & gentle magnetic upright 0° snap
+        // Pinch-Twist Rotation with smooth deadzone subtraction & magnetic cardinal snap (0°, ±90°, 180°)
         let rawRotation = prev.rawRotation;
         let nextRotation = vp.rotation || 0;
-        let snappedRotationZero = prev.snappedRotationZero;
-        let rotationUnlocked = prev.rotationUnlocked;
-        if (interfacePrefsRef.current.rotateWithPinch) {
-          const totalTwist = Math.abs(normalizeAngleRad(angle - prev.startAngle));
-          if (!rotationUnlocked && totalTwist > 0.12) {
-            rotationUnlocked = true;
-          }
-          if (rotationUnlocked) {
-            const deltaAngle = normalizeAngleRad(angle - prev.prevAngle);
-            rawRotation = normalizeAngleRad(rawRotation + deltaAngle);
-            // Magnetic gentle snap to 0° when within ±5° (0.087 rad); pull past ±5° breaks free cleanly
-            if (Math.abs(rawRotation) < 0.087 && Math.abs(deltaAngle) < 0.08) {
-              nextRotation = 0;
-              snappedRotationZero = true;
-              if (!prev.snappedRotationZero) {
-                try {
-                  navigator.vibrate?.(10);
-                } catch {
-                  // Ignore unsupported haptic APIs
-                }
-                showToast('Straight 0°');
+        let snappedCardinalDeg = prev.snappedCardinalDeg;
+        if (interfacePrefsRef.current.rotateWithPinch && rotationUnlocked) {
+          const deltaAngle = justUnlockedRotation ? 0 : normalizeAngleRad(angle - prev.prevAngle);
+          rawRotation = normalizeAngleRad(rawRotation + deltaAngle);
+          const rawDeg = (rawRotation * 180) / Math.PI;
+          const cardinals = [0, 90, -90, 180, -180];
+          let matchedCardinal: number | null = null;
+          if (Math.abs(deltaAngle) < 0.085) {
+            for (const c of cardinals) {
+              if (Math.abs(rawDeg - c) <= 4.5) {
+                matchedCardinal = c === -180 ? 180 : c;
+                break;
               }
-            } else {
-              nextRotation = rawRotation;
-              snappedRotationZero = false;
             }
+          }
+          if (matchedCardinal !== null) {
+            nextRotation = (matchedCardinal * Math.PI) / 180;
+            if (snappedCardinalDeg !== matchedCardinal) {
+              snappedCardinalDeg = matchedCardinal;
+              try {
+                navigator.vibrate?.(10);
+              } catch {
+                // Ignore unsupported haptic APIs
+              }
+              showToast(matchedCardinal === 0 ? 'Straight 0°' : `Snapped ${matchedCardinal}°`);
+            }
+          } else {
+            nextRotation = rawRotation;
+            snappedCardinalDeg = null;
           }
         }
 
@@ -8399,8 +8444,9 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           prevAngle: angle,
           rawScale,
           rawRotation,
-          snappedRotationZero,
+          snappedCardinalDeg,
           snappedZoomTarget,
+          scaleUnlocked,
           rotationUnlocked,
           vx: smoothVx,
           vy: smoothVy,
@@ -9264,10 +9310,17 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
       }
 
       // Procreate Multi-Finger Taps: 2-finger Undo | 3-finger Redo | 4-finger Fullscreen
+      // Strictly suppressed if any pinch, pan, or rotation already engaged so transform never triggers Undo!
       if (activePointersRef.current.size === 0 && !canceled) {
         const meta = gestureMetaRef.current;
         const duration = performance.now() - meta.startTime;
-        if (!meta.threeTriggered && !meta.rapidTriggered && duration < 350 && meta.maxMove < 26) {
+        if (
+          !meta.threeTriggered &&
+          !meta.rapidTriggered &&
+          !meta.wasTransformed &&
+          duration < 235 &&
+          meta.maxMove < 13
+        ) {
           if (meta.maxPointers === 2 && interfacePrefsRef.current.twoFingerUndo) {
             handleUndo();
             showToast('Undo');
@@ -11894,6 +11947,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           closeAllPopovers();
           setFeedbackOpen(true);
         }}
+        onToggleHideUi={togglePanelsHidden}
       />
 
       {/* Full-Screen High-Resolution Pixel Drawing Stage */}
@@ -14683,6 +14737,21 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             </button>
           </div>
         )}
+
+      {/* One-tap Restore UI floating button when Hide UI / Fullscreen mode is active */}
+      {panelsHidden && !galleryOpen && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={togglePanelsHidden}
+          className="fixed top-[max(12px,env(safe-area-inset-top))] right-[max(12px,env(safe-area-inset-right))] z-40 flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-full bg-studio-surface/95 backdrop-blur-xl border border-studio-border text-studio-ink text-[12px] font-semibold shadow-lg hover:bg-studio-panel active:scale-95 transition"
+          title="Show Studio UI (Tab)"
+          aria-label="Show Studio UI"
+        >
+          <Eye size={16} strokeWidth={2.1} className="text-[#E85D3F]" />
+          <span>Show UI</span>
+        </button>
+      )}
 
       {/* One-tap Full Studio toggle when Clean Mode is active */}
       {cleanMode &&

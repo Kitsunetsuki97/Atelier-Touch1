@@ -438,62 +438,75 @@ function buildStampShapeMask(
     case 'flatBrush': {
       const rw = r * 0.94;
       const rh = r * 0.56;
-      const bands = 18;
+      const bands = 22;
       for (let i = 0; i < bands; i++) {
         const u = (i / (bands - 1)) * 2 - 1;
-        const bx = u * rw * 0.92;
-        const bw = (rw * 2.15) / bands;
-        const bh = rh * (0.84 + stampDetRand(rng) * 0.22);
-        const alpha = 0.72 + stampDetRand(rng) * 0.28;
+        const bx = u * rw * 0.94 + (stampDetRand(rng) - 0.5) * (rw * 0.035);
+        const bw = (rw * 1.46) / bands;
+        const bh = rh * (0.76 + stampDetRand(rng) * 0.30);
+        const alpha = 0.34 + stampDetRand(rng) * 0.64;
         ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
         ctx.beginPath();
-        ctx.roundRect(bx - bw * 0.5, -bh, bw, bh * 2, bw * 0.42);
+        ctx.roundRect(bx - bw * 0.5, -bh, bw, bh * 2, bw * 0.38);
         ctx.fill();
       }
       break;
     }
 
     case 'charcoal': {
-      // Crushed organic charcoal core + fractured granules around perimeter
-      const lobes = 26;
+      // Crushed organic charcoal core + carved raw pores + fractured granules around perimeter
+      const lobes = 24;
       for (let i = 0; i < lobes; i++) {
-        const ang = (i / lobes) * Math.PI * 2 + (stampDetRand(rng) - 0.5) * 0.3;
-        const dist = Math.pow(stampDetRand(rng), 0.75) * r * 0.62;
-        const lr = r * (0.14 + stampDetRand(rng) * 0.24);
+        const ang = (i / lobes) * Math.PI * 2 + (stampDetRand(rng) - 0.5) * 0.38;
+        const dist = Math.pow(stampDetRand(rng), 0.72) * r * 0.66;
+        const lr = r * (0.11 + stampDetRand(rng) * 0.21);
         const lx = Math.cos(ang) * dist;
-        const ly = Math.sin(ang) * dist * 0.84;
-        const a = 0.28 + (1 - dist / (r * 0.72)) * 0.68;
-        ctx.fillStyle = `rgba(255,255,255,${clamp(a, 0.14, 0.96).toFixed(3)})`;
+        const ly = Math.sin(ang) * dist * 0.82;
+        const a = 0.22 + (1 - dist / (r * 0.76)) * 0.74;
+        ctx.fillStyle = `rgba(255,255,255,${clamp(a, 0.12, 0.96).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(lx, ly, lr, lr * (0.55 + stampDetRand(rng) * 0.55), stampDetRand(rng) * Math.PI, 0, Math.PI * 2);
+        ctx.ellipse(lx, ly, lr, lr * (0.48 + stampDetRand(rng) * 0.52), stampDetRand(rng) * Math.PI, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Dusty charcoal micro-flecks
-      for (let i = 0; i < 42; i++) {
+      // Carve raw paper-tooth pores right into the charcoal core
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      for (let i = 0; i < 20; i++) {
         const ang = stampDetRand(rng) * Math.PI * 2;
-        const dist = (0.35 + stampDetRand(rng) * 0.65) * r;
-        const dr = r * (0.025 + stampDetRand(rng) * 0.055);
-        ctx.fillStyle = `rgba(255,255,255,${(0.2 + stampDetRand(rng) * 0.55).toFixed(3)})`;
+        const dist = Math.sqrt(stampDetRand(rng)) * r * 0.64;
+        const pr = r * (0.04 + stampDetRand(rng) * 0.08);
+        ctx.fillStyle = `rgba(0,0,0,${(0.42 + stampDetRand(rng) * 0.45).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist * 0.88, dr, 0, Math.PI * 2);
+        ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist * 0.84, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      // Dusty charcoal micro-flecks
+      for (let i = 0; i < 48; i++) {
+        const ang = stampDetRand(rng) * Math.PI * 2;
+        const dist = (0.34 + stampDetRand(rng) * 0.66) * r;
+        const dr = r * (0.02 + stampDetRand(rng) * 0.048);
+        ctx.fillStyle = `rgba(255,255,255,${(0.24 + stampDetRand(rng) * 0.64).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist * 0.86, dr, 0, Math.PI * 2);
         ctx.fill();
       }
       break;
     }
 
     case 'bristle': {
-      // Multi-tuft natural bristle cluster with individual fine hairs
-      const hairs = 34;
+      // Multi-tuft natural hog-bristle cluster with distinct individual hairs & clean gaps
+      const hairs = 42;
       for (let i = 0; i < hairs; i++) {
         const ang = stampDetRand(rng) * Math.PI * 2;
-        const rad = Math.sqrt(stampDetRand(rng)) * r * 0.82;
+        const rad = Math.sqrt(stampDetRand(rng)) * r * 0.86;
         const hx = Math.cos(ang) * rad;
-        const hy = Math.sin(ang) * rad * 0.78;
-        const hr = r * (0.065 + (1 - rad / r) * 0.1 + stampDetRand(rng) * 0.055);
-        const alpha = clamp(0.45 + (1 - rad / r) * 0.52, 0.28, 0.98);
-        const g = ctx.createRadialGradient(hx, hy, hr * 0.15, hx, hy, hr);
+        const hy = Math.sin(ang) * rad * 0.76;
+        const hr = r * (0.042 + (1 - rad / r) * 0.068 + stampDetRand(rng) * 0.036);
+        const alpha = clamp(0.38 + (1 - rad / r) * 0.58, 0.24, 0.98);
+        const g = ctx.createRadialGradient(hx, hy, hr * 0.22, hx, hy, hr);
         g.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`);
-        g.addColorStop(0.75, `rgba(255,255,255,${(alpha * 0.65).toFixed(3)})`);
+        g.addColorStop(0.68, `rgba(255,255,255,${(alpha * 0.72).toFixed(3)})`);
         g.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -2008,8 +2021,8 @@ function renderDab(
       : 0.78
     : clamp(
         (sp.grainDepth ?? 0) +
-          (isGraphiteMedium ? tiltMag * 0.24 : 0) +
-          (isWatercolorPigment ? (session.granulationDensity - 0.42) * 0.42 : 0),
+          (isGraphiteMedium ? tiltMag * 0.26 : 0) +
+          (isWatercolorPigment ? (session.granulationDensity - 0.34) * 0.56 : 0),
         0,
         1
       );
@@ -2177,40 +2190,42 @@ function renderDab(
       : rawGrainScale;
   const invGrainScale = 1.1 / sizeAwareGrainScale;
   const grainStep = blitScale * invGrainScale;
+  const isTactileDryTool =
+    isGraphiteMedium || session.tool === 'charcoal' || session.tool === 'pastel' || session.tool === 'crayon';
   const grainContrast = isPaperToothEraser
     ? isKneadedEraser
       ? 1.44
       : 1.54
-    : clamp(sp.grainContrast ?? 1.2, 0.4, 3);
+    : clamp((sp.grainContrast ?? 1.2) * (isTactileDryTool ? 1.16 : isWatercolorPigment ? 1.14 : 1.0), 0.4, 3);
   const grainBrightness = isPaperToothEraser ? 0 : clamp(sp.grainBrightness ?? 0, -0.5, 0.5);
   const toothSoftness = isPaperToothEraser
     ? isKneadedEraser
       ? 0.42
       : 0.34
-    : clamp(sp.toothSoftness ?? 0.3, 0.02, 1);
+    : clamp((sp.toothSoftness ?? 0.3) * (isTactileDryTool ? 0.84 : 1.0), 0.02, 1);
   const grainDepthMin = isPaperToothEraser ? 0.14 : clamp(sp.grainDepthMin ?? 0, 0, grainDepth);
-  const effDepth = clamp(grainDepth + velDryBreak * velNorm * 0.3, 0, 1);
+  const effDepth = clamp(grainDepth + velDryBreak * velNorm * 0.34, 0, 1);
 
   // Pre-resolve the cached GPU grain CanvasPattern once per dab (shared across all symmetry points)
   let grainPattern: CanvasPattern | null = null;
   if (grainField && grainPatternKey) {
-    const useGraphiteToothCurve = isGraphiteMedium || isPaperToothEraser;
+    const useGraphiteToothCurve = isTactileDryTool || isPaperToothEraser;
     const tinyGrainAtten = useGraphiteToothCurve
-      ? 0.68 + 0.32 * smoothstepRange(0.7, 3.2, radius)
-      : 0.42 + 0.58 * smoothstepRange(1.0, 5.0, radius);
-    const pressureDepthDrop = useGraphiteToothCurve ? 0.16 : 0.35;
+      ? 0.74 + 0.26 * smoothstepRange(0.7, 3.2, radius)
+      : 0.48 + 0.52 * smoothstepRange(1.0, 5.0, radius);
+    const pressureDepthDrop = useGraphiteToothCurve ? 0.18 : 0.34;
     const activeDepth = clamp(
       (grainDepthMin +
-        (effDepth - grainDepthMin) * (1 - safeP * pressureDepthDrop + velDryBreak * velNorm * 0.35)) *
+        (effDepth - grainDepthMin) * (1 - safeP * pressureDepthDrop + velDryBreak * velNorm * 0.38)) *
         tinyGrainAtten,
       0,
       1
     );
     if (activeDepth > 0.001) {
       const dryThreshold = useGraphiteToothCurve
-        ? clamp(0.62 - safeP * 0.44 + velDryBreak * velNorm * 0.22, 0.16, 0.66)
-        : clamp(0.54 - safeP * 0.68 + velDryBreak * velNorm * 0.24, -0.15, 0.54);
-      const wetBlend = smoothstepRange(0.35, 0.85, session.wetness);
+        ? clamp(0.66 - safeP * 0.45 + velDryBreak * velNorm * 0.24, 0.18, 0.70)
+        : clamp(0.56 - safeP * 0.66 + velDryBreak * velNorm * 0.26, -0.15, 0.58);
+      const wetBlend = smoothstepRange(0.32, 0.82, session.wetness);
       grainPattern = getGrainMaskPattern(
         grainPatternKey,
         grainField,

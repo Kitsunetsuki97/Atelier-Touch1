@@ -33,7 +33,6 @@ import {
   ToolSettings,
   ToolType,
   getEffectiveMixSpeed,
-  getMixSpeedLabel,
 } from '../types/studio';
 import {
   applyBlendSegment,
@@ -1794,50 +1793,6 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                         );
                       })}
                     </div>
-
-                    <div className="flex items-center justify-between text-[10.5px] pt-0.5">
-                      <span className="font-medium text-[#52525E]">Quick Wetness</span>
-                      <span className="font-mono tabular-nums font-semibold text-[#0284C7]">
-                        {Math.round((settings.wetness ?? 0) * 100)}%
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {[
-                        { label: 'Dry', val: 0.0, km: false },
-                        { label: 'Damp', val: 0.38, km: true },
-                        { label: 'Wet', val: 0.78, km: true },
-                        { label: 'Soak', val: 0.96, km: true },
-                      ].map((p) => {
-                        const w = settings.wetness ?? 0;
-                        const active =
-                          p.label === 'Dry'
-                            ? w < 0.14
-                            : p.label === 'Damp'
-                              ? w >= 0.14 && w <= 0.56
-                              : p.label === 'Wet'
-                                ? w > 0.56 && w < 0.89
-                                : w >= 0.89;
-                        return (
-                          <button
-                            key={p.label}
-                            type="button"
-                            onClick={() =>
-                              onUpdateSettings({
-                                wetness: p.val,
-                                ...(p.km ? { pigmentMixing: true } : {}),
-                              })
-                            }
-                            className={`min-h-[28px] rounded-lg border text-[10.5px] font-semibold transition ${
-                              active
-                                ? 'bg-[#0284C7]/14 border-[#0284C7]/60 text-[#0369A1]'
-                                : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
-                            }`}
-                          >
-                            {p.label}
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
                 )}
               </div>
@@ -2234,268 +2189,272 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
             </div>
           )}
 
-          {/* MIX & PAINT TAB (Canvas Color Mixing Speed + Dry Paint + Wetness + Bristle) */}
-          {isDrawingBrush && brushTab === 'paint' && canMixTab && (
-            <div className="space-y-2.5">
-              {/* Clear On-Canvas Color Mixing Speed Control */}
-              <div className="p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
-                <div>
-                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+          {/* MIX & PAINT TAB — Unified, Clear Dry · Damp · Wet · Flood Paint State */}
+          {isDrawingBrush && brushTab === 'paint' && canMixTab && (() => {
+            const unifiedWet = Math.max(settings.wetness ?? 0, effectiveMixSpeed);
+            const paintStateId: 'dry' | 'damp' | 'wet' | 'flood' =
+              unifiedWet < 0.14
+                ? 'dry'
+                : unifiedWet <= 0.54
+                  ? 'damp'
+                  : unifiedWet < 0.86
+                    ? 'wet'
+                    : 'flood';
+            const paintStateDesc =
+              paintStateId === 'dry'
+                ? 'Crisp strokes on top — no smearing or wet blending.'
+                : paintStateId === 'damp'
+                  ? 'Soft painterly blend — gently pulls nearby colors together.'
+                  : paintStateId === 'wet'
+                    ? 'Fluid wet-on-wet wash — rich pigment flow with soft edges.'
+                    : 'Saturated watercolor pool — heavy bleed, blooms & pigment settling.';
+            const isWetActive = paintStateId !== 'dry';
+            return (
+              <div className="space-y-2.5">
+                {/* Single Clear Paint State Selector */}
+                <div className="p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
                     <span className="flex items-center gap-1.5 font-semibold text-[#141418]">
-                      <Droplet
-                        className={`w-3.5 h-3.5 ${
-                          isBlendingBrush ? 'text-[#0284C7]' : 'text-[#646472]'
-                        }`}
-                      />
-                      Canvas Mix Speed
+                      {isWetActive ? (
+                        <Droplet className="w-3.5 h-3.5 text-[#0284C7]" />
+                      ) : (
+                        <Wind className="w-3.5 h-3.5 text-[#EA580C]" />
+                      )}
+                      Paint State
                     </span>
                     <span
                       className={`font-mono tabular-nums font-semibold ${
-                        isBlendingBrush ? 'text-[#0284C7]' : 'text-[#52525E]'
+                        isWetActive ? 'text-[#0284C7]' : 'text-[#EA580C]'
                       }`}
                     >
-                      {getMixSpeedLabel(effectiveMixSpeed)}
-                      {isBlendingBrush ? ` · ${Math.round(effectiveMixSpeed * 100)}%` : ''}
+                      {paintStateId === 'dry'
+                        ? 'Dry'
+                        : `${paintStateId[0].toUpperCase()}${paintStateId.slice(1)} · ${Math.round(unifiedWet * 100)}%`}
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(effectiveMixSpeed * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ mixSpeed: Number(e.target.value) / 100 })
-                    }
-                    aria-label="How quickly colors mix together on canvas"
-                    className="w-full studio-slider h-6"
-                  />
-                </div>
 
-                <div className="grid grid-cols-4 gap-1">
-                  {[
-                    { label: 'Off', val: 0 },
-                    { label: 'Slow', val: 0.25 },
-                    { label: 'Fast', val: 0.75 },
-                    { label: 'Instant', val: 1 },
-                  ].map((preset) => {
-                    const active =
-                      preset.val === 0
-                        ? effectiveMixSpeed <= 0.05
-                        : Math.abs(effectiveMixSpeed - preset.val) <= 0.12;
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => onUpdateSettings({ mixSpeed: preset.val })}
-                        className={`min-h-[32px] rounded-lg text-[11px] font-medium border transition ${
-                          active
-                            ? preset.val === 0
-                              ? 'bg-black/10 border-black/25 text-[#141418]'
-                              : 'bg-[#0284C7]/14 border-[#0284C7]/55 text-[#0284C7]'
-                            : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                  <div className="grid grid-cols-4 gap-1">
+                    {[
+                      { id: 'dry' as const, label: 'Dry', wet: 0, mix: 0, km: false },
+                      { id: 'damp' as const, label: 'Damp', wet: 0.36, mix: 0.34, km: true },
+                      { id: 'wet' as const, label: 'Wet', wet: 0.72, mix: 0.72, km: true },
+                      { id: 'flood' as const, label: 'Flood', wet: 0.96, mix: 0.92, km: true },
+                    ].map((preset) => {
+                      const active = paintStateId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              wetness: preset.wet,
+                              mixSpeed: preset.mix,
+                              ...(preset.km ? { pigmentMixing: true } : {}),
+                            })
+                          }
+                          className={`min-h-[32px] rounded-lg text-[11px] font-semibold border transition ${
+                            active
+                              ? preset.id === 'dry'
+                                ? 'bg-[#EA580C]/14 border-[#EA580C]/55 text-[#C2410C]'
+                                : 'bg-[#0284C7]/14 border-[#0284C7]/60 text-[#0369A1]'
+                              : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-[10.5px] leading-snug text-[#52525E]">{paintStateDesc}</p>
+
+                  {/* Unified Fine-Tune Wetness & Blend Slider */}
+                  <div>
+                    <div className="flex items-center justify-between text-[10.5px] mb-0.5">
+                      <span className="text-[#52525E]">Fine Wetness &amp; Blend</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#141418]">
+                        {Math.round(unifiedWet * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(unifiedWet * 100)}
+                      onChange={(e) => {
+                        const v = Number(e.target.value) / 100;
+                        onUpdateSettings({
+                          wetness: v,
+                          mixSpeed: v,
+                          ...(v >= 0.14 ? { pigmentMixing: true } : {}),
+                        });
+                      }}
+                      aria-label="Fine wetness and color blend amount"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+
+                  {/* Blend Into Already-Dry Paint (only shown when Wet/Damp/Flood) */}
+                  {modeProfile.showAdvancedMixPhysics && isWetActive && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(settings.mixDryPaint)}
+                      onClick={() =>
+                        onUpdateSettings({ mixDryPaint: !settings.mixDryPaint })
+                      }
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FAFAFC] border border-black/10 flex items-center justify-between gap-2 text-left transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-[#141418]">
+                          Re-Wet Dry Strokes
+                        </div>
+                        <div className="text-[10px] text-[#52525E]">
+                          {settings.mixDryPaint
+                            ? 'Lifts & blends older dry paint too'
+                            : 'Only mixes into still-wet paint'}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
+                          settings.mixDryPaint
+                            ? 'bg-[#0284C7] text-white'
+                            : 'bg-black/10 text-[#52525E]'
                         }`}
                       >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
+                        {settings.mixDryPaint ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
-                {/* Mix Dry Paint vs Wet Only */}
+                {/* Contextual Watercolor Edge & Settling Physics (only visible when wet or watercolor) */}
+                {modeProfile.showAdvancedMixPhysics && supportsWetness && isWetActive && (
+                  <div className="p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
+                    <div className="text-[11px] font-semibold text-[#141418]">
+                      Water Edge &amp; Pigment Settling
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="text-[#52525E]">Edge Bleed Halo</span>
+                        <span className="font-mono tabular-nums font-semibold text-[#0284C7]">
+                          {Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            wetEdgeBleedRadius: Number(e.target.value) / 100,
+                          })
+                        }
+                        aria-label="Wet-edge bleeding halo"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-0.5">
+                        <span className="text-[#52525E]">Pigment Settling (Granulation)</span>
+                        <span className="font-mono tabular-nums font-semibold text-[#E85D3F]">
+                          {Math.round((settings.granulationDensity ?? 0.45) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round((settings.granulationDensity ?? 0.45) * 100)}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            granulationDensity: Number(e.target.value) / 100,
+                          })
+                        }
+                        aria-label="Pigment granulation density"
+                        className="w-full studio-slider h-6"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Natural Pigment Mix (Blue + Yellow -> Green) */}
                 {modeProfile.showAdvancedMixPhysics && (
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={Boolean(settings.mixDryPaint)}
-                    disabled={!isBlendingBrush}
+                    aria-checked={settings.pigmentMixing ?? true}
                     onClick={() =>
-                      onUpdateSettings({ mixDryPaint: !settings.mixDryPaint })
+                      onUpdateSettings({ pigmentMixing: !(settings.pigmentMixing ?? true) })
                     }
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FAFAFC] disabled:opacity-40 border border-black/10 flex items-center justify-between gap-2 text-left transition"
+                    className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[#F3F4F6] border border-black/10 hover:border-black/20 flex items-center justify-between gap-2 text-left transition"
                   >
                     <div className="min-w-0">
-                      <div className="text-[11.5px] font-semibold text-[#141418]">
-                        Mix Over Dry Paint
-                      </div>
+                      <div className="text-xs font-semibold text-[#141418]">Natural Pigment Mix</div>
                       <div className="text-[10px] text-[#52525E]">
-                        {settings.mixDryPaint
-                          ? 'Blends both wet & dry strokes'
-                          : 'Only blends still-wet strokes'}
+                        {(settings.pigmentMixing ?? true)
+                          ? 'Blue + Yellow → Green'
+                          : 'Standard Digital RGB'}
                       </div>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
-                        settings.mixDryPaint
-                          ? 'bg-[#0284C7] text-white'
-                          : 'bg-black/10 text-[#52525E]'
-                      }`}
-                    >
-                      {settings.mixDryPaint ? 'Wet & Dry' : 'Wet Only'}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div
+                        className="flex h-3 w-12 rounded overflow-hidden border border-black/15"
+                        aria-hidden="true"
+                      >
+                        {((settings.pigmentMixing ?? true)
+                          ? KM_BLUE_YELLOW_SWATCHES
+                          : RGB_BLUE_YELLOW_SWATCHES
+                        ).map((hex, idx) => (
+                          <span
+                            key={idx}
+                            className="flex-1 h-full"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold ${
+                          (settings.pigmentMixing ?? true)
+                            ? 'bg-[#E85D3F] text-white'
+                            : 'bg-black/10 text-[#52525E]'
+                        }`}
+                      >
+                        {(settings.pigmentMixing ?? true) ? 'On' : 'Off'}
+                      </span>
+                    </div>
                   </button>
                 )}
+
+                {/* Bristle Spread when supported */}
+                {modeProfile.showAdvancedMixPhysics && supportsBristleSpread && (
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="flex items-center gap-1.5 text-[#52525E]">
+                        <Waves className="w-3.5 h-3.5 text-[#E85D3F]" />
+                        Bristle Spread
+                      </span>
+                      <span className="font-mono tabular-nums text-[#E85D3F]">
+                        {Math.round((settings.bristleSpread ?? 0) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((settings.bristleSpread ?? 0) * 100)}
+                      onChange={(e) =>
+                        onUpdateSettings({ bristleSpread: Number(e.target.value) / 100 })
+                      }
+                      aria-label="Bristle spread"
+                      className="w-full studio-slider h-6"
+                    />
+                  </div>
+                )}
               </div>
-
-              {/* True Pigment Physics */}
-              {modeProfile.showAdvancedMixPhysics && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.pigmentMixing ?? true}
-                  onClick={() =>
-                    onUpdateSettings({ pigmentMixing: !(settings.pigmentMixing ?? true) })
-                  }
-                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[#F3F4F6] border border-black/10 hover:border-black/20 flex items-center justify-between gap-2 text-left transition"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-[#141418]">True Pigment Mix</div>
-                    <div className="text-[10px] text-[#52525E]">
-                      {(settings.pigmentMixing ?? true) ? 'Spectral K-M' : 'Standard RGB'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div
-                      className="flex h-3 w-12 rounded overflow-hidden border border-black/15"
-                      aria-hidden="true"
-                    >
-                      {((settings.pigmentMixing ?? true)
-                        ? KM_BLUE_YELLOW_SWATCHES
-                        : RGB_BLUE_YELLOW_SWATCHES
-                      ).map((hex, idx) => (
-                        <span
-                          key={idx}
-                          className="flex-1 h-full"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold ${
-                        (settings.pigmentMixing ?? true)
-                          ? 'bg-[#E85D3F] text-white'
-                          : 'bg-black/10 text-[#52525E]'
-                      }`}
-                    >
-                      {(settings.pigmentMixing ?? true) ? 'On' : 'Off'}
-                    </span>
-                  </div>
-                </button>
-              )}
-
-              {/* Optional Brush Texture Feel: Wetness + Bristle Spread */}
-              {modeProfile.showAdvancedMixPhysics && (supportsWetness || supportsBristleSpread) && (
-                <div className="grid grid-cols-1 gap-2 pt-0.5">
-                  {supportsWetness && (
-                    <div>
-                      <div className="flex items-center justify-between text-[11px] mb-0.5">
-                        <span className="flex items-center gap-1.5 text-[#52525E]">
-                          {(settings.wetness ?? 0) < 0.2 ? (
-                            <Wind className="w-3.5 h-3.5 text-[#EA580C]" />
-                          ) : (
-                            <Droplet className="w-3.5 h-3.5 text-[#0284C7]" />
-                          )}
-                          Paint Wetness
-                        </span>
-                        <span
-                          className={`font-mono tabular-nums font-semibold ${
-                            (settings.wetness ?? 0) < 0.2 ? 'text-[#EA580C]' : 'text-[#0284C7]'
-                          }`}
-                        >
-                          {(settings.wetness ?? 0) < 0.2
-                            ? 'Dry'
-                            : `${Math.round((settings.wetness ?? 0) * 100)}%`}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round((settings.wetness ?? 0) * 100)}
-                        onChange={(e) =>
-                          onUpdateSettings({ wetness: Number(e.target.value) / 100 })
-                        }
-                        aria-label="Paint wetness from dry to wet"
-                        className="w-full studio-slider h-6"
-                      />
-
-                      <div className="mt-2 p-2.5 rounded-xl bg-[#F3F4F6] border border-black/10 space-y-2">
-                        <div className="text-[11px] font-semibold text-[#141418]">
-                          Watercolor Physics
-                        </div>
-                        <div>
-                          <div className="flex items-center justify-between text-[11px] mb-0.5">
-                            <span className="text-[#52525E]">Pigment Granulation</span>
-                            <span className="font-mono tabular-nums font-semibold text-[#E85D3F]">
-                              {Math.round((settings.granulationDensity ?? 0.45) * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={Math.round((settings.granulationDensity ?? 0.45) * 100)}
-                            onChange={(e) =>
-                              onUpdateSettings({
-                                granulationDensity: Number(e.target.value) / 100,
-                              })
-                            }
-                            aria-label="Pigment granulation density"
-                            className="w-full studio-slider h-6"
-                          />
-                        </div>
-                        <div>
-                          <div className="flex items-center justify-between text-[11px] mb-0.5">
-                            <span className="text-[#52525E]">Wet-Edge Bleed Radius</span>
-                            <span className="font-mono tabular-nums font-semibold text-[#0284C7]">
-                              {Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}
-                            onChange={(e) =>
-                              onUpdateSettings({
-                                wetEdgeBleedRadius: Number(e.target.value) / 100,
-                              })
-                            }
-                            aria-label="Wet-edge bleeding radius"
-                            className="w-full studio-slider h-6"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {supportsBristleSpread && (
-                    <div>
-                      <div className="flex items-center justify-between text-[11px] mb-0.5">
-                        <span className="flex items-center gap-1.5 text-[#52525E]">
-                          <Waves className="w-3.5 h-3.5 text-[#E85D3F]" />
-                          Bristle Spread
-                        </span>
-                        <span className="font-mono tabular-nums text-[#E85D3F]">
-                          {Math.round((settings.bristleSpread ?? 0) * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round((settings.bristleSpread ?? 0) * 100)}
-                        onChange={(e) =>
-                          onUpdateSettings({ bristleSpread: Number(e.target.value) / 100 })
-                        }
-                        aria-label="Bristle spread"
-                        className="w-full studio-slider h-6"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {/* COLOR & TEXTURE TAB */}
           {isDrawingBrush && brushTab === 'color' && canColorTab && (

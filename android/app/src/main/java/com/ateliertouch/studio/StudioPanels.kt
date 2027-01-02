@@ -1453,11 +1453,15 @@ internal fun WebappToolFamilyGlyph(
 
         val stroke = strokeColor
         val barrel = if (isDark) Color(0xFF282D3A) else Color(0xFFFFFFFF)
-        val ferrule = if (isDark) Color(0xFF3E4554) else Color(0xFFE7E9F0)
-        val sheen = if (isDark) Color(0x45FFFFFF) else Color(0xCCFFFFFF)
+        val barrelShade = if (isDark) Color(0x28000000) else Color(0x1614141C)
+        val ferrule = if (isDark) Color(0xFF424A5B) else Color(0xFFCFD6E2)
+        val warmWood = Color(0xFFE8C59B)
+        val warmWoodShade = Color(0xFFCFA06E)
+        val brass = Color(0xFFD8B36A)
+        val sheen = if (isDark) Color(0x58FFFFFF) else Color(0xD8FFFFFF)
         val coral = Color(0xFFE85D3F)
         val coloredTipFamily = family == "marker" || family == "paint" || family == "acrylic" || family == "pastel" || family == "water"
-        val tipFill = if (accentColor != null && coloredTipFamily) accentColor else ferrule
+        val tipFill = if (accentColor != null && coloredTipFamily) accentColor else if (active) stroke else ferrule
         val tipStroke = stroke
 
         fun x(v: Float) = v * sx
@@ -1467,236 +1471,325 @@ internal fun WebappToolFamilyGlyph(
 
         when (family) {
             "pencil" -> {
-                drawLine(stroke, Offset(x(18f), y(4f)), Offset(x(18f), y(11f)), strokeWidth = 1.7f * u, cap = StrokeCap.Round)
+                // Sharpened hexagonal cedar wooden pencil with scalloped wood collar & gold band
                 val lead = Path().apply {
-                    moveTo(x(16.2f), y(11f)); lineTo(x(19.8f), y(11f)); lineTo(x(20.8f), y(18f)); lineTo(x(15.2f), y(18f)); close()
+                    moveTo(x(18f), y(4f)); lineTo(x(15.6f), y(13.5f)); lineTo(x(20.4f), y(13.5f)); close()
                 }
                 drawPath(lead, stroke)
+                drawPath(lead, stroke, style = sw(1.2f, join = StrokeJoin.Round))
                 val cone = Path().apply {
-                    moveTo(x(15.2f), y(18f)); lineTo(x(12.6f), y(26f)); lineTo(x(23.4f), y(26f)); lineTo(x(20.8f), y(18f)); close()
+                    moveTo(x(15.6f), y(13.5f)); lineTo(x(11.8f), y(26.5f))
+                    lineTo(x(16.2f), y(25.4f)); lineTo(x(19.8f), y(25.4f))
+                    lineTo(x(24.2f), y(26.5f)); lineTo(x(20.4f), y(13.5f)); close()
                 }
-                drawPath(cone, barrel)
-                drawPath(cone, stroke, style = sw(1.5f, join = StrokeJoin.Round))
-                drawRect(ferrule, Offset(x(12.6f), y(26f)), Size(x(10.8f), y(10f)))
-                drawRect(stroke, Offset(x(12.6f), y(26f)), Size(x(10.8f), y(10f)), style = sw(1.5f))
-                drawLine(stroke.copy(alpha = 0.5f), Offset(x(12.6f), y(29.5f)), Offset(x(23.4f), y(29.5f)), strokeWidth = 1f * u)
-                drawLine(stroke.copy(alpha = 0.5f), Offset(x(12.6f), y(32.5f)), Offset(x(23.4f), y(32.5f)), strokeWidth = 1f * u)
-                drawRoundRect(barrel, Offset(x(12.6f), y(36f)), Size(x(10.8f), y(28f)), CornerRadius(0.8f * u))
-                drawRoundRect(stroke, Offset(x(12.6f), y(36f)), Size(x(10.8f), y(28f)), CornerRadius(0.8f * u), style = sw(1.5f))
-                drawLine(stroke.copy(alpha = 0.35f), Offset(x(16.2f), y(36f)), Offset(x(16.2f), y(64f)), strokeWidth = 1f * u)
-                drawLine(stroke.copy(alpha = 0.35f), Offset(x(19.8f), y(36f)), Offset(x(19.8f), y(64f)), strokeWidth = 1f * u)
-                drawLine(sheen.copy(alpha = 0.5f), Offset(x(14.4f), y(38f)), Offset(x(14.4f), y(62f)), strokeWidth = 1.1f * u)
-                val clip = Path().apply {
-                    moveTo(x(23.4f), y(40f)); lineTo(x(26.2f), y(40f)); lineTo(x(26.2f), y(53f)); lineTo(x(23.4f), y(53f))
+                drawPath(cone, warmWood)
+                val coneShade = Path().apply {
+                    moveTo(x(19.3f), y(13.5f)); lineTo(x(22.5f), y(25.8f)); lineTo(x(24.2f), y(26.5f)); lineTo(x(20.4f), y(13.5f)); close()
                 }
-                drawPath(clip, ferrule)
-                drawPath(clip, stroke, style = sw(1.3f, join = StrokeJoin.Round))
+                drawPath(coneShade, warmWoodShade.copy(alpha = 0.65f))
+                drawPath(cone, stroke, style = sw(1.45f, join = StrokeJoin.Round))
+                val body = Path().apply {
+                    moveTo(x(11.8f), y(26.5f)); lineTo(x(16.2f), y(25.4f)); lineTo(x(19.8f), y(25.4f))
+                    lineTo(x(24.2f), y(26.5f)); lineTo(x(24.2f), y(63f)); lineTo(x(11.8f), y(63f)); close()
+                }
+                drawPath(body, if (active && !isDark) Color(0xFFFFF5EC) else barrel)
+                drawRect(barrelShade, Offset(x(20.1f), y(26.5f)), Size(x(4.1f), y(36.5f)))
+                drawPath(body, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(15.8f), y(26f)), Offset(x(15.8f), y(63f)), strokeWidth = 1.1f * u)
+                drawLine(stroke.copy(alpha = 0.45f), Offset(x(20.2f), y(26f)), Offset(x(20.2f), y(63f)), strokeWidth = 1.1f * u)
+                drawLine(sheen.copy(alpha = 0.7f), Offset(x(13.7f), y(29f)), Offset(x(13.7f), y(60f)), strokeWidth = 1.1f * u)
+                drawRect(brass, Offset(x(11.8f), y(49f)), Size(x(12.4f), y(4.2f)))
+                drawRect(stroke, Offset(x(11.8f), y(49f)), Size(x(12.4f), y(4.2f)), style = sw(1.1f))
             }
             "rotring", "sketch" -> {
-                drawLine(stroke, Offset(x(18f), y(3.5f)), Offset(x(18f), y(11f)), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
-                drawRoundRect(stroke, Offset(x(16f), y(11f)), Size(x(4f), y(5f)), CornerRadius(0.6f * u))
+                // Precision rapidograph drafting pen with capillary needle, cross-hatched grip & red ring
+                drawLine(stroke, Offset(x(18f), y(3.5f)), Offset(x(18f), y(9.5f)), strokeWidth = 1.4f * u, cap = StrokeCap.Round)
+                drawRoundRect(ferrule, Offset(x(16.4f), y(9.5f)), Size(x(3.2f), y(5f)), CornerRadius(0.5f * u))
+                drawRoundRect(stroke, Offset(x(16.4f), y(9.5f)), Size(x(3.2f), y(5f)), CornerRadius(0.5f * u), style = sw(1.2f))
                 val collar = Path().apply {
-                    moveTo(x(14.5f), y(16f)); lineTo(x(21.5f), y(16f)); lineTo(x(22.5f), y(23f)); lineTo(x(13.5f), y(23f)); close()
+                    moveTo(x(14.8f), y(14.5f)); lineTo(x(21.2f), y(14.5f)); lineTo(x(22.6f), y(22f)); lineTo(x(13.4f), y(22f)); close()
                 }
                 drawPath(collar, ferrule)
                 drawPath(collar, stroke, style = sw(1.4f, join = StrokeJoin.Round))
-                drawRect(ferrule, Offset(x(13f), y(23f)), Size(x(10f), y(7.5f)))
-                drawRect(stroke, Offset(x(13f), y(23f)), Size(x(10f), y(7.5f)), style = sw(1.4f))
-                drawLine(stroke.copy(alpha = 0.55f), Offset(x(13f), y(25.5f)), Offset(x(23f), y(25.5f)), strokeWidth = 0.9f * u)
-                drawLine(stroke.copy(alpha = 0.55f), Offset(x(13f), y(28f)), Offset(x(23f), y(28f)), strokeWidth = 0.9f * u)
-                drawRect(if (active) coral else stroke, Offset(x(13f), y(30.5f)), Size(x(10f), y(3.2f)))
-                drawRoundRect(barrel, Offset(x(13f), y(33.7f)), Size(x(10f), y(30.3f)), CornerRadius(0.9f * u))
-                drawRoundRect(stroke, Offset(x(13f), y(33.7f)), Size(x(10f), y(30.3f)), CornerRadius(0.9f * u), style = sw(1.5f))
-                drawLine(sheen.copy(alpha = 0.5f), Offset(x(15.3f), y(36f)), Offset(x(15.3f), y(62f)), strokeWidth = 1.1f * u)
+                drawRect(ferrule, Offset(x(12.8f), y(22f)), Size(x(10.4f), y(9f)))
+                drawRect(stroke, Offset(x(12.8f), y(22f)), Size(x(10.4f), y(9f)), style = sw(1.4f))
+                for (gy in listOf(24.2f, 26.5f, 28.8f)) {
+                    drawLine(stroke.copy(alpha = 0.48f), Offset(x(13f), y(gy)), Offset(x(23f), y(gy)), strokeWidth = 0.75f * u)
+                }
+                for (gx in listOf(15.4f, 18f, 20.6f)) {
+                    drawLine(stroke.copy(alpha = 0.45f), Offset(x(gx), y(22f)), Offset(x(gx), y(31f)), strokeWidth = 0.75f * u)
+                }
+                drawRect(coral, Offset(x(12.8f), y(31f)), Size(x(10.4f), y(3.5f)))
+                drawRect(stroke, Offset(x(12.8f), y(31f)), Size(x(10.4f), y(3.5f)), style = sw(1.1f))
+                drawRoundRect(barrel, Offset(x(12.8f), y(34.5f)), Size(x(10.4f), y(29f)), CornerRadius(1f * u))
+                drawRect(barrelShade, Offset(x(19.6f), y(34.5f)), Size(x(3.6f), y(29f)))
+                drawRoundRect(stroke, Offset(x(12.8f), y(34.5f)), Size(x(10.4f), y(29f)), CornerRadius(1f * u), style = sw(1.5f))
+                drawLine(sheen.copy(alpha = 0.65f), Offset(x(15.1f), y(36.5f)), Offset(x(15.1f), y(61.5f)), strokeWidth = 1.1f * u)
                 val clip = Path().apply {
-                    moveTo(x(23f), y(36.5f)); lineTo(x(25.8f), y(36.5f)); lineTo(x(25.8f), y(52f)); lineTo(x(23f), y(52f))
+                    moveTo(x(23.2f), y(37f)); lineTo(x(26.4f), y(37f)); lineTo(x(26.4f), y(51.5f)); lineTo(x(24.8f), y(53.5f)); lineTo(x(23.2f), y(51.5f)); close()
                 }
                 drawPath(clip, ferrule)
-                drawPath(clip, stroke, style = sw(1.3f, join = StrokeJoin.Round))
+                drawPath(clip, stroke, style = sw(1.25f, join = StrokeJoin.Round))
             }
             "ink" -> {
+                // Engraved steel fountain / dip nib with flared shoulders, breather hole & brass collar
                 val nib = Path().apply {
-                    moveTo(x(18f), y(5f))
-                    cubicTo(x(15.5f), y(14f), x(11f), y(20f), x(11f), y(25f))
-                    cubicTo(x(11f), y(29.5f), x(13f), y(33f), x(13.8f), y(36f))
-                    lineTo(x(22.2f), y(36f))
-                    cubicTo(x(23f), y(33f), x(25f), y(29.5f), x(25f), y(25f))
-                    cubicTo(x(25f), y(20f), x(20.5f), y(14f), x(18f), y(5f))
+                    moveTo(x(18f), y(4f))
+                    cubicTo(x(16.2f), y(11.5f), x(13f), y(16.8f), x(10.6f), y(22.8f))
+                    cubicTo(x(10f), y(24.4f), x(10.6f), y(26.6f), x(12.2f), y(28.5f))
+                    lineTo(x(13.5f), y(34.5f)); lineTo(x(22.5f), y(34.5f)); lineTo(x(23.8f), y(28.5f))
+                    cubicTo(x(25.4f), y(26.6f), x(26f), y(24.4f), x(25.4f), y(22.8f))
+                    cubicTo(x(23f), y(16.8f), x(19.8f), y(11.5f), x(18f), y(4f))
                     close()
                 }
                 drawPath(nib, ferrule)
-                drawPath(nib, stroke, style = sw(1.6f, join = StrokeJoin.Round))
-                drawLine(stroke, Offset(x(18f), y(5.5f)), Offset(x(18f), y(21.5f)), strokeWidth = 1.4f * u)
-                drawCircle(stroke, 2f * u, Offset(x(18f), y(23.5f)))
-                drawRoundRect(ferrule, Offset(x(12.4f), y(36f)), Size(x(11.2f), y(6f)), CornerRadius(1f * u))
-                drawRoundRect(stroke, Offset(x(12.4f), y(36f)), Size(x(11.2f), y(6f)), CornerRadius(1f * u), style = sw(1.5f))
+                drawPath(nib, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(stroke, Offset(x(18f), y(4.8f)), Offset(x(18f), y(21.2f)), strokeWidth = 1.35f * u)
+                drawCircle(stroke, 2.1f * u, Offset(x(18f), y(22.8f)))
+                drawRoundRect(brass, Offset(x(12.2f), y(34.5f)), Size(x(11.6f), y(5.5f)), CornerRadius(1f * u))
+                drawRoundRect(stroke, Offset(x(12.2f), y(34.5f)), Size(x(11.6f), y(5.5f)), CornerRadius(1f * u), style = sw(1.4f))
                 val body = Path().apply {
-                    moveTo(x(12.4f), y(42f)); lineTo(x(23.6f), y(42f)); lineTo(x(24.4f), y(64f)); lineTo(x(11.6f), y(64f)); close()
+                    moveTo(x(12.2f), y(40f)); lineTo(x(23.8f), y(40f)); lineTo(x(24.2f), y(63.5f)); lineTo(x(11.8f), y(63.5f)); close()
                 }
                 drawPath(body, barrel)
-                drawPath(body, stroke, style = sw(1.5f))
-                drawLine(sheen.copy(alpha = 0.5f), Offset(x(14.8f), y(44f)), Offset(x(14.2f), y(62f)), strokeWidth = 1.2f * u)
+                drawPath(body, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(sheen.copy(alpha = 0.65f), Offset(x(14.6f), y(42.5f)), Offset(x(14.1f), y(61f)), strokeWidth = 1.25f * u, cap = StrokeCap.Round)
             }
             "marker" -> {
+                // Broad Copic-style alcohol marker with 3D beveled chisel tip & color swatch band
                 val nib = Path().apply {
-                    moveTo(x(12.5f), y(15f)); lineTo(x(23.5f), y(8f)); lineTo(x(23.5f), y(22f)); lineTo(x(12.5f), y(22f)); close()
+                    moveTo(x(12f), y(15.2f)); lineTo(x(22.2f), y(7.2f)); lineTo(x(24.5f), y(9.2f)); lineTo(x(24.5f), y(21.5f)); lineTo(x(12f), y(21.5f)); close()
                 }
                 drawPath(nib, tipFill)
                 drawPath(nib, tipStroke, style = sw(1.5f, join = StrokeJoin.Round))
-                drawLine(sheen.copy(alpha = 0.7f), Offset(x(14.8f), y(15.2f)), Offset(x(20.8f), y(11.4f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-                drawRoundRect(ferrule, Offset(x(10.5f), y(22f)), Size(x(15f), y(7f)), CornerRadius(1.5f * u))
-                drawRoundRect(stroke, Offset(x(10.5f), y(22f)), Size(x(15f), y(7f)), CornerRadius(1.5f * u), style = sw(1.5f))
-                drawRoundRect(barrel, Offset(x(9.5f), y(29f)), Size(x(17f), y(35f)), CornerRadius(2f * u))
-                drawRoundRect(stroke, Offset(x(9.5f), y(29f)), Size(x(17f), y(35f)), CornerRadius(2f * u), style = sw(1.6f))
-                drawRoundRect(tipFill.copy(alpha = if (accentColor != null) 0.95f else 0.72f), Offset(x(12f), y(36f)), Size(x(12f), y(4.5f)), CornerRadius(1f * u))
-                drawRoundRect(tipStroke.copy(alpha = 0.65f), Offset(x(12f), y(36f)), Size(x(12f), y(4.5f)), CornerRadius(1f * u), style = sw(0.6f))
-                drawLine(sheen.copy(alpha = 0.45f), Offset(x(12.2f), y(44f)), Offset(x(12.2f), y(61f)), strokeWidth = 1.3f * u, cap = StrokeCap.Round)
+                drawLine(sheen.copy(alpha = 0.65f), Offset(x(14.5f), y(17.2f)), Offset(x(23.5f), y(9.8f)), strokeWidth = 1.15f * u, cap = StrokeCap.Round)
+                val collar = Path().apply {
+                    moveTo(x(10.2f), y(21.5f)); lineTo(x(25.8f), y(21.5f)); lineTo(x(26.8f), y(28.5f)); lineTo(x(9.2f), y(28.5f)); close()
+                }
+                drawPath(collar, ferrule)
+                drawPath(collar, stroke, style = sw(1.45f, join = StrokeJoin.Round))
+                drawRoundRect(barrel, Offset(x(8.8f), y(28.5f)), Size(x(18.4f), y(35f)), CornerRadius(2.4f * u))
+                drawRect(barrelShade, Offset(x(22.4f), y(28.5f)), Size(x(4.8f), y(35f)))
+                drawRoundRect(stroke, Offset(x(8.8f), y(28.5f)), Size(x(18.4f), y(35f)), CornerRadius(2.4f * u), style = sw(1.55f))
+                drawRect(tipFill.copy(alpha = if (accentColor != null) 0.92f else 0.72f), Offset(x(8.8f), y(34.5f)), Size(x(18.4f), y(7f)))
+                drawRect(stroke, Offset(x(8.8f), y(34.5f)), Size(x(18.4f), y(7f)), style = sw(1.15f))
+                drawLine(sheen.copy(alpha = 0.58f), Offset(x(11.6f), y(30.5f)), Offset(x(11.6f), y(61f)), strokeWidth = 1.35f * u, cap = StrokeCap.Round)
+            }
+            "penBrush" -> {
+                // Japanese calligraphy fude brush pen with long supple ink tuft & brass ring
+                val tuft = Path().apply {
+                    moveTo(x(18f), y(3.5f))
+                    cubicTo(x(15.5f), y(11.5f), x(13.8f), y(18.5f), x(14.3f), y(25.5f))
+                    lineTo(x(21.7f), y(25.5f))
+                    cubicTo(x(22.2f), y(18.5f), x(20.5f), y(11.5f), x(18f), y(3.5f))
+                    close()
+                }
+                drawPath(tuft, stroke)
+                drawLine(sheen.copy(alpha = 0.7f), Offset(x(16.5f), y(11f)), Offset(x(16.1f), y(24f)), strokeWidth = 1f * u, cap = StrokeCap.Round)
+                drawRect(ferrule, Offset(x(13.2f), y(25.5f)), Size(x(9.6f), y(8f)))
+                drawRect(stroke, Offset(x(13.2f), y(25.5f)), Size(x(9.6f), y(8f)), style = sw(1.4f))
+                drawRect(brass, Offset(x(12.6f), y(33.5f)), Size(x(10.8f), y(3.2f)))
+                drawRect(stroke, Offset(x(12.6f), y(33.5f)), Size(x(10.8f), y(3.2f)), style = sw(1.15f))
+                val body = Path().apply {
+                    moveTo(x(12.6f), y(36.7f)); lineTo(x(23.4f), y(36.7f)); lineTo(x(24.2f), y(63.5f)); lineTo(x(11.8f), y(63.5f)); close()
+                }
+                drawPath(body, barrel)
+                drawPath(body, stroke, style = sw(1.5f, join = StrokeJoin.Round))
             }
             "pastel" -> {
+                // Soft artist pastel stick with dust specks & torn jagged paper wrapper
+                drawCircle(tipFill.copy(alpha = 0.75f), 1.1f * u, Offset(x(9.2f), y(10.2f)))
+                drawCircle(tipFill.copy(alpha = 0.68f), 0.95f * u, Offset(x(27.2f), y(12.4f)))
                 val stick = Path().apply {
-                    moveTo(x(11.5f), y(11.5f)); lineTo(x(24.5f), y(7.5f)); lineTo(x(24.5f), y(27f)); lineTo(x(11.5f), y(27f)); close()
+                    moveTo(x(11.2f), y(12.8f)); lineTo(x(24.8f), y(7.5f)); lineTo(x(24.8f), y(29.5f))
+                    lineTo(x(21.5f), y(27.2f)); lineTo(x(18f), y(29.8f)); lineTo(x(14.5f), y(27.4f)); lineTo(x(11.2f), y(29.5f)); close()
                 }
                 drawPath(stick, tipFill)
                 drawPath(stick, tipStroke, style = sw(1.5f, join = StrokeJoin.Round))
-                drawLine(sheen.copy(alpha = 0.7f), Offset(x(14.5f), y(16f)), Offset(x(17.5f), y(14f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-                drawLine(sheen.copy(alpha = 0.7f), Offset(x(15.5f), y(22f)), Offset(x(20.5f), y(19f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-                drawRoundRect(barrel, Offset(x(10.5f), y(27f)), Size(x(15f), y(37f)), CornerRadius(1.5f * u))
-                drawRoundRect(stroke, Offset(x(10.5f), y(27f)), Size(x(15f), y(37f)), CornerRadius(1.5f * u), style = sw(1.6f))
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(10.5f), y(34f)), Offset(x(25.5f), y(34f)), strokeWidth = 1.2f * u)
-                drawLine(sheen.copy(alpha = 0.45f), Offset(x(13.2f), y(37f)), Offset(x(13.2f), y(61f)), strokeWidth = 1.2f * u)
+                drawLine(sheen.copy(alpha = 0.72f), Offset(x(13.5f), y(16f)), Offset(x(17.2f), y(14f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+                drawLine(sheen.copy(alpha = 0.72f), Offset(x(15.2f), y(21.5f)), Offset(x(20.8f), y(18.8f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+                val sleeve = Path().apply {
+                    moveTo(x(10.2f), y(29.5f)); lineTo(x(14.5f), y(27.4f)); lineTo(x(18f), y(29.8f))
+                    lineTo(x(21.5f), y(27.2f)); lineTo(x(25.8f), y(29.5f)); lineTo(x(25.8f), y(63.5f)); lineTo(x(10.2f), y(63.5f)); close()
+                }
+                drawPath(sleeve, barrel)
+                drawRect(tipFill.copy(alpha = 0.28f), Offset(x(10.2f), y(37f)), Size(x(15.6f), y(5.5f)))
+                drawPath(sleeve, stroke, style = sw(1.55f, join = StrokeJoin.Round))
+                drawLine(stroke.copy(alpha = 0.5f), Offset(x(10.2f), y(37f)), Offset(x(25.8f), y(37f)), strokeWidth = 1.1f * u)
+                drawLine(stroke.copy(alpha = 0.5f), Offset(x(10.2f), y(42.5f)), Offset(x(25.8f), y(42.5f)), strokeWidth = 1.1f * u)
             }
             "charcoal" -> {
+                // Chipped raw charcoal block with charcoal dust & torn paper sleeve
+                drawCircle(stroke.copy(alpha = 0.65f), 1.05f * u, Offset(x(9.6f), y(14f)))
+                drawCircle(stroke.copy(alpha = 0.55f), 1.15f * u, Offset(x(26.8f), y(9.5f)))
                 val stick = Path().apply {
-                    moveTo(x(12.5f), y(9f)); lineTo(x(23.5f), y(6.5f)); lineTo(x(23.5f), y(22f)); lineTo(x(12.5f), y(22f)); close()
+                    moveTo(x(12f), y(10.5f)); lineTo(x(16.5f), y(6.8f)); lineTo(x(20.5f), y(8.2f))
+                    lineTo(x(24f), y(6f)); lineTo(x(24f), y(24.5f)); lineTo(x(12f), y(24.5f)); close()
                 }
-                drawPath(stick, if (active) stroke else ferrule)
-                drawPath(stick, stroke, style = sw(1.5f, join = StrokeJoin.Round))
-                drawLine(sheen.copy(alpha = 0.55f), Offset(x(15.5f), y(12f)), Offset(x(20f), y(10.8f)), strokeWidth = 1f * u)
-                drawRoundRect(barrel, Offset(x(11f), y(22f)), Size(x(14f), y(42f)), CornerRadius(1.4f * u))
-                drawRoundRect(stroke, Offset(x(11f), y(22f)), Size(x(14f), y(42f)), CornerRadius(1.4f * u), style = sw(1.6f))
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(11f), y(31f)), Offset(x(25f), y(31f)), strokeWidth = 1.1f * u)
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(11f), y(35f)), Offset(x(25f), y(35f)), strokeWidth = 1.1f * u)
-                drawLine(sheen.copy(alpha = 0.45f), Offset(x(13.8f), y(25f)), Offset(x(13.8f), y(61f)), strokeWidth = 1.1f * u)
+                drawPath(stick, stroke)
+                drawPath(stick, stroke, style = sw(1.45f, join = StrokeJoin.Round))
+                drawLine(sheen.copy(alpha = 0.5f), Offset(x(14.2f), y(13f)), Offset(x(18.2f), y(11.2f)), strokeWidth = 1f * u, cap = StrokeCap.Round)
+                val wrap = Path().apply {
+                    moveTo(x(11f), y(24.5f)); lineTo(x(14.5f), y(22.8f)); lineTo(x(18.2f), y(24.8f))
+                    lineTo(x(21.6f), y(22.8f)); lineTo(x(25f), y(24.5f)); lineTo(x(25f), y(63.5f)); lineTo(x(11f), y(63.5f)); close()
+                }
+                drawPath(wrap, barrel)
+                drawRect(barrelShade, Offset(x(20.8f), y(24.5f)), Size(x(4.2f), y(39f)))
+                drawPath(wrap, stroke, style = sw(1.55f, join = StrokeJoin.Round))
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(11f), y(33.5f)), Offset(x(25f), y(33.5f)), strokeWidth = 1.15f * u)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(11f), y(37.5f)), Offset(x(25f), y(37.5f)), strokeWidth = 1.15f * u)
             }
             "water" -> {
+                // Full-bellied squirrel-hair watercolor mop with glistening highlight & 3-wrap brass wire quill
                 val mop = Path().apply {
-                    moveTo(x(18f), y(5f))
-                    cubicTo(x(12.8f), y(11.5f), x(10.2f), y(18.8f), x(11.5f), y(25.5f))
-                    cubicTo(x(12.2f), y(29f), x(13f), y(31.2f), x(13.4f), y(33f))
-                    lineTo(x(22.6f), y(33f))
-                    cubicTo(x(23f), y(31.2f), x(23.8f), y(29f), x(24.5f), y(25.5f))
-                    cubicTo(x(25.8f), y(18.8f), x(23.2f), y(11.5f), x(18f), y(5f))
+                    moveTo(x(18f), y(4.2f))
+                    cubicTo(x(11.8f), y(11.2f), x(9.2f), y(18.6f), x(10.8f), y(25.6f))
+                    cubicTo(x(11.6f), y(29.2f), x(12.6f), y(31.2f), x(13.2f), y(33f))
+                    lineTo(x(22.8f), y(33f))
+                    cubicTo(x(23.4f), y(31.2f), x(24.4f), y(29.2f), x(25.2f), y(25.6f))
+                    cubicTo(x(26.8f), y(18.6f), x(24.2f), y(11.2f), x(18f), y(4.2f))
                     close()
                 }
-                drawPath(mop, tipFill.copy(alpha = if (accentColor != null) 0.82f else 0.45f))
+                drawPath(mop, tipFill.copy(alpha = if (accentColor != null) 0.84f else 0.62f))
                 drawPath(mop, tipStroke, style = sw(1.5f, join = StrokeJoin.Round))
                 val sheenArc = Path().apply {
-                    moveTo(x(15.4f), y(13f))
-                    cubicTo(x(13.8f), y(16.5f), x(13.4f), y(20.5f), x(14f), y(24.5f))
+                    moveTo(x(15.2f), y(12f))
+                    cubicTo(x(13.2f), y(16f), x(12.8f), y(20.5f), x(13.6f), y(25f))
                 }
-                drawPath(sheenArc, sheen.copy(alpha = 0.75f), style = sw(1.3f, cap = StrokeCap.Round))
-                drawRoundRect(ferrule, Offset(x(12.6f), y(33f)), Size(x(10.8f), y(8f)), CornerRadius(1f * u))
-                drawRoundRect(stroke, Offset(x(12.6f), y(33f)), Size(x(10.8f), y(8f)), CornerRadius(1f * u), style = sw(1.5f))
+                drawPath(sheenArc, sheen.copy(alpha = 0.88f), style = sw(1.55f, cap = StrokeCap.Round))
+                drawCircle(sheen.copy(alpha = 0.85f), 1.2f * u, Offset(x(15.8f), y(27.5f)))
+                val quill = Path().apply {
+                    moveTo(x(12.6f), y(33f)); lineTo(x(23.4f), y(33f)); lineTo(x(22.6f), y(42.5f)); lineTo(x(13.4f), y(42.5f)); close()
+                }
+                drawPath(quill, ferrule)
+                drawLine(brass, Offset(x(12.7f), y(35.6f)), Offset(x(23.3f), y(35.6f)), strokeWidth = 1.65f * u)
+                drawLine(brass, Offset(x(12.9f), y(38.2f)), Offset(x(23.1f), y(38.2f)), strokeWidth = 1.65f * u)
+                drawLine(brass, Offset(x(13.1f), y(40.6f)), Offset(x(22.9f), y(40.6f)), strokeWidth = 1.4f * u)
+                drawPath(quill, stroke, style = sw(1.45f, join = StrokeJoin.Round))
                 val handle = Path().apply {
-                    moveTo(x(12.6f), y(41f)); lineTo(x(23.4f), y(41f)); lineTo(x(21.5f), y(64f)); lineTo(x(14.5f), y(64f)); close()
+                    moveTo(x(13.4f), y(42.5f)); lineTo(x(22.6f), y(42.5f)); lineTo(x(20.8f), y(63.5f)); lineTo(x(15.2f), y(63.5f)); close()
                 }
                 drawPath(handle, barrel)
-                drawPath(handle, stroke, style = sw(1.5f))
+                drawPath(handle, stroke, style = sw(1.5f, join = StrokeJoin.Round))
             }
             "airbrush" -> {
-                drawCircle((if (active) coral else stroke).copy(alpha = 0.9f), 1.4f * u, Offset(x(18f), y(5.5f)))
-                drawCircle(stroke.copy(alpha = 0.65f), 1.0f * u, Offset(x(13.5f), y(9f)))
-                drawCircle(stroke.copy(alpha = 0.65f), 1.0f * u, Offset(x(22.5f), y(9f)))
-                drawCircle(stroke.copy(alpha = 0.45f), 0.8f * u, Offset(x(11f), y(5f)))
-                drawCircle(stroke.copy(alpha = 0.45f), 0.8f * u, Offset(x(25f), y(5f)))
+                // Dual-action chrome airbrush with spray mist cone, trigger & side gravity cup
+                drawCircle((if (active) coral else stroke).copy(alpha = 0.92f), 1.4f * u, Offset(x(18f), y(4.2f)))
+                drawCircle(stroke.copy(alpha = 0.65f), 1.05f * u, Offset(x(13.2f), y(6.6f)))
+                drawCircle(stroke.copy(alpha = 0.65f), 1.05f * u, Offset(x(22.8f), y(6.6f)))
+                drawCircle(stroke.copy(alpha = 0.42f), 0.8f * u, Offset(x(9.8f), y(3.8f)))
+                drawCircle(stroke.copy(alpha = 0.42f), 0.8f * u, Offset(x(26.2f), y(3.8f)))
+                drawLine(stroke, Offset(x(18f), y(10.2f)), Offset(x(18f), y(14.5f)), strokeWidth = 1.35f * u, cap = StrokeCap.Round)
                 val nozzle = Path().apply {
-                    moveTo(x(16f), y(14f)); lineTo(x(20f), y(14f)); lineTo(x(21.8f), y(25f)); lineTo(x(14.2f), y(25f)); close()
+                    moveTo(x(15.8f), y(14.5f)); lineTo(x(20.2f), y(14.5f)); lineTo(x(21.8f), y(24f)); lineTo(x(14.2f), y(24f)); close()
                 }
                 drawPath(nozzle, ferrule)
                 drawPath(nozzle, stroke, style = sw(1.4f, join = StrokeJoin.Round))
-                drawRoundRect(ferrule, Offset(x(12.5f), y(25f)), Size(x(11f), y(8f)), CornerRadius(1.2f * u))
-                drawRoundRect(stroke, Offset(x(12.5f), y(25f)), Size(x(11f), y(8f)), CornerRadius(1.2f * u), style = sw(1.5f))
-                drawRoundRect(barrel, Offset(x(14.5f), y(33f)), Size(x(7f), y(31f)), CornerRadius(2f * u))
-                drawRoundRect(stroke, Offset(x(14.5f), y(33f)), Size(x(7f), y(31f)), CornerRadius(2f * u), style = sw(1.5f))
-                drawRoundRect(ferrule, Offset(x(21.5f), y(36f)), Size(x(4f), y(8f)), CornerRadius(1f * u))
-                drawRoundRect(stroke, Offset(x(21.5f), y(36f)), Size(x(4f), y(8f)), CornerRadius(1f * u), style = sw(1.2f))
-                drawLine(sheen.copy(alpha = 0.5f), Offset(x(16.4f), y(35f)), Offset(x(16.4f), y(61f)), strokeWidth = 1.1f * u)
+                val cup = Path().apply {
+                    moveTo(x(21.8f), y(27f)); lineTo(x(28.4f), y(27f)); lineTo(x(27.2f), y(35.5f)); lineTo(x(21.8f), y(35.5f)); close()
+                }
+                drawPath(cup, (accentColor ?: ferrule).copy(alpha = if (accentColor != null) 0.72f else 0.9f))
+                drawPath(cup, stroke, style = sw(1.35f, join = StrokeJoin.Round))
+                drawRoundRect(ferrule, Offset(x(13.5f), y(24f)), Size(x(9f), y(12f)), CornerRadius(1.2f * u))
+                drawRoundRect(stroke, Offset(x(13.5f), y(24f)), Size(x(9f), y(12f)), CornerRadius(1.2f * u), style = sw(1.45f))
+                drawRect(coral, Offset(x(10.2f), y(31f)), Size(x(3.3f), y(3.5f)))
+                drawRect(stroke, Offset(x(10.2f), y(31f)), Size(x(3.3f), y(3.5f)), style = sw(1.2f))
+                drawRoundRect(barrel, Offset(x(14.4f), y(36f)), Size(x(7.2f), y(27.5f)), CornerRadius(2f * u))
+                drawRoundRect(stroke, Offset(x(14.4f), y(36f)), Size(x(7.2f), y(27.5f)), CornerRadius(2f * u), style = sw(1.5f))
             }
             "smudge", "blend" -> {
+                // Coiled spiral paper tortillon blending stump with graphite-stained tip
                 val stump = Path().apply {
-                    moveTo(x(18f), y(6f)); lineTo(x(24.5f), y(29f)); lineTo(x(22.5f), y(64f)); lineTo(x(13.5f), y(64f)); lineTo(x(11.5f), y(29f)); close()
+                    moveTo(x(18f), y(5f)); lineTo(x(24.8f), y(29.5f)); lineTo(x(22.6f), y(63.5f)); lineTo(x(13.4f), y(63.5f)); lineTo(x(11.2f), y(29.5f)); close()
                 }
                 drawPath(stump, barrel)
-                drawPath(stump, stroke, style = sw(1.6f, join = StrokeJoin.Round))
+                drawPath(stump, stroke, style = sw(1.55f, join = StrokeJoin.Round))
                 val tip = Path().apply {
-                    moveTo(x(18f), y(6f)); lineTo(x(21f), y(17f)); lineTo(x(15f), y(17f)); close()
+                    moveTo(x(18f), y(5f)); lineTo(x(21.3f), y(17.5f)); lineTo(x(14.7f), y(17.5f)); close()
                 }
-                drawPath(tip, (if (active) coral else stroke).copy(alpha = 0.85f))
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(12.2f), y(29f)), Offset(x(23.8f), y(29f)), strokeWidth = 1f * u)
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(13.2f), y(42f)), Offset(x(22.8f), y(36f)), strokeWidth = 1f * u)
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(13.5f), y(52f)), Offset(x(22.5f), y(46f)), strokeWidth = 1f * u)
+                drawPath(tip, (if (active) coral else stroke).copy(alpha = 0.84f))
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(13f), y(24.5f)), Offset(x(22.8f), y(20.5f)), strokeWidth = 1.05f * u)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(11.6f), y(31.5f)), Offset(x(24.4f), y(26.5f)), strokeWidth = 1.05f * u)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(12.1f), y(40.5f)), Offset(x(23.9f), y(35.5f)), strokeWidth = 1.05f * u)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(12.7f), y(49.5f)), Offset(x(23.3f), y(44.5f)), strokeWidth = 1.05f * u)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(13.2f), y(57.5f)), Offset(x(22.8f), y(53f)), strokeWidth = 1.05f * u)
             }
             "eraser" -> {
+                // Two-tone beveled vinyl block eraser in notched protective sleeve
                 val rubber = Path().apply {
-                    moveTo(x(9.5f), y(14f)); lineTo(x(20.5f), y(9f)); lineTo(x(26.5f), y(13f)); lineTo(x(26.5f), y(31f)); lineTo(x(9.5f), y(31f)); close()
+                    moveTo(x(9.5f), y(14.5f)); lineTo(x(20.5f), y(8.5f)); lineTo(x(26.5f), y(12.8f)); lineTo(x(26.5f), y(31f)); lineTo(x(9.5f), y(31f)); close()
                 }
-                drawPath(rubber, ferrule)
+                drawPath(rubber, if (active) Color(0xFFF7B7A8) else Color(0xFFE8D6D0))
+                val bevelSide = Path().apply {
+                    moveTo(x(20.5f), y(8.5f)); lineTo(x(26.5f), y(12.8f)); lineTo(x(26.5f), y(31f)); lineTo(x(20.5f), y(31f)); close()
+                }
+                drawPath(bevelSide, ferrule.copy(alpha = 0.72f))
                 drawPath(rubber, stroke, style = sw(1.5f, join = StrokeJoin.Round))
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(20.5f), y(9f)), Offset(x(20.5f), y(31f)), strokeWidth = 1.1f * u)
-                drawRoundRect(barrel, Offset(x(9f), y(31f)), Size(x(18f), y(33f)), CornerRadius(2f * u))
-                drawRoundRect(stroke, Offset(x(9f), y(31f)), Size(x(18f), y(33f)), CornerRadius(2f * u), style = sw(1.6f))
-                drawLine(stroke.copy(alpha = 0.5f), Offset(x(9f), y(38f)), Offset(x(27f), y(38f)), strokeWidth = 1.2f * u)
-                drawLine(sheen.copy(alpha = 0.45f), Offset(x(12f), y(41f)), Offset(x(12f), y(61f)), strokeWidth = 1.2f * u)
+                drawLine(stroke.copy(alpha = 0.55f), Offset(x(20.5f), y(8.5f)), Offset(x(20.5f), y(31f)), strokeWidth = 1.2f * u)
+                val sleeve = Path().apply {
+                    moveTo(x(8.8f), y(31f)); lineTo(x(14.5f), y(31f))
+                    cubicTo(x(15.6f), y(33.4f), x(20.4f), y(33.4f), x(21.5f), y(31f))
+                    lineTo(x(27.2f), y(31f)); lineTo(x(27.2f), y(63.5f)); lineTo(x(8.8f), y(63.5f)); close()
+                }
+                drawPath(sleeve, barrel)
+                drawRect((if (active) coral else stroke).copy(alpha = 0.16f), Offset(x(8.8f), y(38.5f)), Size(x(18.4f), y(5f)))
+                drawPath(sleeve, stroke, style = sw(1.55f, join = StrokeJoin.Round))
+                drawLine(stroke.copy(alpha = 0.5f), Offset(x(8.8f), y(38.5f)), Offset(x(27.2f), y(38.5f)), strokeWidth = 1.15f * u)
             }
             "patterns" -> {
+                // Halftone pattern roller stamp
                 val dotFill = if (active) Color.White else barrel
-                drawRoundRect(stroke, Offset(x(9.5f), y(6f)), Size(x(17f), y(52f)), CornerRadius(1.5f * u))
-                for (cy in listOf(12f, 18f, 24f, 30f, 36f, 42f, 48f, 54f)) {
-                    drawCircle(dotFill, 1.45f * u, Offset(x(13.5f), y(cy)))
-                    drawCircle(dotFill.copy(alpha = if (cy.toInt() % 12 == 0) 0.95f else 0.72f), 1.45f * u, Offset(x(18f), y(cy)))
-                    drawCircle(dotFill, 1.45f * u, Offset(x(22.5f), y(cy)))
+                drawRoundRect(stroke, Offset(x(8.5f), y(7f)), Size(x(19f), y(25f)), CornerRadius(3f * u))
+                listOf(12f, 18f, 24f, 29f).forEachIndexed { idx, cy ->
+                    drawCircle(dotFill, (if (idx % 2 == 0) 1.6f else 1.15f) * u, Offset(x(13f), y(cy)))
+                    drawCircle(dotFill, (if (idx % 2 == 0) 1.15f else 1.6f) * u, Offset(x(18f), y(cy)))
+                    drawCircle(dotFill, (if (idx % 2 == 0) 1.6f else 1.15f) * u, Offset(x(23f), y(cy)))
                 }
+                drawLine(stroke, Offset(x(18f), y(32f)), Offset(x(18f), y(38f)), strokeWidth = 1.6f * u, cap = StrokeCap.Round)
+                drawLine(stroke, Offset(x(12f), y(38f)), Offset(x(24f), y(38f)), strokeWidth = 1.6f * u, cap = StrokeCap.Round)
+                drawRoundRect(barrel, Offset(x(14.5f), y(38f)), Size(x(7f), y(25.5f)), CornerRadius(2f * u))
+                drawRoundRect(stroke, Offset(x(14.5f), y(38f)), Size(x(7f), y(25.5f)), CornerRadius(2f * u), style = sw(1.5f))
             }
             "fx" -> {
                 val star = Path().apply {
-                    moveTo(x(18f), y(6f)); lineTo(x(20.4f), y(13.4f)); lineTo(x(27.8f), y(15.8f))
-                    lineTo(x(20.4f), y(18.2f)); lineTo(x(18f), y(25.6f)); lineTo(x(15.6f), y(18.2f))
-                    lineTo(x(8.2f), y(15.8f)); lineTo(x(15.6f), y(13.4f)); close()
+                    moveTo(x(18f), y(4.8f)); lineTo(x(20.8f), y(13f)); lineTo(x(29f), y(15.8f))
+                    lineTo(x(20.8f), y(18.6f)); lineTo(x(18f), y(26.8f)); lineTo(x(15.2f), y(18.6f))
+                    lineTo(x(7f), y(15.8f)); lineTo(x(15.2f), y(13f)); close()
                 }
-                drawPath(star, if (active) Color(0xFFF5B841) else ferrule)
-                drawPath(star, stroke, style = sw(1.2f, join = StrokeJoin.Round))
-                drawCircle(stroke.copy(alpha = 0.8f), 2f * u, Offset(x(26.5f), y(9.5f)))
-                drawCircle(stroke.copy(alpha = 0.7f), 1.6f * u, Offset(x(9.5f), y(23.5f)))
-                drawRect(barrel, Offset(x(16f), y(29f)), Size(x(4f), y(35f)))
-                drawRect(stroke, Offset(x(16f), y(29f)), Size(x(4f), y(35f)), style = sw(1.5f))
+                drawPath(star, if (active) Color(0xFFF5B841) else Color(0xFFF3D27A))
+                drawPath(star, stroke, style = sw(1.35f, join = StrokeJoin.Round))
+                drawCircle(coral.copy(alpha = 0.85f), 2.1f * u, Offset(x(27.2f), y(8.8f)))
+                drawCircle(stroke.copy(alpha = 0.7f), 1.7f * u, Offset(x(8.8f), y(23.5f)))
+                drawRoundRect(barrel, Offset(x(15.2f), y(29.5f)), Size(x(5.6f), y(34f)), CornerRadius(1.6f * u))
+                drawRoundRect(stroke, Offset(x(15.2f), y(29.5f)), Size(x(5.6f), y(34f)), CornerRadius(1.6f * u), style = sw(1.5f))
+                drawLine(brass, Offset(x(15.2f), y(36f)), Offset(x(20.8f), y(36f)), strokeWidth = 1.6f * u)
             }
             else -> {
-                // Painting / Acrylic / Oil pointed artist brush
+                // Oil / Acrylic Flat-Filbert Bristle Brush with bristle grooves & double-crimped riveted ferrule
                 val tuft = Path().apply {
-                    moveTo(x(18f), y(4f))
-                    cubicTo(x(15.2f), y(10.5f), x(12f), y(16f), x(12.6f), y(22f))
-                    cubicTo(x(13f), y(26.2f), x(13.8f), y(29f), x(14f), y(31f))
-                    lineTo(x(22f), y(31f))
-                    cubicTo(x(22.2f), y(29f), x(23f), y(26.2f), x(23.4f), y(22f))
-                    cubicTo(x(24f), y(16f), x(20.8f), y(10.5f), x(18f), y(4f))
-                    close()
+                    moveTo(x(11.6f), y(10.5f))
+                    cubicTo(x(12.2f), y(6.8f), x(14.8f), y(5f), x(18f), y(4.8f))
+                    cubicTo(x(21.2f), y(5f), x(23.8f), y(6.8f), x(24.4f), y(10.5f))
+                    lineTo(x(23.4f), y(28.5f)); lineTo(x(12.6f), y(28.5f)); close()
                 }
                 drawPath(tuft, tipFill)
-                drawPath(tuft, tipStroke, style = sw(1.4f, join = StrokeJoin.Round))
-                val hi = Path().apply {
-                    moveTo(x(16.2f), y(11f))
-                    cubicTo(x(15.2f), y(14.5f), x(14.8f), y(18f), x(15f), y(21.5f))
-                }
-                drawPath(hi, sheen.copy(alpha = 0.65f), style = sw(1.1f, cap = StrokeCap.Round))
-                drawRoundRect(ferrule, Offset(x(13f), y(31f)), Size(x(10f), y(10f)), CornerRadius(1f * u))
-                drawRoundRect(stroke, Offset(x(13f), y(31f)), Size(x(10f), y(10f)), CornerRadius(1f * u), style = sw(1.5f))
-                drawLine(stroke.copy(alpha = 0.45f), Offset(x(13f), y(34.5f)), Offset(x(23f), y(34.5f)), strokeWidth = 1.1f * u)
+                drawPath(tuft, tipStroke, style = sw(1.45f, join = StrokeJoin.Round))
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(14.4f), y(7.5f)), Offset(x(14.8f), y(27.5f)), strokeWidth = 0.95f * u, cap = StrokeCap.Round)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(17.2f), y(6.5f)), Offset(x(17.2f), y(27.5f)), strokeWidth = 0.95f * u, cap = StrokeCap.Round)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(20f), y(7.2f)), Offset(x(19.8f), y(27.5f)), strokeWidth = 0.95f * u, cap = StrokeCap.Round)
+                drawLine(stroke.copy(alpha = 0.48f), Offset(x(22.2f), y(9.2f)), Offset(x(21.8f), y(27.5f)), strokeWidth = 0.95f * u, cap = StrokeCap.Round)
+                drawRoundRect(ferrule, Offset(x(12.2f), y(28.5f)), Size(x(11.6f), y(11.5f)), CornerRadius(1f * u))
+                drawRoundRect(stroke, Offset(x(12.2f), y(28.5f)), Size(x(11.6f), y(11.5f)), CornerRadius(1f * u), style = sw(1.45f))
+                drawLine(stroke.copy(alpha = 0.55f), Offset(x(12.2f), y(32.2f)), Offset(x(23.8f), y(32.2f)), strokeWidth = 1.1f * u)
+                drawLine(stroke.copy(alpha = 0.55f), Offset(x(12.2f), y(36.2f)), Offset(x(23.8f), y(36.2f)), strokeWidth = 1.1f * u)
+                drawCircle(stroke.copy(alpha = 0.45f), 0.85f * u, Offset(x(15.4f), y(34.2f)))
+                drawCircle(stroke.copy(alpha = 0.45f), 0.85f * u, Offset(x(20.6f), y(34.2f)))
                 val handle = Path().apply {
-                    moveTo(x(13f), y(41f)); lineTo(x(23f), y(41f)); lineTo(x(22.2f), y(64f)); lineTo(x(13.8f), y(64f)); close()
+                    moveTo(x(12.4f), y(40f)); lineTo(x(23.6f), y(40f)); lineTo(x(22f), y(63.5f)); lineTo(x(14f), y(63.5f)); close()
                 }
                 drawPath(handle, barrel)
-                drawPath(handle, stroke, style = sw(1.5f))
-                drawLine(sheen.copy(alpha = 0.45f), Offset(x(15.3f), y(43f)), Offset(x(15.6f), y(62f)), strokeWidth = 1.1f * u)
+                drawPath(handle, stroke, style = sw(1.5f, join = StrokeJoin.Round))
+                drawLine(sheen.copy(alpha = 0.6f), Offset(x(15f), y(42.5f)), Offset(x(15.5f), y(61f)), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
             }
         }
     }

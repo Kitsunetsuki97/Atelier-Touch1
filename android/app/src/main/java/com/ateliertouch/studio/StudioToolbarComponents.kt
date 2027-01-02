@@ -167,7 +167,7 @@ fun HoldRepeatIconButton(
 
 /**
  * Pullable minimal top-center pill shown when the Top Bar head is retracted.
- * Supports both live downward pull gesture and single tap to expand smoothly.
+ * Unified single-gesture handler: pull downward smoothly OR tap to expand with zero gesture conflict.
  */
 @Composable
 fun CollapsedTopBarPill(
@@ -193,52 +193,63 @@ fun CollapsedTopBarPill(
         modifier = modifier
             .displayCutoutPadding()
             .statusBarsPadding()
-            .padding(top = 8.dp)
+            .padding(top = 6.dp)
             .graphicsLayer {
                 translationY = animatedOffsetPx
             }
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onExpand)
             .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        isDragging = true
-                        rawPullPx = 0f
-                    },
-                    onDragEnd = {
-                        val shouldExpand = rawPullPx >= 18f * density
-                        isDragging = false
-                        rawPullPx = 0f
-                        if (shouldExpand) latestOnExpand()
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        rawPullPx = 0f
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        rawPullPx = (rawPullPx + dragAmount * 0.85f).coerceIn(-6f * density, 48f * density)
-                    },
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isDragging = true
+                    rawPullPx = 0f
+                    val startY = down.position.y
+                    var moved = false
+                    var latestY = startY
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) {
+                            ch.consume()
+                            break
+                        }
+                        val dy = ch.position.y - startY
+                        latestY = ch.position.y
+                        if (abs(dy) > 6f * density) moved = true
+                        rawPullPx = if (dy >= 0f) {
+                            (dy * 0.85f).coerceAtMost(48f * density)
+                        } else {
+                            (dy * 0.25f).coerceAtLeast(-6f * density)
+                        }
+                        ch.consume()
+                    }
+                    val totalDy = latestY - startY
+                    isDragging = false
+                    rawPullPx = 0f
+                    if (!moved || totalDy >= 16f * density) {
+                        latestOnExpand()
+                    }
+                }
             }
-            .padding(horizontal = 28.dp, vertical = 12.dp),
+            .sizeIn(minWidth = 84.dp, minHeight = 36.dp)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .width((40f + pullFraction * 16f).dp)
+                .width((44f + pullFraction * 16f).dp)
                 .height(6.dp)
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
-                .background(if (palette.isDark) Color(0xE0F5F6F8) else Color(0xD4141418))
+                .background(if (palette.isDark) Color(0xE8F5F6F8) else Color(0xDE141418))
                 .border(1.dp, if (palette.isDark) Color(0x44000000) else Color(0xCCFFFFFF), CircleShape),
         )
     }
 }
 
 /**
- * Compact top-center grip handle nested beneath the expanded Top Bar head.
- * Dragging upward glides the toolbar head up and retracts it; tapping retracts immediately.
+ * Compact top-center grip handle nested cleanly beneath the expanded Top Bar head.
+ * Unified single-gesture handler: drag upward to glide & retract OR tap cleanly to tuck away.
  */
 @Composable
 fun TopBarRetractHandle(
@@ -255,48 +266,102 @@ fun TopBarRetractHandle(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onRetract)
             .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        rawDragPx = 0f
-                        latestOnDragOffsetChange(0f)
-                    },
-                    onDragEnd = {
-                        val shouldRetract = rawDragPx <= -22f * density
-                        rawDragPx = 0f
-                        latestOnDragOffsetChange(0f)
-                        if (shouldRetract) latestOnRetract()
-                    },
-                    onDragCancel = {
-                        rawDragPx = 0f
-                        latestOnDragOffsetChange(0f)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        rawDragPx = (rawDragPx + dragAmount).coerceIn(-68f * density, 14f * density)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    rawDragPx = 0f
+                    latestOnDragOffsetChange(0f)
+                    val startY = down.position.y
+                    var moved = false
+                    var latestY = startY
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) {
+                            ch.consume()
+                            break
+                        }
+                        val dy = ch.position.y - startY
+                        latestY = ch.position.y
+                        if (abs(dy) > 6f * density) moved = true
+                        rawDragPx = if (dy <= 0f) {
+                            dy.coerceAtLeast(-68f * density)
+                        } else {
+                            (dy * 0.22f).coerceAtMost(12f * density)
+                        }
                         latestOnDragOffsetChange(rawDragPx)
-                    },
-                )
+                        ch.consume()
+                    }
+                    val totalDy = latestY - startY
+                    rawDragPx = 0f
+                    latestOnDragOffsetChange(0f)
+                    if (!moved || totalDy <= -18f * density) {
+                        latestOnRetract()
+                    }
+                }
             }
-            .padding(horizontal = 24.dp, vertical = 6.dp),
+            .sizeIn(minWidth = 76.dp, minHeight = 28.dp)
+            .padding(horizontal = 22.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .width((30f + pullProgress * 14f).dp)
-                .height(4.dp)
+                .width((36f + pullProgress * 14f).dp)
+                .height(4.5.dp)
                 .clip(CircleShape)
                 .background(
-                    if (palette.isDark) Color(0x88F5F6F8) else Color(0x66141418),
+                    if (palette.isDark) Color(0xAAF5F6F8) else Color(0x88141418),
                 )
                 .border(
                     0.8.dp,
-                    if (palette.isDark) Color(0x33000000) else Color(0xAAFFFFFF),
+                    if (palette.isDark) Color(0x33000000) else Color(0xCCFFFFFF),
                     CircleShape,
                 ),
         )
+    }
+}
+
+/**
+ * Crisp Eye / Eye-Off icon for the Hide UI (Fullscreen) toggle in the top bar.
+ */
+@Composable
+fun EyeHideGlyph(
+    color: Color,
+    hidden: Boolean = false,
+    modifier: Modifier = Modifier.size(20.dp),
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (w * 0.095f).coerceAtLeast(1.6f)
+        val eyePath = Path().apply {
+            moveTo(w * 0.10f, h * 0.50f)
+            cubicTo(w * 0.28f, h * 0.20f, w * 0.72f, h * 0.20f, w * 0.90f, h * 0.50f)
+            cubicTo(w * 0.72f, h * 0.80f, w * 0.28f, h * 0.80f, w * 0.10f, h * 0.50f)
+            close()
+        }
+        drawPath(
+            path = eyePath,
+            color = color,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawCircle(
+            color = color,
+            radius = w * 0.14f,
+            center = Offset(w * 0.50f, h * 0.50f),
+            style = Stroke(width = sw),
+        )
+        if (!hidden) {
+            // Slash indicating "Tap to hide UI"
+            drawLine(
+                color = color,
+                start = Offset(w * 0.18f, h * 0.82f),
+                end = Offset(w * 0.82f, h * 0.18f),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
+            )
+        }
     }
 }
 

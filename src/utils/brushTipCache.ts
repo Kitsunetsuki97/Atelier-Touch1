@@ -129,7 +129,7 @@ export function getGrainMaskPattern(
     const field = grainField.data;
     const cVal = qContrast / 10;
     const bVal = qBright / 10;
-    const softHalf = Math.max(0.04, (qSoft / 10) * 0.58);
+    const softHalf = Math.max(0.03, (qSoft / 10) * 0.42);
     const tVal = qThresh / 8;
     const lowEdge = tVal - softHalf;
     const invSoftSpan = 1 / Math.max(0.001, 2 * softHalf);
@@ -144,8 +144,10 @@ export function getGrainMaskPattern(
       g = g < 0 ? 0 : g > 1 ? 1 : g;
       let t = (g - lowEdge) * invSoftSpan;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const dryDeposit = t * t * (3 - 2 * t);
-      let valleyPool = 0.45 + (1 - g) * 0.55;
+      const smoothDry = t * t * (3 - 2 * t);
+      const dryDeposit = smoothDry * (0.18 + 0.82 * smoothDry);
+      const valleyRaw = 1 - g;
+      let valleyPool = 0.24 + valleyRaw * valleyRaw * 0.92;
       if (valleyPool > 1) valleyPool = 1;
       const deposit = dryDeposit * dryWeight + valleyPool * wVal;
       let mult = baseDepth + dVal * deposit;

@@ -8,6 +8,7 @@ import {
   Cloud,
   Compass,
   Download,
+  EyeOff,
   Hand,
   Layers as LayersIcon,
   LayoutGrid,
@@ -67,6 +68,7 @@ interface TopFloatingMenuProps {
   onOpenCollab?: () => void;
   onOpenHelpGuide?: () => void;
   onOpenFeedback?: () => void;
+  onToggleHideUi?: () => void;
   onQuickExportPng?: () => void;
   onQuickExportTransparentPng?: () => void;
   onQuickExportJpg?: () => void;
@@ -120,6 +122,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
   onOpenCollab,
   onOpenHelpGuide,
   onOpenFeedback,
+  onToggleHideUi,
   onQuickExportPng,
   onQuickExportTransparentPng,
   onQuickExportJpg,
@@ -369,7 +372,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
               y: -14,
               transition: { duration: 0.12 },
             }}
-            className="fixed top-0 left-1/2 -translate-x-1/2 z-30 pt-[env(safe-area-inset-top)] pointer-events-auto"
+            className="fixed top-0 left-1/2 -translate-x-1/2 z-40 pt-[env(safe-area-inset-top)] pointer-events-auto"
             style={
               insetLeft > 0 || insetRight > 0
                 ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
@@ -389,16 +392,16 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
               onPointerCancel={handlePullTabPointerCancel}
               aria-label="Pull down or tap to show top toolbar"
               title="Pull down or tap to show top toolbar"
-              className="px-7 pt-2 pb-3 flex flex-col items-center gap-1 touch-none cursor-ns-resize select-none"
+              className="min-w-[76px] min-h-[36px] px-7 pt-2.5 pb-4 flex flex-col items-center justify-start gap-1 touch-none cursor-ns-resize select-none"
               style={{
                 transform: `translateY(${pullDragY}px)`,
                 transition: isPullDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
               <span
-                className="h-1.5 rounded-full bg-[#141418] border border-white/90 shadow-[0_2px_8px_rgba(20,20,24,0.28)]"
+                className="h-[5px] rounded-full bg-[#141418] border border-white/90 shadow-[0_2px_8px_rgba(20,20,24,0.3)]"
                 style={{
-                  width: `${38 + Math.round(tabPullProgress * 16)}px`,
+                  width: `${42 + Math.round(tabPullProgress * 18)}px`,
                   transition: isPullDragging ? 'none' : 'width 180ms ease-out',
                 }}
                 aria-hidden="true"
@@ -507,9 +510,9 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                 )}
               </div>
 
-              {/* Center: Three-Dot Arc Menu Button + Sleek Pull-Up Retract Pill */}
+              {/* Center: Three-Dot Arc Menu Button + Dedicated Non-Overlapping Pull-Up Retract Pill */}
               <div
-                className="pointer-events-auto absolute left-1/2 -translate-x-1/2 top-0 flex flex-col items-center"
+                className="pointer-events-auto absolute left-1/2 -translate-x-1/2 top-0 flex flex-col items-center z-10"
                 style={{
                   ...(insetLeft > 0 || insetRight > 0
                     ? { left: `calc(${insetLeft}px + (100% - ${insetLeft + insetRight}px) / 2)` }
@@ -563,7 +566,7 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                   )}
                 </button>
 
-                {/* Pull-up / Tap Handle to retract toolbar head */}
+                {/* Dedicated generous pull-up / tap handle cleanly below ••• button */}
                 {!menuOpen && (
                   <button
                     type="button"
@@ -575,26 +578,43 @@ export const TopFloatingMenu: React.FC<TopFloatingMenuProps> = ({
                     onPointerUp={handleRetractHandlePointerUp}
                     onPointerCancel={handleRetractHandlePointerCancel}
                     aria-label="Drag up or tap to retract top toolbar"
-                    title="Drag up or tap to hide top toolbar"
-                    className="-mt-1.5 px-5 pt-1 pb-2 flex items-center justify-center touch-none cursor-ns-resize select-none group"
+                    title="Drag up or tap to retract top toolbar"
+                    className="mt-0.5 min-w-[68px] min-h-[26px] px-5 py-2 flex items-center justify-center touch-none cursor-ns-resize select-none group"
                   >
                     <span
                       aria-hidden="true"
-                      className="h-[3.5px] rounded-full bg-[#141418]/40 group-hover:bg-[#141418]/75 border border-white/85 shadow-[0_1px_4px_rgba(20,20,24,0.18)] transition-all"
+                      className="h-[4.5px] rounded-full bg-[#141418]/55 group-hover:bg-[#141418]/85 border border-white/90 shadow-[0_1px_5px_rgba(20,20,24,0.22)] transition-colors"
                       style={{
-                        width: `${28 + Math.round(headPullProgress * 12)}px`,
+                        width: `${34 + Math.round(headPullProgress * 14)}px`,
                       }}
                     />
                   </button>
                 )}
               </div>
 
-              {/* Right: Gallery (+ unified compact Layers & Color on phone to eliminate 4-edge clutter) */}
+              {/* Right: Hide UI + Gallery (+ unified compact Layers on phone) */}
               <div
-                className="pointer-events-auto flex items-center gap-1 shrink-0"
+                className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 shrink-0"
                 style={clusterScaleStyle('right center')}
                 onPointerDown={(e) => e.stopPropagation()}
               >
+                {onToggleHideUi && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenu();
+                      onToggleHideUi();
+                    }}
+                    aria-label="Hide studio UI (fullscreen canvas)"
+                    title="Hide UI (Fullscreen)"
+                    className={`w-9 h-9 min-[400px]:w-10 min-[400px]:h-10 ${
+                      isLandscapePhone ? '!h-9' : ''
+                    } rounded-full flex items-center justify-center text-[#141418] hover:scale-110 active:scale-90 transition shrink-0 ${MONO_DROP}`}
+                  >
+                    <EyeOff className="w-[19px] h-[19px] min-[400px]:w-[20px] min-[400px]:h-[20px]" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {

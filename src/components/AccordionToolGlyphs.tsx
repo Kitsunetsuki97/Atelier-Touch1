@@ -350,255 +350,405 @@ export const FamilyToolGlyph: React.FC<{
     : 'var(--studio-glyph-stroke-muted, currentColor)';
   const barrel = active
     ? 'var(--studio-glyph-barrel-active, #FFFFFF)'
-    : 'var(--studio-glyph-barrel, #F2F4F8)';
-  const ferrule = 'var(--studio-glyph-ferrule, #CFD5E0)';
-  const tipRim = 'var(--studio-glyph-tip-rim, rgba(20, 20, 24, 0.42))';
-  const sheen = 'var(--studio-glyph-sheen, rgba(255, 255, 255, 0.65))';
+    : 'var(--studio-glyph-barrel, #F3F4F8)';
+  const barrelShade = 'var(--studio-glyph-barrel-shade, rgba(20, 20, 28, 0.09))';
+  const ferrule = 'var(--studio-glyph-ferrule, #C8D0DC)';
+  const warmWood = '#E8C59B';
+  const warmWoodShade = '#CFA06E';
+  const brass = '#D8B36A';
+  const coral = '#E85D3F';
+  const tipRim = 'var(--studio-glyph-tip-rim, rgba(20, 20, 24, 0.55))';
+  const sheen = 'var(--studio-glyph-sheen, rgba(255, 255, 255, 0.78))';
   const coloredTipFamily =
-    family === 'pastel' || family === 'marker' || family === 'paint' || family === 'water';
+    family === 'pastel' || family === 'marker' || family === 'paint' || family === 'acrylic' || family === 'water';
   const tipFill = accentColor && coloredTipFamily ? accentColor : active ? stroke : ferrule;
   const tipStroke = accentColor && coloredTipFamily ? tipRim : stroke;
 
+  // 1. Sharpened Cedar Hexagonal Wood Pencil (distinct wood cone, scalloped collar & graphite core)
   if (family === 'pencil') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
-        <path d="M18 4L18 11" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" />
-        <path d="M16.2 11H19.8L20.8 18H15.2L16.2 11Z" fill={stroke} />
-        <path d="M15.2 18L12.6 26H23.4L20.8 18H15.2Z" fill={barrel} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" />
-        <rect x="12.6" y="26" width="10.8" height="10" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <path d="M12.6 29.5H23.4M12.6 32.5H23.4" stroke={stroke} strokeWidth="1" opacity="0.5" />
-        <rect x="12.6" y="36" width="10.8" height="28" rx="0.8" fill={barrel} stroke={stroke} strokeWidth="1.5" />
-        <line x1="16.2" y1="36" x2="16.2" y2="64" stroke={stroke} strokeWidth="1" opacity="0.35" />
-        <line x1="19.8" y1="36" x2="19.8" y2="64" stroke={stroke} strokeWidth="1" opacity="0.35" />
-        <line x1="14.4" y1="38" x2="14.4" y2="62" stroke={sheen} strokeWidth="1.1" opacity="0.5" />
-        <path d="M23.4 40H26.2V53H23.4" fill={ferrule} stroke={stroke} strokeWidth="1.3" strokeLinejoin="round" />
+        {/* Sharp graphite lead tip */}
+        <path d="M18 4L15.6 13.5H20.4L18 4Z" fill={stroke} stroke={stroke} strokeWidth="1.2" strokeLinejoin="round" />
+        <line x1="17.3" y1="6.5" x2="16.8" y2="12.5" stroke={sheen} strokeWidth="0.8" opacity="0.55" />
+        {/* Shaved cedar wood cone */}
+        <path
+          d="M15.6 13.5L11.8 26.5C13.6 25.2 14.8 26.8 16.2 26.5C17.4 25.2 18.6 25.2 19.8 26.5C21.2 26.8 22.4 25.2 24.2 26.5L20.4 13.5H15.6Z"
+          fill={warmWood}
+          stroke={stroke}
+          strokeWidth="1.45"
+          strokeLinejoin="round"
+        />
+        <path d="M19.3 13.5L22.5 25.8L24.2 26.5L20.4 13.5H19.3Z" fill={warmWoodShade} opacity="0.65" />
+        {/* Hexagonal lacquered wooden barrel with 3 facets */}
+        <path
+          d="M11.8 26.5C13.6 25.2 14.8 26.8 16.2 26.5C17.4 25.2 18.6 25.2 19.8 26.5C21.2 26.8 22.4 25.2 24.2 26.5V63H11.8V26.5Z"
+          fill={active ? '#FFF5EC' : barrel}
+          stroke={stroke}
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        {/* Shaded right facet + highlight left facet */}
+        <rect x="20.1" y="26.5" width="4.1" height="36.5" fill={barrelShade} />
+        <line x1="15.8" y1="26.4" x2="15.8" y2="63" stroke={stroke} strokeWidth="1.1" opacity="0.45" />
+        <line x1="20.2" y1="26.4" x2="20.2" y2="63" stroke={stroke} strokeWidth="1.1" opacity="0.45" />
+        <line x1="13.7" y1="29" x2="13.7" y2="60" stroke={sheen} strokeWidth="1.1" opacity="0.7" />
+        {/* Gold grade band */}
+        <rect x="11.8" y="49" width="12.4" height="4.2" fill={brass} stroke={stroke} strokeWidth="1.1" />
+        <line x1="11.8" y1="51.1" x2="24.2" y2="51.1" stroke={stroke} strokeWidth="0.7" opacity="0.4" />
       </svg>
     );
   }
 
+  // 2. Technical Drafting Pen / Rapidograph (stepped capillary needle, knurled grip, red caliber ring & metal clip)
   if (family === 'rotring') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
-        <line x1="18" y1="3.5" x2="18" y2="11" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" />
-        <rect x="16" y="11" width="4" height="5" fill={stroke} rx="0.6" />
-        <path d="M14.5 16H21.5L22.5 23H13.5L14.5 16Z" fill={ferrule} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" />
-        <rect x="13" y="23" width="10" height="7.5" fill={ferrule} stroke={stroke} strokeWidth="1.4" />
-        <path d="M13 25.5H23M13 28H23" stroke={stroke} strokeWidth="0.9" opacity="0.55" />
-        <rect x="13" y="30.5" width="10" height="3.2" fill={active ? '#E85D3F' : stroke} />
-        <rect x="13" y="33.7" width="10" height="30.3" rx="0.9" fill={barrel} stroke={stroke} strokeWidth="1.5" />
-        <line x1="15.3" y1="36" x2="15.3" y2="62" stroke={sheen} strokeWidth="1.1" opacity="0.5" />
-        <path d="M23 36.5H25.8V52H23" fill={ferrule} stroke={stroke} strokeWidth="1.3" strokeLinejoin="round" />
+        {/* Ultra-fine stepped capillary needle tip */}
+        <line x1="18" y1="3.5" x2="18" y2="9.5" stroke={stroke} strokeWidth="1.4" strokeLinecap="round" />
+        <rect x="16.4" y="9.5" width="3.2" height="5" rx="0.5" fill={ferrule} stroke={stroke} strokeWidth="1.2" />
+        <path d="M14.8 14.5H21.2L22.6 22H13.4L14.8 14.5Z" fill={ferrule} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" />
+        {/* Knurled cross-hatched grip section */}
+        <rect x="12.8" y="22" width="10.4" height="9" fill={ferrule} stroke={stroke} strokeWidth="1.4" />
+        <path
+          d="M13 24.2H23M13 26.5H23M13 28.8H23M15.4 22V31M18 22V31M20.6 22V31"
+          stroke={stroke}
+          strokeWidth="0.75"
+          opacity="0.48"
+        />
+        {/* Iconic crimson technical caliber ring */}
+        <rect x="12.8" y="31" width="10.4" height="3.5" fill={coral} stroke={stroke} strokeWidth="1.1" />
+        {/* Sleek cylindrical technical barrel */}
+        <rect x="12.8" y="34.5" width="10.4" height="29" rx="1" fill={barrel} stroke={stroke} strokeWidth="1.5" />
+        <rect x="19.6" y="34.5" width="3.6" height="29" fill={barrelShade} />
+        <line x1="15.1" y1="36.5" x2="15.1" y2="61.5" stroke={sheen} strokeWidth="1.1" opacity="0.65" />
+        {/* Precision stamped spring clip */}
+        <path d="M23.2 37H26.4V51.5L24.8 53.5L23.2 51.5V37Z" fill={ferrule} stroke={stroke} strokeWidth="1.25" strokeLinejoin="round" />
       </svg>
     );
   }
 
+  // 3. Engraved Steel Fountain / Dip Nib (flared shoulders, split tines, heart breather hole & ornate collar)
   if (family === 'ink') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Sculpted pointed steel nib with shoulder wings */}
         <path
-          d="M18 5C15.5 14 11 20 11 25C11 29.5 13 33 13.8 36H22.2C23 33 25 29.5 25 25C25 20 20.5 14 18 5Z"
+          d="M18 4C16.2 11.5 13 16.8 10.6 22.8C10 24.4 10.6 26.6 12.2 28.5L13.5 34.5H22.5L23.8 28.5C25.4 26.6 26 24.4 25.4 22.8C23 16.8 19.8 11.5 18 4Z"
           fill={ferrule}
           stroke={stroke}
-          strokeWidth="1.6"
+          strokeWidth="1.5"
           strokeLinejoin="round"
         />
-        <line x1="18" y1="5.5" x2="18" y2="21.5" stroke={stroke} strokeWidth="1.4" />
-        <circle cx="18" cy="23.5" r="2" fill={stroke} />
-        <rect x="12.4" y="36" width="11.2" height="6" rx="1" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <path d="M12.4 42H23.6L24.4 64H11.6L12.4 42Z" fill={barrel} stroke={stroke} strokeWidth="1.5" />
-        <line x1="14.8" y1="44" x2="14.2" y2="62" stroke={sheen} strokeWidth="1.2" opacity="0.5" />
+        {/* Shaded right tine */}
+        <path d="M18 4C19.8 11.5 23 16.8 25.4 22.8C26 24.4 25.4 26.6 23.8 28.5L22.5 34.5H18V4Z" fill={barrelShade} />
+        {/* Center ink slit + breather hole + nib engraving */}
+        <line x1="18" y1="4.8" x2="18" y2="21.2" stroke={stroke} strokeWidth="1.35" />
+        <circle cx="18" cy="22.8" r="2.1" fill={stroke} />
+        <path d="M13.2 24.5C14.4 23.2 15.2 23.2 15.6 24.5M20.4 24.5C20.8 23.2 21.6 23.2 22.8 24.5" stroke={stroke} strokeWidth="0.95" strokeLinecap="round" opacity="0.55" />
+        {/* Gold/brass stepped nib collar */}
+        <rect x="12.2" y="34.5" width="11.6" height="5.5" rx="1" fill={brass} stroke={stroke} strokeWidth="1.4" />
+        <line x1="12.2" y1="37.2" x2="23.8" y2="37.2" stroke={stroke} strokeWidth="0.9" opacity="0.45" />
+        {/* Contoured lacquered dip pen body */}
+        <path d="M12.2 40H23.8C24.8 47 24.8 55 24 63.5H12C11.2 55 11.2 47 12.2 40Z" fill={barrel} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" />
+        <line x1="14.6" y1="42.5" x2="14.1" y2="61" stroke={sheen} strokeWidth="1.25" strokeLinecap="round" opacity="0.65" />
       </svg>
     );
   }
 
+  // 4. Studio Chisel Alcohol Marker (angled 3D beveled felt tip, stepped collar, broad grip & color cap band)
   if (family === 'marker') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Beveled chisel felt nib with 3D facet */}
         <path
-          d="M12.5 15L23.5 8V22H12.5V15Z"
+          d="M12 15.2L22.2 7.2L24.5 9.2V21.5H12V15.2Z"
           fill={tipFill}
           stroke={tipStroke}
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
-        <line x1="14.8" y1="15.2" x2="20.8" y2="11.4" stroke={sheen} strokeWidth="1.2" strokeLinecap="round" opacity="0.7" />
-        <rect x="10.5" y="22" width="15" height="7" rx="1.5" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <rect x="9.5" y="29" width="17" height="35" rx="2" fill={barrel} stroke={stroke} strokeWidth="1.6" />
-        <rect x="12" y="36" width="12" height="4.5" rx="1" fill={tipFill} stroke={tipStroke} strokeWidth="0.6" opacity={accentColor ? 0.95 : 0.72} />
-        <line x1="12.2" y1="44" x2="12.2" y2="61" stroke={sheen} strokeWidth="1.3" strokeLinecap="round" opacity="0.45" />
+        <path d="M12 15.2L22.2 7.2L24.5 9.2L14.5 17.2L12 15.2Z" fill={sheen} opacity="0.42" />
+        <line x1="14.5" y1="17.2" x2="24.5" y2="9.2" stroke={tipStroke} strokeWidth="1" opacity="0.45" />
+        {/* Stepped plastic collar */}
+        <path d="M10.2 21.5H25.8L26.8 28.5H9.2L10.2 21.5Z" fill={ferrule} stroke={stroke} strokeWidth="1.45" strokeLinejoin="round" />
+        {/* Chunky Copic-style rectangular marker barrel */}
+        <rect x="8.8" y="28.5" width="18.4" height="35" rx="2.4" fill={barrel} stroke={stroke} strokeWidth="1.55" />
+        <rect x="22.4" y="28.5" width="4.8" height="35" rx="1.5" fill={barrelShade} />
+        {/* Bold color-coded swatch band + tip badge */}
+        <rect x="8.8" y="34.5" width="18.4" height="7" fill={tipFill} opacity={accentColor ? 0.92 : 0.72} stroke={stroke} strokeWidth="1.15" />
+        <path d="M13 47H23M13 50.5H19.5" stroke={stroke} strokeWidth="1.1" strokeLinecap="round" opacity="0.38" />
+        <line x1="11.6" y1="30.5" x2="11.6" y2="61" stroke={sheen} strokeWidth="1.35" strokeLinecap="round" opacity="0.58" />
       </svg>
     );
   }
 
+  // 5. Japanese Calligraphy Fude Brush Pen (long supple ink-soaked hair tuft, ringed grip & lacquered taper)
   if (family === 'penBrush') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Long tapering flexible ink brush hair tip */}
         <path
-          d="M18 4C16.8 14 15.2 21 15 27H21C20.8 21 19.2 14 18 4Z"
-          fill={active ? stroke : ferrule}
+          d="M18 3.5C15.5 11.5 13.8 18.5 14.3 25.5H21.7C22.2 18.5 20.5 11.5 18 3.5Z"
+          fill={stroke}
           stroke={stroke}
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-        <rect x="13.5" y="27" width="9" height="8" rx="1" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <path d="M13 35H23L24 64H12L13 35Z" fill={barrel} stroke={stroke} strokeWidth="1.5" />
-      </svg>
-    );
-  }
-
-  if (family === 'paint' || family === 'acrylic') {
-    return (
-      <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
-        <path
-          d="M18 4C15.2 10.5 12 16 12.6 22C13 26.2 13.8 29 14 31H22C22.2 29 23 26.2 23.4 22C24 16 20.8 10.5 18 4Z"
-          fill={tipFill}
-          stroke={tipStroke}
           strokeWidth="1.4"
           strokeLinejoin="round"
         />
-        <path d="M16.2 11C15.2 14.5 14.8 18 15 21.5" stroke={sheen} strokeWidth="1.1" strokeLinecap="round" opacity="0.65" />
-        <rect x="13" y="31" width="10" height="10" rx="1" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <line x1="13" y1="34.5" x2="23" y2="34.5" stroke={stroke} strokeWidth="1.1" opacity="0.45" />
-        <path d="M13 41H23L22.2 64H13.8L13 41Z" fill={barrel} stroke={stroke} strokeWidth="1.5" />
-        <line x1="15.3" y1="43" x2="15.6" y2="62" stroke={sheen} strokeWidth="1.1" opacity="0.45" />
+        {/* Fine ink-bristle specular hair streaks */}
+        <path d="M16.7 10.5C16.1 15 15.9 19.5 16.2 24" stroke={sheen} strokeWidth="1" strokeLinecap="round" opacity="0.7" />
+        <path d="M19.4 13.5C19.8 17.5 19.8 21 19.5 24" stroke={sheen} strokeWidth="0.75" strokeLinecap="round" opacity="0.4" />
+        {/* Ribbed grip collar + gold ring */}
+        <path d="M13.5 25.5H22.5L23.2 33.5H12.8L13.5 25.5Z" fill={ferrule} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" />
+        <line x1="13.2" y1="28.3" x2="22.8" y2="28.3" stroke={stroke} strokeWidth="0.9" opacity="0.5" />
+        <line x1="13" y1="30.8" x2="23" y2="30.8" stroke={stroke} strokeWidth="0.9" opacity="0.5" />
+        <rect x="12.6" y="33.5" width="10.8" height="3.2" fill={brass} stroke={stroke} strokeWidth="1.15" />
+        {/* Sleek sumi pen body */}
+        <path d="M12.6 36.7H23.4L24.2 63.5H11.8L12.6 36.7Z" fill={barrel} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" />
+        <line x1="14.9" y1="39.5" x2="14.4" y2="61" stroke={sheen} strokeWidth="1.15" opacity="0.6" />
       </svg>
     );
   }
 
+  // 6. Oil / Acrylic Filbert-Flat Bristle Brush (splayed bristle notches, textured hair lines & double-crimped ferrule)
+  if (family === 'paint' || family === 'acrylic') {
+    return (
+      <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Flat-filbert bristle head with tactile split tips */}
+        <path
+          d="M11.6 10.5C12.2 6.8 14.8 5 18 4.8C21.2 5 23.8 6.8 24.4 10.5L23.4 28.5H12.6L11.6 10.5Z"
+          fill={tipFill}
+          stroke={tipStroke}
+          strokeWidth="1.45"
+          strokeLinejoin="round"
+        />
+        {/* Individual hog-bristle grooves & paint-dipped tip */}
+        <path d="M14.4 7.5L14.8 27.5M17.2 6.5V27.5M20 7.2L19.8 27.5M22.2 9.2L21.8 27.5" stroke={stroke} strokeWidth="0.95" strokeLinecap="round" opacity="0.48" />
+        <path d="M12.3 14.5C15 16.2 21 16.2 23.7 14.5" stroke={sheen} strokeWidth="1.1" opacity="0.55" />
+        {/* Double-crimped metallic ferrule */}
+        <rect x="12.2" y="28.5" width="11.6" height="11.5" rx="1" fill={ferrule} stroke={stroke} strokeWidth="1.45" />
+        <line x1="12.2" y1="32.2" x2="23.8" y2="32.2" stroke={stroke} strokeWidth="1.1" opacity="0.55" />
+        <line x1="12.2" y1="36.2" x2="23.8" y2="36.2" stroke={stroke} strokeWidth="1.1" opacity="0.55" />
+        <circle cx="15.4" cy="34.2" r="0.85" fill={stroke} opacity="0.45" />
+        <circle cx="20.6" cy="34.2" r="0.85" fill={stroke} opacity="0.45" />
+        {/* Contoured painterly wooden handle */}
+        <path d="M12.4 40H23.6C24.2 46 23.2 55 22 63.5H14C12.8 55 11.8 46 12.4 40Z" fill={barrel} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" />
+        <line x1="15" y1="42.5" x2="15.5" y2="61" stroke={sheen} strokeWidth="1.2" strokeLinecap="round" opacity="0.6" />
+      </svg>
+    );
+  }
+
+  // 7. Artist Soft Pastel Stick (crumbly diagonal chalk tip, floating dust flecks & jagged torn paper wrapper)
   if (family === 'pastel') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Pastel dust specks */}
+        <circle cx="9.2" cy="10.2" r="1.1" fill={tipFill} opacity="0.75" />
+        <circle cx="27.2" cy="12.4" r="0.95" fill={tipFill} opacity="0.68" />
+        <circle cx="25.8" cy="6.2" r="0.8" fill={tipFill} opacity="0.55" />
+        {/* Angled broken pastel stick */}
         <path
-          d="M11.5 11.5L24.5 7.5V27H11.5V11.5Z"
+          d="M11.2 12.8L24.8 7.5V29.5L21.5 27.2L18 29.8L14.5 27.4L11.2 29.5V12.8Z"
           fill={tipFill}
           stroke={tipStroke}
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
-        <path d="M14.5 16L17.5 14M15.5 22L20.5 19" stroke={sheen} strokeWidth="1.2" opacity="0.7" strokeLinecap="round" />
-        <rect x="10.5" y="27" width="15" height="37" rx="1.5" fill={barrel} stroke={stroke} strokeWidth="1.6" />
-        <line x1="10.5" y1="34" x2="25.5" y2="34" stroke={stroke} strokeWidth="1.2" opacity="0.45" />
-        <line x1="13.2" y1="37" x2="13.2" y2="61" stroke={sheen} strokeWidth="1.2" opacity="0.45" />
+        {/* Chalk texture hatch & highlight */}
+        <path d="M13.5 16L17.2 14M15.2 21.5L20.8 18.8M19.5 12.2L22.6 10.8" stroke={sheen} strokeWidth="1.2" strokeLinecap="round" opacity="0.72" />
+        {/* Torn jagged paper sleeve wrapper */}
+        <path
+          d="M10.2 29.5L14.5 27.4L18 29.8L21.5 27.2L25.8 29.5V62.5C25.8 63.2 25.2 63.8 24.4 63.8H11.6C10.8 63.8 10.2 63.2 10.2 62.5V29.5Z"
+          fill={barrel}
+          stroke={stroke}
+          strokeWidth="1.55"
+          strokeLinejoin="round"
+        />
+        <rect x="10.2" y="37" width="15.6" height="5.5" fill={tipFill} opacity="0.28" />
+        <line x1="10.2" y1="37" x2="25.8" y2="37" stroke={stroke} strokeWidth="1.1" opacity="0.5" />
+        <line x1="10.2" y1="42.5" x2="25.8" y2="42.5" stroke={stroke} strokeWidth="1.1" opacity="0.5" />
+        <line x1="13" y1="32" x2="13" y2="60.5" stroke={sheen} strokeWidth="1.2" opacity="0.55" />
       </svg>
     );
   }
 
+  // 8. Compressed Vine Charcoal Stick (raw chipped dark block, fibrous grain & smudged kraft collar)
   if (family === 'charcoal') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Raw dust crumbs */}
+        <circle cx="9.6" cy="14" r="1.05" fill={stroke} opacity="0.65" />
+        <circle cx="26.8" cy="9.5" r="1.15" fill={stroke} opacity="0.55" />
+        <circle cx="11.2" cy="7.5" r="0.8" fill={stroke} opacity="0.45" />
+        {/* Chipped jagged dark charcoal head */}
         <path
-          d="M12.5 9L23.5 6.5V22H12.5V9Z"
-          fill={active ? stroke : ferrule}
+          d="M12 10.5L16.5 6.8L20.5 8.2L24 6V24.5H12V10.5Z"
+          fill={stroke}
           stroke={stroke}
-          strokeWidth="1.5"
+          strokeWidth="1.45"
           strokeLinejoin="round"
         />
-        <line x1="15.5" y1="12" x2="20" y2="10.8" stroke={sheen} strokeWidth="1" opacity="0.55" />
-        <rect x="11" y="22" width="14" height="42" rx="1.4" fill={barrel} stroke={stroke} strokeWidth="1.6" />
-        <path d="M11 31H25M11 35H25" stroke={stroke} strokeWidth="1.1" opacity="0.45" />
-        <line x1="13.8" y1="25" x2="13.8" y2="61" stroke={sheen} strokeWidth="1.1" opacity="0.45" />
+        <path d="M14.2 13L18.2 11.2M15.8 18.2L21.6 15.8" stroke={sheen} strokeWidth="1" strokeLinecap="round" opacity="0.5" />
+        {/* Torn protective wrap */}
+        <path
+          d="M11 24.5L14.5 22.8L18.2 24.8L21.6 22.8L25 24.5V62.5C25 63.2 24.4 63.8 23.6 63.8H12.4C11.6 63.8 11 63.2 11 62.5V24.5Z"
+          fill={barrel}
+          stroke={stroke}
+          strokeWidth="1.55"
+          strokeLinejoin="round"
+        />
+        <rect x="20.8" y="24.5" width="4.2" height="39.3" fill={barrelShade} />
+        <path d="M11 33.5H25M11 37.5H25M14.5 45.5H21.5" stroke={stroke} strokeWidth="1.15" strokeLinecap="round" opacity="0.48" />
       </svg>
     );
   }
 
+  // 9. Dual-Action Studio Airbrush (atomized spray cone, needle crown, top trigger lever & gravity paint cup)
   if (family === 'airbrush') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
-        <circle cx="18" cy="5.5" r="1.4" fill={active ? '#E85D3F' : stroke} opacity="0.9" />
-        <circle cx="13.5" cy="9" r="1" fill={stroke} opacity="0.65" />
-        <circle cx="22.5" cy="9" r="1" fill={stroke} opacity="0.65" />
-        <circle cx="11" cy="5" r="0.8" fill={stroke} opacity="0.45" />
-        <circle cx="25" cy="5" r="0.8" fill={stroke} opacity="0.45" />
-        <path d="M16 14H20L21.8 25H14.2L16 14Z" fill={ferrule} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" />
-        <rect x="12.5" y="25" width="11" height="8" rx="1.2" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <rect x="14.5" y="33" width="7" height="31" rx="2" fill={barrel} stroke={stroke} strokeWidth="1.5" />
-        <rect x="21.5" y="36" width="4" height="8" rx="1" fill={ferrule} stroke={stroke} strokeWidth="1.2" />
-        <line x1="16.4" y1="35" x2="16.4" y2="61" stroke={sheen} strokeWidth="1.1" opacity="0.5" />
+        {/* Atomized mist spray cone */}
+        <circle cx="18" cy="4.2" r="1.4" fill={active ? coral : stroke} opacity="0.92" />
+        <circle cx="13.2" cy="6.6" r="1.05" fill={stroke} opacity="0.65" />
+        <circle cx="22.8" cy="6.6" r="1.05" fill={stroke} opacity="0.65" />
+        <circle cx="9.8" cy="3.8" r="0.8" fill={stroke} opacity="0.4" />
+        <circle cx="26.2" cy="3.8" r="0.8" fill={stroke} opacity="0.4" />
+        <circle cx="15.5" cy="9.5" r="0.85" fill={stroke} opacity="0.55" />
+        <circle cx="20.5" cy="9.5" r="0.85" fill={stroke} opacity="0.55" />
+        {/* Crown nozzle cap + needle */}
+        <line x1="18" y1="10.2" x2="18" y2="14.5" stroke={stroke} strokeWidth="1.35" strokeLinecap="round" />
+        <path d="M15.8 14.5H20.2L21.8 24H14.2L15.8 14.5Z" fill={ferrule} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" />
+        {/* Gravity-feed side color cup */}
+        <path d="M21.8 27H28.4L27.2 35.5H21.8V27Z" fill={accentColor || ferrule} fillOpacity={accentColor ? 0.72 : 0.9} stroke={stroke} strokeWidth="1.35" strokeLinejoin="round" />
+        <line x1="21.8" y1="27" x2="29" y2="27" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" />
+        {/* Airbrush chrome body + dual-action lever */}
+        <rect x="13.5" y="24" width="9" height="12" rx="1.2" fill={ferrule} stroke={stroke} strokeWidth="1.45" />
+        <path d="M13.5 31H10.2V34.5H13.5" fill={coral} stroke={stroke} strokeWidth="1.25" strokeLinejoin="round" />
+        {/* Rear handle & knurled air valve */}
+        <rect x="14.4" y="36" width="7.2" height="27.5" rx="2" fill={barrel} stroke={stroke} strokeWidth="1.5" />
+        <line x1="16.4" y1="38.5" x2="16.4" y2="61" stroke={sheen} strokeWidth="1.15" opacity="0.65" />
       </svg>
     );
   }
 
+  // 10. Watercolor Squirrel-Hair Mop Quill Brush (plump wet teardrop belly, glistening water drop & 3-wrap wire quill)
   if (family === 'water') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Plump full-bellied mop tuft */}
         <path
-          d="M18 5C12.8 11.5 10.2 18.8 11.5 25.5C12.2 29 13 31.2 13.4 33H22.6C23 31.2 23.8 29 24.5 25.5C25.8 18.8 23.2 11.5 18 5Z"
+          d="M18 4.2C11.8 11.2 9.2 18.6 10.8 25.6C11.6 29.2 12.6 31.2 13.2 33H22.8C23.4 31.2 24.4 29.2 25.2 25.6C26.8 18.6 24.2 11.2 18 4.2Z"
           fill={tipFill}
-          fillOpacity={accentColor ? 0.82 : 0.45}
+          fillOpacity={accentColor ? 0.84 : 0.62}
           stroke={tipStroke}
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
-        <path d="M15.4 13C13.8 16.5 13.4 20.5 14 24.5" stroke={sheen} strokeWidth="1.3" strokeLinecap="round" opacity="0.75" />
-        <rect x="12.6" y="33" width="10.8" height="8" rx="1" fill={ferrule} stroke={stroke} strokeWidth="1.5" />
-        <path d="M12.6 41H23.4L21.5 64H14.5L12.6 41Z" fill={barrel} stroke={stroke} strokeWidth="1.5" />
+        {/* Wet water sheen highlight + glistening hanging droplet */}
+        <path d="M15.2 12C13.2 16 12.8 20.5 13.6 25" stroke={sheen} strokeWidth="1.55" strokeLinecap="round" opacity="0.88" />
+        <circle cx="15.8" cy="27.5" r="1.2" fill={sheen} opacity="0.85" />
+        {/* Signature wire-bound translucent quill collar (3 distinct horizontal brass wire wraps) */}
+        <path d="M12.6 33H23.4L22.6 42.5H13.4L12.6 33Z" fill={ferrule} stroke={stroke} strokeWidth="1.45" strokeLinejoin="round" />
+        <line x1="12.7" y1="35.6" x2="23.3" y2="35.6" stroke={brass} strokeWidth="1.65" />
+        <line x1="12.9" y1="38.2" x2="23.1" y2="38.2" stroke={brass} strokeWidth="1.65" />
+        <line x1="13.1" y1="40.6" x2="22.9" y2="40.6" stroke={brass} strokeWidth="1.4" />
+        {/* Classic tapered wooden watercolor handle */}
+        <path d="M13.4 42.5H22.6L20.8 63.5H15.2L13.4 42.5Z" fill={barrel} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" />
+        <line x1="15.6" y1="45" x2="16.4" y2="61" stroke={sheen} strokeWidth="1.15" opacity="0.6" />
       </svg>
     );
   }
 
+  // 11. Halftone / Texture Pattern Roller
   if (family === 'patterns') {
     const dotFill = active ? '#FFFFFF' : barrel;
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
-        <rect x="9.5" y="6" width="17" height="52" rx="1.5" fill={stroke} />
-        {[12, 18, 24, 30, 36, 42, 48, 54].map((cy) => (
+        <rect x="8.5" y="7" width="19" height="25" rx="3" fill={stroke} stroke={stroke} strokeWidth="1.4" />
+        {[12, 18, 24, 29].map((cy, idx) => (
           <React.Fragment key={cy}>
-            <circle cx="13.5" cy={cy} r="1.45" fill={dotFill} />
-            <circle cx="18" cy={cy} r="1.45" fill={dotFill} opacity={cy % 12 === 0 ? 0.95 : 0.72} />
-            <circle cx="22.5" cy={cy} r="1.45" fill={dotFill} />
+            <circle cx="13" cy={cy} r={idx % 2 === 0 ? '1.6' : '1.15'} fill={dotFill} />
+            <circle cx="18" cy={cy} r={idx % 2 === 0 ? '1.15' : '1.6'} fill={dotFill} />
+            <circle cx="23" cy={cy} r={idx % 2 === 0 ? '1.6' : '1.15'} fill={dotFill} />
           </React.Fragment>
         ))}
+        <path d="M18 32V38M12 38H24" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" />
+        <rect x="14.5" y="38" width="7" height="25.5" rx="2" fill={barrel} stroke={stroke} strokeWidth="1.5" />
       </svg>
     );
   }
 
+  // 12. Spiral Rolled Paper Blending Stump / Tortillon
   if (family === 'smudge') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
         <path
-          d="M18 6L24.5 29L22.5 64H13.5L11.5 29L18 6Z"
+          d="M18 5L24.8 29.5L22.6 63.5H13.4L11.2 29.5L18 5Z"
           fill={barrel}
           stroke={stroke}
-          strokeWidth="1.6"
+          strokeWidth="1.55"
           strokeLinejoin="round"
         />
-        <path d="M18 6L21 17H15L18 6Z" fill={active ? '#E85D3F' : stroke} opacity="0.82" />
-        <path d="M12.2 29H23.8M13.2 42L22.8 36M13.5 52L22.5 46" stroke={stroke} strokeWidth="1" opacity="0.45" />
+        {/* Graphite-smudged soft paper tip */}
+        <path d="M18 5L21.3 17.5C19.5 18.8 16.5 18.8 14.7 17.5L18 5Z" fill={active ? coral : stroke} opacity="0.82" />
+        {/* Tightly coiled diagonal paper wrap seams */}
+        <path
+          d="M13 24.5L22.8 20.5M11.6 31.5L24.4 26.5M12.1 40.5L23.9 35.5M12.7 49.5L23.3 44.5M13.2 57.5L22.8 53"
+          stroke={stroke}
+          strokeWidth="1.05"
+          strokeLinecap="round"
+          opacity="0.48"
+        />
+        <line x1="14.4" y1="31" x2="15.1" y2="60.5" stroke={sheen} strokeWidth="1.15" opacity="0.6" />
       </svg>
     );
   }
 
+  // 13. Two-Tone Beveled Vinyl Block Eraser in Protective Sleeve
   if (family === 'eraser') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
+        {/* Beveled rubber block (soft coral-blush vinyl + angled bevel side) */}
         <path
-          d="M9.5 14L20.5 9L26.5 13V31H9.5V14Z"
-          fill={ferrule}
+          d="M9.5 14.5L20.5 8.5L26.5 12.8V31H9.5V14.5Z"
+          fill={active ? '#F7B7A8' : '#E8D6D0'}
           stroke={stroke}
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
-        <path d="M20.5 9V31" stroke={stroke} strokeWidth="1.1" opacity="0.45" />
-        <rect x="9" y="31" width="18" height="33" rx="2" fill={barrel} stroke={stroke} strokeWidth="1.6" />
-        <line x1="9" y1="38" x2="27" y2="38" stroke={stroke} strokeWidth="1.2" opacity="0.5" />
-        <line x1="12" y1="41" x2="12" y2="61" stroke={sheen} strokeWidth="1.2" opacity="0.45" />
+        <path d="M20.5 8.5L26.5 12.8V31H20.5V8.5Z" fill={ferrule} opacity="0.72" />
+        <path d="M20.5 8.5V31" stroke={stroke} strokeWidth="1.2" opacity="0.55" />
+        {/* Protective cardboard sleeve with thumb notch */}
+        <path
+          d="M8.8 31H14.5C15.6 33.4 20.4 33.4 21.5 31H27.2V62C27.2 63 26.4 63.8 25.4 63.8H10.6C9.6 63.8 8.8 63 8.8 62V31Z"
+          fill={barrel}
+          stroke={stroke}
+          strokeWidth="1.55"
+          strokeLinejoin="round"
+        />
+        <rect x="8.8" y="38.5" width="18.4" height="5" fill={active ? coral : stroke} opacity="0.16" />
+        <line x1="8.8" y1="38.5" x2="27.2" y2="38.5" stroke={stroke} strokeWidth="1.15" opacity="0.5" />
+        <line x1="12" y1="45" x2="12" y2="60.5" stroke={sheen} strokeWidth="1.25" opacity="0.6" />
       </svg>
     );
   }
 
+  // 14. Studio FX / Sparkle Brush Wand
   if (family === 'fx') {
     return (
       <svg viewBox="0 0 36 64" fill="none" className={className} aria-hidden="true">
         <path
-          d="M18 6L20.4 13.4L27.8 15.8L20.4 18.2L18 25.6L15.6 18.2L8.2 15.8L15.6 13.4L18 6Z"
-          fill={active ? '#F5B841' : ferrule}
+          d="M18 4.8L20.8 13L29 15.8L20.8 18.6L18 26.8L15.2 18.6L7 15.8L15.2 13L18 4.8Z"
+          fill={active ? '#F5B841' : '#F3D27A'}
           stroke={stroke}
-          strokeWidth="1.2"
+          strokeWidth="1.35"
           strokeLinejoin="round"
         />
-        <circle cx="26.5" cy="9.5" r="2" fill={stroke} opacity="0.8" />
-        <circle cx="9.5" cy="23.5" r="1.6" fill={stroke} opacity="0.7" />
-        <path d="M16 29H20V64H16V29Z" fill={barrel} stroke={stroke} strokeWidth="1.5" />
+        <circle cx="27.2" cy="8.8" r="2.1" fill={coral} opacity="0.85" />
+        <circle cx="8.8" cy="23.5" r="1.7" fill={stroke} opacity="0.7" />
+        <circle cx="10.2" cy="8.2" r="1.1" fill={stroke} opacity="0.55" />
+        <rect x="15.2" y="29.5" width="5.6" height="34" rx="1.6" fill={barrel} stroke={stroke} strokeWidth="1.5" />
+        <line x1="15.2" y1="36" x2="20.8" y2="36" stroke={brass} strokeWidth="1.6" />
       </svg>
     );
   }

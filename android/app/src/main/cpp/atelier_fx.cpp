@@ -532,46 +532,46 @@ float evalStampKernel(
             return aaMask(dist - (1.0f - rimAA), rimAA);
         }
         case StampKernel::PencilGrain: {
-            // Porous crystalline graphite core + airy dust halo catching upper paper peaks
-            const float gCoarse = valueNoise(fpx * 0.21f + seed * 7.3f, fpy * 0.21f - seed * 3.1f);
-            const float gFine = valueNoise(fpx * 0.52f - seed * 5.7f, fpy * 0.52f + seed * 11.1f);
-            const float gMicro = valueNoise(fpx * 1.05f + 19.1f, fpy * 1.05f - 13.7f);
-            const float rawTooth = gCoarse * 0.42f + gFine * 0.38f + gMicro * 0.20f;
-            const float tooth = smoothstepf(0.18f, 0.84f, rawTooth);
-            const float core = std::pow(smooth, 1.06f);
-            const float halo = smoothstepf(1.0f, 0.24f, dist) * 0.24f;
-            return clampf((core * (0.34f + 0.66f * tooth) + halo * tooth) * 0.95f, 0.0f, 1.0f);
+            // Porous crystalline graphite core + crisp tooth valleys + airy dust halo catching paper peaks
+            const float gCoarse = valueNoise(fpx * 0.22f + seed * 7.3f, fpy * 0.22f - seed * 3.1f);
+            const float gFine = valueNoise(fpx * 0.56f - seed * 5.7f, fpy * 0.56f + seed * 11.1f);
+            const float gMicro = valueNoise(fpx * 1.15f + 19.1f, fpy * 1.15f - 13.7f);
+            const float rawTooth = gCoarse * 0.40f + gFine * 0.38f + gMicro * 0.22f;
+            const float tooth = smoothstepf(0.24f, 0.80f, rawTooth);
+            const float core = std::pow(smooth, 1.08f);
+            const float halo = smoothstepf(1.0f, 0.22f, dist) * 0.28f;
+            return clampf((core * (0.14f + 0.86f * tooth) + halo * tooth * tooth) * 0.96f, 0.0f, 1.0f);
         }
         case StampKernel::CrayonRough: {
             // Waxy Conté / dry-crayon clumps grabbing paper peaks with crisp mineral break
-            const float g = valueNoise(fpx * 0.19f, fpy * 0.19f + seed * 5.3f);
-            const float fine = valueNoise(fpx * 0.48f + seed * 3.7f, fpy * 0.48f);
-            const float wax = g * 0.60f + fine * 0.40f;
-            const float tooth = smoothstepf(0.28f, 0.76f, wax);
+            const float g = valueNoise(fpx * 0.20f, fpy * 0.20f + seed * 5.3f);
+            const float fine = valueNoise(fpx * 0.52f + seed * 3.7f, fpy * 0.52f);
+            const float wax = g * 0.58f + fine * 0.42f;
+            const float tooth = smoothstepf(0.32f, 0.74f, wax);
             const float boxMask = aaMask(sdRoundBox(lx, ly, 0.86f, 0.82f, 0.18f), std::max(aa, 0.036f));
-            return clampf((smooth * 0.55f + boxMask * 0.45f) * (0.12f + 0.88f * tooth) * 0.96f, 0.0f, 1.0f);
+            return clampf((smooth * 0.52f + boxMask * 0.48f) * (0.06f + 0.94f * tooth) * 0.96f, 0.0f, 1.0f);
         }
         case StampKernel::CharcoalDust: {
-            // Faceted fractured willow/vine charcoal chunk with smoky powdery dust halo
+            // Faceted fractured willow/vine charcoal chunk with deep paper pores & dusty crumble halo
             const float ang = std::atan2(ly, lx);
-            const float facet = 0.095f * std::cos(ang * 3.0f + seed * 6.283f) +
-                                0.065f * std::sin(ang * 5.0f - seed * 4.12f) +
-                                0.035f * std::cos(ang * 7.0f + seed * 2.71f);
+            const float facet = 0.115f * std::cos(ang * 3.0f + seed * 6.283f) +
+                                0.078f * std::sin(ang * 5.0f - seed * 4.12f) +
+                                0.045f * std::cos(ang * 7.0f + seed * 2.71f);
             const float dFacet = dist + facet;
-            const float cSmooth = 1.0f - smoothstepf(0.52f, 0.90f + aa, dFacet);
-            const float halo = (1.0f - smoothstepf(0.38f, 1.0f, dFacet)) * 0.34f;
-            const float n = fbmNoise(fpx * 0.24f + seed * 3.3f, fpy * 0.24f - seed * 2.1f);
-            const float micro = valueNoise(fpx * 0.78f + 7.1f, fpy * 0.78f + 3.9f);
-            const float pores = smoothstepf(0.20f, 0.80f, n * 0.64f + micro * 0.36f);
-            return clampf(cSmooth * (0.26f + 0.74f * pores) + halo * pores * 0.85f, 0.0f, 1.0f);
+            const float cSmooth = 1.0f - smoothstepf(0.50f, 0.88f + aa, dFacet);
+            const float halo = (1.0f - smoothstepf(0.36f, 1.0f, dFacet)) * 0.38f;
+            const float n = fbmNoise(fpx * 0.26f + seed * 3.3f, fpy * 0.26f - seed * 2.1f);
+            const float micro = valueNoise(fpx * 0.84f + 7.1f, fpy * 0.84f + 3.9f);
+            const float pores = smoothstepf(0.28f, 0.78f, n * 0.62f + micro * 0.38f);
+            return clampf(cSmooth * (0.08f + 0.92f * pores) + halo * pores * 0.92f, 0.0f, 1.0f);
         }
         case StampKernel::PastelWax: {
-            // Rich opaque chalk/oil pastel wedge catching coarse tooth valleys on overlap
-            const float tooth = valueNoise(fpx * 0.17f + seed * 4.3f, fpy * 0.17f);
-            const float micro = valueNoise(fpx * 0.44f, fpy * 0.44f + seed * 7.1f);
-            const float crumble = smoothstepf(0.22f, 0.84f, tooth * 0.58f + micro * 0.42f);
-            const float edgeGrain = 1.0f - smoothstepf(0.66f, 0.98f, dist) * (1.0f - crumble) * 0.55f;
-            return clampf(std::pow(smooth, 0.86f) * (0.34f + 0.66f * crumble) * edgeGrain, 0.0f, 1.0f);
+            // Rich opaque chalk/oil pastel wedge with crumbly tooth skips and broken dusty borders
+            const float tooth = valueNoise(fpx * 0.19f + seed * 4.3f, fpy * 0.19f);
+            const float micro = valueNoise(fpx * 0.48f, fpy * 0.48f + seed * 7.1f);
+            const float crumble = smoothstepf(0.28f, 0.80f, tooth * 0.56f + micro * 0.44f);
+            const float edgeGrain = 1.0f - smoothstepf(0.60f, 0.98f, dist) * (1.0f - crumble) * 0.76f;
+            return clampf(std::pow(smooth, 0.84f) * (0.14f + 0.86f * crumble) * edgeGrain, 0.0f, 1.0f);
         }
         case StampKernel::ChiselMarker: {
             // Crisp beveled alcohol felt chisel with micro-felt weave & delicate capillary dye rim
@@ -595,32 +595,36 @@ float evalStampKernel(
             return clampf(bladeMask * flatWeight + sableMask * (1.0f - flatWeight), 0.0f, 1.0f);
         }
         case StampKernel::WatercolorWash: {
-            // Organic multi-lobed wet wash puddle with feathered cotton edge, capillary backrun rim & mineral flocculation
+            // Organic multi-lobed wet wash puddle with feathered cotton edge, bold capillary backrun rim & mineral flocculation
             const float ang = std::atan2(ly, lx);
-            const float lobes = 0.08f * std::sin(ang * 3.0f + seed * 6.283f) +
-                                0.05f * std::cos(ang * 5.0f - seed * 4.10f);
-            const float wobble = (fbmNoise(lx * 2.8f + seed * 8.3f, ly * 2.8f - seed * 4.7f) - 0.5f) * 0.15f;
+            const float lobes = 0.10f * std::sin(ang * 3.0f + seed * 6.283f) +
+                                0.065f * std::cos(ang * 5.0f - seed * 4.10f);
+            const float wobble = (fbmNoise(lx * 3.0f + seed * 8.3f, ly * 3.0f - seed * 4.7f) - 0.5f) * 0.18f;
             const float dW = dist + lobes + wobble;
             if (dW >= 1.0f) return 0.0f;
-            const float featherStart = std::min(effHard * 0.64f, 0.52f);
+            const float featherStart = std::min(effHard * 0.62f, 0.50f);
             const float sEdge = 1.0f - smoothstepf(featherStart, 1.0f, dW);
-            const float capillaryRim = smoothstepf(0.58f, 0.80f, dW) * (1.0f - smoothstepf(0.84f, 0.99f, dW));
-            const float granMacro = fbmNoise(fpx * 0.13f, fpy * 0.13f);
-            const float granFine = valueNoise(fpx * 0.38f + 5.1f, fpy * 0.38f - 3.7f);
-            const float gran = 0.76f + (granMacro * 0.62f + granFine * 0.38f) * 0.28f;
-            return clampf(sEdge * (0.72f + capillaryRim * 0.26f) * gran, 0.0f, 1.0f);
+            const float capillaryRim = smoothstepf(0.56f, 0.80f, dW) * (1.0f - smoothstepf(0.84f, 0.99f, dW));
+            const float granMacro = fbmNoise(fpx * 0.14f, fpy * 0.14f);
+            const float granFine = valueNoise(fpx * 0.42f + 5.1f, fpy * 0.42f - 3.7f);
+            const float granRaw = smoothstepf(0.18f, 0.84f, granMacro * 0.58f + granFine * 0.42f);
+            const float gran = 0.58f + granRaw * 0.46f;
+            return clampf(sEdge * (0.58f + capillaryRim * 0.44f) * gran, 0.0f, 1.0f);
         }
         case StampKernel::OilBristle:
         case StampKernel::AcrylicFlat:
         case StampKernel::GouacheMatte: {
-            // Multi-bundle hog-bristle comb with individual furrow depth & creamy gouache body
-            const float wobble = (valueNoise(lx * 3.2f + seed * 5.0f, ly * 6.5f) - 0.5f) * 0.20f;
-            const float fib1 = 0.5f + 0.5f * std::sin((ly + wobble) * 20.0f + seed * 11.0f);
-            const float fib2 = 0.5f + 0.5f * std::sin((ly - wobble * 0.65f) * 38.0f + lx * 2.8f + seed * 5.3f);
-            const float bristle = clampf(0.32f + fib1 * 0.44f + fib2 * 0.26f, 0.0f, 1.0f);
+            // Multi-bundle hog-bristle comb with deep carved hair gaps & velvety matte gouache tooth
+            const float wobble = (valueNoise(lx * 3.4f + seed * 5.0f, ly * 6.8f) - 0.5f) * 0.22f;
+            const float fib1Raw = 0.5f + 0.5f * std::sin((ly + wobble) * 22.0f + seed * 11.0f);
+            const float fib2Raw = 0.5f + 0.5f * std::sin((ly - wobble * 0.65f) * 42.0f + lx * 2.8f + seed * 5.3f);
+            const float fib1 = fib1Raw * std::sqrt(fib1Raw);
+            const float bristle = clampf(0.12f + fib1 * 0.58f + fib2Raw * 0.34f, 0.0f, 1.0f);
             if (kernel == StampKernel::GouacheMatte) {
-                const float velvety = 0.84f + 0.16f * fbmNoise(fpx * 0.26f + seed * 2.3f, fpy * 0.26f);
-                return smooth * velvety;
+                const float chalk = fbmNoise(fpx * 0.28f + seed * 2.3f, fpy * 0.28f);
+                const float dryEdge = 1.0f - smoothstepf(0.68f, 0.98f, dist) * (1.0f - chalk) * 0.46f;
+                const float velvety = 0.74f + 0.26f * chalk;
+                return clampf(smooth * velvety * dryEdge, 0.0f, 1.0f);
             }
             if (kernel == StampKernel::AcrylicFlat) {
                 const float boxSdf = sdRoundBox(lx, ly, 0.88f, 0.78f, 0.10f);

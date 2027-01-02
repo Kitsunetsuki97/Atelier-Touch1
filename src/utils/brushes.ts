@@ -434,34 +434,35 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
 
     case 'flatBristle': {
       // Wide hog-bristle flat: NARROW along stroke direction (X), WIDE perpendicular (Y)
-      // so followStrokeAngle pulls 16 unmistakable crisp hog-bristle tracks across the canvas!
+      // with deep carved inter-bundle valleys so crisp bristle tracks stay legible across the stroke
       ctx.clearRect(0, 0, size, size);
-      const bundles = 16;
+      const bundles = 18;
       for (let b = 0; b < bundles; b++) {
         const bt = (b + 0.5) / bundles;
-        const bundleY = cy + (bt - 0.5) * size * 0.84;
-        const bundleXShift = (rng() - 0.5) * size * 0.065;
-        const hairs = 5 + Math.floor(rng() * 4);
+        const bundleY = cy + (bt - 0.5) * size * 0.86;
+        const bundleXShift = (rng() - 0.5) * size * 0.085;
+        const hairs = 4 + Math.floor(rng() * 3);
+        const bundleLoad = 0.52 + rng() * 0.48;
         for (let h = 0; h < hairs; h++) {
-          const y = bundleY + (rng() - 0.5) * size * 0.036;
-          const x = cx + bundleXShift + (rng() - 0.5) * size * 0.04;
-          const contactX = size * (0.22 + rng() * 0.14);
-          const bristleY = size * (0.014 + rng() * 0.02);
-          const alpha = 0.65 + rng() * 0.35;
+          const y = bundleY + (rng() - 0.5) * size * 0.026;
+          const x = cx + bundleXShift + (rng() - 0.5) * size * 0.045;
+          const contactX = size * (0.20 + rng() * 0.14);
+          const bristleY = size * (0.011 + rng() * 0.014);
+          const alpha = clamp01(bundleLoad * (0.58 + rng() * 0.42));
           ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.ellipse(x, y, contactX * 0.5, bristleY * 0.5, (rng() - 0.5) * 0.05, 0, Math.PI * 2);
           ctx.fill();
         }
       }
-      // Crisp carved grooves between hog-bristle clumps so bristle striations stay legible
+      // Deep carved grooves between hog-bristle clumps so bristle striations survive overlapping stamps
       ctx.globalCompositeOperation = 'destination-out';
-      for (let g = 0; g < 15; g++) {
-        const gy = cy + ((g + 0.5) / 15 - 0.5) * size * 0.8 + (rng() - 0.5) * size * 0.018;
-        const gx = cx + (rng() - 0.5) * size * 0.06;
-        const gLen = size * (0.34 + rng() * 0.18);
-        const gH = size * (0.008 + rng() * 0.011);
-        ctx.fillStyle = `rgba(0,0,0,${(0.32 + rng() * 0.36).toFixed(3)})`;
+      for (let g = 0; g < 17; g++) {
+        const gy = cy + ((g + 0.5) / 17 - 0.5) * size * 0.82 + (rng() - 0.5) * size * 0.014;
+        const gx = cx + (rng() - 0.5) * size * 0.05;
+        const gLen = size * (0.38 + rng() * 0.20);
+        const gH = size * (0.011 + rng() * 0.013);
+        ctx.fillStyle = `rgba(0,0,0,${(0.68 + rng() * 0.28).toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(gx, gy, gLen * 0.5, gH * 0.5, (rng() - 0.5) * 0.03, 0, Math.PI * 2);
         ctx.fill();
@@ -472,31 +473,30 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'filbertBristle': {
-      // Cat's-tongue domed natural-hair filbert: WIDE arched belly along Y, tapered curved tips
+      // Cat's-tongue domed natural-hair filbert: WIDE arched belly along Y, tactile bristle channels
       ctx.clearRect(0, 0, size, size);
-      const strands = 72;
+      const strands = 64;
       for (let i = 0; i < strands; i++) {
         const u = (i / (strands - 1)) * 2 - 1;
         const dome = Math.sqrt(Math.max(0.04, 1 - u * u * 0.92));
         const y = cy + u * size * 0.43 + (rng() - 0.5) * size * 0.012;
-        const contactX = size * (0.12 + dome * 0.32 + (rng() - 0.5) * 0.04);
-        const thickY = size * (0.014 + rng() * 0.016);
-        // Subtle forward arch along +X at center, swept back at outer dome edges
-        const xArch = cx + (dome - 0.6) * size * 0.1 + (rng() - 0.5) * size * 0.025;
-        const alpha = (0.44 + 0.56 * dome) * (0.7 + rng() * 0.3);
+        const contactX = size * (0.11 + dome * 0.30 + (rng() - 0.5) * 0.05);
+        const thickY = size * (0.011 + rng() * 0.013);
+        const xArch = cx + (dome - 0.6) * size * 0.11 + (rng() - 0.5) * size * 0.03;
+        const alpha = (0.38 + 0.62 * dome) * (0.58 + rng() * 0.42);
         ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(xArch, y, contactX * 0.5, thickY * 0.5, -u * 0.14 + (rng() - 0.5) * 0.04, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Soft oil-loaded bristle channels along outer dome
+      // Distinct oil-loaded bristle channels along outer dome
       ctx.globalCompositeOperation = 'destination-out';
-      for (let g = 0; g < 12; g++) {
-        const gy = cy + (rng() - 0.5) * size * 0.72;
+      for (let g = 0; g < 18; g++) {
+        const gy = cy + ((g + 0.5) / 18 - 0.5) * size * 0.78 + (rng() - 0.5) * size * 0.018;
         const gx = cx + (rng() - 0.5) * size * 0.08;
-        ctx.fillStyle = `rgba(0,0,0,${(0.18 + rng() * 0.24).toFixed(3)})`;
+        ctx.fillStyle = `rgba(0,0,0,${(0.42 + rng() * 0.36).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(gx, gy, size * (0.16 + rng() * 0.14), size * (0.007 + rng() * 0.008), (rng() - 0.5) * 0.06, 0, Math.PI * 2);
+        ctx.ellipse(gx, gy, size * (0.20 + rng() * 0.16), size * (0.008 + rng() * 0.009), (rng() - 0.5) * 0.06, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalCompositeOperation = 'source-over';
@@ -565,67 +565,65 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'charcoalChunk': {
-      // Craggy, asymmetric fractured vine charcoal stick with jagged polygonal facets & dust halo
+      // Craggy, asymmetric fractured vine charcoal stick with deep raw pores & dusty crumble halo
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
-        // Faceted angular charcoal stick cross-section (irregular pentagon-like rock)
         const facet =
-          0.14 * Math.cos(ang * 3 + 0.6) +
-          0.11 * Math.sin(ang * 5 - 1.1) +
-          0.07 * Math.cos(ang * 7 + 2.1);
-        const macroWarp = (periodicFbm(u, v, 5, 3, seed + 19) - 0.5) * 0.24;
-        const cragWarp = (periodicFbm(u, v, 13, 3, seed + 83) - 0.5) * 0.14;
+          0.16 * Math.cos(ang * 3 + 0.6) +
+          0.12 * Math.sin(ang * 5 - 1.1) +
+          0.08 * Math.cos(ang * 7 + 2.1);
+        const macroWarp = (periodicFbm(u, v, 5, 3, seed + 19) - 0.5) * 0.28;
+        const cragWarp = (periodicFbm(u, v, 14, 3, seed + 83) - 0.5) * 0.18;
         const d = Math.hypot(nx / 0.84, ny / 0.68) + facet + macroWarp + cragWarp;
-        const core = smoothstep(clamp01((0.86 - d) / 0.18));
-        const dustHalo = smoothstep(clamp01((1.08 - d) / 0.34)) * 0.32;
+        const core = smoothstep(clamp01((0.86 - d) / 0.15));
+        const dustHalo = smoothstep(clamp01((1.10 - d) / 0.34)) * 0.36;
         if (core + dustHalo <= 0) return 0;
-        const worley = 1 - periodicWorley(u, v, 14, seed);
-        const fbm = periodicFbm(u, v, 10, 4, seed + 307);
-        const grit = periodicValueNoise(u * 26, v * 26, 26, seed + 613);
-        const pores = clamp01((worley * 0.48 + fbm * 0.32 + grit * 0.24 - 0.24) * 2.1);
-        const dustVeil = clamp01((fbm * 0.58 + grit * 0.42 - 0.4) * 2.0);
-        return clamp01(core * (0.28 + pores * 0.72) + dustHalo * dustVeil);
+        const worley = 1 - periodicWorley(u, v, 16, seed);
+        const fbm = periodicFbm(u, v, 11, 4, seed + 307);
+        const grit = periodicValueNoise(u * 28, v * 28, 28, seed + 613);
+        const pores = clamp01((worley * 0.50 + fbm * 0.28 + grit * 0.26 - 0.32) * 2.65);
+        const dustVeil = clamp01((fbm * 0.54 + grit * 0.46 - 0.44) * 2.4);
+        return clamp01(core * (0.06 + pores * 0.94) + dustHalo * dustVeil);
       });
       break;
     }
 
     case 'softPastelBlock': {
-      // Broad dusty chalk pastel wedge: wide pillowed rectangular cushion with crumbly powdery edges
+      // Broad dusty chalk pastel wedge: crumbly porous chalk face that catches paper tooth sharply
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
-        const crumble = (periodicFbm(u, v, 9, 3, seed + 31) - 0.5) * 0.18;
-        const ax = Math.abs(nx) + crumble * 0.5;
-        const ay = Math.abs(ny) + crumble * 0.65;
+        const crumble = (periodicFbm(u, v, 10, 3, seed + 31) - 0.5) * 0.22;
+        const ax = Math.abs(nx) + crumble * 0.55;
+        const ay = Math.abs(ny) + crumble * 0.70;
         const bx = 0.52;
         const by = 0.86;
-        const rad = 0.22;
+        const rad = 0.20;
         const qx = Math.max(ax - (bx - rad), 0);
         const qy = Math.max(ay - (by - rad), 0);
         const sdf = Math.hypot(qx, qy) - rad + Math.min(Math.max(ax - (bx - rad), ay - (by - rad)), 0);
-        const body = smoothstep(clamp01((0.06 - sdf) / 0.24));
-        const dust = smoothstep(clamp01((0.22 - sdf) / 0.34)) * 0.34;
+        const body = smoothstep(clamp01((0.05 - sdf) / 0.20));
+        const dust = smoothstep(clamp01((0.24 - sdf) / 0.34)) * 0.38;
         if (body + dust <= 0) return 0;
-        const powder = periodicFbm(u, v, 16, 3, seed + 149);
-        const micro = periodicValueNoise(u * 32, v * 32, 32, seed + 257);
-        const chalkGrain = clamp01(0.45 + (powder * 0.6 + micro * 0.4 - 0.3) * 0.95);
-        return clamp01(body * chalkGrain + dust * clamp01((powder - 0.32) * 1.9));
+        const powder = periodicFbm(u, v, 17, 3, seed + 149);
+        const micro = periodicValueNoise(u * 34, v * 34, 34, seed + 257);
+        const chalkGrain = clamp01(0.18 + (powder * 0.58 + micro * 0.42 - 0.28) * 1.65);
+        return clamp01(body * chalkGrain + dust * clamp01((powder - 0.36) * 2.2));
       });
       break;
     }
 
     case 'oilPastelStub': {
-      // Chunky waxy oil-pastel stub: bold asymmetric hexagonal crayon face with heavy diagonal wax ridges
+      // Chunky waxy oil-pastel stub: bold asymmetric crayon face with heavy diagonal wax skips
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
-        const stub = 0.1 * Math.cos(ang * 4 + 0.4) + 0.08 * Math.sin(ang * 2 - 0.8);
-        const warp = (periodicFbm(u, v, 6, 3, seed + 61) - 0.5) * 0.18;
+        const stub = 0.12 * Math.cos(ang * 4 + 0.4) + 0.09 * Math.sin(ang * 2 - 0.8);
+        const warp = (periodicFbm(u, v, 6, 3, seed + 61) - 0.5) * 0.20;
         const d = Math.hypot(nx / 0.86, ny / 0.72) + stub + warp;
-        const body = smoothstep(clamp01((0.88 - d) / 0.1));
+        const body = smoothstep(clamp01((0.88 - d) / 0.09));
         if (body <= 0) return 0;
-        // Chunky waxy impasto clumps & scraped valleys
-        const clumps = 1 - periodicWorley(u, v, 9, seed + 193);
-        const ridge = 0.5 + 0.5 * Math.sin((nx * 5.2 + ny * 3.4 + warp * 3) * Math.PI);
-        const wax = clamp01((clumps * 0.58 + ridge * 0.42 - 0.18) * 1.95);
-        return clamp01(body * (0.42 + wax * 0.58));
+        const clumps = 1 - periodicWorley(u, v, 10, seed + 193);
+        const ridge = 0.5 + 0.5 * Math.sin((nx * 5.6 + ny * 3.6 + warp * 3.2) * Math.PI);
+        const wax = clamp01((clumps * 0.56 + ridge * 0.44 - 0.26) * 2.45);
+        return clamp01(body * (0.18 + wax * 0.82));
       });
       break;
     }
@@ -653,43 +651,43 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'sharpGraphitePoint': {
-      // Crisp freshly-sharpened wooden pencil lead point with subtle crystalline facets & mineral micro-grit
+      // Crisp freshly-sharpened wooden pencil lead point with high-contrast crystalline mineral tooth
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
         const facet =
-          0.032 * Math.cos(ang * 3 + 0.4) +
-          0.022 * Math.sin(ang * 5 - 0.9) +
-          (periodicFbm(u, v, 10, 2, seed + 29) - 0.5) * 0.07;
+          0.038 * Math.cos(ang * 3 + 0.4) +
+          0.026 * Math.sin(ang * 5 - 0.9) +
+          (periodicFbm(u, v, 10, 2, seed + 29) - 0.5) * 0.08;
         const d = Math.hypot(nx / 0.84, ny / 0.82) + facet;
-        const outer = smoothstep(clamp01((0.96 - d) / 0.2));
+        const outer = smoothstep(clamp01((0.96 - d) / 0.18));
         if (outer <= 0) return 0;
-        const denseCore = smoothstep(clamp01((0.56 - d) / 0.26));
-        const crystal = 1 - periodicWorley(u, v, 24, seed + 109);
-        const stria = periodicFbm(u * 2.0, v * 1.2, 16, 3, seed + 179);
-        const fineGrit = periodicValueNoise(u * 36, v * 36, 36, seed + 263);
-        const mineral = clamp01((crystal * 0.42 + stria * 0.34 + fineGrit * 0.24 - 0.16) * 1.45);
-        return clamp01(outer * (denseCore * 0.56 + mineral * 0.62));
+        const denseCore = smoothstep(clamp01((0.48 - d) / 0.24));
+        const crystal = 1 - periodicWorley(u, v, 26, seed + 109);
+        const stria = periodicFbm(u * 2.1, v * 1.2, 16, 3, seed + 179);
+        const fineGrit = periodicValueNoise(u * 38, v * 38, 38, seed + 263);
+        const mineral = clamp01((crystal * 0.44 + stria * 0.32 + fineGrit * 0.26 - 0.26) * 2.15);
+        return clamp01(outer * (denseCore * 0.28 + mineral * 0.84));
       });
       break;
     }
 
     case 'graphitePencilCore': {
-      // Slightly worn-in sketching graphite lead core with tactile crystalline mineral tooth
+      // Worn-in sketching graphite lead core with crisp crystalline tooth skip instead of flat grey
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
         const wear =
-          0.04 * Math.sin(ang * 3 - 0.6) +
-          0.025 * Math.cos(ang * 5 + 1.1) +
-          (periodicFbm(u, v, 9, 3, seed + 37) - 0.5) * 0.09;
+          0.045 * Math.sin(ang * 3 - 0.6) +
+          0.030 * Math.cos(ang * 5 + 1.1) +
+          (periodicFbm(u, v, 9, 3, seed + 37) - 0.5) * 0.10;
         const d = Math.hypot(nx / 0.88, ny / 0.83) + wear;
-        const outer = smoothstep(clamp01((0.98 - d) / 0.26));
+        const outer = smoothstep(clamp01((0.98 - d) / 0.24));
         if (outer <= 0) return 0;
-        const innerCore = smoothstep(clamp01((0.58 - d) / 0.3));
-        const aniso = periodicFbm(u * 1.8, v * 1.1, 14, 3, seed + 55);
-        const tooth = 1 - periodicWorley(u, v, 22, seed + 137);
-        const softGrit = periodicValueNoise(u * 32, v * 32, 32, seed + 221);
-        const mineral = clamp01((aniso * 0.42 + tooth * 0.34 + softGrit * 0.24 - 0.16) * 1.42);
-        return clamp01(outer * (innerCore * 0.5 + mineral * 0.68));
+        const innerCore = smoothstep(clamp01((0.50 - d) / 0.28));
+        const aniso = periodicFbm(u * 1.9, v * 1.1, 15, 3, seed + 55);
+        const tooth = 1 - periodicWorley(u, v, 24, seed + 137);
+        const softGrit = periodicValueNoise(u * 34, v * 34, 34, seed + 221);
+        const mineral = clamp01((aniso * 0.40 + tooth * 0.36 + softGrit * 0.24 - 0.26) * 2.1);
+        return clamp01(outer * (innerCore * 0.24 + mineral * 0.86));
       });
       break;
     }
@@ -755,38 +753,37 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'fluffyGraphiteTip': {
-      // Signature porous "fluffy" digital pencil tip: organic micro-crumb graphite core
-      // surrounded by an airy speckled graphite-dust halo that stays soft & tactile at all sizes.
+      // Signature porous "fluffy" digital pencil tip: distinct micro-crumb graphite core
+      // surrounded by an airy speckled graphite-dust halo that preserves raw paper texture.
       ctx.clearRect(0, 0, size, size);
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
         const lobe =
-          0.07 * Math.sin(ang * 3 + 0.7) +
-          0.05 * Math.cos(ang * 5 - 1.1) +
-          (periodicFbm(u, v, 7, 3, seed + 17) - 0.5) * 0.16;
+          0.08 * Math.sin(ang * 3 + 0.7) +
+          0.06 * Math.cos(ang * 5 - 1.1) +
+          (periodicFbm(u, v, 7, 3, seed + 17) - 0.5) * 0.18;
         const d = Math.hypot(nx / 0.84, ny / 0.78) + lobe;
         if (d >= 1.08) return 0;
-        // Soft dense core + wide feathery graphite-dust halo
-        const core = Math.pow(clamp01((0.72 - d) / 0.56), 1.25);
-        const halo = Math.pow(clamp01((1.08 - d) / 0.68), 1.85) * 0.52;
-        const crumbs = 1 - periodicWorley(u, v, 20, seed + 131);
+        const core = Math.pow(clamp01((0.72 - d) / 0.54), 1.25);
+        const halo = Math.pow(clamp01((1.08 - d) / 0.68), 1.85) * 0.56;
+        const crumbs = 1 - periodicWorley(u, v, 22, seed + 131);
         const powder = periodicFbm(u, v, 16, 4, seed + 241);
-        const fineDust = periodicValueNoise(u * 44, v * 44, 44, seed + 373);
-        const porousCore = clamp01((crumbs * 0.44 + powder * 0.34 + fineDust * 0.22 - 0.19) * 1.85);
-        const airyDust = clamp01((crumbs * 0.36 + powder * 0.32 + fineDust * 0.32 - 0.34) * 2.25);
-        return clamp01(core * (0.34 + porousCore * 0.66) + halo * airyDust);
+        const fineDust = periodicValueNoise(u * 46, v * 46, 46, seed + 373);
+        const porousCore = clamp01((crumbs * 0.46 + powder * 0.32 + fineDust * 0.24 - 0.27) * 2.35);
+        const airyDust = clamp01((crumbs * 0.36 + powder * 0.32 + fineDust * 0.34 - 0.38) * 2.55);
+        return clamp01(core * (0.14 + porousCore * 0.86) + halo * airyDust);
       });
       // Scatter delicate outer graphite dust crumbs for authentic fluffy perimeter
       ctx.globalCompositeOperation = 'source-over';
-      for (let i = 0; i < 68; i++) {
+      for (let i = 0; i < 74; i++) {
         const a = rng() * Math.PI * 2;
-        const rad = size * (0.14 + Math.pow(rng(), 0.78) * 0.34);
+        const rad = size * (0.14 + Math.pow(rng(), 0.78) * 0.35);
         const px = cx + Math.cos(a) * rad;
         const py = cy + Math.sin(a) * rad;
         const falloff = clamp01(1 - rad / (size * 0.5));
-        const rx = size * (0.008 + Math.pow(rng(), 1.8) * 0.028);
+        const rx = size * (0.007 + Math.pow(rng(), 1.8) * 0.025);
         const ry = rx * (0.65 + rng() * 0.5);
-        const alpha = clamp01((0.18 + rng() * 0.55) * (0.3 + falloff * 0.7));
+        const alpha = clamp01((0.20 + rng() * 0.62) * (0.3 + falloff * 0.7));
         ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(px, py, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
@@ -837,23 +834,23 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
     }
 
     case 'watercolorBloom': {
-      // Luminous translucent wet wash puddle with authentic capillary drying edge rim
+      // Luminous translucent wet wash puddle with bold dark capillary drying edge rim & mineral granulation
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
         const lobes =
-          0.13 * Math.sin(ang * 3 + 0.9) +
-          0.08 * Math.cos(ang * 5 - 0.7) +
-          0.05 * Math.sin(ang * 7 + 1.8);
-        const macroWarp = (periodicFbm(u, v, 4, 4, seed) - 0.5) * 0.30;
-        const fineWarp = (periodicFbm(u, v, 10, 3, seed + 73) - 0.5) * 0.09;
+          0.14 * Math.sin(ang * 3 + 0.9) +
+          0.09 * Math.cos(ang * 5 - 0.7) +
+          0.06 * Math.sin(ang * 7 + 1.8);
+        const macroWarp = (periodicFbm(u, v, 4, 4, seed) - 0.5) * 0.34;
+        const fineWarp = (periodicFbm(u, v, 11, 3, seed + 73) - 0.5) * 0.11;
         const d = Math.hypot(nx / 0.9, ny / 0.84) + lobes + macroWarp + fineWarp;
         if (d > 0.98) return 0;
-        const outerFade = smoothstep(clamp01((0.98 - d) / 0.20));
-        const interiorWash = 0.56 * smoothstep(clamp01((0.96 - d) / 0.52));
-        const wetEdge = Math.exp(-Math.pow((d - 0.80) / 0.13, 2)) * 0.38;
-        const granNoise = periodicFbm(u, v, 14, 4, seed + 419);
-        const cellFloc = 1 - periodicWorley(u, v, 18, seed + 557);
-        const granulation = 0.76 + clamp01(granNoise * 0.54 + cellFloc * 0.46 - 0.14) * 0.30;
+        const outerFade = smoothstep(clamp01((0.98 - d) / 0.17));
+        const interiorWash = 0.44 * smoothstep(clamp01((0.95 - d) / 0.50));
+        const wetEdge = Math.exp(-Math.pow((d - 0.81) / 0.11, 2)) * 0.54;
+        const granNoise = periodicFbm(u, v, 15, 4, seed + 419);
+        const cellFloc = 1 - periodicWorley(u, v, 20, seed + 557);
+        const granulation = 0.56 + clamp01((granNoise * 0.52 + cellFloc * 0.48 - 0.20) * 1.45) * 0.48;
         return outerFade * clamp01((interiorWash + wetEdge) * granulation);
       });
       break;
@@ -878,16 +875,16 @@ function synthesizeTipCanvas(tipId: ProceduralTipId, size: number): HTMLCanvasEl
       // Sedimentary mineral watercolor wash packed with distinct flocculated pigment grains in paper valleys
       finalizeAlphaFromMask(ctx, size, (nx, ny, u, v) => {
         const ang = Math.atan2(ny, nx);
-        const ragged = 0.14 * Math.sin(ang * 5 + 0.4) + 0.09 * Math.cos(ang * 8 - 1.3);
-        const warp = (periodicFbm(u, v, 5, 4, seed + 127) - 0.5) * 0.34;
+        const ragged = 0.15 * Math.sin(ang * 5 + 0.4) + 0.10 * Math.cos(ang * 8 - 1.3);
+        const warp = (periodicFbm(u, v, 5, 4, seed + 127) - 0.5) * 0.36;
         const d = Math.hypot(nx / 0.88, ny / 0.84) + ragged + warp;
         if (d > 0.96) return 0;
-        const outer = smoothstep(clamp01((0.96 - d) / 0.22));
-        const floc = 1 - periodicWorley(u, v, 24, seed + 409);
+        const outer = smoothstep(clamp01((0.96 - d) / 0.20));
+        const floc = 1 - periodicWorley(u, v, 26, seed + 409);
         const macro = periodicFbm(u, v, 8, 3, seed + 521);
-        const speck = periodicValueNoise(u * 42, v * 42, 42, seed + 641);
-        const sediment = clamp01((floc * 0.58 + macro * 0.22 + speck * 0.28 - 0.30) * 2.55);
-        return clamp01(outer * (0.16 + sediment * 0.84));
+        const speck = periodicValueNoise(u * 44, v * 44, 44, seed + 641);
+        const sediment = clamp01((floc * 0.58 + macro * 0.20 + speck * 0.30 - 0.34) * 2.85);
+        return clamp01(outer * (0.08 + sediment * 0.92));
       });
       break;
     }

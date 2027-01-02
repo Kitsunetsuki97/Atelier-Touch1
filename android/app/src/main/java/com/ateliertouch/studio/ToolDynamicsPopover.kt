@@ -306,38 +306,6 @@ fun ToolDynamicsPopover(
                                     )
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Quick Wetness", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-                                Text("${(brush.wetMix * 100f).roundToInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = palette.accent)
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                QUICK_WETNESS_PRESETS.forEach { preset ->
-                                    val isSelected = when (preset.label) {
-                                        "Dry" -> brush.wetMix < 0.14f
-                                        "Damp" -> brush.wetMix in 0.14f..0.56f
-                                        "Wet" -> brush.wetMix > 0.56f && brush.wetMix < 0.89f
-                                        else -> brush.wetMix >= 0.89f
-                                    }
-                                    StudioChip(
-                                        label = preset.label,
-                                        selected = isSelected,
-                                        palette = palette,
-                                        onClick = {
-                                            onUpdateBrush(
-                                                brush.copy(
-                                                    wetMix = preset.wetMix,
-                                                    kmMix = if (preset.enableKm) true else brush.kmMix,
-                                                ),
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
                         }
 
                         // 3 Focused Tabs: Stroke | Paint | Color
@@ -487,15 +455,110 @@ fun ToolDynamicsPopover(
                             }
 
                             1 -> {
-                                // PAINT TAB: Wetness Presets + KM Visual Compare + Bristle Spread + Paper Grain
-                                Text("Wetness & Pigment Mixing", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.textSecondary)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    StudioChip(label = "Dry", selected = brush.wetMix < 0.15f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.0f)) }, modifier = Modifier.weight(1f))
-                                    StudioChip(label = "Damp", selected = brush.wetMix in 0.15f..0.55f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.38f, kmMix = true)) }, modifier = Modifier.weight(1f))
-                                    StudioChip(label = "Wet", selected = brush.wetMix > 0.55f, palette = palette, onClick = { onUpdateBrush(brush.copy(wetMix = 0.80f, kmMix = true)) }, modifier = Modifier.weight(1f))
+                                // PAINT TAB: Single Clear Paint State (Dry · Damp · Wet · Flood) + Contextual Watercolor Physics + Bristle & Grain
+                                val isWetActive = brush.wetMix >= 0.14f
+                                val paintStateDesc = when {
+                                    brush.wetMix < 0.14f -> "Crisp strokes on top — no smearing or wet blending."
+                                    brush.wetMix <= 0.56f -> "Soft painterly blend — gently pulls nearby colors together."
+                                    brush.wetMix < 0.89f -> "Fluid wet-on-wet wash — rich pigment flow with soft edges."
+                                    else -> "Saturated watercolor pool — heavy bleed, blooms & settling."
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.surfaceMuted)
+                                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                        .padding(9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Paint State", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                        Text(
+                                            text = if (!isWetActive) "Dry" else "${(brush.wetMix * 100f).roundToInt()}% Wet",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isWetActive) Color(0xFF0284C7) else palette.accent,
+                                        )
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        QUICK_WETNESS_PRESETS.forEach { preset ->
+                                            val isSelected = when (preset.label) {
+                                                "Dry" -> brush.wetMix < 0.14f
+                                                "Damp" -> brush.wetMix in 0.14f..0.56f
+                                                "Wet" -> brush.wetMix > 0.56f && brush.wetMix < 0.89f
+                                                else -> brush.wetMix >= 0.89f
+                                            }
+                                            StudioChip(
+                                                label = preset.label,
+                                                selected = isSelected,
+                                                palette = palette,
+                                                onClick = {
+                                                    onUpdateBrush(
+                                                        brush.copy(
+                                                            wetMix = preset.wetMix,
+                                                            kmMix = if (preset.enableKm) true else brush.kmMix,
+                                                        ),
+                                                    )
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                    Text(paintStateDesc, fontSize = 9.5.sp, color = palette.textSecondary)
+                                    LabeledSlider(
+                                        label = "Fine Wetness & Blend",
+                                        valueText = if (!isWetActive) "Dry" else "${(brush.wetMix * 100f).roundToInt()}%",
+                                        value = brush.wetMix,
+                                        range = 0f..1f,
+                                        palette = palette,
+                                        onValueChange = { nextWet ->
+                                            onUpdateBrush(
+                                                brush.copy(
+                                                    wetMix = nextWet,
+                                                    kmMix = if (nextWet >= 0.14f) true else brush.kmMix,
+                                                ),
+                                            )
+                                        },
+                                    )
                                 }
 
-                                // Kubelka-Munk Physical Pigment Toggle + Blue+Yellow Comparison Strip
+                                // Contextual Water Edge & Pigment Settling (shown when Damp / Wet / Flood)
+                                if (isWetActive) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(palette.surfaceMuted)
+                                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                                            .padding(9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text("Water Edge & Pigment Settling", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                        LabeledSlider(
+                                            label = "Edge Bleed Halo",
+                                            valueText = "${(brush.wetEdgeBleedRadius * 100f).roundToInt()}%",
+                                            value = brush.wetEdgeBleedRadius,
+                                            range = 0f..1f,
+                                            palette = palette,
+                                            onValueChange = { onUpdateBrush(brush.copy(wetEdgeBleedRadius = it)) },
+                                        )
+                                        LabeledSlider(
+                                            label = "Pigment Settling",
+                                            valueText = "${(brush.granulationDensity * 100f).roundToInt()}%",
+                                            value = brush.granulationDensity,
+                                            range = 0f..1f,
+                                            palette = palette,
+                                            onValueChange = { onUpdateBrush(brush.copy(granulationDensity = it)) },
+                                        )
+                                    }
+                                }
+
+                                // Natural Pigment Mixing Toggle + Blue+Yellow Comparison Strip
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -511,8 +574,8 @@ fun ToolDynamicsPopover(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("Kubelka-Munk Pigment Mix", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                            Text("7-band optical mixing (Blue + Yellow → Green)", fontSize = 9.sp, color = palette.textSecondary)
+                                            Text("Natural Pigment Mix", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                            Text("Blue + Yellow blends cleanly to Green", fontSize = 9.sp, color = palette.textSecondary)
                                         }
                                         Switch(
                                             checked = brush.kmMix,
@@ -535,7 +598,7 @@ fun ToolDynamicsPopover(
                                             Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFF7D12E)))
                                             Text("=", fontSize = 9.sp, color = palette.textSecondary)
                                             Box(Modifier.size(16.dp).clip(CircleShape).background(Color(kmBlueYellow)).border(1.5.dp, palette.accent, CircleShape))
-                                            Text("KM", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+                                            Text("Pigment", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.accent)
                                         }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -546,37 +609,6 @@ fun ToolDynamicsPopover(
                                             Text("RGB", fontSize = 9.sp, color = palette.textSecondary)
                                         }
                                     }
-                                }
-
-                                LabeledSlider("Wet Pigment Mix", "${(brush.wetMix * 100f).roundToInt()}%", brush.wetMix, 0f..1f, palette, { onUpdateBrush(brush.copy(wetMix = it)) })
-
-                                // Watercolor Pigment Granulation & Wet-Edge Bleeding Halo Controls
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(palette.surfaceMuted)
-                                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                                        .padding(9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text("Watercolor Physics", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                    LabeledSlider(
-                                        label = "Pigment Granulation",
-                                        valueText = "${(brush.granulationDensity * 100f).roundToInt()}%",
-                                        value = brush.granulationDensity,
-                                        range = 0f..1f,
-                                        palette = palette,
-                                        onValueChange = { onUpdateBrush(brush.copy(granulationDensity = it)) },
-                                    )
-                                    LabeledSlider(
-                                        label = "Wet-Edge Bleed Radius",
-                                        valueText = "${(brush.wetEdgeBleedRadius * 100f).roundToInt()}%",
-                                        value = brush.wetEdgeBleedRadius,
-                                        range = 0f..1f,
-                                        palette = palette,
-                                        onValueChange = { onUpdateBrush(brush.copy(wetEdgeBleedRadius = it)) },
-                                    )
                                 }
 
                                 LabeledSlider("Bristle Fan / Spread", "${(state.bristleSpread * 100f).roundToInt()}%", state.bristleSpread, 0f..1f, palette, {

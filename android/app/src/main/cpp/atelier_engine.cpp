@@ -1223,12 +1223,12 @@ void AtelierEngine::stampDabLocked(
 
                     // Watercolor capillary rim & feathered wet-edge halo honoring wetEdgeBleedRadius
                     if (mode == BrushMode::Watercolor) {
-                        const float rimStart = clampf(0.56f - wcBleed * 0.14f, 0.36f, 0.72f);
+                        const float rimStart = clampf(0.54f - wcBleed * 0.15f, 0.34f, 0.70f);
                         const float rimPeak = clampf(0.82f + wcBleed * 0.08f, 0.76f, 0.92f);
-                        const float edgeRing = 1.0f + (0.08f + wcBleed * 0.22f) *
+                        const float edgeRing = 1.0f + (0.16f + wcBleed * 0.34f) *
                             smoothstep(rimStart, rimPeak, normDist) * (1.0f - smoothstep(rimPeak, 1.0f, normDist));
-                        const float softBleedFade = wcBleed > 0.55f
-                            ? (1.0f - smoothstep(clampf(0.88f - wcBleed * 0.28f, 0.42f, 0.88f), 1.0f, normDist) * (wcBleed - 0.55f) * 0.45f)
+                        const float softBleedFade = wcBleed > 0.50f
+                            ? (1.0f - smoothstep(clampf(0.86f - wcBleed * 0.28f, 0.40f, 0.86f), 1.0f, normDist) * (wcBleed - 0.50f) * 0.48f)
                             : 1.0f;
                         falloff *= edgeRing * softBleedFade;
                     }
@@ -1240,13 +1240,14 @@ void AtelierEngine::stampDabLocked(
                         bristleIdx = clampi(static_cast<int32_t>(uPerp * StrokeState::kBristleCount), 0, StrokeState::kBristleCount - 1);
                         const float bLoad = useBristleReservoir ? stroke_.bristleLoad[bristleIdx] : 1.0f;
                         if (!hasCustomKernel) {
-                            const float spread = std::max(0.35f, brushParams_.bristleSpread);
-                            const float freq = 1.25f + spread * 1.45f;
-                            const float depth = 0.28f + spread * 0.42f;
-                            const float streak = (1.0f - depth) + depth * (0.5f + 0.5f * std::sin(perp * freq));
-                            falloff *= streak * (0.45f + 0.55f * bLoad);
+                            const float spread = std::max(0.38f, brushParams_.bristleSpread);
+                            const float freq = 1.35f + spread * 1.55f;
+                            const float depth = 0.42f + spread * 0.44f;
+                            const float wave = 0.5f + 0.5f * std::sin(perp * freq);
+                            const float streak = (1.0f - depth) + depth * (wave * wave);
+                            falloff *= streak * (0.24f + 0.76f * bLoad);
                         } else {
-                            falloff *= (0.52f + 0.48f * bLoad);
+                            falloff *= (0.30f + 0.70f * bLoad);
                         }
                     }
                     // Custom Bitmap Grain or Paper Tooth interaction (with velocity dry-break & watercolor valley settling)
@@ -1258,27 +1259,29 @@ void AtelierEngine::stampDabLocked(
                         falloff *= (1.0f - gMix) + gVal * gMix;
                     } else if (useGrain || brushParams_.grainAmount > 0.05f) {
                         const float tooth = samplePaperTooth(paperPreset_, px, py);
-                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.54f;
+                        const float pressLift = 1.0f - clampf(stroke_.smoothedPressure, 0.0f, 1.0f) * 0.56f;
                         // Tilting dry media lifts graphite/charcoal/pastel onto the paper's upper tooth ridges
-                        const float tiltToothShift = tilt * 0.24f;
+                        const float tiltToothShift = tilt * 0.26f;
                         float gMask = 1.0f;
                         if (mode == BrushMode::Watercolor) {
                             // Sedimentary mineral pigment settles into concave cotton valleys (1 - tooth)
                             const float valley = 1.0f - tooth;
-                            const float granSettle = clampf(0.68f - wcGran * 0.36f + valley * (0.34f + wcGran * 0.68f), 0.16f, 1.24f);
+                            const float valleyPow = valley * (0.35f + 0.65f * valley);
+                            const float granSettle = clampf(0.56f - wcGran * 0.42f + valleyPow * (0.48f + wcGran * 0.84f), 0.08f, 1.32f);
                             gMask = granSettle;
                         } else {
                             const float threshold = (mode == BrushMode::Charcoal || mode == BrushMode::Pastel)
-                                ? clampf(0.24f + 0.34f * pressLift + tiltToothShift + dryVelShift, 0.10f, 0.78f)
+                                ? clampf(0.28f + 0.36f * pressLift + tiltToothShift + dryVelShift, 0.14f, 0.80f)
                                 : (mode == BrushMode::Pencil
-                                    ? clampf(0.18f + 0.32f * pressLift + tiltToothShift + dryVelShift, 0.08f, 0.76f)
-                                    : clampf(dryVelShift * 1.15f, 0.0f, 0.68f));
-                            gMask = clampf((tooth - threshold) / std::max(0.10f, 1.0f - threshold), 0.04f, 1.0f);
+                                    ? clampf(0.22f + 0.34f * pressLift + tiltToothShift + dryVelShift, 0.10f, 0.78f)
+                                    : clampf(dryVelShift * 1.18f, 0.0f, 0.70f));
+                            const float rawCarve = clampf((tooth - threshold) / std::max(0.09f, 1.0f - threshold), 0.0f, 1.0f);
+                            gMask = rawCarve * (0.25f + 0.75f * rawCarve);
                         }
                         const float baseGrainMix = (mode == BrushMode::Watercolor)
-                            ? std::max(brushParams_.grainAmount, wcGran * 0.85f)
-                            : (brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : (useGrain ? 0.65f : 0.0f));
-                        const float gMix = clampf(baseGrainMix + dryVelShift * 0.45f, 0.0f, 1.0f);
+                            ? std::max(brushParams_.grainAmount, wcGran * 0.90f)
+                            : (brushParams_.grainAmount > 0.05f ? brushParams_.grainAmount : (useGrain ? 0.74f : 0.0f));
+                        const float gMix = clampf(baseGrainMix + dryVelShift * 0.48f, 0.0f, 1.0f);
                         falloff *= (1.0f - gMix) + gMask * gMix;
                     }
 

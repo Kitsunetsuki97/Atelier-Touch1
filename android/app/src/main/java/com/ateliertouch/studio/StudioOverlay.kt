@@ -19,6 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -849,14 +851,27 @@ fun StudioOverlay(
                         }
                     }
 
-                    // Right: Gallery (2x2 grid) + Layers (stack with crisp ringed count badge & terracotta halo when open)
+                    // Right: Hide UI + Gallery (2x2 grid) + Layers (stack with ringed count badge)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = ext.onToggleFullscreenUi),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EyeHideGlyph(
+                                color = palette.textPrimary,
+                                hidden = false,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = { onSetModal(ActiveModal.GALLERY) }),
                             contentAlignment = Alignment.Center,
@@ -905,7 +920,7 @@ fun StudioOverlay(
                     }
                 }
 
-                // Sleek centered drag-up / tap handle to retract the toolbar head
+                // Dedicated non-overlapping centered drag-up / tap handle to retract the toolbar head
                 if (!state.showTopMenuDrop) {
                     TopBarRetractHandle(
                         palette = palette,
@@ -914,7 +929,7 @@ fun StudioOverlay(
                             ext.onToggleTopBarCollapsed()
                         },
                         onDragOffsetChange = { offsetPx -> topBarDragOffsetPx = offsetPx },
-                        modifier = Modifier.offset(y = (-4).dp),
+                        modifier = Modifier.padding(top = 1.dp),
                     )
                 }
             }
@@ -1028,45 +1043,55 @@ fun StudioOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Circular collapse/expand chevron: tap OR flick outward to tuck, drag vertically to reposition rail!
+            // Circular collapse/expand chevron: unified single gesture — tap OR flick outward to tuck, drag vertically to slide rail
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .shadow(8.dp, CircleShape)
                     .clip(CircleShape)
                     .background(palette.panelStrong)
                     .border(1.dp, palette.border, CircleShape)
                     .pointerInput(railRight) {
-                        detectTapGestures(onTap = { onToggleSliders() })
-                    }
-                    .pointerInput(railRight) {
-                        var accumX = 0f
-                        var flickHandled = false
-                        detectDragGestures(
-                            onDragStart = {
-                                accumX = 0f
-                                flickHandled = false
-                            },
-                            onDragEnd = {
-                                accumX = 0f
-                                flickHandled = false
-                            },
-                            onDragCancel = {
-                                accumX = 0f
-                                flickHandled = false
-                            },
-                        ) { change, drag ->
-                            change.consume()
-                            accumX += drag.x
-                            val outwardThreshold = 26.dp.toPx()
-                            val flickedOutward = if (railRight) accumX > outwardThreshold else accumX < -outwardThreshold
-                            val flickedInward = if (railRight) accumX < -outwardThreshold else accumX > outwardThreshold
-                            if (!flickHandled && ((latestShowSliders && flickedOutward) || (!latestShowSliders && flickedInward))) {
-                                flickHandled = true
+                        val outwardThreshold = 22.dp.toPx()
+                        val tapSlop = 7.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val startPos = down.position
+                            var prevPos = startPos
+                            var moved = false
+                            var flickHandled = false
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) {
+                                    ch.consume()
+                                    break
+                                }
+                                val totalDx = ch.position.x - startPos.x
+                                val totalDy = ch.position.y - startPos.y
+                                val stepDy = ch.position.y - prevPos.y
+                                prevPos = ch.position
+                                if (kotlin.math.hypot(totalDx, totalDy) > tapSlop) {
+                                    moved = true
+                                }
+                                if (moved && !flickHandled) {
+                                    val flickedOutward = if (railRight) totalDx > outwardThreshold else totalDx < -outwardThreshold
+                                    val flickedInward = if (railRight) totalDx < -outwardThreshold else totalDx > outwardThreshold
+                                    if (kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.15f &&
+                                        ((latestShowSliders && flickedOutward) || (!latestShowSliders && flickedInward))
+                                    ) {
+                                        flickHandled = true
+                                        onToggleSliders()
+                                    } else if (kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)) {
+                                        val deltaDp = stepDy / density
+                                        ext.onUpdateSliderRailOffsetY((latestRailOffsetY + deltaDp).coerceIn(-130f, 110f))
+                                    }
+                                }
+                                ch.consume()
+                            }
+                            if (!moved && !flickHandled) {
                                 onToggleSliders()
-                            } else if (!flickHandled) {
-                                val deltaDp = drag.y / density
-                                ext.onUpdateSliderRailOffsetY((latestRailOffsetY + deltaDp).coerceIn(-130f, 110f))
                             }
                         }
                     },
@@ -1136,22 +1161,35 @@ fun StudioOverlay(
                 // Draggable tactile reposition pill handle (slides rail smoothly up/down)
                 Box(
                     modifier = Modifier
-                        .size(width = 30.dp, height = 16.dp)
+                        .size(width = 40.dp, height = 28.dp)
                         .pointerInput(Unit) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                val deltaDp = drag.y / density
-                                ext.onUpdateSliderRailOffsetY((latestRailOffsetY + deltaDp).coerceIn(-130f, 110f))
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                var prevY = down.position.y
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) {
+                                        ch.consume()
+                                        break
+                                    }
+                                    val deltaDp = (ch.position.y - prevY) / density
+                                    prevY = ch.position.y
+                                    ext.onUpdateSliderRailOffsetY((latestRailOffsetY + deltaDp).coerceIn(-130f, 110f))
+                                    ch.consume()
+                                }
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(18.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(palette.textSecondary.copy(alpha = 0.42f)),
+                            .width(22.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(palette.textSecondary.copy(alpha = 0.62f))
+                            .border(0.75.dp, Color(0xAAFFFFFF), RoundedCornerShape(3.dp)),
                     )
                 }
 
@@ -1227,8 +1265,8 @@ fun StudioOverlay(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = if (nearExistingNotch) "− Mark" else "+ Mark",
-                        fontSize = 9.sp,
+                        text = if (nearExistingNotch) "× Remove" else "+ Pin",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (nearExistingNotch) Color(0xFFFCA5A5) else Color(0xFFFFB4A2),
                     )
@@ -3082,50 +3120,88 @@ private fun ScreenshotSizeSlider(
 
     Box(
         modifier = Modifier
-            .width(34.dp)
+            .width(38.dp)
             .height(146.dp)
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { p ->
-                        val pad = 11.dp.toPx()
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val raw = (1f - (p.y - pad) / usable).coerceIn(0f, 1f)
-                        onChange(applyMagneticSnap(raw))
-                    },
-                    onDoubleTap = { onDoubleTapNotch() },
-                )
-            }
-            .pointerInput(Unit) {
-                var accumVal = latestValue
-                detectDragGestures(
-                    onDragStart = {
-                        accumVal = latestValue
-                        onDragActive(true)
-                    },
-                    onDragEnd = {
-                        onDragActive(false)
-                        onFineMode(false)
-                    },
-                    onDragCancel = {
-                        onDragActive(false)
-                        onFineMode(false)
-                    },
-                ) { ch, drag ->
-                    ch.consume()
-                    val pad = 11.dp.toPx()
+                val pad = 11.dp.toPx()
+                val dragSlop = 6.dp.toPx()
+                val thumbTapRadius = 18.dp.toPx()
+                val notchTapRadius = 11.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                    val horizDist = kotlin.math.abs(ch.position.x - size.width * 0.5f)
-                    val fine = horizDist > 46.dp.toPx()
-                    onFineMode(fine)
-                    val nextRaw = if (fine) {
-                        accumVal = (accumVal - (drag.y / usable) * 0.24f).coerceIn(0f, 1f)
-                        accumVal
-                    } else {
-                        val direct = (1f - (ch.position.y - pad) / usable).coerceIn(0f, 1f)
-                        accumVal = direct
-                        direct
+                    val startThumbY = pad + (1f - latestValue.coerceIn(0f, 1f)) * usable
+                    val tappedThumb = kotlin.math.abs(down.position.y - startThumbY) <= thumbTapRadius
+                    val startPos = down.position
+                    var prevPos = down.position
+                    var accumVal = latestValue
+                    var isDragging = false
+
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) {
+                            ch.consume()
+                            if (isDragging) {
+                                onDragActive(false)
+                                onFineMode(false)
+                            } else {
+                                // Pure tap: thumb toggles pin/remove; tapped saved notch removes if active or jumps to it; empty track jumps & shows + Pin pill
+                                val tappedNotch = latestNotches.minByOrNull { n ->
+                                    val ny = pad + (1f - n.coerceIn(0f, 1f)) * usable
+                                    kotlin.math.abs(down.position.y - ny)
+                                }
+                                val tappedNotchDist = tappedNotch?.let { n ->
+                                    val ny = pad + (1f - n.coerceIn(0f, 1f)) * usable
+                                    kotlin.math.abs(down.position.y - ny)
+                                } ?: Float.MAX_VALUE
+                                if (tappedThumb) {
+                                    onDragActive(true)
+                                    onDoubleTapNotch()
+                                    onDragActive(false)
+                                } else if (tappedNotch != null && tappedNotchDist <= notchTapRadius) {
+                                    onDragActive(true)
+                                    if (kotlin.math.abs(latestValue - tappedNotch) <= 0.032f) {
+                                        onDoubleTapNotch()
+                                    } else {
+                                        onNotchSnap()
+                                        onChange(tappedNotch)
+                                    }
+                                    onDragActive(false)
+                                } else {
+                                    val raw = (1f - (down.position.y - pad) / usable).coerceIn(0f, 1f)
+                                    onDragActive(true)
+                                    onChange(applyMagneticSnap(raw))
+                                    onDragActive(false)
+                                }
+                            }
+                            break
+                        }
+                        val moveDist = kotlin.math.hypot(ch.position.x - startPos.x, ch.position.y - startPos.y)
+                        if (!isDragging && moveDist > dragSlop) {
+                            isDragging = true
+                            accumVal = latestValue
+                            onDragActive(true)
+                        }
+                        if (isDragging) {
+                            ch.consume()
+                            val dragDy = ch.position.y - prevPos.y
+                            val horizDist = kotlin.math.abs(ch.position.x - size.width * 0.5f)
+                            val fine = horizDist > 46.dp.toPx()
+                            onFineMode(fine)
+                            val nextRaw = if (fine) {
+                                accumVal = (accumVal - (dragDy / usable) * 0.24f).coerceIn(0f, 1f)
+                                accumVal
+                            } else {
+                                val direct = (1f - (ch.position.y - pad) / usable).coerceIn(0f, 1f)
+                                accumVal = direct
+                                direct
+                            }
+                            onChange(if (fine) nextRaw else applyMagneticSnap(nextRaw))
+                        }
+                        prevPos = ch.position
                     }
-                    onChange(if (fine) nextRaw else applyMagneticSnap(nextRaw))
                 }
             },
         contentAlignment = Alignment.Center,
@@ -3139,6 +3215,7 @@ private fun ScreenshotSizeSlider(
             val usable = (trackH - 4.dp.toPx()).coerceAtLeast(1f)
             val ty = top + 2.dp.toPx() + (1f - clamped) * usable
             val trackBg = if (palette.isDark) Color(0xFF252833) else Color(0xF8FFFFFF)
+            val onSavedNotch = notchNorms.any { kotlin.math.abs(it - clamped) <= 0.032f }
 
             // Subtle drop shadow behind track capsule
             drawRoundRect(
@@ -3180,21 +3257,22 @@ private fun ScreenshotSizeSlider(
             // Saved magnetic memory notches on track edge
             notchNorms.forEach { n ->
                 val ny = top + 2.dp.toPx() + (1f - n.coerceIn(0f, 1f)) * usable
+                val matched = kotlin.math.abs(n - clamped) <= 0.032f
                 drawLine(
-                    color = palette.accent,
-                    start = Offset(x - 3.dp.toPx(), ny),
-                    end = Offset(x + w + 3.dp.toPx(), ny),
-                    strokeWidth = 2.dp.toPx(),
+                    color = if (matched) palette.accent else palette.accent.copy(alpha = 0.78f),
+                    start = Offset(x - if (matched) 5.dp.toPx() else 3.5.dp.toPx(), ny),
+                    end = Offset(x + w + if (matched) 5.dp.toPx() else 3.5.dp.toPx(), ny),
+                    strokeWidth = if (matched) 2.6.dp.toPx() else 2.1.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
             }
 
-            // Crisp circular thumb with shadow + bold #141418 ring
+            // Crisp circular thumb with shadow + bold ring (fills accent when sitting on a saved preset)
             val thumbR = 9.dp.toPx()
             drawCircle(Color(0x22000000), thumbR + 1.dp.toPx(), Offset(size.width / 2f, ty + 1.5.dp.toPx()))
-            drawCircle(Color.White, thumbR, Offset(size.width / 2f, ty))
+            drawCircle(if (onSavedNotch) palette.accent else Color.White, thumbR, Offset(size.width / 2f, ty))
             drawCircle(
-                color = if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418),
+                color = if (onSavedNotch) Color.White else if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418),
                 radius = thumbR,
                 center = Offset(size.width / 2f, ty),
                 style = Stroke(2.2.dp.toPx()),
@@ -3234,50 +3312,87 @@ private fun ScreenshotOpacitySlider(
 
     Box(
         modifier = Modifier
-            .width(34.dp)
+            .width(38.dp)
             .height(132.dp)
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { p ->
-                        val pad = 11.dp.toPx()
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val raw = (1f - (p.y - pad) / usable).coerceIn(0f, 1f)
-                        onChange(applyMagneticSnap(raw))
-                    },
-                    onDoubleTap = { onDoubleTapNotch() },
-                )
-            }
-            .pointerInput(Unit) {
-                var accumVal = latestValue
-                detectDragGestures(
-                    onDragStart = {
-                        accumVal = latestValue
-                        onDragActive(true)
-                    },
-                    onDragEnd = {
-                        onDragActive(false)
-                        onFineMode(false)
-                    },
-                    onDragCancel = {
-                        onDragActive(false)
-                        onFineMode(false)
-                    },
-                ) { ch, drag ->
-                    ch.consume()
-                    val pad = 11.dp.toPx()
+                val pad = 11.dp.toPx()
+                val dragSlop = 6.dp.toPx()
+                val thumbTapRadius = 18.dp.toPx()
+                val notchTapRadius = 11.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                    val horizDist = kotlin.math.abs(ch.position.x - size.width * 0.5f)
-                    val fine = horizDist > 46.dp.toPx()
-                    onFineMode(fine)
-                    val nextRaw = if (fine) {
-                        accumVal = (accumVal - (drag.y / usable) * 0.24f).coerceIn(0f, 1f)
-                        accumVal
-                    } else {
-                        val direct = (1f - (ch.position.y - pad) / usable).coerceIn(0f, 1f)
-                        accumVal = direct
-                        direct
+                    val startThumbY = pad + (1f - latestValue.coerceIn(0f, 1f)) * usable
+                    val tappedThumb = kotlin.math.abs(down.position.y - startThumbY) <= thumbTapRadius
+                    val startPos = down.position
+                    var prevPos = down.position
+                    var accumVal = latestValue
+                    var isDragging = false
+
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) {
+                            ch.consume()
+                            if (isDragging) {
+                                onDragActive(false)
+                                onFineMode(false)
+                            } else {
+                                val tappedNotch = latestNotches.minByOrNull { n ->
+                                    val ny = pad + (1f - n.coerceIn(0f, 1f)) * usable
+                                    kotlin.math.abs(down.position.y - ny)
+                                }
+                                val tappedNotchDist = tappedNotch?.let { n ->
+                                    val ny = pad + (1f - n.coerceIn(0f, 1f)) * usable
+                                    kotlin.math.abs(down.position.y - ny)
+                                } ?: Float.MAX_VALUE
+                                if (tappedThumb) {
+                                    onDragActive(true)
+                                    onDoubleTapNotch()
+                                    onDragActive(false)
+                                } else if (tappedNotch != null && tappedNotchDist <= notchTapRadius) {
+                                    onDragActive(true)
+                                    if (kotlin.math.abs(latestValue - tappedNotch) <= 0.032f) {
+                                        onDoubleTapNotch()
+                                    } else {
+                                        onNotchSnap()
+                                        onChange(tappedNotch)
+                                    }
+                                    onDragActive(false)
+                                } else {
+                                    val raw = (1f - (down.position.y - pad) / usable).coerceIn(0f, 1f)
+                                    onDragActive(true)
+                                    onChange(applyMagneticSnap(raw))
+                                    onDragActive(false)
+                                }
+                            }
+                            break
+                        }
+                        val moveDist = kotlin.math.hypot(ch.position.x - startPos.x, ch.position.y - startPos.y)
+                        if (!isDragging && moveDist > dragSlop) {
+                            isDragging = true
+                            accumVal = latestValue
+                            onDragActive(true)
+                        }
+                        if (isDragging) {
+                            ch.consume()
+                            val dragDy = ch.position.y - prevPos.y
+                            val horizDist = kotlin.math.abs(ch.position.x - size.width * 0.5f)
+                            val fine = horizDist > 46.dp.toPx()
+                            onFineMode(fine)
+                            val nextRaw = if (fine) {
+                                accumVal = (accumVal - (dragDy / usable) * 0.24f).coerceIn(0f, 1f)
+                                accumVal
+                            } else {
+                                val direct = (1f - (ch.position.y - pad) / usable).coerceIn(0f, 1f)
+                                accumVal = direct
+                                direct
+                            }
+                            onChange(if (fine) nextRaw else applyMagneticSnap(nextRaw))
+                        }
+                        prevPos = ch.position
                     }
-                    onChange(if (fine) nextRaw else applyMagneticSnap(nextRaw))
                 }
             },
         contentAlignment = Alignment.Center,
@@ -3356,23 +3471,25 @@ private fun ScreenshotOpacitySlider(
             )
 
             // Saved magnetic memory notches on track edge
+            val onSavedNotch = notchNorms.any { kotlin.math.abs(it - clamped) <= 0.032f }
             notchNorms.forEach { n ->
                 val ny = top + 2.dp.toPx() + (1f - n.coerceIn(0f, 1f)) * usable
+                val matched = kotlin.math.abs(n - clamped) <= 0.032f
                 drawLine(
-                    color = palette.accent,
-                    start = Offset(x - 3.dp.toPx(), ny),
-                    end = Offset(x + w + 3.dp.toPx(), ny),
-                    strokeWidth = 2.dp.toPx(),
+                    color = if (matched) palette.accent else palette.accent.copy(alpha = 0.78f),
+                    start = Offset(x - if (matched) 5.dp.toPx() else 3.5.dp.toPx(), ny),
+                    end = Offset(x + w + if (matched) 5.dp.toPx() else 3.5.dp.toPx(), ny),
+                    strokeWidth = if (matched) 2.6.dp.toPx() else 2.1.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
             }
 
-            // Crisp circular thumb with shadow + bold #141418 ring
+            // Crisp circular thumb with shadow + bold ring (fills accent when sitting on a saved preset)
             val thumbR = 9.dp.toPx()
             drawCircle(Color(0x22000000), thumbR + 1.dp.toPx(), Offset(size.width / 2f, ty + 1.5.dp.toPx()))
-            drawCircle(Color.White, thumbR, Offset(size.width / 2f, ty))
+            drawCircle(if (onSavedNotch) palette.accent else Color.White, thumbR, Offset(size.width / 2f, ty))
             drawCircle(
-                color = if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418),
+                color = if (onSavedNotch) Color.White else if (palette.isDark) Color(0xFFF5F6F8) else Color(0xFF141418),
                 radius = thumbR,
                 center = Offset(size.width / 2f, ty),
                 style = Stroke(2.2.dp.toPx()),

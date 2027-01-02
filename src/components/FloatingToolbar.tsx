@@ -1226,12 +1226,73 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           )}
 
           <div className={`relative flex ${isDockVertical ? 'flex-row items-center' : 'flex-col items-center'}`}>
-            {/* Subtle Quick-Brushes Toggle Handle (tap or swipe dock to pop Favorites & Recents) */}
+            {/* Interactive Quick-Brushes Grip Handle (tap or drag up/down to toggle Favorites & Recents) */}
             {!layoutEditMode && onQuickSelectBrush && onQuickSelectCustomBrush && (
               <button
                 type="button"
-                onPointerDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                  dockSwipeRef.current = {
+                    pointerId: e.pointerId,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    triggered: false,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const sw = dockSwipeRef.current;
+                  if (!sw || sw.pointerId !== e.pointerId || sw.triggered) return;
+                  e.stopPropagation();
+                  const dx = e.clientX - sw.startX;
+                  const dy = e.clientY - sw.startY;
+                  const pullOpen = isDockVertical
+                    ? isDockRightEdge
+                      ? dx < -14
+                      : dx > 14
+                    : dy < -14;
+                  const pushClose = isDockVertical
+                    ? isDockRightEdge
+                      ? dx > 14
+                      : dx < -14
+                    : dy > 14;
+                  if (pullOpen && !quickBrushesOpen) {
+                    sw.triggered = true;
+                    setQuickColorsOpen(false);
+                    setValueRampOpen(false);
+                    setQuickBrushesOpen(true);
+                  } else if (pushClose && quickBrushesOpen) {
+                    sw.triggered = true;
+                    setQuickBrushesOpen(false);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  const sw = dockSwipeRef.current;
+                  if (!sw || sw.pointerId !== e.pointerId) return;
+                  e.stopPropagation();
+                  dockSwipeRef.current = null;
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  if (!sw.triggered) {
+                    setQuickColorsOpen(false);
+                    setValueRampOpen(false);
+                    setQuickBrushesOpen((prev) => !prev);
+                  }
+                }}
+                onPointerCancel={() => {
+                  dockSwipeRef.current = null;
+                }}
                 onClick={(e) => {
+                  if (e.detail !== 0) return;
                   e.stopPropagation();
                   setQuickColorsOpen(false);
                   setValueRampOpen(false);
@@ -1243,17 +1304,17 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                     : 'Open favorite and recent brushes'
                 }
                 aria-expanded={quickBrushesOpen}
-                title="Favorites & Recents (tap or swipe dock)"
+                title="Drag or tap for favorite & recent brushes"
                 className={`${
                   isDockVertical
                     ? isDockRightEdge
-                      ? 'order-first -mr-0.5 w-5 h-11'
-                      : 'order-last -ml-0.5 w-5 h-11'
-                    : 'w-12 h-4 -mb-0.5'
-                } flex items-center justify-center rounded-full text-[#141418]/70 hover:text-[#141418] hover:bg-black/5 active:scale-90 transition touch-manipulation`}
+                      ? 'order-first mr-0.5 w-7 h-14'
+                      : 'order-last ml-0.5 w-7 h-14'
+                    : 'w-16 h-6 mb-0.5'
+                } flex items-center justify-center gap-1 rounded-full bg-white/85 border border-black/10 shadow-[0_2px_8px_rgba(20,20,24,0.12)] text-[#141418]/80 hover:text-[#141418] hover:bg-white active:scale-95 transition touch-none cursor-grab active:cursor-grabbing`}
               >
                 <ChevronUp
-                  className={`w-3.5 h-3.5 pointer-events-none transition-transform duration-150 drop-shadow-[0_0_2px_rgba(255,255,255,0.98)] ${
+                  className={`w-3.5 h-3.5 pointer-events-none transition-transform duration-150 ${
                     isDockVertical
                       ? isDockRightEdge
                         ? quickBrushesOpen
@@ -1617,25 +1678,25 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                   aria-label={hasWetPaint ? 'Dry wet water on paper' : 'Dry paper'}
                   title={
                     hasWetPaint
-                      ? 'Dry wet water and watercolor wash on the paper'
-                      : 'Paper is dry — tap to dry after painting with water'
+                      ? 'Dry Paper — locks wet watercolor wash in place'
+                      : 'Paper is dry'
                   }
                   className={`h-10 ${
-                    hasWetPaint && !isDockVertical ? 'px-3 gap-1.5' : 'w-10'
+                    !isDockVertical ? 'px-3 gap-1.5' : 'w-10'
                   } shrink-0 flex items-center justify-center rounded-full border shadow-[0_6px_20px_rgba(20,20,24,0.16)] active:scale-90 transition-transform duration-150 touch-manipulation focus:outline-none ${
                     hasWetPaint
-                      ? 'bg-[#EFF6FF] border-[#2563EB]/50 text-[#1D4ED8] hover:bg-[#DBEAFE] ring-1 ring-[#2563EB]/20'
-                      : 'bg-white/98 border-black/12 text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EFF6FF]'
+                      ? 'bg-[#EFF6FF] border-[#2563EB]/55 text-[#1D4ED8] hover:bg-[#DBEAFE] ring-1 ring-[#2563EB]/20'
+                      : 'bg-white/98 border-black/12 text-[#52525E] hover:text-[#141418] hover:bg-[#F4F5F7]'
                   }`}
                 >
                   <Droplet
-                    className={`w-[17px] h-[17px] shrink-0 pointer-events-none ${
-                      hasWetPaint ? 'fill-[#2563EB]/35' : 'fill-[#2563EB]/15'
+                    className={`w-[16px] h-[16px] shrink-0 pointer-events-none ${
+                      hasWetPaint ? 'fill-[#2563EB]/35 text-[#2563EB]' : 'fill-transparent'
                     }`}
                   />
-                  {hasWetPaint && !isDockVertical && (
-                    <span className="text-[11.5px] font-semibold tracking-tight leading-none pointer-events-none">
-                      Dry
+                  {!isDockVertical && (
+                    <span className="text-[11px] font-semibold tracking-tight leading-none pointer-events-none whitespace-nowrap">
+                      {hasWetPaint ? 'Dry Paper' : 'Dry'}
                     </span>
                   )}
                 </button>

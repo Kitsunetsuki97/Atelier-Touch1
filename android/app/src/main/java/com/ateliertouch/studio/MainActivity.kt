@@ -143,6 +143,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var lastAngle = 0f
     private var pinchStartMs = 0L
     private var pinchStartSpan = 0f
+    private var pinchStartAngle = 0f
+    private var pinchStartMidX = 0f
+    private var pinchStartMidY = 0f
+    private var pinchScaleUnlocked = false
+    private var pinchRotationUnlocked = false
     private var pinchSnappedFit = false
     private var hasPreQuickPinchView = false
     private var prePinchZoom = 1f
@@ -156,7 +161,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var multiTapMoved = false
     private var multiTapStartX0 = 0f
     private var multiTapStartY0 = 0f
-    private var multiTapSlopPx = 36f
+    private var multiTapStartX1 = 0f
+    private var multiTapStartY1 = 0f
+    private var multiTapHasP1 = false
+    private var multiTapSlopPx = 28f
 
     // 1-finger touch-and-hold eyedropper + hold-at-end QuickShape + dock double-tap alternate brush size memory
     private var touchHoldEyedropperRunnable: Runnable? = null
@@ -1202,6 +1210,13 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     multiTapMoved = false
                     multiTapStartX0 = event.getX(0)
                     multiTapStartY0 = event.getY(0)
+                    if (event.pointerCount >= 2) {
+                        multiTapStartX1 = event.getX(1)
+                        multiTapStartY1 = event.getY(1)
+                        multiTapHasP1 = true
+                    } else {
+                        multiTapHasP1 = false
+                    }
                 }
                 multiTapMaxPointers = maxOf(multiTapMaxPointers, event.pointerCount)
             }
@@ -1216,7 +1231,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         finishActiveStroke()
                     }
                 }
-                if (hypot(event.getX(0) - multiTapStartX0, event.getY(0) - multiTapStartY0) > multiTapSlopPx) {
+                val tapSlop = (13f * resources.displayMetrics.density).coerceAtLeast(18f)
+                if (hypot(event.getX(0) - multiTapStartX0, event.getY(0) - multiTapStartY0) > tapSlop) {
+                    multiTapMoved = true
+                }
+                if (multiTapHasP1 && hypot(event.getX(1) - multiTapStartX1, event.getY(1) - multiTapStartY1) > tapSlop) {
                     multiTapMoved = true
                 }
                 if (event.pointerCount == 2) {
@@ -1790,7 +1809,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 }
                 if (actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2 && !multiTapMoved) {
                     val elapsed = event.eventTime - multiTapStartMs
-                    if (elapsed in 1..320) {
+                    if (elapsed in 1..235) {
                         when {
                             multiTapMaxPointers == 2 -> performUndo(view)
                             multiTapMaxPointers == 3 -> performRedo(view)
@@ -2079,6 +2098,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             lastMidX = midX; lastMidY = midY; lastSpan = span; lastAngle = angle
             pinchStartMs = event.eventTime
             pinchStartSpan = span
+            pinchStartAngle = angle
+            pinchStartMidX = midX
+            pinchStartMidY = midY
+            pinchScaleUnlocked = false
+            pinchRotationUnlocked = false
             pinchSnappedFit = false
             rawRotationRad = rotationRad
             snappedCardinalDeg = Int.MIN_VALUE
@@ -2089,10 +2113,24 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
         val cur = uiState.value
         val elapsedPinch = event.eventTime - pinchStartMs
+        val density = resources.displayMetrics.density
+        val totalPanDist = hypot(midX - pinchStartMidX, midY - pinchStartMidY)
+        val totalSpanDrift = kotlin.math.abs(span - pinchStartSpan) / pinchStartSpan.coerceAtLeast(1f)
+        val totalSpanPx = kotlin.math.abs(span - pinchStartSpan)
+        var totalTwistRad = angle - pinchStartAngle
+        while (totalTwistRad > PI.toFloat()) totalTwistRad -= (2.0 * PI).toFloat()
+        while (totalTwistRad < -PI.toFloat()) totalTwistRad += (2.0 * PI).toFloat()
+        val absTotalTwistDeg = kotlin.math.abs(Math.toDegrees(totalTwistRad.toDouble())).toFloat()
+
+        // Immediately suppress 2-finger Undo/Redo once any intentional pan, zoom, or twist begins
+        if (totalPanDist > 10f * density || totalSpanDrift > 0.035f || totalSpanPx > 10f * density || absTotalTwistDeg > 5.0f) {
+            multiTapMoved = true
+        }
 
         // Webapp/Procreate Quick-Pinch In -> Snap cleanly to Fit Screen (and remember prior view!)
         if (!cur.lockZoom && elapsedPinch in 1..270 && pinchStartSpan > 90f && span < pinchStartSpan * 0.62f) {
             pinchSnappedFit = true
+            multiTapMoved = true
             prePinchZoom = zoom
             prePinchPanX = panX
             prePinchPanY = panY
@@ -2107,6 +2145,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         // Reverse Quick-Pinch Out -> Return to Exact Previous Zoom/Pan/Rotation View!
         if (!cur.lockZoom && hasPreQuickPinchView && elapsedPinch in 1..280 && pinchStartSpan < 260f && span > pinchStartSpan * 1.48f) {
             pinchSnappedFit = true
+            multiTapMoved = true
             zoom = prePinchZoom
             panX = prePinchPanX
             panY = prePinchPanY
@@ -2122,7 +2161,22 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             return
         }
 
-        val scaleFactor = if (cur.lockZoom) 1f else (span / lastSpan)
+        // Independent deadzones prevent accidental canvas tilt during zoom and accidental zoom during twist
+        val scaleDeadzoneRatio = if (pinchRotationUnlocked) 0.11f else 0.045f
+        val scaleDeadzonePx = (if (pinchRotationUnlocked) 18f else 9f) * density
+        if (!cur.lockZoom && !pinchScaleUnlocked && (totalSpanDrift > scaleDeadzoneRatio || totalSpanPx > scaleDeadzonePx)) {
+            pinchScaleUnlocked = true
+            multiTapMoved = true
+        }
+        val rotDeadzoneDeg = if (pinchScaleUnlocked) 18.0f else 13.5f
+        var justUnlockedRot = false
+        if (!cur.lockRotation && !pinchRotationUnlocked && absTotalTwistDeg > rotDeadzoneDeg) {
+            pinchRotationUnlocked = true
+            justUnlockedRot = true
+            multiTapMoved = true
+        }
+
+        val scaleFactor = if (cur.lockZoom || !pinchScaleUnlocked) 1f else (span / lastSpan)
         val newZoom = (zoom * scaleFactor).coerceIn(0.08f, 12f)
         val actualScale = newZoom / zoom
         panX += (midX - lastMidX)
@@ -2132,8 +2186,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         panX -= dx * (actualScale - 1f)
         panY -= dy * (actualScale - 1f)
         zoom = newZoom
-        if (!cur.lockRotation) {
-            var deltaAngle = angle - lastAngle
+        if (!cur.lockRotation && pinchRotationUnlocked) {
+            var deltaAngle = if (justUnlockedRot) 0f else (angle - lastAngle)
             if (deltaAngle > PI.toFloat()) deltaAngle -= (2.0 * PI).toFloat()
             if (deltaAngle < -PI.toFloat()) deltaAngle += (2.0 * PI).toFloat()
             rawRotationRad += deltaAngle
@@ -2141,11 +2195,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             val rawDegWrap = Math.toDegrees(rawRotationRad.toDouble()) % 360.0
             val normRawDeg = (if (rawDegWrap > 180.0) rawDegWrap - 360.0 else if (rawDegWrap < -180.0) rawDegWrap + 360.0 else rawDegWrap).toFloat()
 
-            // Magnetic snap to cardinal angles (0°, ±90°, ±180°) within ±4.2° with subtle haptic click
+            // Magnetic snap to cardinal angles (0°, ±90°, ±180°) within ±4.5° with subtle haptic click
             val cardinals = intArrayOf(0, 90, -90, 180, -180)
             var matchedCardinal = Int.MIN_VALUE
             for (c in cardinals) {
-                if (kotlin.math.abs(normRawDeg - c) <= 4.2f) {
+                if (kotlin.math.abs(normRawDeg - c) <= 4.5f) {
                     matchedCardinal = c
                     break
                 }
