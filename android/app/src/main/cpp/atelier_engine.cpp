@@ -1715,6 +1715,22 @@ int32_t AtelierEngine::moveStroke(
     const bool useSpline = (stroke_.histCount >= 4);
     const float p1x = stroke_.histX[1], p2x = stroke_.histX[2], p3x = stroke_.histX[3];
     const float p1y = stroke_.histY[1], p2y = stroke_.histY[2], p3y = stroke_.histY[3];
+    // Corner-angle guard: keep sharp corners & rapid zig-zag hatching crisp instead of looping outward
+    float splineWeight = 0.0f;
+    if (useSpline) {
+        const float prevDx = p2x - p1x;
+        const float prevDy = p2y - p1y;
+        const float curDx = p3x - p2x;
+        const float curDy = p3y - p2y;
+        const float prevLen = std::hypot(prevDx, prevDy);
+        const float curLen = std::hypot(curDx, curDy);
+        if (prevLen > 0.25f && curLen > 0.25f) {
+            const float align = (prevDx * curDx + prevDy * curDy) / (prevLen * curLen);
+            if (align > 0.12f) {
+                splineWeight = clampf((align - 0.12f) / 0.72f, 0.0f, 1.0f) * 0.60f;
+            }
+        }
+    }
 
     // Smooth Hermite entry-taper ramp over initial stroke length so tapered inks/pencils start crisp, never stubby
     const float entryTaperLen = (brushParams_.taper > 0.06f &&
@@ -1733,14 +1749,14 @@ int32_t AtelierEngine::moveStroke(
         const float t = clampf(sampleAlong * invDist, 0.0f, 1.0f);
         float px = startX + dx * t;
         float py = startY + dy * t;
-        if (useSpline) {
-            // Blend Catmull-Rom curve over the current [p2 -> p3] span using mirrored phantom endpoint
+        if (splineWeight > 0.01f) {
+            // Blend Catmull-Rom curve over smooth spans only (0 weight on sharp turns)
             const float ghostX = p3x + (p3x - p2x);
             const float ghostY = p3y + (p3y - p2y);
             const float crX = evalCatmullRom(p1x, p2x, p3x, ghostX, t);
             const float crY = evalCatmullRom(p1y, p2y, p3y, ghostY, t);
-            px = px * 0.35f + crX * 0.65f;
-            py = py * 0.35f + crY * 0.65f;
+            px = px * (1.0f - splineWeight) + crX * splineWeight;
+            py = py * (1.0f - splineWeight) + crY * splineWeight;
         }
         const float pp = startP + (nextP - startP) * t;
         const float tt = startTilt + (nextTilt - startTilt) * t;
@@ -1805,16 +1821,19 @@ void AtelierEngine::endStroke() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!stroke_.active && pendingStrokeDeltas_.empty()) return;
     if (Layer* layer = findLayerLocked(stroke_.layerId)) {
-        // Finish-stroke graceful exit taper along exit tangent (guarded for single-tap dots & discrete stamp brushes)
+        // Finish-stroke velocity-gated exit taper (triggers on intentional flicks, never shoots spikes on deliberate stops)
         const float speed = std::hypot(stroke_.lastVelX, stroke_.lastVelY);
-        if (stroke_.active && stroke_.dabCount >= 2 && brushParams_.taper > 0.08f && speed > 0.16f &&
+        if (stroke_.active && stroke_.dabCount >= 2 && brushParams_.taper > 0.08f && speed > 0.42f &&
+            stroke_.strokeDist > std::max(4.0f, stroke_.baseSize * 0.45f) &&
             stroke_.spacing < 0.26f &&
             stroke_.mode != BrushMode::Eraser && stroke_.mode != BrushMode::Smudge &&
             stroke_.mode != BrushMode::ClearWater && stroke_.mode != BrushMode::WaterLift &&
             stroke_.mode != BrushMode::Splatter) {
             const float nx = stroke_.lastVelX / speed;
             const float ny = stroke_.lastVelY / speed;
-            const float tailLen = clampf(speed * 15.0f * brushParams_.taper, 2.0f, stroke_.baseSize * 2.4f);
+            const float flickNorm = clampf((speed - 0.42f) / 1.35f, 0.0f, 1.0f);
+            const float maxTailCap = std::min(28.0f, std::min(stroke_.baseSize * 1.15f, stroke_.strokeDist * 0.30f));
+            const float tailLen = clampf(flickNorm * stroke_.baseSize * 1.15f * brushParams_.taper, 1.5f, std::max(1.5f, maxTailCap));
             const int32_t tailSteps = clampi(static_cast<int32_t>(std::ceil(tailLen / std::max(0.85f, stroke_.baseSize * 0.16f))), 2, 10);
             const uint8_t srcR = static_cast<uint8_t>((stroke_.argb >> 16) & 0xFFu);
             const uint8_t srcG = static_cast<uint8_t>((stroke_.argb >> 8) & 0xFFu);

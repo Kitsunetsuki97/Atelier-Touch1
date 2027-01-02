@@ -372,16 +372,8 @@ fun ToolDynamicsPopover(
                                 LabeledSlider("Spacing", "${(brush.spacing * 100f).roundToInt()}%", brush.spacing, 0.04f..0.85f, palette, { onUpdateBrush(brush.copy(spacing = it)) })
                                 LabeledSlider("Taper", "${(brush.taper * 100f).roundToInt()}%", brush.taper, 0f..1f, palette, { onUpdateBrush(brush.copy(taper = it)) })
 
-                                // Dedicated StreamLine & Stabilization Card for Ultra-Smooth Ink Lines
-                                var streamlineAmt by remember { mutableFloatStateOf(state.snapshot.stabilizer.coerceIn(0f, 1f)) }
-                                var stabilizationAmt by remember { mutableFloatStateOf((state.snapshot.stabilizer * 0.85f).coerceIn(0f, 1f)) }
-                                LaunchedEffect(state.snapshot.stabilizer) {
-                                    val expected = (streamlineAmt * 0.60f + stabilizationAmt * 0.40f).coerceIn(0f, 0.95f)
-                                    if (kotlin.math.abs(expected - state.snapshot.stabilizer) > 0.04f) {
-                                        streamlineAmt = state.snapshot.stabilizer.coerceIn(0f, 1f)
-                                        stabilizationAmt = (state.snapshot.stabilizer * 0.85f).coerceIn(0f, 1f)
-                                    }
-                                }
+                                // Direct 1:1 Stroke Stabilization Card (no conflicting duplicate sliders)
+                                val currentStab = state.snapshot.stabilizer.coerceIn(0f, 0.95f)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -397,58 +389,54 @@ fun ToolDynamicsPopover(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("StreamLine & Stabilization", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                            Text("Ultra-smooth ink curves & tremor damping", fontSize = 9.sp, color = palette.textSecondary)
+                                            Text("Stroke Stabilization", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                            Text("Smooths curves & reduces hand jitter", fontSize = 9.sp, color = palette.textSecondary)
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            val isUltraInk = streamlineAmt >= 0.72f && stabilizationAmt >= 0.60f
+                                        Text(
+                                            text = if (currentStab <= 0.01f) "Off" else "${(currentStab * 100f).roundToInt()}%",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (currentStab <= 0.01f) palette.textSecondary else palette.accent,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        val stabPresets = listOf(
+                                            "Off" to 0f,
+                                            "Sketch" to 0.22f,
+                                            "Clean Ink" to 0.55f,
+                                            "Ultra Ink" to 0.82f,
+                                        )
+                                        stabPresets.forEach { (label, targetVal) ->
+                                            val isSelected = if (targetVal == 0f) {
+                                                currentStab <= 0.04f
+                                            } else {
+                                                kotlin.math.abs(currentStab - targetVal) <= 0.08f
+                                            }
                                             StudioChip(
-                                                label = "Ultra Ink",
-                                                selected = isUltraInk,
+                                                label = label,
+                                                selected = isSelected,
                                                 palette = palette,
                                                 onClick = {
-                                                    streamlineAmt = 0.84f
-                                                    stabilizationAmt = 0.76f
-                                                    onSetStabilizer((streamlineAmt * 0.60f + stabilizationAmt * 0.40f).coerceIn(0f, 0.95f))
-                                                    onUpdateBrush(brush.copy(spacing = brush.spacing.coerceAtMost(0.08f)))
+                                                    onSetStabilizer(targetVal)
+                                                    if (targetVal >= 0.75f) {
+                                                        onUpdateBrush(brush.copy(spacing = brush.spacing.coerceAtMost(0.08f)))
+                                                    }
                                                 },
-                                                modifier = Modifier,
+                                                modifier = Modifier.weight(1f),
                                             )
-                                            if (state.snapshot.stabilizer > 0.01f) {
-                                                StudioChip(
-                                                    label = "Off",
-                                                    selected = false,
-                                                    palette = palette,
-                                                    onClick = {
-                                                        streamlineAmt = 0f
-                                                        stabilizationAmt = 0f
-                                                        onSetStabilizer(0f)
-                                                    },
-                                                    modifier = Modifier,
-                                                )
-                                            }
                                         }
                                     }
                                     LabeledSlider(
                                         label = "StreamLine",
-                                        valueText = "${(streamlineAmt * 100f).roundToInt()}%",
-                                        value = streamlineAmt,
-                                        range = 0f..1f,
-                                        palette = palette,
-                                        onValueChange = { nextStream ->
-                                            streamlineAmt = nextStream
-                                            onSetStabilizer((nextStream * 0.60f + stabilizationAmt * 0.40f).coerceIn(0f, 0.95f))
-                                        },
-                                    )
-                                    LabeledSlider(
-                                        label = "Stabilization",
-                                        valueText = "${(stabilizationAmt * 100f).roundToInt()}%",
-                                        value = stabilizationAmt,
-                                        range = 0f..1f,
+                                        valueText = "${(currentStab * 100f).roundToInt()}%",
+                                        value = currentStab,
+                                        range = 0f..0.95f,
                                         palette = palette,
                                         onValueChange = { nextStab ->
-                                            stabilizationAmt = nextStab
-                                            onSetStabilizer((streamlineAmt * 0.60f + nextStab * 0.40f).coerceIn(0f, 0.95f))
+                                            onSetStabilizer(nextStab.coerceIn(0f, 0.95f))
                                         },
                                     )
                                 }

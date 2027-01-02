@@ -21,6 +21,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -165,6 +166,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var multiTapStartY1 = 0f
     private var multiTapHasP1 = false
     private var multiTapSlopPx = 28f
+    private var twoFingerGestureCommitted = false
+    private var lastMultiTapActionMs = 0L
 
     // 1-finger touch-and-hold eyedropper + hold-at-end QuickShape + dock double-tap alternate brush size memory
     private var touchHoldEyedropperRunnable: Runnable? = null
@@ -631,7 +634,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     onToggleColorPopover = {
                         uiState.update {
                             val next = !it.showColorPopover
-                            it.copy(showColorPopover = next, showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover)
+                            it.copy(
+                                showColorPopover = next,
+                                showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover,
+                                showRightDrawer = if (next) false else it.showRightDrawer,
+                                showQuickColors = if (next) false else it.showQuickColors,
+                                showValueRamp = if (next) false else it.showValueRamp,
+                                showTopMenuDrop = if (next) false else it.showTopMenuDrop,
+                            )
                         }
                     },
                     onSetFillTolerance = { tol -> uiState.update { it.copy(fillTolerance = tol) } },
@@ -696,7 +706,17 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                     onToggleRightDrawer = {
                         performSubtleHaptic(this)
                         glHandler.post { emitSnapshot() }
-                        uiState.update { it.copy(showRightDrawer = !it.showRightDrawer, showColorPopover = false) }
+                        uiState.update {
+                            val next = !it.showRightDrawer
+                            it.copy(
+                                showRightDrawer = next,
+                                showColorPopover = if (next) false else it.showColorPopover,
+                                showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover,
+                                showQuickColors = if (next) false else it.showQuickColors,
+                                showValueRamp = if (next) false else it.showValueRamp,
+                                showTopMenuDrop = if (next) false else it.showTopMenuDrop,
+                            )
+                        }
                     },
                     onSelectDrawerTab = { tab -> uiState.update { it.copy(drawerTab = tab) } },
                     onSetActiveLayer = { lid -> glHandler.post { bridge.setActiveLayer(lid); emitSnapshot() } },
@@ -1077,26 +1097,9 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (dismissTopOverlay()) return
                 val cur = uiState.value
                 when {
-                    cur.showSplash -> uiState.update { it.copy(showSplash = false) }
-                    cur.availableUpdate != null && !cur.updateBannerDismissed -> dismissUpdateBanner()
-                    cur.pendingWatchFiles.isNotEmpty() && !cur.watchPromptDismissed ->
-                        uiState.update { it.copy(watchPromptDismissed = true) }
-                    cur.showTopMenuDrop -> uiState.update { it.copy(showTopMenuDrop = false) }
-                    cur.showQuickColors || cur.showValueRamp ->
-                        uiState.update { it.copy(showQuickColors = false, showValueRamp = false) }
-                    cur.activeModal != ActiveModal.NONE -> uiState.update { it.copy(activeModal = ActiveModal.NONE) }
-                    cur.showToolDynamicsPopover -> uiState.update { it.copy(showToolDynamicsPopover = false) }
-                    cur.showColorPopover -> uiState.update { it.copy(showColorPopover = false) }
-                    cur.showRightDrawer -> uiState.update { it.copy(showRightDrawer = false) }
-                    cur.textDraft.active -> uiState.update { it.copy(textDraft = it.textDraft.copy(active = false)) }
-                    cur.transformDraft.active -> uiState.update {
-                        it.copy(toolMode = ToolMode.BRUSH, transformDraft = TransformDraftState())
-                    }
-                    cur.layoutConfig.showQuickBrushStrip -> uiState.update {
-                        it.copy(layoutConfig = it.layoutConfig.copy(showQuickBrushStrip = false))
-                    }
                     cur.layoutConfig.showPencilCase -> uiState.update {
                         it.copy(layoutConfig = it.layoutConfig.copy(showPencilCase = false))
                     }
@@ -1196,18 +1199,114 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun hasBlockingOverlay(cur: StudioUiState): Boolean =
+        cur.showSplash ||
+            (cur.availableUpdate != null && !cur.updateBannerDismissed) ||
+            (cur.pendingWatchFiles.isNotEmpty() && !cur.watchPromptDismissed) ||
+            cur.showTopMenuDrop ||
+            cur.showQuickColors ||
+            cur.showValueRamp ||
+            cur.activeModal != ActiveModal.NONE ||
+            cur.showToolDynamicsPopover ||
+            cur.showColorPopover ||
+            cur.showRightDrawer ||
+            cur.textDraft.active ||
+            cur.transformDraft.active ||
+            cur.layoutConfig.showQuickBrushStrip
+
+    /**
+     * Unified Priority #1 overlay dismissal (shared by outside-canvas taps, Android Back, and Escape).
+     * Returns true if a top overlay/popover/sheet was dismissed.
+     */
+    private fun dismissTopOverlay(): Boolean {
+        val cur = uiState.value
+        return when {
+            cur.showSplash -> { uiState.update { it.copy(showSplash = false) }; true }
+            cur.availableUpdate != null && !cur.updateBannerDismissed -> { dismissUpdateBanner(); true }
+            cur.pendingWatchFiles.isNotEmpty() && !cur.watchPromptDismissed -> {
+                uiState.update { it.copy(watchPromptDismissed = true) }; true
+            }
+            cur.showTopMenuDrop -> { uiState.update { it.copy(showTopMenuDrop = false) }; true }
+            cur.showQuickColors || cur.showValueRamp -> {
+                uiState.update { it.copy(showQuickColors = false, showValueRamp = false) }; true
+            }
+            cur.activeModal != ActiveModal.NONE -> {
+                uiState.update { it.copy(activeModal = ActiveModal.NONE) }; true
+            }
+            cur.showToolDynamicsPopover -> {
+                uiState.update { it.copy(showToolDynamicsPopover = false) }; true
+            }
+            cur.showColorPopover -> { uiState.update { it.copy(showColorPopover = false) }; true }
+            cur.showRightDrawer -> { uiState.update { it.copy(showRightDrawer = false) }; true }
+            cur.textDraft.active -> {
+                uiState.update { it.copy(textDraft = it.textDraft.copy(active = false)) }; true
+            }
+            cur.transformDraft.active -> {
+                uiState.update { it.copy(toolMode = ToolMode.BRUSH, transformDraft = TransformDraftState()) }; true
+            }
+            cur.layoutConfig.showQuickBrushStrip -> {
+                uiState.update { it.copy(layoutConfig = it.layoutConfig.copy(showQuickBrushStrip = false)) }; true
+            }
+            else -> false
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (dismissTopOverlay()) return true
+        }
+        // Disable canvas shortcuts whenever any overlay, popover, or modal is open
+        if (hasBlockingOverlay(uiState.value)) {
+            return super.onKeyDown(keyCode, event)
+        }
+        if (event.isCtrlPressed || event.isMetaPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_Z -> {
+                    if (event.isShiftPressed) performRedo(surfaceView) else performUndo(surfaceView)
+                    return true
+                }
+                KeyEvent.KEYCODE_Y -> {
+                    performRedo(surfaceView)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     private fun handleCanvasTouch(view: View, event: MotionEvent): Boolean {
         val actionMasked = event.actionMasked
         val actionIndex = event.actionIndex
 
+        // GestureArbitrator Priority #1: swallowed sequences (dismissed overlay / palm / post-pinch tail)
+        // never leak into multi-touch Undo, pinch-zoom, or stray canvas dots.
+        if (swallowTouchUntilUp && actionMasked != MotionEvent.ACTION_DOWN) {
+            if (actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
+                swallowTouchUntilUp = false
+                multiTapMaxPointers = 0
+                multiTapMoved = false
+                twoFingerActive = false
+                twoFingerGestureCommitted = false
+                strokeIsStylus = false
+                strokePointerId = MotionEvent.INVALID_POINTER_ID
+            }
+            return true
+        }
+
+        // GestureArbitrator Priority #2 vs #3: active stylus wins over touch; otherwise arbitrate multi-touch
         if (!strokeIsStylus) {
             if (actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                if (hasBlockingOverlay(uiState.value)) {
+                    dismissTopOverlay()
+                    swallowTouchUntilUp = true
+                    return true
+                }
                 cancelTouchHoldEyedropper()
                 cancelQuickShapeHold()
-                swallowTouchUntilUp = false
                 if (multiTapMaxPointers == 0) {
                     multiTapStartMs = event.eventTime
                     multiTapMoved = false
+                    twoFingerGestureCommitted = false
                     multiTapStartX0 = event.getX(0)
                     multiTapStartY0 = event.getY(0)
                     if (event.pointerCount >= 2) {
@@ -1225,7 +1324,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 cancelQuickShapeHold()
                 if (strokeActive) {
                     val elapsedStroke = event.eventTime - strokeStartMs
-                    if (!strokeMovedBeyondSlop && elapsedStroke in 0..190L) {
+                    if (!strokeMovedBeyondSlop && elapsedStroke in 0..160L) {
                         cancelStrayFingerStroke()
                     } else {
                         finishActiveStroke()
@@ -1234,9 +1333,11 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val tapSlop = (13f * resources.displayMetrics.density).coerceAtLeast(18f)
                 if (hypot(event.getX(0) - multiTapStartX0, event.getY(0) - multiTapStartY0) > tapSlop) {
                     multiTapMoved = true
+                    twoFingerGestureCommitted = true
                 }
                 if (multiTapHasP1 && hypot(event.getX(1) - multiTapStartX1, event.getY(1) - multiTapStartY1) > tapSlop) {
                     multiTapMoved = true
+                    twoFingerGestureCommitted = true
                 }
                 if (event.pointerCount == 2) {
                     handleTwoFingerTransform(event)
@@ -1248,26 +1349,8 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         when (actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val cur = uiState.value
-                if (
-                    cur.showColorPopover ||
-                    cur.showTopMenuDrop ||
-                    cur.showQuickColors ||
-                    cur.showValueRamp ||
-                    cur.showToolDynamicsPopover ||
-                    cur.showRightDrawer ||
-                    cur.layoutConfig.showQuickBrushStrip
-                ) {
-                    uiState.update {
-                        it.copy(
-                            showColorPopover = false,
-                            showTopMenuDrop = false,
-                            showQuickColors = false,
-                            showValueRamp = false,
-                            showToolDynamicsPopover = false,
-                            showRightDrawer = false,
-                            layoutConfig = it.layoutConfig.copy(showQuickBrushStrip = false),
-                        )
-                    }
+                if (hasBlockingOverlay(cur)) {
+                    dismissTopOverlay()
                     swallowTouchUntilUp = true
                     return true
                 }
@@ -1275,6 +1358,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 multiTapMaxPointers = 0
                 multiTapMoved = false
                 twoFingerActive = false
+                twoFingerGestureCommitted = false
 
                 // 1-Finger Pan Mode (Single-Touch Companion Move toggle)
                 if (cur.singleTouchPanMode) {
@@ -1807,16 +1891,24 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                         )
                     }
                 }
-                if (actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2 && !multiTapMoved) {
+                if (
+                    actionMasked == MotionEvent.ACTION_UP &&
+                    multiTapMaxPointers >= 2 &&
+                    !multiTapMoved &&
+                    !twoFingerGestureCommitted &&
+                    !hasBlockingOverlay(uiState.value)
+                ) {
                     val elapsed = event.eventTime - multiTapStartMs
-                    if (elapsed in 1..235) {
+                    val sinceLastTapAction = event.eventTime - lastMultiTapActionMs
+                    if (elapsed in 1..235 && sinceLastTapAction >= 260L) {
+                        lastMultiTapActionMs = event.eventTime
                         when {
                             multiTapMaxPointers == 2 -> performUndo(view)
                             multiTapMaxPointers == 3 -> performRedo(view)
                             multiTapMaxPointers >= 4 -> toggleFullscreenUi()
                         }
                     }
-                } else if (actionMasked == MotionEvent.ACTION_UP) {
+                } else if (actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers < 2 && !twoFingerGestureCommitted) {
                     val pIndex = event.findPointerIndex(strokePointerId).coerceAtLeast(0)
                     val cx = screenToCanvasX(event.getX(pIndex), event.getY(pIndex))
                     val cy = screenToCanvasY(event.getX(pIndex), event.getY(pIndex))
@@ -1979,6 +2071,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
                 multiTapMaxPointers = 0
                 multiTapMoved = false
                 twoFingerActive = false
+                twoFingerGestureCommitted = false
                 strokeIsStylus = false
                 strokePointerId = MotionEvent.INVALID_POINTER_ID
                 view.performClick()
@@ -1988,7 +2081,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_POINTER_UP -> {
                 val upId = event.getPointerId(actionIndex)
                 if (upId == strokePointerId && strokeActive) finishActiveStroke()
-                if (event.pointerCount <= 2) twoFingerActive = false
+                if (event.pointerCount <= 2) {
+                    twoFingerActive = false
+                    // Once a 2-finger pan/zoom/rotate committed, swallow the remaining finger until lift
+                    // so releasing it never fires a stray fill, dot, or eyedropper pick.
+                    if (twoFingerGestureCommitted) {
+                        swallowTouchUntilUp = true
+                    }
+                }
                 return true
             }
         }
@@ -2125,12 +2225,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         // Immediately suppress 2-finger Undo/Redo once any intentional pan, zoom, or twist begins
         if (totalPanDist > 10f * density || totalSpanDrift > 0.035f || totalSpanPx > 10f * density || absTotalTwistDeg > 5.0f) {
             multiTapMoved = true
+            twoFingerGestureCommitted = true
         }
 
         // Webapp/Procreate Quick-Pinch In -> Snap cleanly to Fit Screen (and remember prior view!)
         if (!cur.lockZoom && elapsedPinch in 1..270 && pinchStartSpan > 90f && span < pinchStartSpan * 0.62f) {
             pinchSnappedFit = true
             multiTapMoved = true
+            twoFingerGestureCommitted = true
             prePinchZoom = zoom
             prePinchPanX = panX
             prePinchPanY = panY
@@ -2146,6 +2248,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (!cur.lockZoom && hasPreQuickPinchView && elapsedPinch in 1..280 && pinchStartSpan < 260f && span > pinchStartSpan * 1.48f) {
             pinchSnappedFit = true
             multiTapMoved = true
+            twoFingerGestureCommitted = true
             zoom = prePinchZoom
             panX = prePinchPanX
             panY = prePinchPanY
@@ -2167,6 +2270,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (!cur.lockZoom && !pinchScaleUnlocked && (totalSpanDrift > scaleDeadzoneRatio || totalSpanPx > scaleDeadzonePx)) {
             pinchScaleUnlocked = true
             multiTapMoved = true
+            twoFingerGestureCommitted = true
         }
         val rotDeadzoneDeg = if (pinchScaleUnlocked) 18.0f else 13.5f
         var justUnlockedRot = false
@@ -2174,6 +2278,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             pinchRotationUnlocked = true
             justUnlockedRot = true
             multiTapMoved = true
+            twoFingerGestureCommitted = true
         }
 
         val scaleFactor = if (cur.lockZoom || !pinchScaleUnlocked) 1f else (span / lastSpan)
@@ -2278,8 +2383,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             uiState.update { it.copy(isActivelyDrawing = false) }
         }
         glHandler.post {
+            val beforeUndoCount = bridge.readSnapshot().undoCount
             bridge.endStroke()
-            bridge.undoTiles()
+            val afterUndoCount = bridge.readSnapshot().undoCount
+            // Roll back ONLY if this stray finger touch actually pushed a new undo step;
+            // never undo a real prior stroke when the stray touch landed out-of-bounds or on a hidden layer.
+            if (afterUndoCount > beforeUndoCount) {
+                bridge.undoTiles()
+            }
             requestRender()
             emitSnapshot()
         }
@@ -2985,6 +3096,10 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         } else {
             cur.dockSlots
         }
+        val isWetSlot = targetBrushId == "water" ||
+            targetBrushId == "clear_water" ||
+            targetBrushId == "water_lift" ||
+            restoredTuning.wetMix > 0.35f
         return cur.copy(
             dockSlots = slots,
             activeDockSlot = dockSlotIdx ?: cur.activeDockSlot,
@@ -2999,6 +3114,7 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
             savedOpacityNotches = restoredOpNotches,
             recentBrushIds = recents,
             pencilCasePrevBrushId = prevId,
+            wetStripCollapsed = if (isWetSlot) false else true,
         )
     }
 
@@ -4244,11 +4360,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         },
         onToggleTopDropdown = {
             uiState.update {
+                val next = !it.showTopMenuDrop
                 it.copy(
-                    showTopMenuDrop = !it.showTopMenuDrop,
-                    showColorPopover = false,
-                    showQuickColors = false,
-                    showValueRamp = false,
+                    showTopMenuDrop = next,
+                    showColorPopover = if (next) false else it.showColorPopover,
+                    showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover,
+                    showRightDrawer = if (next) false else it.showRightDrawer,
+                    showQuickColors = if (next) false else it.showQuickColors,
+                    showValueRamp = if (next) false else it.showValueRamp,
                 )
             }
             performSubtleHaptic(surfaceView)
@@ -4256,11 +4375,31 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         onDismissTopDropdown = { uiState.update { it.copy(showTopMenuDrop = false) } },
         onQuickExport = { fmt, share, transparent -> exportArtwork(fmt, share, transparent) },
         onToggleQuickColors = {
-            uiState.update { it.copy(showQuickColors = !it.showQuickColors, showValueRamp = false, showColorPopover = false) }
+            uiState.update {
+                val next = !it.showQuickColors
+                it.copy(
+                    showQuickColors = next,
+                    showValueRamp = if (next) false else it.showValueRamp,
+                    showColorPopover = if (next) false else it.showColorPopover,
+                    showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover,
+                    showRightDrawer = if (next) false else it.showRightDrawer,
+                    showTopMenuDrop = if (next) false else it.showTopMenuDrop,
+                )
+            }
             performSubtleHaptic(surfaceView)
         },
         onToggleValueRamp = {
-            uiState.update { it.copy(showValueRamp = !it.showValueRamp, showQuickColors = false, showColorPopover = false) }
+            uiState.update {
+                val next = !it.showValueRamp
+                it.copy(
+                    showValueRamp = next,
+                    showQuickColors = if (next) false else it.showQuickColors,
+                    showColorPopover = if (next) false else it.showColorPopover,
+                    showToolDynamicsPopover = if (next) false else it.showToolDynamicsPopover,
+                    showRightDrawer = if (next) false else it.showRightDrawer,
+                    showTopMenuDrop = if (next) false else it.showTopMenuDrop,
+                )
+            }
             performSubtleHaptic(surfaceView)
         },
         onUpdateSliderRailOffsetY = { nextY ->
@@ -4434,7 +4573,14 @@ class MainActivity : ComponentActivity(), SurfaceHolder.Callback {
         onToggleToolDynamicsPopover = {
             uiState.update { cur ->
                 val next = !cur.showToolDynamicsPopover
-                cur.copy(showToolDynamicsPopover = next, showColorPopover = if (next) false else cur.showColorPopover)
+                cur.copy(
+                    showToolDynamicsPopover = next,
+                    showColorPopover = if (next) false else cur.showColorPopover,
+                    showRightDrawer = if (next) false else cur.showRightDrawer,
+                    showQuickColors = if (next) false else cur.showQuickColors,
+                    showValueRamp = if (next) false else cur.showValueRamp,
+                    showTopMenuDrop = if (next) false else cur.showTopMenuDrop,
+                )
             }
         },
         onUpdateBrushExtraDynamics = { eraserStyle, blendSubMode, bristleSpread, sampleAllLayers ->

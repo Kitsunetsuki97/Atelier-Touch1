@@ -7650,19 +7650,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         const prefsNow = interfacePrefsRef.current;
         const isExplicitClearWater = !editingMaskGroupId && Boolean(settings.shaderParams?.clearWaterMode);
         const isWaterLift = !editingMaskGroupId && Boolean(settings.shaderParams?.waterLiftMode);
-        // Authentic Watercolor rule: painting with pure/near-white acts as plain water that dilutes & gently lifts pigment!
-        const activeRgb = vecTool === 'water' ? hexToRgb(colorRef.current) : null;
-        const isWhiteAsWater = Boolean(
-          !editingMaskGroupId &&
-            vecTool === 'water' &&
-            !isExplicitClearWater &&
-            !isWaterLift &&
-            activeRgb &&
-            activeRgb.r >= 244 &&
-            activeRgb.g >= 244 &&
-            activeRgb.b >= 244
-        );
-        const isClearWater = isExplicitClearWater || isWhiteAsWater;
+        const isClearWater = isExplicitClearWater;
         const session = createStrokeSession(
           vecTool,
           editingMaskGroupId
@@ -7703,10 +7691,6 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           }
         );
 
-        if (isWhiteAsWater) {
-          session.clearWaterMode = true;
-          session.whiteAsWaterMode = true;
-        }
         if (isWaterLift) {
           session.waterLiftMode = true;
         }
@@ -7720,12 +7704,16 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
             session.samplePaperMoisture = samplePaperMoistureAtCanvas;
             session.onLiveWetPigment = (cx, cy, r, hex, a, wetness) => {
               const sim = wcSimRef.current;
-              if (!sim || sim.layerId !== activeLayer.id || !sim.hasWater()) return;
+              if (!sim || sim.layerId !== activeLayer.id || wcFlowPausedRef.current || !sim.hasWater()) {
+                return false;
+              }
               const granDensity = settings.granulationDensity ?? 0.45;
               const bleedRadius = settings.wetEdgeBleedRadius ?? 0.42;
               if (sim.injectPigmentDab(cx, cy, r, hex, a, wetness, granDensity, bleedRadius)) {
                 startWatercolorSimLoop();
+                return true;
               }
+              return false;
             };
           }
         }
@@ -13723,7 +13711,12 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
         ropeStabilization={currentToolSetting.ropeStabilization ?? 0}
         stabilizerMode={currentToolSetting.stabilizerMode ?? 'constant'}
         showRopeStabilizer={artistModeProfile.showRopeStabilizer}
-        onChangeStreamline={(streamline) => handleUpdateToolDynamics({ streamline })}
+        onChangeStreamline={(streamline) =>
+          handleUpdateToolDynamics({
+            streamline,
+            smoothing: Math.round(streamline * 85) / 100,
+          })
+        }
         onChangeRope={(ropeStabilization) => handleUpdateToolDynamics({ ropeStabilization })}
         onChangeMode={(stabilizerMode) => {
           handleUpdateToolDynamics({ stabilizerMode });
@@ -13734,11 +13727,16 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           );
         }}
         onApplyPreset={(streamline, ropeStabilization, label) => {
-          handleUpdateToolDynamics({ streamline, ropeStabilization });
+          handleUpdateToolDynamics({
+            streamline,
+            smoothing: Math.round(streamline * 85) / 100,
+            ropeStabilization,
+          });
           showToast(`Stabilizer · ${label}`);
         }}
         onApplyToAllTools={() => {
           const nextStreamline = currentToolSetting.streamline ?? 0;
+          const nextSmoothing = Math.round(nextStreamline * 85) / 100;
           const nextRope = currentToolSetting.ropeStabilization ?? 0;
           const nextMode = currentToolSetting.stabilizerMode ?? 'constant';
           setToolSettings((prev) => {
@@ -13748,6 +13746,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
                 updated[key] = {
                   ...updated[key],
                   streamline: nextStreamline,
+                  smoothing: nextSmoothing,
                   ropeStabilization: nextRope,
                   stabilizerMode: nextMode,
                 };
@@ -13761,6 +13760,7 @@ export default function App({ skipOpeningSplash = false }: { skipOpeningSplash?:
           const def = DEFAULT_TOOL_SETTINGS[activeTool];
           handleUpdateToolDynamics({
             streamline: def.streamline,
+            smoothing: def.smoothing,
             ropeStabilization: def.ropeStabilization ?? 0,
             stabilizerMode: def.stabilizerMode ?? 'constant',
           });

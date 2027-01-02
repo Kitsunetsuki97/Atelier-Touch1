@@ -415,6 +415,7 @@ fun StudioOverlay(
             state.isActivelyDrawing &&
             state.activeModal == ActiveModal.NONE &&
             !state.showColorPopover &&
+            !state.showToolDynamicsPopover &&
             !state.showRightDrawer &&
             !state.showTopMenuDrop
         ) 0.14f else 1f,
@@ -781,10 +782,28 @@ fun StudioOverlay(
                             )
                         }
                         val rotDegInt = state.canvasRotationDeg.roundToInt()
-                        if (rotDegInt != 0) {
+                        var rotationRecentlyActive by remember { mutableStateOf(false) }
+                        LaunchedEffect(rotDegInt) {
+                            if (rotDegInt != 0) {
+                                rotationRecentlyActive = true
+                                kotlinx.coroutines.delay(1800L)
+                                rotationRecentlyActive = false
+                            } else {
+                                rotationRecentlyActive = false
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = rotDegInt != 0 && (rotationRecentlyActive || !state.isActivelyDrawing),
+                            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.9f, animationSpec = tween(120)),
+                            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)),
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (rotationRecentlyActive) palette.accent.copy(alpha = 0.14f)
+                                        else Color.Transparent
+                                    )
                                     .clickable(onClick = onResetRotation)
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                             ) {
@@ -793,7 +812,11 @@ fun StudioOverlay(
                                     fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary.copy(alpha = 0.84f),
+                                    color = if (rotationRecentlyActive) {
+                                        palette.accent
+                                    } else {
+                                        palette.textPrimary.copy(alpha = 0.62f)
+                                    },
                                 )
                             }
                         }

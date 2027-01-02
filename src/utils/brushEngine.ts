@@ -1276,6 +1276,7 @@ function isSmoothInkStroke(session: ActiveStrokeSession): boolean {
   if (session.colorRandomness > 0.005) return false;
   if (session.mixSpeed > 0.04) return false;
   if ((sp.sizeJitter ?? 0) > 0.01 || (sp.opacityJitter ?? 0) > 0.01) return false;
+  if ((sp.pressureOpacity ?? 0) > 0.04) return false;
   if ((sp.dilutionFade ?? 0) > 0.01 || (sp.fadeRate ?? 0) > 0.01 || (sp.velocityToDryBreak ?? 0) > 0.01) return false;
   if ((sp.roundness ?? 1) < 0.92) return false;
   if ((sp.hardness ?? 0.85) < 0.84) return false;
@@ -1430,9 +1431,54 @@ function drawSmoothInkSegment(
       ? 1
       : getSymmetryPoints(p0.x, p0.y, session.canvasWidth, session.canvasHeight, session.symmetry).length;
 
+  // Tight-bend bowtie guard: if the turning radius is tighter than the brush radius,
+  // stamp smooth analytical circles along the spine so the ribbon hull never self-crosses.
+  let isTightBend = segLen < maxR * 0.55;
+  if (!isTightBend && ctrl && maxR > 2.2) {
+    const v1x = ctrl.x - p0.x;
+    const v1y = ctrl.y - p0.y;
+    const v2x = p1.x - ctrl.x;
+    const v2y = p1.y - ctrl.y;
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 > 1e-3 && l2 > 1e-3) {
+      const bendDot = (v1x * v2x + v1y * v2y) / (l1 * l2);
+      if (bendDot < 0.15) isTightBend = true;
+    }
+  }
+
   ctx.save();
   ctx.globalAlpha = avgAlpha;
   ctx.fillStyle = hex;
+
+  if (isTightBend) {
+    const discSteps = clamp(Math.ceil(segLen / Math.max(0.65, maxR * 0.25)), 2, 18);
+    for (let sIdx = 0; sIdx < symCount; sIdx++) {
+      for (let k = 0; k <= discSteps; k++) {
+        const t = k / discSteps;
+        const omt = 1 - t;
+        const sx = ctrl
+          ? omt * omt * p0.x + 2 * omt * t * ctrl.x + t * t * p1.x
+          : p0.x + (p1.x - p0.x) * t;
+        const sy = ctrl
+          ? omt * omt * p0.y + 2 * omt * t * ctrl.y + t * t * p1.y
+          : p0.y + (p1.y - p0.y) * t;
+        const sr = ctrl
+          ? omt * omt * p0.r + 2 * omt * t * ctrl.r + t * t * p1.r
+          : p0.r + (p1.r - p0.r) * t;
+        const pt =
+          session.symmetry === 'off'
+            ? { x: sx, y: sy }
+            : getSymmetryPoints(sx, sy, session.canvasWidth, session.canvasHeight, session.symmetry)[sIdx];
+        expandBoundsForPoint(session, pt.x, pt.y, sr + 4);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
 
   for (let sIdx = 0; sIdx < symCount; sIdx++) {
     const pts: { x: number; y: number; r: number }[] = new Array(samples + 1);
@@ -1691,35 +1737,43 @@ function drawOilBristleImpastoOverlay(
   }
 
   // 2. Sculpted 3D Impasto ridge highlights & shadow grooves oriented to top-left gallery light
+  // Luminance-adaptive so black paint never turns milky-grey and white paint never gets muddy soot stripes.
   if (ridgeStrength > 0.04) {
     const offsetShift = Math.max(0.65, localR * 0.065) * lightDirY;
     const xShift = localLightX * Math.max(0.4, localR * 0.04);
+    let lumSum = 0;
 
     for (let k = 0; k < slots; k++) {
       const bias = res.ridgeBias[k];
+      const lum = (0.299 * res.r[k] + 0.587 * res.g[k] + 0.114 * res.b[k]) / 255;
+      lumSum += lum;
       if (Math.abs(bias) < 0.25) continue;
       const yOff = res.offsets[k] * spanY;
       const xOff = res.staggers[k] * localR * (isKnife ? 0.12 : 0.26);
       const rx = localR * (isKnife ? 0.44 : 0.66);
       const ry = Math.max(0.55, localR * (isKnife ? 0.055 : 0.068));
 
+      // Keep highlights restrained on very dark pigments and shadows soft on very bright pigments
+      const hiLumScale = 0.26 + lum * 0.74;
+      const shLumScale = 0.22 + (1 - lum) * 0.78;
+
       if (bias > 0) {
         // Warm gallery specular catch on the lit lip of the raised paint ridge
-        const hiAlpha = clamp(ridgeStrength * bias * (isKnife ? 0.26 : 0.19) * res.loads[k], 0.015, 0.28);
+        const hiAlpha = clamp(ridgeStrength * bias * (isKnife ? 0.22 : 0.15) * res.loads[k] * hiLumScale, 0.01, 0.22);
         sctx.fillStyle = `rgba(255,251,242,${hiAlpha.toFixed(3)})`;
         sctx.beginPath();
         sctx.ellipse(xOff + xShift, yOff + offsetShift, rx, ry, 0, 0, Math.PI * 2);
         sctx.fill();
 
         // Subtle cool crevice shadow right behind the paint ridge
-        const shAlpha = clamp(ridgeStrength * bias * (isKnife ? 0.22 : 0.16) * res.loads[k], 0.015, 0.24);
+        const shAlpha = clamp(ridgeStrength * bias * (isKnife ? 0.19 : 0.14) * res.loads[k] * shLumScale, 0.01, 0.20);
         sctx.fillStyle = `rgba(18,16,28,${shAlpha.toFixed(3)})`;
         sctx.beginPath();
         sctx.ellipse(xOff - xShift, yOff - offsetShift * 1.15, rx, ry * 0.92, 0, 0, Math.PI * 2);
         sctx.fill();
       } else {
         // Recessed bristle furrow between ridges
-        const grooveAlpha = clamp(ridgeStrength * 0.11 * res.loads[k], 0.01, 0.14);
+        const grooveAlpha = clamp(ridgeStrength * 0.095 * res.loads[k] * shLumScale, 0.008, 0.12);
         sctx.fillStyle = `rgba(18,16,28,${grooveAlpha.toFixed(3)})`;
         sctx.beginPath();
         sctx.ellipse(xOff, yOff, rx * 0.9, ry * 0.85, 0, 0, Math.PI * 2);
@@ -1727,14 +1781,15 @@ function drawOilBristleImpastoOverlay(
       }
     }
 
-    // Thick paint bead along the outer knife / hog-bristle perimeter
-    const beadAlpha = clamp(ridgeStrength * (isKnife ? 0.24 : 0.14), 0.02, 0.24);
-    sctx.strokeStyle = `rgba(255,250,240,${beadAlpha.toFixed(3)})`;
-    sctx.lineWidth = Math.max(0.8, localR * 0.08);
-    sctx.beginPath();
-    sctx.moveTo(-localR * 0.55, spanY * 0.88 * lightDirY);
-    sctx.lineTo(localR * 0.55, spanY * 0.88 * lightDirY);
-    sctx.stroke();
+    // Soft rounded impasto rim for palette knives only (replaces hard straight staircase stroke bar)
+    if (isKnife) {
+      const avgLum = slots > 0 ? lumSum / slots : 0.5;
+      const beadAlpha = clamp(ridgeStrength * 0.15 * (0.3 + avgLum * 0.7), 0.015, 0.16);
+      sctx.fillStyle = `rgba(255,250,240,${beadAlpha.toFixed(3)})`;
+      sctx.beginPath();
+      sctx.ellipse(0, spanY * 0.76 * lightDirY, localR * 0.48, Math.max(0.7, localR * 0.06), 0, 0, Math.PI * 2);
+      sctx.fill();
+    }
   }
 
   sctx.restore();
@@ -2055,24 +2110,29 @@ function renderDab(
     paperWet > 0.05
   ) {
     const fluidAlpha = clamp(finalAlpha * session.opacity, 0.02, 1);
+    let injectedCount = 0;
     for (let i = 0; i < symCount; i++) {
       const ptx = symPoints ? symPoints[i].x : dabX;
       const pty = symPoints ? symPoints[i].y : dabY;
-      session.onLiveWetPigment(ptx, pty, radius, activeHex, fluidAlpha, session.wetness);
-    }
-    session.hasLiveWetInjected = true;
-    const dryHandoff = 1 - clamp((paperWet - 0.06) * 1.45, 0, 1);
-    if (dryHandoff <= 0.02) {
-      // 100% inside damp paper: fluid sim renders the live bloom directly (no hard dab on top!)
-      for (let i = 0; i < symCount; i++) {
-        const ptx = symPoints ? symPoints[i].x : dabX;
-        const pty = symPoints ? symPoints[i].y : dabY;
-        expandBoundsForPoint(session, ptx, pty, radius + 6);
+      if (session.onLiveWetPigment(ptx, pty, radius, activeHex, fluidAlpha, session.wetness)) {
+        injectedCount++;
       }
-      session.stampIndex++;
-      return;
     }
-    dabDrawAlpha = finalAlpha * dryHandoff;
+    if (injectedCount > 0) {
+      session.hasLiveWetInjected = true;
+      const dryHandoff = 1 - clamp((paperWet - 0.06) * 1.45, 0, 1);
+      if (dryHandoff <= 0.02) {
+        // 100% inside active wet paper: fluid sim renders the live bloom directly
+        for (let i = 0; i < symCount; i++) {
+          const ptx = symPoints ? symPoints[i].x : dabX;
+          const pty = symPoints ? symPoints[i].y : dabY;
+          expandBoundsForPoint(session, ptx, pty, radius + 6);
+        }
+        session.stampIndex++;
+        return;
+      }
+      dabDrawAlpha = finalAlpha * dryHandoff;
+    }
   }
 
   // Real-time oil bristle reservoir & 3D impasto activation
@@ -2781,18 +2841,20 @@ export function finishStrokeTaper(
       }
     }
 
-    // Organic calligraphic momentum exit taper ribbon for smooth ink strokes
+    // Velocity-gated calligraphic momentum exit taper (only triggers on an intentional flick, never on a deliberate stop)
+    const velNorm = clamp(session.smoothedVelocity / 2.2, 0, 1);
     if (
       session.taper > 0.04 &&
+      velNorm > 0.24 &&
       session.strokeStampCount >= 2 &&
-      session.totalDistance > Math.max(2.5, session.size * 0.25)
+      session.totalDistance > Math.max(4, session.size * 0.45)
     ) {
-      const velFactor = clamp(session.smoothedVelocity / 2.2, 0, 1);
+      const flickFactor = smoothstep01((velNorm - 0.24) / 0.56);
       const rawTail =
         session.size *
-        (0.32 + session.taper * 1.2 + session.thinness * 0.34) *
-        (0.55 + velFactor * 0.78);
-      const tailLen = clamp(rawTail, 2.2, Math.min(72, session.totalDistance * 0.46));
+        (0.24 + session.taper * 0.85 + session.thinness * 0.22) *
+        flickFactor;
+      const tailLen = clamp(rawTail, 1.5, Math.min(28, session.totalDistance * 0.3));
       const fromPt = session.smoothInkLast ?? {
         x: session.lastPoint.x,
         y: session.lastPoint.y,
@@ -2883,20 +2945,23 @@ export function finishStrokeTaper(
     }
   }
 
-  // 2. Organic calligraphic momentum exit taper tail for dab-rendered brushes
+  // 2. Velocity-gated calligraphic momentum exit taper tail for dab-rendered brushes
+  // Deliberate stops (velNorm <= 0.24) end cleanly under the pen with zero unwanted spike overshoot.
+  const dabVelNorm = clamp(session.smoothedVelocity / 2.2, 0, 1);
   if (
     session.taper > 0.04 &&
+    dabVelNorm > 0.24 &&
     session.strokeStampCount >= 2 &&
-    session.totalDistance > Math.max(2.5, session.size * 0.25)
+    session.totalDistance > Math.max(4, session.size * 0.45)
   ) {
-    const velFactor = clamp(session.smoothedVelocity / 2.2, 0, 1);
+    const flickFactor = smoothstep01((dabVelNorm - 0.24) / 0.56);
     const rawTail =
       session.size *
-      (0.32 + session.taper * 1.18 + session.thinness * 0.32) *
-      (0.55 + velFactor * 0.78);
-    const tailLen = clamp(rawTail, 2.2, Math.min(68, session.totalDistance * 0.46));
+      (0.24 + session.taper * 0.82 + session.thinness * 0.22) *
+      flickFactor;
+    const tailLen = clamp(rawTail, 1.5, Math.min(28, session.totalDistance * 0.3));
     const spacing = Math.min(getStepSpacing(session), Math.max(0.55, session.size * 0.16));
-    const steps = clamp(Math.ceil(tailLen / spacing), 2, 26);
+    const steps = clamp(Math.ceil(tailLen / spacing), 2, 20);
     const startX = session.lastPoint.x;
     const startY = session.lastPoint.y;
     const startP = Math.max(session.lastPoint.pressure, 0.06);

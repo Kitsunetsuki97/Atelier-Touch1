@@ -31,7 +31,6 @@ import {
   TOOL_DESCRIPTIONS,
   ToolSettings,
   getEffectiveMixSpeed,
-  getMixSpeedLabel,
 } from '../types/studio';
 import {
   ActiveStrokeSession,
@@ -1449,24 +1448,19 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     onChange={(v) => updateShader({ spacing: v })}
                   />
                   <ShaderSliderRow
-                    label="Curve Smoothing"
-                    valueLabel={`${Math.round((settings.smoothing ?? 0.25) * 100)}%`}
+                    label="StreamLine Smoothing"
+                    valueLabel={`${Math.round(Math.max(settings.streamline ?? 0, (settings.smoothing ?? 0) * 0.9) * 100)}%`}
                     min={0}
                     max={1}
                     step={0.02}
-                    value={settings.smoothing ?? 0.25}
-                    defaultValue={0.35}
-                    onChange={(v) => updateSettingsLive({ smoothing: v })}
-                  />
-                  <ShaderSliderRow
-                    label="StreamLine Stabilization"
-                    valueLabel={`${Math.round(settings.streamline * 100)}%`}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={settings.streamline}
+                    value={Math.max(settings.streamline ?? 0, (settings.smoothing ?? 0) * 0.9)}
                     defaultValue={0.25}
-                    onChange={(v) => updateSettingsLive({ streamline: v })}
+                    onChange={(v) =>
+                      updateSettingsLive({
+                        streamline: v,
+                        smoothing: Math.round(v * 85) / 100,
+                      })
+                    }
                   />
                   <ShaderSliderRow
                     label="Calligraphic Tip Taper"
@@ -2211,10 +2205,27 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                     )}
                   </div>
 
-                  {/* 4. Collapsible Wet Mixing & Bristles */}
+                  {/* 4. Collapsible Paint State & Bristles (Unified Dry · Damp · Wet · Flood) */}
                   {(() => {
                     const effectiveMix = getEffectiveMixSpeed(settings);
-                    const mixOn = effectiveMix > 0.05;
+                    const unifiedWet = Math.max(settings.wetness ?? 0, effectiveMix);
+                    const wetActive = unifiedWet >= 0.14;
+                    const paintStateLabel =
+                      unifiedWet < 0.14
+                        ? 'Dry'
+                        : unifiedWet <= 0.56
+                        ? 'Damp'
+                        : unifiedWet < 0.89
+                        ? 'Wet'
+                        : 'Flood';
+                    const paintStateDesc =
+                      unifiedWet < 0.14
+                        ? 'Crisp strokes on top — no smearing or wet blending.'
+                        : unifiedWet <= 0.56
+                        ? 'Soft painterly blend — gently pulls nearby colors together.'
+                        : unifiedWet < 0.89
+                        ? 'Fluid wet-on-wet wash — rich pigment flow with soft edges.'
+                        : 'Saturated watercolor pool — heavy bleed, blooms & settling.';
                     return (
                       <div className="rounded-xl bg-[#F3F4F6] border border-black/10 overflow-hidden">
                         <button
@@ -2225,11 +2236,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                         >
                           <span className="text-[12px] font-semibold text-[#141418] flex items-center gap-1.5">
                             <Droplets className="w-3.5 h-3.5 text-[#E85D3F]" />
-                            <span>Wet Mixing &amp; Bristles</span>
+                            <span>Paint State &amp; Bristles</span>
                           </span>
                           <div className="flex items-center gap-1.5 text-[11px] text-[#52525E]">
                             <span className="font-mono tabular-nums">
-                              {mixOn ? `${Math.round(effectiveMix * 100)}% mix` : 'Dry'}
+                              {paintStateLabel} · {Math.round(unifiedWet * 100)}%
                             </span>
                             <ChevronDown
                               className={`w-3.5 h-3.5 transition-transform ${
@@ -2240,85 +2251,115 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                         </button>
                         {openGrainMixing && (
                           <div className="px-3 pb-3 pt-2 space-y-3 border-t border-black/8">
+                            <div className="space-y-1.5">
+                              <div className="grid grid-cols-4 gap-1.5">
+                                {[
+                                  { id: 'dry', label: 'Dry', wet: 0, mix: 0, bleed: 0.12, gran: 0.2 },
+                                  { id: 'damp', label: 'Damp', wet: 0.36, mix: 0.36, bleed: 0.32, gran: 0.38 },
+                                  { id: 'wet', label: 'Wet', wet: 0.72, mix: 0.72, bleed: 0.56, gran: 0.56 },
+                                  { id: 'flood', label: 'Flood', wet: 0.96, mix: 0.96, bleed: 0.85, gran: 0.74 },
+                                ].map((preset) => {
+                                  const active =
+                                    (preset.id === 'dry' && unifiedWet < 0.14) ||
+                                    (preset.id === 'damp' && unifiedWet >= 0.14 && unifiedWet <= 0.56) ||
+                                    (preset.id === 'wet' && unifiedWet > 0.56 && unifiedWet < 0.89) ||
+                                    (preset.id === 'flood' && unifiedWet >= 0.89);
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() =>
+                                        updateSettingsLive({
+                                          wetness: preset.wet,
+                                          mixSpeed: preset.mix,
+                                          wetEdgeBleedRadius: preset.bleed,
+                                          granulationDensity: preset.gran,
+                                        })
+                                      }
+                                      className={`h-8 rounded-lg text-[11px] font-semibold border transition ${
+                                        active
+                                          ? preset.id === 'dry'
+                                            ? 'bg-black/10 border-black/25 text-[#141418]'
+                                            : 'bg-[#0284C7]/14 border-[#0284C7]/55 text-[#0284C7]'
+                                          : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                                      }`}
+                                    >
+                                      {preset.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <p className="text-[10.5px] text-[#52525E] leading-snug">
+                                {paintStateDesc}
+                              </p>
+                            </div>
+
                             <ShaderSliderRow
-                              label="Canvas Color Mix Speed"
-                              valueLabel={
-                                mixOn
-                                  ? `${getMixSpeedLabel(effectiveMix)} · ${Math.round(
-                                      effectiveMix * 100
-                                    )}%`
-                                  : 'Off'
-                              }
+                              label="Fine Wetness & Blend"
+                              valueLabel={`${Math.round(unifiedWet * 100)}%`}
                               min={0}
                               max={1}
                               step={0.02}
-                              value={effectiveMix}
-                              onChange={(v) => onUpdateSettings({ mixSpeed: v })}
+                              value={unifiedWet}
+                              onChange={(v) => updateSettingsLive({ wetness: v, mixSpeed: v })}
                             />
 
-                            <div className="grid grid-cols-4 gap-1.5">
-                              {[
-                                { label: 'Off', val: 0 },
-                                { label: 'Slow', val: 0.25 },
-                                { label: 'Fast', val: 0.75 },
-                                { label: 'Instant', val: 1 },
-                              ].map((preset) => {
-                                const active =
-                                  preset.val === 0
-                                    ? effectiveMix <= 0.05
-                                    : Math.abs(effectiveMix - preset.val) <= 0.12;
-                                return (
-                                  <button
-                                    key={preset.label}
-                                    type="button"
-                                    onClick={() => onUpdateSettings({ mixSpeed: preset.val })}
-                                    className={`h-8 rounded-lg text-[11px] font-semibold border transition ${
-                                      active
-                                        ? preset.val === 0
-                                          ? 'bg-black/10 border-black/25 text-[#141418]'
-                                          : 'bg-[#0284C7]/14 border-[#0284C7]/55 text-[#0284C7]'
-                                        : 'bg-white border-black/10 text-[#52525E] hover:text-[#141418]'
+                            {wetActive && (
+                              <>
+                                <ShaderSliderRow
+                                  label="Wet-Edge Bleeding Radius"
+                                  valueLabel={`${Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}%`}
+                                  min={0}
+                                  max={1}
+                                  step={0.02}
+                                  defaultValue={0.42}
+                                  value={settings.wetEdgeBleedRadius ?? 0.42}
+                                  onChange={(v) => updateSettingsLive({ wetEdgeBleedRadius: v })}
+                                />
+                                <ShaderSliderRow
+                                  label="Pigment Granulation Density"
+                                  valueLabel={`${Math.round((settings.granulationDensity ?? 0.45) * 100)}%`}
+                                  min={0}
+                                  max={1}
+                                  step={0.02}
+                                  defaultValue={0.45}
+                                  value={settings.granulationDensity ?? 0.45}
+                                  onChange={(v) => updateSettingsLive({ granulationDensity: v })}
+                                />
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={Boolean(settings.mixDryPaint)}
+                                  onClick={() =>
+                                    updateSettingsLive({ mixDryPaint: !settings.mixDryPaint })
+                                  }
+                                  className="w-full min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FAFAFC] border border-black/10 flex items-center justify-between text-left transition"
+                                >
+                                  <div>
+                                    <div className="text-[12px] font-semibold text-[#141418]">
+                                      Mix Over Dry Paint
+                                    </div>
+                                    <div className="text-[10.5px] text-[#52525E]">
+                                      {settings.mixDryPaint
+                                        ? 'Blends both wet & already-dry strokes'
+                                        : 'Only blends with freshly painted wet strokes'}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`text-[11px] font-semibold shrink-0 ${
+                                      settings.mixDryPaint ? 'text-[#0284C7]' : 'text-[#646472]'
                                     }`}
                                   >
-                                    {preset.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={Boolean(settings.mixDryPaint)}
-                              disabled={!mixOn}
-                              onClick={() =>
-                                updateSettingsLive({ mixDryPaint: !settings.mixDryPaint })
-                              }
-                              className="w-full min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FAFAFC] disabled:opacity-40 border border-black/10 flex items-center justify-between text-left transition"
-                            >
-                              <div>
-                                <div className="text-[12px] font-semibold text-[#141418]">
-                                  Mix Over Dry Paint
-                                </div>
-                                <div className="text-[10.5px] text-[#52525E]">
-                                  {settings.mixDryPaint
-                                    ? 'Blends both wet & already-dry strokes'
-                                    : 'Only blends with freshly painted wet strokes'}
-                                </div>
-                              </div>
-                              <span
-                                className={`text-[11px] font-semibold shrink-0 ${
-                                  settings.mixDryPaint ? 'text-[#0284C7]' : 'text-[#646472]'
-                                }`}
-                              >
-                                {settings.mixDryPaint ? 'Wet & Dry' : 'Wet Only'}
-                              </span>
-                            </button>
+                                    {settings.mixDryPaint ? 'Wet & Dry' : 'Wet Only'}
+                                  </span>
+                                </button>
+                              </>
+                            )}
 
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateSettings({
+                                updateSettingsLive({
                                   pigmentMixing: !(settings.pigmentMixing ?? true),
                                 })
                               }
@@ -2344,42 +2385,13 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                             </button>
 
                             <ShaderSliderRow
-                              label="Paint Wetness"
-                              valueLabel={`${Math.round((settings.wetness ?? 0) * 100)}%`}
-                              min={0}
-                              max={1}
-                              step={0.02}
-                              value={settings.wetness ?? 0}
-                              onChange={(v) => onUpdateSettings({ wetness: v })}
-                            />
-                            <ShaderSliderRow
-                              label="Pigment Granulation Density"
-                              valueLabel={`${Math.round((settings.granulationDensity ?? 0.45) * 100)}%`}
-                              min={0}
-                              max={1}
-                              step={0.02}
-                              defaultValue={0.45}
-                              value={settings.granulationDensity ?? 0.45}
-                              onChange={(v) => onUpdateSettings({ granulationDensity: v })}
-                            />
-                            <ShaderSliderRow
-                              label="Wet-Edge Bleeding Radius"
-                              valueLabel={`${Math.round((settings.wetEdgeBleedRadius ?? 0.42) * 100)}%`}
-                              min={0}
-                              max={1}
-                              step={0.02}
-                              defaultValue={0.42}
-                              value={settings.wetEdgeBleedRadius ?? 0.42}
-                              onChange={(v) => onUpdateSettings({ wetEdgeBleedRadius: v })}
-                            />
-                            <ShaderSliderRow
                               label="Bristle Spread"
                               valueLabel={`${Math.round((settings.bristleSpread ?? 0) * 100)}%`}
                               min={0}
                               max={1}
                               step={0.02}
                               value={settings.bristleSpread ?? 0}
-                              onChange={(v) => onUpdateSettings({ bristleSpread: v })}
+                              onChange={(v) => updateSettingsLive({ bristleSpread: v })}
                             />
                           </div>
                         )}

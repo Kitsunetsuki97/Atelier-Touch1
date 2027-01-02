@@ -224,7 +224,7 @@ export interface ActiveStrokeSession {
     hex: string,
     alpha: number,
     wetness: number
-  ) => void;
+  ) => boolean;
   onLiveClearWater?: (cx: number, cy: number, radius: number, alpha: number) => void;
   hasLiveWetInjected?: boolean;
 }

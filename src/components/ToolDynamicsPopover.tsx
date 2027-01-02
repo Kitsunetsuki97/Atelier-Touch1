@@ -1764,7 +1764,7 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 {!isEraser && (
                   <div className="space-y-1.5 pt-1 border-t border-black/[0.06]">
                     <div className="flex items-center justify-between text-[10.5px]">
-                      <span className="font-medium text-[#52525E]">Quick Flow Rate</span>
+                      <span className="font-medium text-[#52525E]">Quick Opacity</span>
                       <span className="font-mono tabular-nums font-semibold text-[#E85D3F]">
                         {Math.round((settings.opacity ?? 0.9) * 100)}%
                       </span>
@@ -1853,15 +1853,15 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                 </div>
               )}
 
-              {/* Dedicated StreamLine & Stabilization Card for Ultra-Smooth Ink Lines */}
+              {/* Unified StreamLine & Pull-String Rope Card (zero conflicting smoothing sliders) */}
               <div className="p-2.5 rounded-2xl bg-[#F6F7F9] border border-black/10 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold text-[#141418] leading-tight">
-                      StreamLine &amp; Stabilization
+                      StreamLine &amp; Pull-String Rope
                     </div>
                     <div className="text-[9.5px] text-[#646472] leading-tight">
-                      Ultra-smooth ink curves &amp; tremor control
+                      Unified curve smoothing &amp; optional trailing cord
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -1870,8 +1870,8 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       onClick={() =>
                         onUpdateSettings({
                           streamline: 0.78,
+                          smoothing: 0.66,
                           ropeStabilization: 0.45,
-                          smoothing: 0.65,
                           stabilizerMode: 'constant',
                         })
                       }
@@ -1889,14 +1889,15 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                       Ultra Ink
                     </button>
                     {((settings.streamline ?? 0) > 0.01 ||
+                      (settings.smoothing ?? 0) > 0.01 ||
                       (settings.ropeStabilization ?? 0) > 0.01) && (
                       <button
                         type="button"
                         onClick={() =>
                           onUpdateSettings({
                             streamline: 0,
+                            smoothing: 0,
                             ropeStabilization: 0,
-                            smoothing: 0.15,
                           })
                         }
                         className="h-6 px-1.5 rounded-lg bg-black/[0.05] hover:bg-black/[0.1] text-[10px] font-medium text-[#52525E] hover:text-[#141418] transition"
@@ -1909,19 +1910,23 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between text-[11px] mb-0.5">
-                    <span className="text-[#52525E] font-medium">StreamLine</span>
+                    <span className="text-[#52525E] font-medium">StreamLine Smoothing</span>
                     <span className="font-mono tabular-nums text-[#E85D3F] font-semibold">
-                      {Math.round((settings.streamline ?? 0) * 100)}%
+                      {Math.round(Math.max(settings.streamline ?? 0, (settings.smoothing ?? 0) * 0.9) * 100)}%
                     </span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={100}
-                    value={Math.round((settings.streamline ?? 0) * 100)}
-                    onChange={(e) =>
-                      onUpdateSettings({ streamline: Number(e.target.value) / 100 })
-                    }
+                    value={Math.round(Math.max(settings.streamline ?? 0, (settings.smoothing ?? 0) * 0.9) * 100)}
+                    onChange={(e) => {
+                      const next = Number(e.target.value) / 100;
+                      onUpdateSettings({
+                        streamline: next,
+                        smoothing: Math.round(next * 85) / 100,
+                      });
+                    }}
                     aria-label="StreamLine ink smoothing"
                     className="w-full studio-slider h-6"
                   />
@@ -1929,13 +1934,13 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between text-[11px] mb-0.5">
-                    <span className="text-[#52525E] font-medium">Stabilization</span>
+                    <span className="text-[#52525E] font-medium">Pull-String Rope</span>
                     <span className="font-mono tabular-nums text-[#E85D3F] font-semibold">
                       {computeRopeScreenPx(settings.ropeStabilization ?? 0) > 0
                         ? `${Math.round((settings.ropeStabilization ?? 0) * 100)}% · ${computeRopeScreenPx(
                             settings.ropeStabilization ?? 0
                           )}px`
-                        : '0%'}
+                        : 'Off'}
                     </span>
                   </div>
                   <input
@@ -1946,59 +1951,38 @@ export const ToolDynamicsPopover: React.FC<ToolDynamicsPopoverProps> = ({
                     onChange={(e) =>
                       onUpdateSettings({ ropeStabilization: Number(e.target.value) / 100 })
                     }
-                    aria-label="Stabilization pull-string strength"
+                    aria-label="Pull-string rope tether length"
                     className="w-full studio-slider h-6"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 pt-0.5 items-center">
-                  <div>
-                    <div className="flex items-center justify-between text-[10.5px] mb-0.5">
-                      <span className="text-[#52525E]">Curve Smooth</span>
-                      <span className="font-mono tabular-nums text-[#E85D3F]">
-                        {Math.round((settings.smoothing ?? 0.35) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round((settings.smoothing ?? 0.35) * 100)}
-                      onChange={(e) =>
-                        onUpdateSettings({ smoothing: Number(e.target.value) / 100 })
-                      }
-                      aria-label="Line curve smoothing"
-                      className="w-full studio-slider h-5"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] text-[#52525E]">Response</div>
-                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-black/[0.05]">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateSettings({ stabilizerMode: 'constant' })}
-                        aria-pressed={(settings.stabilizerMode ?? 'constant') === 'constant'}
-                        className={`h-6 rounded-md text-[10px] font-semibold transition ${
-                          (settings.stabilizerMode ?? 'constant') === 'constant'
-                            ? 'bg-white text-[#141418] shadow-xs'
-                            : 'text-[#52525E] hover:text-[#141418]'
-                        }`}
-                      >
-                        Steady
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateSettings({ stabilizerMode: 'fast-strokes' })}
-                        aria-pressed={settings.stabilizerMode === 'fast-strokes'}
-                        className={`h-6 rounded-md text-[10px] font-semibold transition ${
-                          settings.stabilizerMode === 'fast-strokes'
-                            ? 'bg-white text-[#141418] shadow-xs'
-                            : 'text-[#52525E] hover:text-[#141418]'
-                        }`}
-                      >
-                        Fast
-                      </button>
-                    </div>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[10.5px] text-[#52525E]">Speed Response</span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-black/[0.05] w-[136px]">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ stabilizerMode: 'constant' })}
+                      aria-pressed={(settings.stabilizerMode ?? 'constant') === 'constant'}
+                      className={`h-6 rounded-md text-[10px] font-semibold transition ${
+                        (settings.stabilizerMode ?? 'constant') === 'constant'
+                          ? 'bg-white text-[#141418] shadow-xs'
+                          : 'text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      Steady
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ stabilizerMode: 'fast-strokes' })}
+                      aria-pressed={settings.stabilizerMode === 'fast-strokes'}
+                      className={`h-6 rounded-md text-[10px] font-semibold transition ${
+                        settings.stabilizerMode === 'fast-strokes'
+                          ? 'bg-white text-[#141418] shadow-xs'
+                          : 'text-[#52525E] hover:text-[#141418]'
+                      }`}
+                    >
+                      Fast
+                    </button>
                   </div>
                 </div>
               </div>
